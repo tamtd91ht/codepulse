@@ -43,6 +43,7 @@ class FakeGitLab:
         self.files = {MONGO: f"class Repo {{\n  String token = '{SECRET}';\n}}"}
         self.tree = [USE_CASE, MONGO, "README.md"]
         self.calls: list[tuple[Any, ...]] = []
+        self.diff: list[Any] | None = None  # a diff other than DIFF
 
     def commit(self, project_id: int, sha: str) -> Any:
         self.calls.append(("commit", sha))
@@ -54,8 +55,9 @@ class FakeGitLab:
             "committed_date": "2026-11-28T03:00:00+00:00",
         }
 
-    def commit_diff(self, project_id: int, sha: str) -> list[Any]:
-        return DIFF
+    def commit_diff(self, project_id: int, sha: str, limit: int | None = None) -> list[Any]:
+        self.calls.append(("diff", sha, limit))
+        return (self.diff or DIFF)[:limit]
 
     def merge_base(self, project_id: int, refs: list[str]) -> Any:
         self.calls.append(("merge_base", *refs))
@@ -326,3 +328,18 @@ def test_the_block_shown_is_one_block_of_the_commit() -> None:
     )
     cited = Cited(FIX, full=FIX, diff=[{"old_path": MONGO, "diff": diff}, "junk"])
     assert cited.old_ranges == {MONGO: (900, 909)}
+
+
+def test_a_huge_cited_commit_is_read_in_part_and_said_so() -> None:
+    gitlab = FakeGitLab()
+    gitlab.diff = [
+        {"new_path": f"src/F{n}.java", "diff": "@@ -1 +1 @@\n-a\n+b\n"} for n in range(400)
+    ]
+    cited = read_cited_(gitlab, 1, [FIX], REVIEWED)
+    assert ("diff", FIX, 301) in gitlab.calls  # one more than is kept, to know there is more
+    assert len(cited[0].diff) == 300 and cited[0].cut is True
+    facts = " ".join(cited_facts(cited, USE_CASE, None))
+    assert "hơn 300 file" in facts and "chưa chắc là không được sửa" in facts
+    small = read_cited_(FakeGitLab(), 1, [FIX], REVIEWED)
+    assert small[0].cut is False
+    assert "hơn 300 file" not in " ".join(cited_facts(small, USE_CASE, None))

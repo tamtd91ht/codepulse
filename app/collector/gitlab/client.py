@@ -208,8 +208,11 @@ class GitLabClient:
             params["since"] = since.isoformat()
         return self.paginate(f"/projects/{project_id}/repository/commits", params)
 
-    def commit_diff(self, project_id: int, sha: str) -> list[Any]:
-        return list(self.paginate(f"/projects/{project_id}/repository/commits/{sha}/diff"))
+    def commit_diff(self, project_id: int, sha: str, limit: int | None = None) -> list[Any]:
+        """The files a commit changed. `limit`: stop reading pages once that many are in, for
+        a caller that shows only part of a huge commit."""
+        entries = self.paginate(f"/projects/{project_id}/repository/commits/{sha}/diff")
+        return list(islice(entries, limit))
 
     def commit(self, project_id: int, sha: str) -> Any:
         return self.get(f"/projects/{project_id}/repository/commits/{sha}", {"stats": "true"})

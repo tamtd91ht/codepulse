@@ -246,7 +246,7 @@ class CitingClient(FakeClient):
             "committed_date": "2026-10-06T10:00:00Z",
         }
 
-    def commit_diff(self, project_id: int, sha: str) -> list[Any]:
+    def commit_diff(self, project_id: int, sha: str, limit: int | None = None) -> list[Any]:
         return [
             {"new_path": "app/a.py", "diff": "@@ -2,1 +2,1 @@\n-    v = v\n+    v = validate(v)\n"}
         ]

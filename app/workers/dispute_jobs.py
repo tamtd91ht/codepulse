@@ -64,6 +64,7 @@ MAX_FILE_BYTES = 200_000
 MAX_OTHERS = 3  # other files shown (those the finding or the dispute name)
 MAX_NAMES = 8  # names looked up in the repo's tree
 MAX_TITLE = 200
+MAX_DIFF_FILES = 300  # files of a cited commit read from GitLab (3 pages); more is said
 MAX_TRIED = 8  # shas looked up in GitLab (hex words that are no commit use these up)
 MAX_READS = 8  # files asked from GitLab for the other files (a wrong name costs one)
 GITLAB_SECONDS = 120  # all GitLab reads of one check
@@ -88,6 +89,7 @@ class Cited:
     relation: str | None = None  # a key of RELATION; None: could not be established
     unreadable: bool = False  # GitLab did not answer (an error, the deadline): not "absent"
     diff: list[Any] = field(default_factory=list)
+    cut: bool = False  # the commit changes more files than MAX_DIFF_FILES: `diff` is its first
     reviewed_at: datetime | None = None  # CodePulse's own review of this commit, if any
     reviewed_status: str | None = None
 
@@ -167,9 +169,9 @@ def read_cited(
         cited.title = str(info.get("title") or "")
         cited.when = _committed(info)
         try:
-            cited.diff = [
-                e for e in client.commit_diff(project_id, cited.full) if isinstance(e, dict)
-            ]
+            entries = client.commit_diff(project_id, cited.full, MAX_DIFF_FILES + 1)
+            cited.cut = len(entries) > MAX_DIFF_FILES
+            cited.diff = [e for e in entries[:MAX_DIFF_FILES] if isinstance(e, dict)]
         except (GitLabError, ValueError):
             cited.diff = []
         if cited.full == reviewed_sha:
@@ -223,6 +225,11 @@ def cited_facts(
             parts.append(f"không chạm file của finding (sửa {len(paths)} file khác)")
         else:
             parts.append("không đọc được diff của nó")
+        if c.cut:
+            parts.append(
+                f"commit sửa hơn {MAX_DIFF_FILES} file, chỉ đọc {MAX_DIFF_FILES} file đầu "
+                "(file không thấy ở đây chưa chắc là không được sửa)"
+            )
         if c.reviewed_at is not None:
             gap = ""
             if review_created is not None:

@@ -583,6 +583,12 @@ def test_commit_states_are_read_from_the_database_within_the_callers_scope(
     link_accounts(db_session, world)
     elsewhere = "f" * 40  # a commit stored for no repo of this dự án
     db_session.add(Commit(sha=elsewhere, project_id=None))
+    binh_account = db_session.scalars(
+        select(Account).where(Account.external_key == "binh.personal@gmail.com")
+    ).one()
+    stored = db_session.get(Commit, B)
+    assert stored is not None
+    stored.author_account_id = binh_account.id  # as a sync stores it
     db_session.flush()
     path = f"/api/v1/repos/{world.project.id}"
     with respx.mock(assert_all_called=False) as router:
@@ -595,10 +601,22 @@ def test_commit_states_are_read_from_the_database_within_the_callers_scope(
     asked = {"shas": [A, B, elsewhere, "e" * 40, A]}
     as_an = client.post(f"{path}/commit-states", json=asked, headers=as_user(world.an)).json()
     as_admin = client.post(f"{path}/commit-states", json=asked, headers=as_user(world.admin)).json()
+    plain_lead = client.post(
+        f"{path}/commit-states", json=asked, headers=as_user(world.lead)
+    ).json()
+    grant(db_session, world.lead, world.project.business_project_id, "manage")
+    manager = client.post(f"{path}/commit-states", json=asked, headers=as_user(world.lead)).json()
     short = client.post(
         f"{path}/commit-states", json={"shas": ["abc1234"]}, headers=as_user(world.an)
     )
     none = client.post(f"{path}/commit-states", json={"shas": []}, headers=as_user(world.an))
+    # The repo moves to a dự án An is not granted: it is no repo of An's any more.
+    other = BusinessProject(name="Khác")
+    db_session.add(other)
+    db_session.flush()
+    world.project.business_project_id = other.id
+    db_session.flush()
+    stranger = client.post(f"{path}/commit-states", json=asked, headers=as_user(world.an))
 
     # An's own commit, once: queued, so not pickable; Binh's, the stranger and the unknown
     # sha are left out.
@@ -613,4 +631,11 @@ def test_commit_states_are_read_from_the_database_within_the_callers_scope(
     by_sha = {s["sha"]: s for s in as_admin}
     assert set(by_sha) == {A, B}
     assert (by_sha[B]["review_status"], by_sha[B]["reviewable"]) == ("failed", True)
+    # Binh's team lead has no say over the commits here; a manager of the dự án has, and is
+    # shown Binh's failed review.
+    assert plain_lead == []
+    managed = {s["sha"]: s for s in manager}
+    assert set(managed) == {A, B}
+    assert managed[B]["review_id"] == world.binh_review.id and managed[B]["reviewable"] is True
     assert short.status_code == 422 and none.status_code == 422
+    assert stranger.status_code == 404

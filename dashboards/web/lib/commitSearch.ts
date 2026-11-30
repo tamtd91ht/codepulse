@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, api } from "./api";
-import type { CommitList, CommitRow, CommitState } from "./types";
+import { api } from "./api";
+import { type Found, type GetPage, listOf, nothing, readOn, withStates } from "./commitRead";
+import type { CommitList, CommitState } from "./types";
+
+const getPage: GetPage = (path, signal) => api.get<CommitList>(path, { signal });
 
 const STATES_AT_ONCE = 500; // shas one commit-states request takes
 
@@ -13,91 +16,6 @@ const STATES_AT_ONCE = 500; // shas one commit-states request takes
  * error: a request failed part-way, what was found stays and the read can be taken up again.
  */
 export type SearchPhase = "waiting" | "searching" | "done" | "stopped" | "error";
-
-/** What the requests so far add up to. `next`: the `skip` of the next request, null at the end. */
-interface Found {
-  ref: string;
-  commits: CommitRow[];
-  seen: Set<string>;
-  hidden: number;
-  reviewedHidden: number;
-  scanned: number;
-  readTo: string | null;
-  batchMax: number;
-  next: number | null;
-}
-
-const nothing = (): Found => ({
-  ref: "",
-  commits: [],
-  seen: new Set(),
-  hidden: 0,
-  reviewedHidden: 0,
-  scanned: 0,
-  readTo: null,
-  batchMax: 50,
-  next: 0,
-});
-
-const listOf = (found: Found): CommitList => ({
-  ref: found.ref,
-  commits: found.commits,
-  hidden: found.hidden,
-  truncated: found.next !== null,
-  batch_max: found.batchMax,
-  reviewed_hidden: found.reviewedHidden,
-  scanned: found.scanned,
-  read_to: found.readTo,
-});
-
-/**
- * Reads on from `found.next` until the server says nothing lies behind, one bounded request at
- * a time (each stops at the list size or its scan budget and answers `next_skip`). A commit
- * pushed meanwhile shifts the offsets, so a sha seen twice is kept once.
- */
-async function readOn(path: string, found: Found, signal: AbortSignal, onPage?: () => void): Promise<void> {
-  while (found.next !== null) {
-    const skip = found.next;
-    const page = await patiently(() =>
-      api.get<CommitList>(`${path}${path.includes("?") ? "&" : "?"}skip=${skip}`, { signal }),
-      signal,
-    );
-    for (const c of page.commits)
-      if (!found.seen.has(c.sha)) {
-        found.seen.add(c.sha);
-        found.commits.push(c);
-      }
-    found.ref = page.ref;
-    found.hidden += page.hidden;
-    found.reviewedHidden += page.reviewed_hidden ?? 0;
-    found.readTo = page.read_to ?? found.readTo;
-    found.batchMax = page.batch_max;
-    const next = page.truncated ? (page.next_skip ?? null) : null;
-    // More lies behind, and the server did not say where (or said the same place again): the
-    // list is not whole, so this is no end. `found.next` stays, to try again from here.
-    if (page.truncated && (next === null || next <= skip)) throw new Error("máy chủ không cho biết đọc tiếp từ đâu");
-    found.next = next;
-    // `next_skip` is how many were read so far (a full list counts its last commit twice).
-    found.scanned = found.next ?? skip + (page.scanned ?? 0);
-    onPage?.();
-  }
-}
-
-/** A long search is dozens of requests: one that fails on the network, a 5xx or a 429 is
- * tried twice more before the search gives up; other answers (403, 404, 422) are final. */
-const RETRY_AFTER_MS = [1500, 5000];
-async function patiently<T>(ask: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await ask();
-    } catch (e) {
-      const passing = !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
-      if (signal.aborted || !passing || attempt >= RETRY_AFTER_MS.length) throw e;
-      await new Promise((done) => setTimeout(done, RETRY_AFTER_MS[attempt]));
-      if (signal.aborted) throw e;
-    }
-  }
-}
 
 export interface CommitSearch {
   phase: SearchPhase;
@@ -154,7 +72,7 @@ export function useCommitSearch(path: string, statesPath: string, enabled: boole
     setError(null);
     to("searching");
     try {
-      await readOn(path, acc, control.signal, () => {
+      await readOn(getPage, path, acc, control.signal, () => {
         if (run.current === mine) setList(listOf(acc));
       });
       if (run.current !== mine) return;
@@ -214,10 +132,7 @@ export function useCommitSearch(path: string, statesPath: string, enabled: boole
           // The list of now (a search may have added rows meanwhile); a merge commit keeps
           // its state, the answer does not know it is one.
           const acc = found.current;
-          acc.commits = acc.commits.map((c) => {
-            const state = got.get(c.sha);
-            return state && !c.is_merge ? { ...c, ...state } : c;
-          });
+          acc.commits = withStates(acc.commits, got.values());
           setList(listOf(acc));
           const silent = shas.filter((sha) => !got.has(sha));
           if (silent.length) setUnanswered((prev) => new Set([...prev, ...silent]));
@@ -242,7 +157,7 @@ export function useCommitSearch(path: string, statesPath: string, enabled: boole
     abort.current = control;
     const fresh = nothing();
     setRefreshing(true);
-    readOn(path, fresh, control.signal)
+    readOn(getPage, path, fresh, control.signal)
       .then(() => {
         if (run.current !== mine) return;
         found.current = fresh;

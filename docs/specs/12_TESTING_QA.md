@@ -23,3 +23,6 @@
 
 ## CI (GitLab CI)
 - [ ] Stages: lint → test → eval (manual hoặc khi đổi `review/`) → build image
+
+## Dashboard (web)
+- `npm test` trong `dashboards/web` chạy `node --test` trên `tests/*.test.mjs` (Node 22, không thêm thư viện test): hiện phủ vòng đọc commit của trang Yêu cầu review (`lib/commitRead.ts`: đọc tiếp theo `next_skip`, gộp sha, dừng rồi tìm tiếp, thử lại lỗi tạm thời, ghép trạng thái). Module muốn test kiểu này chỉ được `import type`. CI chạy sau typecheck.

@@ -350,6 +350,25 @@ export default function RequestReviewPage() {
 
   const queuedTotal = outcomes ? Object.values(outcomes).reduce((n, o) => n + ("error" in o ? 0 : o.queued.length), 0) : 0;
   const activeTab = scope && tab !== null && scope.repos.includes(tab) ? tab : (scope?.repos[0] ?? null);
+  // Whose turn it is to search: LOAD_AT_ONCE repos at a time, many must not ask GitLab all
+  // at once. Those already searching keep their place; of the rest the shown tab goes first,
+  // then the order picked. Walking the tabs therefore changes who is next, not how many run.
+  const turn = useMemo(() => {
+    const repos = scope?.repos ?? [];
+    const running = repos.filter((id) => states[id]?.phase === "searching");
+    const rest = repos.filter((id) => !through(states[id]?.phase) && states[id]?.phase !== "searching");
+    const queue = [...rest.filter((id) => id === activeTab), ...rest.filter((id) => id !== activeTab)];
+    return new Set([...running, ...queue.slice(0, Math.max(0, LOAD_AT_ONCE - running.length))]);
+  }, [scope, states, activeTab]);
+  // The progress strip goes away when the search ends; focus that was on its button would
+  // fall to the page, so it moves to the shown tab.
+  const stripShown = searching || (halted && pending > 0);
+  const stripFocused = useRef(false);
+  useEffect(() => {
+    if (stripShown || !stripFocused.current) return;
+    stripFocused.current = false;
+    if (activeTab !== null) document.getElementById(`repo-tab-${activeTab}`)?.focus();
+  }, [stripShown, activeTab]);
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!scope || activeTab === null) return;
     const i = scope.repos.indexOf(activeTab);
@@ -552,8 +571,12 @@ export default function RequestReviewPage() {
           }
           flush
         >
-          {(searching || (halted && pending > 0)) && (
-            <div className={`rq-search${halted ? " paused" : ""}`}>
+          {stripShown && (
+            <div
+              className={`rq-search${halted ? " paused" : ""}`}
+              onFocus={() => (stripFocused.current = true)}
+              onBlur={() => (stripFocused.current = false)}
+            >
               <div className="rq-search-line">
                 {halted ? <Icon name="stop" size={14} /> : <span className="spinner" aria-hidden="true" />}
                 <strong>{halted ? "Đã dừng tìm" : "Đang tìm commit khớp bộ lọc…"}</strong>
@@ -676,15 +699,13 @@ export default function RequestReviewPage() {
               );
             })}
           </div>
-          {scope.repos.map((id, index) => (
+          {scope.repos.map((id) => (
             <RepoCommits
               key={`${scope.seq}:${id}`}
               repoId={id}
               path={commitsPath(id, scope.params)}
               statesPath={`/repos/${id}/commit-states`}
-              // A few at a time (LOAD_AT_ONCE), the shown tab always: many repos must not ask
-              // GitLab all at once.
-              enabled={id === activeTab || index < settled + LOAD_AT_ONCE}
+              enabled={turn.has(id)}
               halted={halted}
               reread={reread[id] ?? 0}
               active={id === activeTab}
@@ -721,25 +742,35 @@ function FoundNotice({
   const close = useRef(onClose);
   close.current = onClose;
   const [floating, setFloating] = useState(false);
+  // Read or about to be used (the pointer or focus is on it): it does not close by itself.
+  const [held, setHeld] = useState(false);
   useEffect(() => {
     const anchor = box.current?.parentElement?.getBoundingClientRect();
     if (anchor) setFloating(anchor.bottom < 0 || anchor.top > window.innerHeight);
-    const timer = setTimeout(() => close.current(), NOTICE_MS);
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") close.current();
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
+  useEffect(() => {
+    if (held) return;
+    const timer = setTimeout(() => close.current(), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [held]);
   const none = found === 0;
   const allFailed = none && failed >= repos;
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   return (
     // Not a live region: the page's own status line (always mounted) says it to a screen reader.
-    <div ref={box} className={`rq-notice${floating ? " floating" : ""}${none || failed ? " warn" : ""}`}>
+    <div
+      ref={box}
+      className={`rq-notice${floating ? " floating" : ""}${none || failed ? " warn" : ""}`}
+      onMouseEnter={() => setHeld(true)}
+      onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
       <Icon name={none ? "info" : "checkCircle"} size={18} />
       <div className="rq-notice-body">
         <strong>{allFailed ? "Tìm không thành công" : none ? "Không có commit nào khớp bộ lọc" : "Đã tìm xong"}</strong>
