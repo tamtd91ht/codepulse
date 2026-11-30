@@ -44,6 +44,14 @@ class FakeClient:
         self.fail = fail
         self.calls: list[tuple[int, str, str]] = []
 
+    @contextmanager
+    def deadline(self, seconds: float) -> Iterator[None]:
+        yield
+
+    @contextmanager
+    def retries(self, max_retries: int) -> Iterator[None]:
+        yield
+
     def file_raw(self, project_id: int, path: str, ref: str) -> str:
         self.calls.append((project_id, path, ref))
         if self.fail:
@@ -110,7 +118,7 @@ def test_lead_asks_and_reads_the_analysis_then_still_decides(
     (prompt,) = provider.prompts
     assert "    3 | " in prompt.user  # numbered lines around the finding
     assert SECRET not in prompt.user  # masked before it leaves
-    assert "</ khieu_nai>" in prompt.user  # the reason cannot close its tag
+    assert "&lt;/khieu_nai>" in prompt.user  # the reason cannot close its tag
     assert prompt.user.count("</khieu_nai>") == 1
 
     (item,) = client.get("/api/v1/disputes", headers=as_user(world.lead)).json()
@@ -268,8 +276,9 @@ def test_a_dispute_naming_a_commit_is_checked_on_that_commit(
     assert status == "done"
     (prompt,) = provider.prompts
     assert "đến SAU commit được review" in prompt.user  # the order is the server's fact
-    assert "có sửa file của finding (app/a.py)" in prompt.user
-    assert "CodePulse có review riêng cho commit này" in prompt.user  # binh_review
+    assert "có sửa file của finding (và 0 file khác)" in prompt.user
+    assert "CodePulse có review riêng cho commit này (trạng thái failed" in prompt.user
+    assert prompt.user.index("<du_kien>") < prompt.user.index("<finding>")  # facts come first
     assert "+    v = validate(v)" in prompt.user  # the cited commit's diff
     dispute = db_session.get(FindingDispute, dispute_id)
     assert dispute is not None

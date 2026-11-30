@@ -63,6 +63,8 @@ MAX_FILE_BYTES = 200_000
 MAX_OTHERS = 3  # other files shown (those the finding or the dispute name)
 MAX_NAMES = 8  # names looked up in the repo's tree
 MAX_TITLE = 200
+GITLAB_SECONDS = 120  # all GitLab reads of one check
+REVIEW_STATUS = ("queued", "running", "done", "failed", "skipped", "superseded")
 
 RELATION = {
     "same": "chính là commit được review",
@@ -83,6 +85,7 @@ class Cited:
     relation: str | None = None  # a key of RELATION; None: could not be established
     diff: list[Any] = field(default_factory=list)
     reviewed_at: datetime | None = None  # CodePulse's own review of this commit, if any
+    reviewed_status: str | None = None
 
     @property
     def paths(self) -> list[str]:
@@ -106,19 +109,25 @@ def read_cited(client: Any, project_id: int, shas: list[str], reviewed_sha: str)
     out: list[Cited] = []
     for sha in shas[:MAX_CITED]:
         cited = Cited(sha)
-        out.append(cited)
         try:
             info = client.commit(project_id, sha)
-        except GitLabError:
+        except (GitLabError, ValueError):  # ValueError: a 200 that is not JSON (a proxy's page)
+            out.append(cited)
             continue
         if not isinstance(info, dict) or not info.get("id"):
+            out.append(cited)
             continue
         cited.full = str(info["id"])
+        if any(c.full == cited.full for c in out):
+            continue  # the same commit written twice
+        out.append(cited)
         cited.title = str(info.get("title") or "")
         cited.when = _committed(info)
         try:
-            cited.diff = list(client.commit_diff(project_id, cited.full))
-        except GitLabError:
+            cited.diff = [
+                e for e in client.commit_diff(project_id, cited.full) if isinstance(e, dict)
+            ]
+        except (GitLabError, ValueError):
             cited.diff = []
         if cited.full == reviewed_sha:
             cited.relation = "same"
@@ -128,6 +137,8 @@ def read_cited(client: Any, project_id: int, shas: list[str], reviewed_sha: str)
         except GitLabError as exc:
             # No common ancestor is an answer; anything else leaves the order unknown.
             cited.relation = "apart" if exc.status_code == 404 else None
+            continue
+        except ValueError:
             continue
         base_sha = str(base.get("id") or "") if isinstance(base, dict) else ""
         if base_sha == cited.full:
@@ -144,9 +155,11 @@ def cited_facts(
     finding_path: str | None,
     review_created: datetime | None,
     unread: int = 0,
-    elsewhere: list[str] | None = None,
+    elsewhere: int = 0,
 ) -> list[str]:
-    """What the server established about the cited commits, one sentence each."""
+    """What the server established about the cited commits, one sentence each. Only the
+    server's own words, shas, counts and times: no file path, commit title or link, which the
+    author of the dispute controls and the prompt would present as trusted."""
     facts: list[str] = []
     for c in cited:
         if c.full is None:
@@ -157,19 +170,21 @@ def cited_facts(
         ]
         paths = c.paths
         if finding_path and finding_path in paths:
-            parts.append(f"có sửa file của finding ({finding_path})")
+            parts.append(f"có sửa file của finding (và {len(paths) - 1} file khác)")
         elif paths:
-            more = f" (+{len(paths) - 5} file)" if len(paths) > 5 else ""
-            parts.append("không chạm file của finding; file nó sửa: " + ", ".join(paths[:5]) + more)
+            parts.append(f"không chạm file của finding (sửa {len(paths)} file khác)")
         else:
             parts.append("không đọc được diff của nó")
         if c.reviewed_at is not None:
             gap = ""
             if review_created is not None:
-                minutes = round(abs((c.reviewed_at - review_created).total_seconds()) / 60)
-                gap = f", cách review của finding {minutes} phút"
+                seconds = (c.reviewed_at - review_created).total_seconds()
+                side = "sau" if seconds > 0 else "trước"
+                gap = f", {side} review của finding {round(abs(seconds) / 60)} phút"
+            status = c.reviewed_status if c.reviewed_status in REVIEW_STATUS else "?"
             parts.append(
-                f"CodePulse có review riêng cho commit này (tạo {_stamp(c.reviewed_at)}{gap})"
+                "CodePulse có review riêng cho commit này "
+                f"(trạng thái {status}, tạo {_stamp(c.reviewed_at)}{gap})"
             )
         facts.append(
             f"Commit {c.full[:12]} được dẫn (commit lúc {_stamp(c.when)}): "
@@ -178,9 +193,33 @@ def cited_facts(
         )
     if unread > 0:
         facts.append(f"Còn {unread} commit được dẫn không đọc (tối đa {MAX_CITED} commit một lần).")
-    for link in elsewhere or []:
-        facts.append(f"Link commit ở repo khác, không đọc: {link[:200]}")
+    if elsewhere > 0:
+        facts.append(f"Có {elsewhere} link commit ở repo khác: không đọc.")
     return facts
+
+
+def _safe_diff(diff: list[Any], sensitive_paths: list[str]) -> tuple[list[Any], dict[str, str]]:
+    """(entries that may be shown, path -> why not) of a cited commit's diff. A sensitive file
+    is tested on both its names and on the bare file name (`.env*` must catch
+    `config/.env-prod`, and a rename out of `.env`); a configuration file's diff is never
+    shown, since a diff line cannot be masked the way the whole file is (app/review/masking)."""
+    shown: list[Any] = []
+    withheld: dict[str, str] = {}
+    for entry in diff:
+        if not isinstance(entry, dict):
+            continue
+        names = [str(p) for p in (entry.get("new_path"), entry.get("old_path")) if p]
+        label = names[0] if names else "?"
+        if any(
+            is_ignored(p, sensitive_paths) or is_ignored(p.rsplit("/", 1)[-1], sensitive_paths)
+            for p in names
+        ):
+            withheld[label] = "sensitive"
+        elif any(is_config(p, sensitive_paths) for p in names):
+            withheld[label] = "cấu hình"
+        elif isinstance(entry.get("diff"), str | None):
+            shown.append(entry)
+    return shown, withheld
 
 
 def render_cited(
@@ -193,7 +232,9 @@ def render_cited(
     for c in cited:
         if c.full is None or not c.diff:
             continue
-        part = prepare(c.diff, list(settings.ignore_paths), list(settings.sensitive_paths))
+        safe, withheld = _safe_diff(c.diff, list(settings.sensitive_paths))
+        part = prepare(safe, list(settings.ignore_paths), list(settings.sensitive_paths))
+        part.excluded.update(withheld)
         title = redact(" ".join(c.title.split()))[:MAX_TITLE]
         lines = [f"## Commit {c.full[:12]}: {title}"]
         cut: list[str] = []
@@ -238,6 +279,8 @@ def other_files(
             pool += [p for p in client.tree_paths(project_id, ref, TREE_LIMIT) if p not in pool]
         except GitLabError as exc:
             pool += [p for p in (getattr(exc, "partial", None) or []) if p not in pool]
+        except ValueError:
+            pass
     for name in names:
         found = sorted(
             (p for p in pool if _matches(name, p)),
@@ -372,7 +415,9 @@ def run_dispute_check(
     cited: list[Cited] = []
     others: dict[str, str] = {}
     if connection is not None:
-        with make_client(connection) as client:
+        # Bounded: a GitLab brown-out must not eat the job's time on retries; what could not
+        # be read in time is simply not shown, and the check answers from the rest.
+        with make_client(connection) as client, client.deadline(GITLAB_SECONDS), client.retries(1):
             if path and not sensitive:
                 try:
                     text = client.file_raw(external_id, path, ref)
@@ -401,17 +446,21 @@ def run_dispute_check(
     known = [c.full for c in cited if c.full]
     if known:
         # CodePulse's own review of a cited commit: "asked for review at the same time".
-        own: dict[str | None, datetime] = {}
-        for sha, created in session.execute(
-            select(Review.commit_sha, Review.created_at)
+        own: dict[str | None, tuple[datetime, str]] = {}
+        for sha, created, status in session.execute(
+            select(Review.commit_sha, Review.created_at, Review.status)
             .where(Review.target_type == "commit", Review.commit_sha.in_(known))
             .order_by(Review.id)
         ).tuples():
-            own.setdefault(sha, created)
+            own.setdefault(sha, (created, status))
         for c in cited:
-            c.reviewed_at = own.get(c.full)
+            c.reviewed_at, c.reviewed_status = own.get(c.full, (None, None))
         session.commit()  # nothing open while the model works
-    about = cited_facts(cited, path, review_created, max(0, len(shas) - MAX_CITED), elsewhere)
+    about = cited_facts(cited, path, review_created, max(0, len(shas) - MAX_CITED), len(elsewhere))
+    if shas and connection is None:
+        about.append(
+            f"Có {len(shas)} commit được dẫn nhưng repo chưa có kết nối GitLab: không đọc."
+        )
     outcome = analyse(
         provider,
         build_prompt(
