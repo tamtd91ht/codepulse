@@ -273,7 +273,13 @@ export default function RequestReviewPage() {
       return Number.isNaN(at) ? min : min === null ? at : Math.min(min, at);
     }, null);
 
-  // The search of this scope has just come to its end: say so once, at the button to press next.
+  // Nothing left to stop: "Dừng tìm" pressed as the last repo ended must not stay on, or a
+  // later "Thử lại" of a failed repo would be stopped at once.
+  useEffect(() => {
+    if (halted && pending === 0) setHalted(false);
+  }, [halted, pending]);
+  // The search of this scope has just come to its end (a failed repo tried again ends it
+  // again): say so at the button to press next.
   const wasSearching = useRef(false);
   const seq = scope?.seq ?? null;
   useEffect(() => {
@@ -569,7 +575,15 @@ export default function RequestReviewPage() {
                 aria-valuemax={100}
                 aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
               >
-                <span style={progress === null ? undefined : { width: `${Math.max(2, Math.round(progress * 100))}%` }} />
+                <span
+                  style={
+                    progress === null
+                      ? halted
+                        ? { width: 0 }
+                        : undefined
+                      : { width: `${Math.max(2, Math.round(progress * 100))}%` }
+                  }
+                />
               </div>
               {halted && (
                 <span className="muted small">
@@ -579,7 +593,13 @@ export default function RequestReviewPage() {
             </div>
           )}
           <span className="sr-only" role="status">
-            {searching ? "Đang tìm commit" : halted && pending > 0 ? "Đã dừng tìm" : ""}
+            {searching
+              ? "Đang tìm commit"
+              : halted && pending > 0
+                ? "Đã dừng tìm"
+                : notice === scope.seq
+                  ? `Đã tìm xong, tìm thấy ${count(found)} commit, đang chọn ${count(total)}`
+                  : ""}
           </span>
           {againCount > 0 && (
             <div style={{ padding: "0 18px" }}>
@@ -714,14 +734,18 @@ function FoundNotice({
     };
   }, []);
   const none = found === 0;
+  const allFailed = none && failed >= repos;
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   return (
-    <div ref={box} className={`rq-notice${floating ? " floating" : ""}${none || failed ? " warn" : ""}`} role="status">
+    // Not a live region: the page's own status line (always mounted) says it to a screen reader.
+    <div ref={box} className={`rq-notice${floating ? " floating" : ""}${none || failed ? " warn" : ""}`}>
       <Icon name={none ? "info" : "checkCircle"} size={18} />
       <div className="rq-notice-body">
-        <strong>{none ? "Không có commit nào khớp bộ lọc" : "Đã tìm xong"}</strong>
+        <strong>{allFailed ? "Tìm không thành công" : none ? "Không có commit nào khớp bộ lọc" : "Đã tìm xong"}</strong>
         <span>
-          {none
+          {allFailed
+            ? ""
+            : none
             ? "Thử khoảng ngày rộng hơn, branch khác hoặc bỏ lọc thành viên."
             : `Tìm thấy ${count(found)} commit${repos > 1 ? ` ở ${repos} repo` : ""}. ` +
               (picked
@@ -792,9 +816,21 @@ function RepoCommits({
     else if (enabled && phase === "stopped") resume();
   }, [halted, enabled, phase, stop, resume]);
 
+  // A re-read asked for while the search is stopped or failed is owed until it is through.
+  const served = useRef(reread);
+  const touched = useRef(false);
   useEffect(() => {
-    if (reread > 0) refresh();
-  }, [reread, refresh]);
+    if (reread === served.current) return;
+    touched.current = true; // commits were sent: what is picked from here on is the reader's
+    if (phase !== "done") return;
+    served.current = reread;
+    refresh();
+  }, [reread, phase, refresh]);
+  // "Thử lại" / "Tìm tiếp" of this repo: also ends "Dừng tìm", which would stop it at once.
+  const again = () => {
+    onResume();
+    resume();
+  };
 
   // While a review of a listed commit waits or runs, the states are read again; a search that
   // took long is read again less often.
@@ -813,7 +849,6 @@ function RepoCommits({
   // reviewable, never re-checks boxes.
   const settled = phase === "done" || phase === "stopped" || phase === "error";
   const wasSettled = useRef(false);
-  const touched = useRef(false);
   useEffect(() => {
     if (list && settled) {
       if (!wasSettled.current && !touched.current) {
@@ -855,7 +890,7 @@ function RepoCommits({
             <>
               <Loading error={search.error ?? undefined} />
               <div>
-                <button type="button" className="sm" onClick={resume}>
+                <button type="button" className="sm" onClick={again}>
                   Thử lại
                 </button>
               </div>
@@ -918,7 +953,7 @@ function RepoCommits({
             <div style={{ padding: "0 18px" }}>
               <Alert tone="error">
                 Tìm tới đây thì lỗi: {search.error?.message}. Các commit đã tìm thấy vẫn chọn được.{" "}
-                <button type="button" className="sm" onClick={resume}>
+                <button type="button" className="sm" onClick={again}>
                   Tìm tiếp
                 </button>
               </Alert>

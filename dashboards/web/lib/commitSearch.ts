@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import type { CommitList, CommitRow } from "./types";
 
 /**
@@ -56,7 +56,10 @@ const listOf = (found: Found): CommitList => ({
 async function readOn(path: string, found: Found, signal: AbortSignal, onPage?: () => void): Promise<void> {
   while (found.next !== null) {
     const skip = found.next;
-    const page = await api.get<CommitList>(`${path}${path.includes("?") ? "&" : "?"}skip=${skip}`, { signal });
+    const page = await patiently(() =>
+      api.get<CommitList>(`${path}${path.includes("?") ? "&" : "?"}skip=${skip}`, { signal }),
+      signal,
+    );
     for (const c of page.commits)
       if (!found.seen.has(c.sha)) {
         found.seen.add(c.sha);
@@ -68,10 +71,29 @@ async function readOn(path: string, found: Found, signal: AbortSignal, onPage?: 
     found.readTo = page.read_to ?? found.readTo;
     found.batchMax = page.batch_max;
     const next = page.truncated ? (page.next_skip ?? null) : null;
-    found.next = next !== null && next > skip ? next : null; // never the same place twice
+    // More lies behind, and the server did not say where (or said the same place again): the
+    // list is not whole, so this is no end. `found.next` stays, to try again from here.
+    if (page.truncated && (next === null || next <= skip)) throw new Error("máy chủ không cho biết đọc tiếp từ đâu");
+    found.next = next;
     // `next_skip` is how many were read so far (a full list counts its last commit twice).
     found.scanned = found.next ?? skip + (page.scanned ?? 0);
     onPage?.();
+  }
+}
+
+/** A long search is dozens of requests: one that fails on the network, a 5xx or a 429 is
+ * tried twice more before the search gives up; other answers (403, 404, 422) are final. */
+const RETRY_AFTER_MS = [1500, 5000];
+async function patiently<T>(ask: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await ask();
+    } catch (e) {
+      const passing = !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
+      if (signal.aborted || !passing || attempt >= RETRY_AFTER_MS.length) throw e;
+      await new Promise((done) => setTimeout(done, RETRY_AFTER_MS[attempt]));
+      if (signal.aborted) throw e;
+    }
   }
 }
 

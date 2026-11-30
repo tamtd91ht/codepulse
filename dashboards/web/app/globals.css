@@ -3171,11 +3171,12 @@ textarea.rules {
   color: var(--text);
   font-size: 14px;
 }
+/* Below the top bar, and below the toast stack's first place so the two do not cover each other */
 .rq-notice.floating {
   position: fixed;
-  top: 16px;
+  top: calc(var(--topbar-h) + 12px);
   right: 16px;
-  z-index: 80;
+  z-index: 79;
   width: min(380px, calc(100vw - 32px));
 }
 .rq-notice.floating::before {
@@ -3185,6 +3186,10 @@ textarea.rules {
   .rq-notice,
   .rq-bar.unknown > span {
     animation: none;
+  }
+  .rq-bar.unknown > span {
+    width: 100%;
+    opacity: 0.45;
   }
   .rq-bar > span {
     transition: none;
