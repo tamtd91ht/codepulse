@@ -20,7 +20,7 @@ import { Icon, type IconName, IconButton } from "@/components/icons";
 import { Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { relative } from "@/lib/format";
-import type { InboxNote, InboxPage, NotificationKind } from "@/lib/types";
+import type { InboxNote, InboxPage, InboxUnread, NoteGroup, NotificationKind } from "@/lib/types";
 
 /*
  * In-app notifications (docs/specs/24): the bell, the toasts and the live stream.
@@ -92,14 +92,32 @@ const REFRESH: Record<NotificationKind, string[]> = {
   "feedback.status": ["/feedback"],
 };
 
+/** The bell's filter: one busy group (task updates, mostly) must not bury the others. The
+ * split is the server's (`group_of` in app/notifications/inbox.py): each note carries its group. */
+export type BellFilter = NoteGroup | "all";
+export const GROUP_LABEL: Record<NoteGroup, string> = {
+  review: "Review",
+  dispute: "Khiếu nại",
+  task: "Task",
+  auto: "Nhắc việc",
+  other: "Khác",
+};
+const GROUPS = Object.keys(GROUP_LABEL) as NoteGroup[];
+const NO_UNREAD: Record<NoteGroup, number> = { review: 0, dispute: 0, task: 0, auto: 0, other: 0 };
+
 type Toast = InboxNote & { key: number };
 
 interface InboxState {
   unread: number;
+  unreadBy: Record<NoteGroup, number>;
+  /** The bell's list and the filter it was read with. */
   recent: InboxNote[] | null;
+  filter: BellFilter;
   recentError: string | null;
-  loadRecent: () => Promise<void>;
-  markRead: (ids?: number[]) => Promise<void>;
+  /** Reads the bell's list; `filter` switches it to another group (or back to all) first. */
+  loadRecent: (filter?: BellFilter) => Promise<void>;
+  /** `ids`: those; `group`: every unread one of that group; neither: every unread one. */
+  markRead: (ids?: number[], group?: NoteGroup) => Promise<void>;
   /** "Tạm ẩn 1 ngày" (docs/specs/31 §20.5): out of the unread list until tomorrow. */
   snooze: (id: number) => Promise<void>;
   /** Pages showing the history apply live changes too. */
@@ -115,54 +133,119 @@ export function useInbox(): InboxState | null {
 /** `enabled`: signed in (the shell renders before /auth/me answers; nothing connects until then). */
 export function InboxProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   const [unread, setUnread] = useState(0);
+  const [unreadBy, setUnreadBy] = useState(NO_UNREAD);
   const [recent, setRecent] = useState<InboxNote[] | null>(null);
+  const [filter, setFilter] = useState<BellFilter>("all");
+  const filterRef = useRef<BellFilter>("all"); // the live stream and late answers read it
   const [recentError, setRecentError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const listeners = useRef(new Set<(note: InboxNote) => void>());
 
+  // Answers come back in any order. Counts are whole numbers from the server, each request
+  // numbered when sent: one older than the last applied is dropped.
+  const countSeq = useRef(0);
+  const countApplied = useRef(0);
+  const setCounts = useCallback((r: InboxUnread, ticket: number) => {
+    if (ticket < countApplied.current) return;
+    countApplied.current = ticket;
+    setUnread(r.unread);
+    setUnreadBy({ ...NO_UNREAD, ...r.unread_by });
+  }, []);
+
   const refreshCount = useCallback(async () => {
+    const ticket = ++countSeq.current;
     try {
-      const r = await api.get<{ unread: number }>("/inbox/unread-count");
-      setUnread(r.unread);
+      setCounts(await api.get<InboxUnread>("/inbox/unread-count"), ticket);
     } catch {
       /* the badge keeps its last value */
     }
-  }, []);
+  }, [setCounts]);
 
-  const loadRecent = useCallback(async () => {
-    setRecentError(null);
-    try {
-      const page = await api.get<InboxPage>(`/inbox?limit=${RECENT}`);
-      setRecent(page.items);
-      setUnread(page.unread);
-    } catch (e) {
-      setRecentError(e instanceof Error ? e.message : "Không tải được thông báo");
-    }
-  }, []);
+  // The bell's list: only the last request sent is applied, and one read while the rows
+  // changed under it (a mark read, a snooze, a live note) is read again, not shown.
+  const loadSeq = useRef(0);
+  const changes = useRef(0);
+  const writing = useRef(0); // mark read / snooze still on their way
+  const reloadOwed = useRef(false);
+  const loadRecent = useCallback(
+    async (next?: BellFilter) => {
+      if (next !== undefined && next !== filterRef.current) {
+        filterRef.current = next;
+        setFilter(next);
+        setRecent(null); // the other group's rows are not this one's
+      }
+      const asked = filterRef.current;
+      const seq = ++loadSeq.current;
+      const before = changes.current;
+      const ticket = ++countSeq.current;
+      setRecentError(null);
+      try {
+        const page = await api.get<InboxPage>(`/inbox?limit=${RECENT}${asked === "all" ? "" : `&group=${asked}`}`);
+        if (seq !== loadSeq.current) return; // a newer read is on its way
+        if (changes.current !== before) {
+          // Once the write has answered (its rows are saved by then), or at once for a live note.
+          if (writing.current > 0) reloadOwed.current = true;
+          else void loadRecent();
+          return;
+        }
+        setRecent(page.items);
+        setCounts(page, ticket);
+      } catch (e) {
+        if (seq !== loadSeq.current) return;
+        setRecentError(e instanceof Error ? e.message : "Không tải được thông báo");
+      }
+    },
+    [setCounts],
+  );
 
-  const markRead = useCallback(async (ids?: number[]) => {
-    const now = new Date().toISOString();
-    setRecent((list) => list?.map((n) => (!ids || ids.includes(n.id) ? { ...n, read_at: n.read_at ?? now } : n)) ?? list);
-    try {
-      const r = await api.post<{ unread: number }>("/inbox/read", ids ? { ids } : {});
-      setUnread(r.unread);
-    } catch {
-      void refreshCount();
-    }
-  }, [refreshCount]);
+  /** After a mark read / snooze answered: the read it overtook, or a failed write, reloads. */
+  const written = useCallback(
+    (failed: boolean) => {
+      writing.current -= 1;
+      if (writing.current > 0) return;
+      if (failed || reloadOwed.current) {
+        reloadOwed.current = false;
+        void loadRecent(); // the rows as they are saved (also undoes a failed optimistic mark)
+      }
+    },
+    [loadRecent],
+  );
+
+  const markRead = useCallback(
+    async (ids?: number[], group?: NoteGroup) => {
+      const now = new Date().toISOString();
+      const hit = (n: InboxNote) => (ids ? ids.includes(n.id) : !group || n.group === group);
+      setRecent((list) => list?.map((n) => (hit(n) ? { ...n, read_at: n.read_at ?? now } : n)) ?? list);
+      changes.current += 1;
+      writing.current += 1;
+      const ticket = ++countSeq.current;
+      let failed = false;
+      try {
+        setCounts(await api.post<InboxUnread>("/inbox/read", ids ? { ids } : group ? { group } : {}), ticket);
+      } catch {
+        failed = true;
+      }
+      written(failed);
+    },
+    [setCounts, written],
+  );
 
   const snooze = useCallback(
     async (id: number) => {
       const until = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
       setRecent((list) => list?.map((n) => (n.id === id ? { ...n, snoozed_until: until } : n)) ?? list);
+      changes.current += 1;
+      writing.current += 1;
+      const ticket = ++countSeq.current;
+      let failed = false;
       try {
-        const r = await api.post<{ unread: number; snoozed_until: string }>("/inbox/snooze", { ids: [id] });
-        setUnread(r.unread);
+        setCounts(await api.post<InboxUnread & { snoozed_until: string }>("/inbox/snooze", { ids: [id] }), ticket);
       } catch {
-        void loadRecent();
+        failed = true;
       }
+      written(failed);
     },
-    [loadRecent],
+    [setCounts, written],
   );
 
   const dismiss = useCallback((key: number) => setToasts((list) => list.filter((t) => t.key !== key)), []);
@@ -172,6 +255,7 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
     void refreshCount();
     let source: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let recount: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
     let lastId = 0; // the newest id known: a reconnect of ours asks for what came after it
     // A grouped task update (§20.5) comes again with the same id and a newer updated_at: shown
@@ -200,8 +284,16 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
         lastId = Math.max(lastId, note.id);
         const again = known.has(note.id);
         known.add(note.id);
-        if (!note.read_at && !again) setUnread((n) => n + 1);
-        setRecent((list) => (list ? [note, ...list.filter((n) => n.id !== note.id)].slice(0, RECENT) : list));
+        // The counts are read again, not added to here: a count read just before or after the
+        // push may or may not hold this note already (a +1 would count it twice, or lose it).
+        if (!note.read_at && !again) {
+          clearTimeout(recount);
+          recount = setTimeout(() => void refreshCount(), 250);
+        }
+        changes.current += 1; // a list being read right now may miss this note: read again
+        // The bell's list keeps its filter: a note of another group only moves that group's count.
+        if (filterRef.current === "all" || filterRef.current === note.group)
+          setRecent((list) => (list ? [note, ...list.filter((n) => n.id !== note.id)].slice(0, RECENT) : list));
         setToasts((list) => [...list, { ...note, key: note.id }].slice(-MAX_TOASTS));
         for (const listener of listeners.current) listener(note);
         const prefixes = REFRESH[note.kind] ?? [];
@@ -221,6 +313,7 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
       closed = true;
       source?.close();
       clearTimeout(retry);
+      clearTimeout(recount);
       clearInterval(poll);
     };
   }, [enabled, refreshCount]);
@@ -233,8 +326,8 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
   }, []);
 
   const value = useMemo(
-    () => ({ unread, recent, recentError, loadRecent, markRead, snooze, subscribe }),
-    [unread, recent, recentError, loadRecent, markRead, snooze, subscribe],
+    () => ({ unread, unreadBy, recent, filter, recentError, loadRecent, markRead, snooze, subscribe }),
+    [unread, unreadBy, recent, filter, recentError, loadRecent, markRead, snooze, subscribe],
   );
   return (
     <InboxContext.Provider value={enabled ? value : null}>
@@ -389,7 +482,7 @@ export function NotificationBell({ className }: { className?: string }) {
   useEffect(() => {
     if (!open) return;
     place();
-    void inbox?.loadRecent();
+    void inbox?.loadRecent("all"); // every opening starts on "Tất cả"
     // Focus moves into the panel (its first control); Esc returns it to the bell.
     requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>("a, button")?.focus());
     const onKey = (e: KeyboardEvent) => {
@@ -421,7 +514,8 @@ export function NotificationBell({ className }: { className?: string }) {
   }, [open, place]);
 
   if (!inbox) return null;
-  const { unread, recentError } = inbox;
+  const { unread, unreadBy, filter, recentError } = inbox;
+  const unreadHere = filter === "all" ? unread : unreadBy[filter];
   // Snoozed rows stay on the history page, out of the bell until their time (§20.5).
   const recent = inbox.recent?.filter((n) => n.read_at || !isSnoozed(n)) ?? null;
   const label = unread ? `Thông báo, ${unread} chưa đọc` : "Thông báo";
@@ -451,11 +545,43 @@ export function NotificationBell({ className }: { className?: string }) {
             <strong>Thông báo</strong>
             <span className="muted small">{unread ? `${unread} chưa đọc` : "Đã đọc hết"}</span>
             <span style={{ flex: 1 }} />
-            {unread > 0 && (
-              <button type="button" className="link sm" onClick={() => void inbox.markRead()}>
-                Đánh dấu đã đọc tất cả
+            {unreadHere > 0 && (
+              <button
+                type="button"
+                className="link sm"
+                onClick={() => {
+                  void inbox.markRead(undefined, filter === "all" ? undefined : filter);
+                  // This button goes away with the last unread row: the focus stays in the panel.
+                  panelRef.current?.querySelector<HTMLElement>(".bell-tab.on")?.focus();
+                }}
+              >
+                {filter === "all" ? "Đánh dấu đã đọc tất cả" : `Đánh dấu đã đọc ${GROUP_LABEL[filter]}`}
               </button>
             )}
+          </div>
+          <div className="bell-filter" role="group" aria-label="Lọc theo loại">
+            {(["all", ...GROUPS] as BellFilter[]).map((g) => {
+              const count = g === "all" ? unread : unreadBy[g];
+              return (
+                <button
+                  key={g}
+                  type="button"
+                  className={`bell-tab${filter === g ? " on" : ""}`}
+                  aria-pressed={filter === g}
+                  onClick={() => void inbox.loadRecent(g)}
+                >
+                  {g === "all" ? "Tất cả" : GROUP_LABEL[g]}
+                  {count > 0 && (
+                    <>
+                      <span className="bell-tab-count" aria-hidden="true">
+                        {count > 99 ? "99+" : count}
+                      </span>
+                      <span className="sr-only">, {count} chưa đọc</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
           </div>
           <div className="bell-list">
             {recentError ? (
@@ -472,7 +598,9 @@ export function NotificationBell({ className }: { className?: string }) {
                 ))}
               </div>
             ) : recent.length === 0 ? (
-              <p className="bell-empty muted small">Chưa có thông báo nào.</p>
+              <p className="bell-empty muted small">
+                {filter === "all" ? "Chưa có thông báo nào." : `Chưa có thông báo loại ${GROUP_LABEL[filter]}.`}
+              </p>
             ) : (
               recent.map((n) => (
                 <NoteRow

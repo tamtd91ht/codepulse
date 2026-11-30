@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import event, func, inspect, or_, select, update
+from sqlalchemy import and_, event, func, inspect, or_, select, update
 from sqlalchemy.orm import Session, SessionTransaction
 
 from app.config import Settings
@@ -47,6 +47,41 @@ CLOSED_AS = {
 }
 
 
+# The bell's filter (docs/specs/24 §5): every kind falls in one group, read from `kind` itself
+# (no column: rows written before the filter existed are grouped too). A busy group, mostly the
+# task updates, then no longer buries the others.
+GROUPS = ("review", "dispute", "task", "auto", "other")
+REVIEW_KINDS = frozenset({"review_done", "review_failed", "finding_closed"})
+DISPUTE_KINDS = frozenset({"dispute_new", "dispute_decided"})
+# Sent by a schedule or a rule, not by a person acting on a task.
+AUTO_KINDS = frozenset({"task.remind", "task.alert", "task.digest", "task.summary"})
+
+
+def group_of(kind: str) -> str:
+    if kind in REVIEW_KINDS:
+        return "review"
+    if kind in DISPUTE_KINDS:
+        return "dispute"
+    if kind in AUTO_KINDS:
+        return "auto"
+    return "task" if kind.startswith("task.") else "other"
+
+
+def in_group(group: str) -> Any:
+    """The rows of one group, as a filter on `kind` (the same split as `group_of`)."""
+    kind = UserNotification.kind
+    if group == "review":
+        return kind.in_(REVIEW_KINDS)
+    if group == "dispute":
+        return kind.in_(DISPUTE_KINDS)
+    if group == "auto":
+        return kind.in_(AUTO_KINDS)
+    task = kind.like("task.%")
+    if group == "task":
+        return and_(task, kind.not_in(AUTO_KINDS))
+    return and_(~task, kind.not_in(REVIEW_KINDS | DISPUTE_KINDS))
+
+
 _client: Any = None
 
 
@@ -76,6 +111,7 @@ def as_message(row: UserNotification) -> dict[str, Any]:
         "id": row.id,
         "user_id": row.user_id,
         "kind": row.kind,
+        "group": group_of(row.kind),  # the bell's filter; the split lives here only
         "title": row.title,
         "body": row.body,
         "link": row.link,

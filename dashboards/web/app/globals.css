@@ -7405,6 +7405,39 @@ label.fsel:focus-within,
   padding: 12px 14px 10px;
   border-bottom: 1px solid var(--border);
 }
+.bell-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+button.bell-tab {
+  height: 26px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+button.bell-tab.on {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+.bell-tab-count {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--on-danger);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
 .bell-list {
   flex: 1;
   overflow-y: auto;

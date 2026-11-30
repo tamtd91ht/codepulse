@@ -11,7 +11,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -25,7 +25,14 @@ from app.api.security import SESSION_COOKIE, CurrentPrincipal, session_user
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.models import UserNotification
-from app.notifications.inbox import as_message, snooze, unsnoozed
+from app.notifications.inbox import (
+    GROUPS,
+    as_message,
+    group_of,
+    in_group,
+    snooze,
+    unsnoozed,
+)
 from app.notifications.stream import hub, sse
 
 router = APIRouter(tags=["inbox"])
@@ -40,32 +47,39 @@ PING_S = 15.0  # a comment line, so proxies do not drop a quiet stream
 REPLAY_MAX = 50
 
 
+Group = Literal["review", "dispute", "task", "auto", "other"]
+
+
 class InboxPage(BaseModel):
     items: list[dict[str, Any]]
     unread: int
+    unread_by: dict[str, int]  # per group of the bell's filter (24 §5), every group present
     next_before: int | None
 
 
 class ReadIn(BaseModel):
     ids: list[int] | None = None  # None: every unread one
+    group: Group | None = None  # with no ids: every unread one of this group only
 
 
 class SnoozeIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=500)
 
 
-def _unread(session: Session, user_id: int) -> int:
-    """Unread and not snoozed right now (31 §20.5)."""
-    return int(
-        session.scalar(
-            select(func.count()).where(
-                UserNotification.user_id == user_id,
-                UserNotification.read_at.is_(None),
-                unsnoozed(datetime.now(UTC)),
-            )
+def _unread(session: Session, user_id: int) -> dict[str, Any]:
+    """Unread and not snoozed right now (31 §20.5): the total and the count of each group."""
+    by = dict.fromkeys(GROUPS, 0)
+    for kind, count in session.execute(
+        select(UserNotification.kind, func.count())
+        .where(
+            UserNotification.user_id == user_id,
+            UserNotification.read_at.is_(None),
+            unsnoozed(datetime.now(UTC)),
         )
-        or 0
-    )
+        .group_by(UserNotification.kind)
+    ):
+        by[group_of(kind)] += int(count)
+    return {"unread": sum(by.values()), "unread_by": by}
 
 
 @router.get("/inbox", response_model=InboxPage)
@@ -79,12 +93,13 @@ def list_inbox(
         str | None,
         Query(
             pattern=r"^(review_done|review_failed|finding_closed|dispute_new|dispute_decided"
-            r"|task\.[a-z]+)$"
+            r"|(task|system|feedback)\.[a-z_]+)$"
         ),
     ] = None,
+    group: Group | None = None,
 ) -> dict[str, Any]:
     """Newest first; `before` (an id) pages back through the history. `unread` leaves out the
-    rows snoozed right now."""
+    rows snoozed right now. `group` keeps one group of kinds (the bell's filter)."""
     query = select(UserNotification).where(UserNotification.user_id == principal.user_id)
     if before is not None:
         query = query.where(UserNotification.id < before)
@@ -92,36 +107,43 @@ def list_inbox(
         query = query.where(UserNotification.read_at.is_(None), unsnoozed(datetime.now(UTC)))
     if kind is not None:
         query = query.where(UserNotification.kind == kind)
+    if group is not None:
+        query = query.where(in_group(group))
     rows = list(session.scalars(query.order_by(UserNotification.id.desc()).limit(limit + 1)))
     more = len(rows) > limit
     rows = rows[:limit]
     return {
         "items": [as_message(r) for r in rows],
-        "unread": _unread(session, principal.user_id),
+        **_unread(session, principal.user_id),
         "next_before": rows[-1].id if more and rows else None,
     }
 
 
 @router.get("/inbox/unread-count")
-def unread_count(principal: CurrentPrincipal, session: SessionDep) -> dict[str, int]:
-    return {"unread": _unread(session, principal.user_id)}
+def unread_count(principal: CurrentPrincipal, session: SessionDep) -> dict[str, Any]:
+    return _unread(session, principal.user_id)
 
 
 @router.post("/inbox/read")
-def mark_read(body: ReadIn, principal: CurrentPrincipal, session: SessionDep) -> dict[str, int]:
-    """Mark some (`ids`) or all of one's unread notifications read; returns what is left."""
+def mark_read(body: ReadIn, principal: CurrentPrincipal, session: SessionDep) -> dict[str, Any]:
+    """Mark some (`ids`), one group (`group`) or all of one's unread notifications read;
+    returns what is left."""
     query = update(UserNotification).where(
         UserNotification.user_id == principal.user_id, UserNotification.read_at.is_(None)
     )
     if body.ids is not None:
         if not body.ids:
-            return {"unread": _unread(session, principal.user_id)}
+            return _unread(session, principal.user_id)
         query = query.where(UserNotification.id.in_(body.ids[:500]))
+    elif body.group is not None:
+        # What the group's count shows, no more: a row snoozed right now is not in the bell,
+        # so the button over the list does not mark it read behind the person's back.
+        query = query.where(in_group(body.group), unsnoozed(datetime.now(UTC)))
     session.execute(
         query.values(read_at=datetime.now(UTC)).execution_options(synchronize_session=False)
     )
     session.commit()
-    return {"unread": _unread(session, principal.user_id)}
+    return _unread(session, principal.user_id)
 
 
 @router.post("/inbox/snooze")
@@ -132,7 +154,7 @@ def snooze_notes(
     the unread list until `snoozed_until`; they stay in the history."""
     until = snooze(session, principal.user_id, body.ids)
     session.commit()
-    return {"snoozed_until": until.isoformat(), "unread": _unread(session, principal.user_id)}
+    return {"snoozed_until": until.isoformat(), **_unread(session, principal.user_id)}
 
 
 def _stream_user(token: str | None) -> int:

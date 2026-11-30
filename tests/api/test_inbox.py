@@ -209,9 +209,7 @@ def test_history_pages_filters_and_marks_read(
     assert [i["title"] for i in only["items"]] == ["d"]
 
     one = first["items"][0]["id"]
-    assert client.post("/api/v1/inbox/read", headers=me, json={"ids": [one]}).json() == {
-        "unread": 5
-    }
+    assert client.post("/api/v1/inbox/read", headers=me, json={"ids": [one]}).json()["unread"] == 5
     unread = client.get("/api/v1/inbox?unread=true", headers=me).json()
     assert one not in [i["id"] for i in unread["items"]]
     # Someone else's id is never touched.
@@ -219,8 +217,89 @@ def test_history_pages_filters_and_marks_read(
     client.post("/api/v1/inbox/read", headers=me, json={"ids": [theirs]})
     db_session.expire_all()
     assert notes(db_session, world.binh.id)[0].read_at is None
-    assert client.post("/api/v1/inbox/read", headers=me, json={}).json() == {"unread": 0}
-    assert client.get("/api/v1/inbox/unread-count", headers=me).json() == {"unread": 0}
+    assert client.post("/api/v1/inbox/read", headers=me, json={}).json()["unread"] == 0
+    assert client.get("/api/v1/inbox/unread-count", headers=me).json()["unread"] == 0
+
+
+def add_notes(session: Session, user_id: int, kinds: list[str]) -> None:
+    """Rows as they sit in the table, whoever wrote them (task kinds have rules of their own)."""
+    for kind in kinds:
+        session.add(UserNotification(user_id=user_id, kind=kind, title=kind))
+        session.flush()  # ids in the order given
+
+
+def test_groups_filter_the_bell_and_count_unread_apart(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """Many task updates do not bury the rest: each group is listed and counted on its own."""
+    add_notes(
+        db_session,
+        world.an.id,
+        [
+            "review_done",
+            "finding_closed",
+            "dispute_decided",
+            "task.remind",
+            "feedback.status",
+            "system.long_transaction",
+            *["task.status"] * 20,
+        ],
+    )
+    me = as_user(world.an)
+
+    def kinds(group: str) -> list[str]:
+        page = client.get(f"/api/v1/inbox?limit=15&group={group}", headers=me).json()
+        return [i["kind"] for i in page["items"]]
+
+    assert kinds("review") == ["finding_closed", "review_done"]
+    assert kinds("dispute") == ["dispute_decided"]
+    assert kinds("auto") == ["task.remind"]
+    assert kinds("other") == ["system.long_transaction", "feedback.status"]
+    assert kinds("task") == ["task.status"] * 15
+    assert client.get("/api/v1/inbox/unread-count", headers=me).json() == {
+        "unread": 26,
+        "unread_by": {"review": 2, "dispute": 1, "task": 20, "auto": 1, "other": 2},
+    }
+    # A kind outside the first five is a valid filter of the history page too.
+    assert client.get("/api/v1/inbox?kind=feedback.status", headers=me).status_code == 200
+    assert client.get("/api/v1/inbox?group=nope", headers=me).status_code == 422
+
+    # "Mark read" under a filter clears that group only: one's own rows, and not one snoozed
+    # right now (it is out of the bell and of the count, and comes back unread tomorrow).
+    add_notes(db_session, world.binh.id, ["task.status"])
+    snoozed = notes(db_session, world.an.id)[-1].id
+    held = client.post("/api/v1/inbox/snooze", headers=me, json={"ids": [snoozed]}).json()
+    assert held["unread"] == 25 and held["unread_by"]["task"] == 19
+    left = client.post("/api/v1/inbox/read", headers=me, json={"group": "task"}).json()
+    assert left["unread"] == 6
+    assert left["unread_by"] == {"review": 2, "dispute": 1, "task": 0, "auto": 1, "other": 2}
+    db_session.expire_all()
+    assert db_session.get(UserNotification, snoozed).read_at is None  # type: ignore[union-attr]
+    assert notes(db_session, world.binh.id)[-1].read_at is None
+
+
+def test_the_api_takes_the_groups_the_counts_report() -> None:
+    from typing import get_args
+
+    from app.api.routers.inbox import Group
+
+    assert get_args(Group) == inbox.GROUPS
+
+
+def test_every_kind_has_one_group_in_python_and_in_sql(world: World, db_session: Session) -> None:
+    kinds = ["review_failed", "dispute_new", "task.assigned", "task.alert", "task.incident", "x"]
+    kinds += ["task.remind", "task.digest", "task.summary", "task.", "task_x", "tasks.x", "Task.x"]
+    kinds += ["system.long_transaction", "feedback.status", "finding_closed"]
+    add_notes(db_session, world.an.id, kinds)
+    for group in inbox.GROUPS:
+        found = set(
+            db_session.scalars(
+                select(UserNotification.kind).where(
+                    UserNotification.user_id == world.an.id, inbox.in_group(group)
+                )
+            )
+        )
+        assert found == {k for k in kinds if inbox.group_of(k) == group}
 
 
 def test_inbox_needs_sign_in(client: TestClient) -> None:

@@ -2298,10 +2298,18 @@ export type NotificationKind =
   | "system.long_transaction"
   // A manager moved one of the person's Phản ánh to a new status (docs/specs/32 §7.3).
   | "feedback.status";
+/** The bell's filter (docs/specs/24 §5): every kind falls in one group (app/notifications/inbox.py). */
+export type NoteGroup = "review" | "dispute" | "task" | "auto" | "other";
+/** What the inbox endpoints answer about unread rows: the total and each group's share. */
+export interface InboxUnread {
+  unread: number;
+  unread_by: Record<NoteGroup, number>;
+}
 export interface InboxNote {
   id: number;
   user_id: number;
   kind: NotificationKind;
+  group: NoteGroup;
   title: string;
   body: string | null;
   link: string | null;
@@ -2341,6 +2349,7 @@ export interface TaskRuleDryRun {
 export interface InboxPage {
   items: InboxNote[];
   unread: number;
+  unread_by: Record<NoteGroup, number>;
   next_before: number | null;
 }
 
