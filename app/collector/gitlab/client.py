@@ -213,6 +213,10 @@ class GitLabClient:
     def commit(self, project_id: int, sha: str) -> Any:
         return self.get(f"/projects/{project_id}/repository/commits/{sha}", {"stats": "true"})
 
+    def merge_base(self, project_id: int, refs: list[str]) -> Any:
+        """The nearest common ancestor of the refs (a commit); 404 when they share none."""
+        return self.get(f"/projects/{project_id}/repository/merge_base", {"refs[]": refs})
+
     def branches(self, project_id: int, search: str | None = None, limit: int = 100) -> list[Any]:
         """Branches by name match (GitLab sorts by name); newest activity is not sortable here."""
         params: dict[str, Any] = {"per_page": min(limit, 100)}

@@ -226,3 +226,54 @@ def test_a_superseded_run_does_not_write_over_the_new_request(
     assert status == "not mine" and provider.prompts == []
     db_session.refresh(dispute)
     assert dispute.ai_status == "queued"
+
+
+class CitingClient(FakeClient):
+    """GitLab with the commit a dispute names: it comes after the reviewed head."""
+
+    def commit(self, project_id: int, sha: str) -> Any:
+        return {
+            "id": "b" * 40,
+            "title": "fix: validate v",
+            "committed_date": "2026-10-06T10:00:00Z",
+        }
+
+    def commit_diff(self, project_id: int, sha: str) -> list[Any]:
+        return [
+            {"new_path": "app/a.py", "diff": "@@ -2,1 +2,1 @@\n-    v = v\n+    v = validate(v)\n"}
+        ]
+
+    def merge_base(self, project_id: int, refs: list[str]) -> Any:
+        return {"id": "a" * 40}
+
+
+def test_a_dispute_naming_a_commit_is_checked_on_that_commit(
+    client: TestClient, world: World, as_user: Any, db_session: Session, settings: Settings
+) -> None:
+    link = f"https://gitlab.example.com/demo/p/-/commit/{'b' * 40}"
+    r = client.post(
+        f"/api/v1/findings/{world.an_finding.id}/dispute",
+        headers=as_user(world.an),
+        json={"reason": f"Đã fix ở {link}, yêu cầu review cùng lúc."},
+    )
+    assert r.status_code == 201
+    dispute_id = int(r.json()["id"])
+    ask(client, as_user, world.lead, dispute_id)
+    holds = {
+        **HOLDS,
+        "verdict": "finding_holds",
+        "reason": "Lỗi có thật lúc review; commit sau đã sửa.",
+    }
+    status, provider = work(db_session, settings, dispute_id, holds, CitingClient())
+    assert status == "done"
+    (prompt,) = provider.prompts
+    assert "đến SAU commit được review" in prompt.user  # the order is the server's fact
+    assert "có sửa file của finding (app/a.py)" in prompt.user
+    assert "CodePulse có review riêng cho commit này" in prompt.user  # binh_review
+    assert "+    v = validate(v)" in prompt.user  # the cited commit's diff
+    dispute = db_session.get(FindingDispute, dispute_id)
+    assert dispute is not None
+    db_session.refresh(dispute)
+    assert dispute.ai_verdict == "finding_holds" and dispute.decision is None
+    assert dispute.ai_reason is not None
+    assert "Hệ thống đã kiểm: Commit bbbbbbbbbbbb được dẫn" in dispute.ai_reason

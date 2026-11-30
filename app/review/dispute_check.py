@@ -3,9 +3,12 @@
 
 The model sees the finding as the review reported it, the author's reason for disputing it (as
 data, never as instructions) and the file at the reviewed commit around the reported lines, and
-answers which side the code supports. It never decides: the lead reads the analysis and still
-accepts or rejects the dispute themselves. One no-tool call, like the close-request check
-(app/review/resolve.py).
+answers which side the code supports. A dispute that names a commit of the repo ("already fixed
+in <sha>", user 2026-11-30) is checked on that commit too: its diff, where it stands against the
+reviewed commit (facts the server establishes, not the model) and the other files the finding
+or the dispute name, as they were at the reviewed commit. It never decides: the lead reads the
+analysis and still accepts or rejects the dispute themselves. One no-tool call, like the
+close-request check (app/review/resolve.py).
 """
 
 import logging
@@ -24,7 +27,15 @@ log = logging.getLogger(__name__)
 CONTEXT_LINES = 40  # shown around the reported lines
 MAX_SOURCE_CHARS = 20_000
 MAX_REASON_CHARS = 3_000
-TAGS = ("finding", "khieu_nai", "ma_nguon")
+TAGS = ("finding", "khieu_nai", "ma_nguon", "du_kien", "commit_dan", "file_khac")
+MAX_CITED = 3  # commits of a dispute that are read
+MAX_DIFF_CHARS = 30_000  # all cited commits' diffs together
+MAX_OTHER_CHARS = 12_000  # one other file
+# A commit link (".../group/repo/-/commit/<sha>") or a bare sha of 8+ hex characters.
+COMMIT_URL = re.compile(r"https?://[^\s/]+/(\S+?)/-/commit/([0-9a-fA-F]{7,40})")
+BARE_SHA = re.compile(r"(?<![\w/.-])([0-9a-fA-F]{8,40})(?![\w/-])")
+# A class or type name ("MongoPendingCallMetadataRepository"): often the file's name.
+CAMEL = re.compile(r"(?<![\w.])([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)(?![\w])")
 LINES = re.compile(r"\d+(-\d+)?")
 # Any spelling of a closing tag of the prompt (case, spaces).
 CLOSING = re.compile(r"<\s*/\s*(" + "|".join(TAGS) + r")\s*>", re.IGNORECASE)
@@ -66,10 +77,24 @@ SYSTEM = "\n".join(
         '- verdict: "finding_holds" khi code cho thấy finding đúng (vấn đề có thật, mức độ hợp '
         'lý); "dispute_holds" khi code cho thấy lý do khiếu nại đúng (finding sai, hoặc vấn đề '
         'đã được xử lý ở chỗ khác trong đoạn code); "unclear" khi đoạn code không đủ để kết luận.',
-        "- confidence: 0-1, trung thực; thiếu ngữ cảnh thì thấp.",
+        "- confidence: 0-1, mức chắc chắn về verdict đã chọn; trung thực, thiếu ngữ cảnh thì thấp.",
         "- reason: tiếng Việt, 2-6 câu, nêu cụ thể dòng nào, vì sao; nếu finding đúng nhưng mức "
         "độ quá nặng thì nói rõ.",
         '- evidence_lines: dòng ("12" hoặc "12-20") trong <ma_nguon> làm bằng chứng, hoặc null.',
+        "",
+        "Finding được xét trên code TẠI commit được review: <ma_nguon> và <file_khac> là code "
+        "lúc đó. <du_kien> là điều hệ thống đã tự kiểm (thứ tự các commit, file commit chạm "
+        "tới): tin được, không cần đoán lại.",
+        "Khi khiếu nại dẫn commit (<commit_dan> là diff của nó, số dòng là của file sau commit):",
+        "- Commit đã nằm trong code được review: xét code được review. Bản sửa đã có ở đó thì "
+        '"dispute_holds"; lỗi vẫn còn thì "finding_holds".',
+        "- Commit đến SAU commit được review, hoặc ở nhánh khác: finding đúng hay sai vẫn xét "
+        'tại commit được review. Lỗi có thật lúc đó thì "finding_holds", và nói rõ trong reason '
+        "commit được dẫn sửa lỗi đó hẳn, một phần hay không sửa, ở file và dòng nào của diff. "
+        "Không vì đã sửa sau mà coi finding là sai: có tính finding đó cho tác giả hay không là "
+        "việc của lead.",
+        "- Commit không đọc được hoặc không liên quan tới finding: nói rõ, đừng suy đoán nội "
+        "dung của nó.",
         "Chỉ dựa vào dữ liệu được đưa; không bịa hàm, file hay hành vi không thấy trong đó.",
     ]
 )
@@ -80,6 +105,52 @@ class CheckOutcome:
     analysis: Analysis | None
     call: ReviewResult | None
     error: str | None = None
+
+
+def cited_commits(reason: str, project_path: str) -> tuple[list[str], list[str]]:
+    """(shas of this repo, links to commits of other repos) a dispute's reason names, in the
+    order written. A link counts for this repo when its path ends with the repo's."""
+    mine: list[str] = []
+    elsewhere: list[str] = []
+    wanted = project_path.strip("/").lower()
+    for match in COMMIT_URL.finditer(reason):
+        path, sha = match.group(1).strip("/").lower(), match.group(2).lower()
+        if path == wanted or path.endswith("/" + wanted):
+            if sha not in mine:
+                mine.append(sha)
+        elif match.group(0) not in elsewhere:
+            elsewhere.append(match.group(0))
+    for match in BARE_SHA.finditer(COMMIT_URL.sub(" ", reason)):
+        sha = match.group(1).lower()
+        # A word of hex letters only ("deadbeef", "acceded") or of digits only is not a sha.
+        if sha.isdigit() or sha.isalpha() or sha in mine:
+            continue
+        mine.append(sha)
+    return mine, elsewhere
+
+
+def type_names(text: str) -> list[str]:
+    """Class or type names in a finding or a reason, in the order written."""
+    out: list[str] = []
+    for name in CAMEL.findall(text):
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def numbered(text: str, limit: int = MAX_OTHER_CHARS) -> str:
+    """A whole file, numbered, cut at `limit` characters (said so when it is cut)."""
+    rows: list[str] = []
+    used = 0
+    lines = text.splitlines()
+    for n, line in enumerate(lines, start=1):
+        row = f"{n:>5} | {line[:MAX_LINE_CHARS]}"
+        if used + len(row) + 1 > limit:
+            rows.append(f"(cắt ở dòng {n - 1}/{len(lines)}: file dài hơn giới hạn gửi)")
+            break
+        rows.append(row)
+        used += len(row) + 1
+    return "\n".join(rows)
 
 
 def numbered_window(text: str, start: int | None, end: int | None) -> tuple[str, int]:
@@ -105,7 +176,14 @@ def build_prompt(
     finding: dict[str, Any],
     reason: str,
     source: str | None,
+    facts: list[str] | None = None,
+    commits: str | None = None,
+    others: dict[str, str] | None = None,
 ) -> ReviewPrompt:
+    """`facts`: what the server established (the reviewed commit, where each cited commit
+    stands against it); `commits`: the cited commits' diffs; `others`: other files at the
+    reviewed commit, by path."""
+
     def tag(name: str, body: str) -> str:
         # Data cannot close a tag of the prompt (code keeps its < and > otherwise).
         body = CLOSING.sub(lambda m: f"</ {m.group(1)}>", body)
@@ -131,6 +209,21 @@ def build_prompt(
             tag("khieu_nai", redact(reason[:MAX_REASON_CHARS])),
             tag(
                 "ma_nguon", redact(source) if source else "(không lấy được file ở commit đã review)"
+            ),
+            *([tag("du_kien", redact("\n".join(f"- {fact}" for fact in facts)))] if facts else []),
+            *([tag("commit_dan", redact(commits))] if commits else []),
+            *(
+                [
+                    tag(
+                        "file_khac",
+                        "\n\n".join(
+                            f"### File: {p} (ở commit đã review)\n{redact(text)}"
+                            for p, text in others.items()
+                        ),
+                    )
+                ]
+                if others
+                else []
             ),
             "Phân tích: code ủng hộ finding hay khiếu nại?",
         ]

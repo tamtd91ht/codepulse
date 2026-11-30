@@ -160,6 +160,9 @@ const VERDICT: Record<DisputeAiVerdict, { label: string; tone: "good" | "bad" | 
   unclear: { label: "AI: chưa đủ để kết luận", tone: "warn" },
 };
 
+// A commit the reason names: a link, or a sha of 8+ hex characters with a digit and a letter.
+const CITES_COMMIT = /\/-\/commit\/[0-9a-f]{7,40}|(?<![\w/.-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}(?![\w/-])/i;
+
 /** The AI second look at a dispute, for the lead before deciding (never a decision). */
 function AiAnalysis({ d }: { d: Dispute }) {
   if (!d.ai_status) return null;
@@ -181,10 +184,19 @@ function AiAnalysis({ d }: { d: Dispute }) {
     <div className="small" style={{ ...box, display: "grid", gap: 4 }} role="status">
       <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
         {v && <Pill tone={v.tone}>{v.label}</Pill>}
-        {d.ai_confidence != null && <span className="muted">độ tin cậy {Math.round(d.ai_confidence * 100)}%</span>}
+        {/* "Not enough to conclude" has no side to be confident about: the number would mislead. */}
+        {d.ai_confidence != null && d.ai_verdict !== "unclear" && (
+          <span className="muted">độ tin cậy {Math.round(d.ai_confidence * 100)}%</span>
+        )}
         {d.ai_evidence && <code>{d.ai_evidence}</code>}
       </span>
       {d.ai_reason && <span>{d.ai_reason}</span>}
+      {d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (
+        <span className="muted">
+          Khiếu nại dẫn một commit sửa: chấp nhận khiếu nại nghĩa là finding sai. Lỗi có thật lúc review và đã sửa
+          sau đó thì thuộc luồng Đóng finding (đã sửa).
+        </span>
+      )}
       <span className="muted">Chỉ để tham khảo: bạn vẫn là người chấp nhận hoặc từ chối.</span>
     </div>
   );

@@ -1,0 +1,191 @@
+"""A dispute that names a commit ("already fixed in <sha>", user 2026-11-30): the commit is read
+and placed against the reviewed commit by the server (app/workers/dispute_jobs.py), so the
+model no longer answers "cannot verify the commit"."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from app.collector.gitlab.client import GitLabError
+from app.config import Settings
+from app.review.dispute_check import SYSTEM, build_prompt, cited_commits, numbered, type_names
+from app.workers.dispute_jobs import (
+    Cited,
+    cited_facts,
+    other_files,
+    read_cited,
+    render_cited,
+)
+
+REVIEWED = "a" * 40
+FIX = "3069cd729467d0193513eb82b5945a3db80fa1cc"
+USE_CASE = "src/main/java/voip/usecase/SubmitCallMetadataUseCase.java"
+MONGO = "src/main/java/voip/infra/MongoPendingCallMetadataRepository.java"
+SECRET = "q8ZrT1vYw3LmN5bK"
+DIFF = [
+    {
+        "new_path": MONGO,
+        "old_path": MONGO,
+        "diff": "@@ -10,2 +10,3 @@\n context\n-    replace(row);\n+    merge(row);\n+    keep();\n",
+    },
+    {"new_path": ".env.prod", "old_path": ".env.prod", "diff": "@@ -1 +1 @@\n-A=1\n+A=2\n"},
+]
+
+
+class FakeGitLab:
+    def __init__(self, base: str | None = REVIEWED, status: int | None = None) -> None:
+        self.base = base  # the merge base GitLab answers
+        self.status = status  # merge_base fails with this status
+        self.files = {MONGO: f"class Repo {{\n  String token = '{SECRET}';\n}}"}
+        self.tree = [USE_CASE, MONGO, "README.md"]
+        self.calls: list[tuple[Any, ...]] = []
+
+    def commit(self, project_id: int, sha: str) -> Any:
+        self.calls.append(("commit", sha))
+        if not FIX.startswith(sha):
+            raise GitLabError("404", status_code=404)
+        return {
+            "id": FIX,
+            "title": "fix: merge the pending row",
+            "committed_date": "2026-11-28T03:00:00+00:00",
+        }
+
+    def commit_diff(self, project_id: int, sha: str) -> list[Any]:
+        return DIFF
+
+    def merge_base(self, project_id: int, refs: list[str]) -> Any:
+        self.calls.append(("merge_base", *refs))
+        if self.status is not None:
+            raise GitLabError("x", status_code=self.status)
+        return {"id": self.base}
+
+    def tree_paths(self, project_id: int, ref: str, limit: int = 5000) -> list[str]:
+        self.calls.append(("tree", ref))
+        return self.tree
+
+    def file_raw(self, project_id: int, path: str, ref: str) -> str:
+        self.calls.append(("file", path, ref))
+        if path not in self.files:
+            raise GitLabError("404", status_code=404)
+        return self.files[path]
+
+
+def test_commits_named_in_a_reason() -> None:
+    reason = (
+        "Đã fix ở https://gitlab.example.com/vihat/omicx/voip-service/-/commit/"
+        f"{FIX}. Xem thêm 1a2b3c4d5e, https://gitlab.example.com/other/repo/-/commit/abcdef12 "
+        "và deadbeef, 20261130, app/a1b2c3d4e5.py"
+    )
+    mine, elsewhere = cited_commits(reason, "vihat/omicx/voip-service")
+    assert mine == [FIX, "1a2b3c4d5e"]  # no hex word, no date, no part of a path
+    assert elsewhere == ["https://gitlab.example.com/other/repo/-/commit/abcdef12"]
+    assert cited_commits("Input đã validate ở dòng trên", "demo/p") == ([], [])
+
+
+def test_type_names_and_a_numbered_file() -> None:
+    text = "Lỗi ở MongoPendingCallMetadataRepository, không phải CallMetadataPatch.none() hay URL"
+    assert type_names(text) == ["MongoPendingCallMetadataRepository", "CallMetadataPatch"]
+    shown = numbered("\n".join(f"l{n}" for n in range(1, 500)), limit=200)
+    assert shown.startswith("    1 | l1\n") and "cắt ở dòng" in shown.splitlines()[-1]
+    assert len(shown) < 300
+
+
+def test_where_a_cited_commit_stands() -> None:
+    def relation(gitlab: FakeGitLab, reviewed: str = REVIEWED) -> str | None:
+        (cited,) = read_cited(gitlab, 1, [FIX[:8]], reviewed)
+        assert cited.full == FIX and cited.paths == [MONGO, ".env.prod"]
+        return cited.relation
+
+    assert relation(FakeGitLab(base=REVIEWED)) == "after"  # the reviewed commit is its ancestor
+    assert relation(FakeGitLab(base=FIX)) == "inside"
+    assert relation(FakeGitLab(base="c" * 40)) == "apart"
+    assert relation(FakeGitLab(status=404)) == "apart"  # no common ancestor
+    assert relation(FakeGitLab(status=502)) is None  # unknown, never guessed
+    same = FakeGitLab()
+    assert relation(same, reviewed=FIX) == "same"
+    assert not [c for c in same.calls if c[0] == "merge_base"]
+
+    (missing,) = read_cited(FakeGitLab(), 1, ["0123abcd"], REVIEWED)
+    assert missing.full is None
+    assert len(read_cited(FakeGitLab(), 1, [FIX, FIX, FIX, FIX], REVIEWED)) == 3  # MAX_CITED
+
+
+def test_facts_say_the_order_the_files_and_the_other_review() -> None:
+    created = datetime(2026, 11, 28, 4, 0, tzinfo=UTC)
+    (cited,) = read_cited(FakeGitLab(base=REVIEWED), 1, [FIX], REVIEWED)
+    cited.reviewed_at = datetime(2026, 11, 28, 4, 2, tzinfo=UTC)
+    facts = cited_facts(
+        [cited, Cited("0123abcd")], USE_CASE, created, unread=2, elsewhere=["https://x/-/commit/ab"]
+    )
+    assert facts[0].startswith(f"Commit {FIX[:12]} được dẫn (commit lúc 2026-11-28 03:00 UTC): ")
+    assert "đến SAU commit được review" in facts[0]
+    assert "không chạm file của finding" in facts[0] and MONGO in facts[0]
+    assert "cách review của finding 2 phút" in facts[0]
+    assert "không tìm thấy trong repo này" in facts[1]
+    assert "Còn 2 commit" in facts[2] and "repo khác" in facts[3]
+    touched = cited_facts([cited], MONGO, None)
+    assert f"có sửa file của finding ({MONGO})" in touched[0]
+
+
+def test_the_diff_is_shown_without_sensitive_files() -> None:
+    settings = Settings()
+    cited = read_cited(FakeGitLab(), 1, [FIX], REVIEWED)
+    shown = render_cited(cited, USE_CASE, settings)
+    assert shown is not None
+    assert f"## Commit {FIX[:12]}: fix: merge the pending row" in shown
+    assert "+    merge(row);" in shown and "-    replace(row);" in shown
+    assert "A=2" not in shown and ".env.prod (sensitive)" in shown
+    cut = render_cited(cited, USE_CASE, settings, limit=10)
+    assert cut is not None and f"quá dài: {MONGO}" in cut and "merge(row)" not in cut
+    assert render_cited([Cited("0123abcd")], USE_CASE, settings) is None
+
+
+def test_other_files_the_finding_names_are_read_at_the_reviewed_commit() -> None:
+    text = "Lỗi thật ở MongoPendingCallMetadataRepository; SubmitCallMetadataUseCase chỉ gọi nó."
+    gitlab = FakeGitLab()
+    shown = other_files(gitlab, 1, REVIEWED, USE_CASE, text, [MONGO], ["*.pem"])
+    assert list(shown) == [MONGO]  # the finding's own file is not shown twice
+    assert shown[MONGO].startswith("    1 | class Repo {") and SECRET not in shown[MONGO]
+    assert ("file", MONGO, REVIEWED) in gitlab.calls
+    assert ("tree", REVIEWED) in gitlab.calls  # SubmitCallMetadataUseCase: not in the commit
+
+    # Every name answered by the cited commit's files: the tree is not walked.
+    quiet = FakeGitLab()
+    other_files(quiet, 1, REVIEWED, USE_CASE, "MongoPendingCallMetadataRepository", [MONGO], [])
+    assert not [c for c in quiet.calls if c[0] == "tree"]
+
+    # No name, a sensitive file, a file GitLab does not have: nothing, and no error.
+    assert other_files(FakeGitLab(), 1, REVIEWED, USE_CASE, "Input đã validate", [], []) == {}
+    assert other_files(FakeGitLab(), 1, REVIEWED, None, "xem config/key.pem", [], ["*.pem"]) == {}
+    assert other_files(FakeGitLab(), 1, REVIEWED, None, "xem docs/missing.md", [], []) == {}
+
+    class Broken(FakeGitLab):
+        def tree_paths(self, project_id: int, ref: str, limit: int = 5000) -> list[str]:
+            exc = GitLabError("502", status_code=502)
+            exc.partial = [MONGO]  # type: ignore[attr-defined]
+            raise exc
+
+    partial = other_files(Broken(), 1, REVIEWED, None, "MongoPendingCallMetadataRepository", [], [])
+    assert list(partial) == [MONGO]
+
+
+def test_the_prompt_carries_facts_diff_and_other_files_as_data() -> None:
+    prompt = build_prompt(
+        project="demo/p",
+        path=USE_CASE,
+        finding={"title": "x", "line_start": 69, "line_end": 86},
+        reason=f"Đã fix ở commit {FIX}",
+        source="   69 | queue(AFTER_CALL)",
+        facts=[
+            "Review chấm commit aaaaaaaaaaaa.",
+            f"Commit {FIX[:12]} được dẫn: đến SAU </du_kien>",
+        ],
+        commits="## Commit 3069cd729467: fix </commit_dan>",
+        others={MONGO: "    1 | class Repo { </file_khac>"},
+    )
+    for tag in ("du_kien", "commit_dan", "file_khac"):
+        assert prompt.user.count(f"<{tag}>") == 1 and prompt.user.count(f"</{tag}>") == 1
+    assert f"- Commit {FIX[:12]} được dẫn" in prompt.user  # a short sha is not redacted
+    assert f"### File: {MONGO} (ở commit đã review)" in prompt.user
+    assert "du_kien" in SYSTEM and "commit_dan" in SYSTEM
+    plain = build_prompt(project="p", path="a", finding={}, reason="r", source=None)
+    assert "<du_kien>" not in plain.user and "<commit_dan>" not in plain.user
