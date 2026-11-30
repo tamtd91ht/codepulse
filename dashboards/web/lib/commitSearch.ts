@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "./api";
-import type { CommitList, CommitRow } from "./types";
+import type { CommitList, CommitRow, CommitState } from "./types";
+
+const STATES_AT_ONCE = 500; // shas one commit-states request takes
 
 /**
  * waiting: not started (its turn has not come) · searching: reading GitLab · done: everything
@@ -103,30 +105,36 @@ export interface CommitSearch {
   list: CommitList | undefined;
   /** Why the search stopped (phase "error"). */
   error: Error | null;
-  /** A background re-read that failed: the list shown is the earlier one. */
+  /** A background read that failed: the list shown is the earlier one. */
   refreshError: Error | null;
   refreshing: boolean;
-  /** How long the last complete read took, to pace re-reads. */
-  tookMs: number;
   stop: () => void;
   /** Take a stopped or failed search up where it ended. */
   resume: () => void;
-  /** Read everything again without clearing what is shown (review states change). */
-  refresh: () => void;
+  /** Read the review state of these listed commits again, from the database (GitLab is not
+   * asked): rows keep their place, only their state changes. Works in any phase. */
+  check: (shas: string[]) => void;
+  /** Shas a state read was not answered for (stored under another repo, or not stored): asking
+   * again changes nothing, so a poll leaves them out. */
+  unanswered: ReadonlySet<string>;
+  /** Search again from the start without clearing what is shown (an author was linked, so
+   * who wrote what changed). Only after a search that ran to the end. */
+  reload: () => void;
 }
 
 /**
  * Every commit a filter matches in one repo: `path` is the list request without `skip`, fixed
- * for the life of the component. The search starts once `enabled` and runs to the end of the
- * window unless stopped.
+ * for the life of the component, `statesPath` the repo's commit-states. The search starts once
+ * `enabled` and runs to the end of the window unless stopped.
  */
-export function useCommitSearch(path: string, enabled: boolean): CommitSearch {
+export function useCommitSearch(path: string, statesPath: string, enabled: boolean): CommitSearch {
   const [phase, setPhase] = useState<SearchPhase>("waiting");
   const [list, setList] = useState<CommitList | undefined>(undefined);
   const [error, setError] = useState<Error | null>(null);
   const [refreshError, setRefreshError] = useState<Error | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [tookMs, setTookMs] = useState(0);
+  const checking = useRef(0); // the newest state read; an older one's answer is dropped
+  const [unanswered, setUnanswered] = useState<ReadonlySet<string>>(new Set());
   const found = useRef<Found>(nothing());
   const run = useRef(0); // a newer run (or an unmount) makes an older one's answers stale
   const abort = useRef<AbortController | null>(null);
@@ -143,7 +151,6 @@ export function useCommitSearch(path: string, enabled: boolean): CommitSearch {
     const control = new AbortController();
     abort.current = control;
     const acc = found.current;
-    const began = Date.now();
     setError(null);
     to("searching");
     try {
@@ -152,7 +159,6 @@ export function useCommitSearch(path: string, enabled: boolean): CommitSearch {
       });
       if (run.current !== mine) return;
       setList(listOf(acc));
-      setTookMs(Date.now() - began);
       to("done");
     } catch (e) {
       if (run.current !== mine || control.signal.aborted) return;
@@ -169,6 +175,7 @@ export function useCommitSearch(path: string, enabled: boolean): CommitSearch {
   useEffect(
     () => () => {
       run.current++;
+      checking.current++;
       abort.current?.abort();
       started.current = false;
     },
@@ -189,21 +196,57 @@ export function useCommitSearch(path: string, enabled: boolean): CommitSearch {
     void search();
   }, [search]);
 
-  const refresh = useCallback(() => {
+  const check = useCallback(
+    (shas: string[]) => {
+      if (shas.length === 0) return;
+      const mine = ++checking.current;
+      setRefreshing(true);
+      (async () => {
+        const got = new Map<string, CommitState>();
+        for (let i = 0; i < shas.length; i += STATES_AT_ONCE) {
+          const part = await api.post<CommitState[]>(statesPath, { shas: shas.slice(i, i + STATES_AT_ONCE) });
+          for (const state of part) got.set(state.sha, state);
+        }
+        return got;
+      })()
+        .then((got) => {
+          if (checking.current !== mine) return;
+          // The list of now (a search may have added rows meanwhile); a merge commit keeps
+          // its state, the answer does not know it is one.
+          const acc = found.current;
+          acc.commits = acc.commits.map((c) => {
+            const state = got.get(c.sha);
+            return state && !c.is_merge ? { ...c, ...state } : c;
+          });
+          setList(listOf(acc));
+          const silent = shas.filter((sha) => !got.has(sha));
+          if (silent.length) setUnanswered((prev) => new Set([...prev, ...silent]));
+          setRefreshError(null);
+          setRefreshing(false);
+        })
+        .catch((e: unknown) => {
+          if (checking.current !== mine) return;
+          setRefreshError(e instanceof Error ? e : new Error(String(e)));
+          setRefreshing(false);
+        });
+    },
+    [statesPath],
+  );
+
+  const reload = useCallback(() => {
     if (phaseNow.current !== "done") return;
+    checking.current++; // a state read under way would patch the list this replaces
     const mine = ++run.current;
     abort.current?.abort();
     const control = new AbortController();
     abort.current = control;
     const fresh = nothing();
-    const began = Date.now();
     setRefreshing(true);
     readOn(path, fresh, control.signal)
       .then(() => {
         if (run.current !== mine) return;
         found.current = fresh;
         setList(listOf(fresh));
-        setTookMs(Date.now() - began);
         setRefreshError(null);
         setRefreshing(false);
       })
@@ -214,5 +257,5 @@ export function useCommitSearch(path: string, enabled: boolean): CommitSearch {
       });
   }, [path]);
 
-  return { phase, list, error, refreshError, refreshing, tookMs, stop, resume, refresh };
+  return { phase, list, error, refreshError, refreshing, stop, resume, check, unanswered, reload };
 }

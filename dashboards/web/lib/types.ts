@@ -1104,6 +1104,12 @@ export interface CommitList {
   next_skip?: number | null;
 }
 
+/** The part of a listed commit that changes while its review runs (POST …/commit-states). */
+export type CommitState = Pick<
+  CommitRow,
+  "sha" | "review_id" | "review_status" | "review_error" | "score" | "verdict" | "reviewable" | "reason" | "again"
+>;
+
 export interface ReviewCommitsResult {
   queued: string[];
   skipped: { sha: string; reason: string }[];

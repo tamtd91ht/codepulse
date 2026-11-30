@@ -681,6 +681,7 @@ export default function RequestReviewPage() {
               key={`${scope.seq}:${id}`}
               repoId={id}
               path={commitsPath(id, scope.params)}
+              statesPath={`/repos/${id}/commit-states`}
               // A few at a time (LOAD_AT_ONCE), the shown tab always: many repos must not ask
               // GitLab all at once.
               enabled={id === activeTab || index < settled + LOAD_AT_ONCE}
@@ -772,12 +773,13 @@ function FoundNotice({
 }
 
 /**
- * One repo's tab: it searches (and re-reads while a review of it runs) even when not shown, so
+ * One repo's tab: it searches (and reads review states while a review runs) even when not shown, so
  * the tab counts are live. Rows show as they are found; picking waits for the search to settle.
  */
 function RepoCommits({
   repoId,
   path,
+  statesPath,
   enabled,
   halted,
   reread,
@@ -789,6 +791,7 @@ function RepoCommits({
 }: {
   repoId: number;
   path: string;
+  statesPath: string;
   /** false: waiting for its turn to search. */
   enabled: boolean;
   /** The reader stopped every search ("Dừng tìm"). */
@@ -804,8 +807,8 @@ function RepoCommits({
   // What linking an author did to their earlier reviews (LinkAuthor), until the next link.
   const [linkNote, setLinkNote] = useState<string | null>(null);
   const [shown, setShown] = useState(ROWS_AT_ONCE);
-  const search = useCommitSearch(path, enabled && !halted);
-  const { phase, list, stop, resume, refresh, refreshing, tookMs } = search;
+  const search = useCommitSearch(path, statesPath, enabled && !halted);
+  const { phase, list, stop, resume, check, reload, refreshing, unanswered } = search;
   useEffect(() => {
     onState(repoId, { phase, list });
     // onState is a fresh closure each render; only a new list or phase is news.
@@ -816,33 +819,40 @@ function RepoCommits({
     else if (enabled && phase === "stopped") resume();
   }, [halted, enabled, phase, stop, resume]);
 
-  // A re-read asked for while the search is stopped or failed is owed until it is through.
+  // Commits of this repo were sent: the state of every listed commit is read again.
   const served = useRef(reread);
   const touched = useRef(false);
   useEffect(() => {
     if (reread === served.current) return;
-    touched.current = true; // commits were sent: what is picked from here on is the reader's
-    if (phase !== "done") return;
     served.current = reread;
-    refresh();
-  }, [reread, phase, refresh]);
+    touched.current = true; // commits were sent: what is picked from here on is the reader's
+    check((list?.commits ?? []).filter((c) => !c.is_merge).map((c) => c.sha));
+    // Only a new send is news; the list is the one of that moment.
+  }, [reread, check]);
   // "Thử lại" / "Tìm tiếp" of this repo: also ends "Dừng tìm", which would stop it at once.
   const again = () => {
     onResume();
     resume();
   };
 
-  // While a review of a listed commit waits or runs, the states are read again; a search that
-  // took long is read again less often.
-  const live = !!list?.commits.some((c) => c.review_status === "queued" || c.review_status === "running");
+  // While a review of a listed commit waits or runs, the state of those commits is read again
+  // from the database (commit-states): GitLab is not searched again.
+  // A commit the database does not answer for (its row is kept under another repo that has
+  // the same sha, a fork) is not asked again: it would be polled for ever.
+  const waiting = (list?.commits ?? []).filter(
+    (c) => (c.review_status === "queued" || c.review_status === "running") && !unanswered.has(c.sha),
+  );
+  const live = waiting.length > 0;
   useEffect(() => {
-    if (phase !== "done" || !live || refreshing) return;
-    const every = Math.max(active ? POLL_MS : POLL_HIDDEN_MS, tookMs * 3);
-    const timer = setInterval(() => {
-      if (!document.hidden) refresh();
-    }, every);
+    if (!live || refreshing) return;
+    const timer = setInterval(
+      () => {
+        if (!document.hidden) check(waiting.map((c) => c.sha));
+      },
+      active ? POLL_MS : POLL_HIDDEN_MS,
+    );
     return () => clearInterval(timer);
-  }, [phase, live, refreshing, active, tookMs, refresh, list]);
+  }, [live, refreshing, active, check, list, unanswered]);
 
   // A search that settles starts with the not-yet-reviewed commits selected (up to the batch
   // limit) unless the reader has picked by hand; a re-read only drops shas that stopped being
@@ -1034,7 +1044,7 @@ function RepoCommits({
                               name={c.author_name}
                               onDone={(note) => {
                                 setLinkNote(note);
-                                refresh();
+                                reload();
                               }}
                             />
                           </>

@@ -35,6 +35,8 @@ from app.api.schemas import (
     BranchOut,
     CommitListOut,
     CommitRowOut,
+    CommitStateOut,
+    CommitStatesIn,
     RepoOut,
     RepoProfileOut,
     ReviewCommitsIn,
@@ -48,7 +50,7 @@ from app.collector.gitlab.extract import _commit as gl_commit
 from app.collector.sync import Enqueuer
 from app.config import Settings, get_settings
 from app.crypto import SecretBox
-from app.models import Account, BusinessProject, Connection, Project, Review, User
+from app.models import Account, BusinessProject, Commit, Connection, Project, Review, User
 from app.models.review import CHANGE_TIME_UNKNOWN
 from app.review.rubric import RUBRIC_VERSION
 from app.webhook.jobs import REVIEW_RETRY, review_job_timeout
@@ -305,8 +307,6 @@ def _row(
     project: Project,
 ) -> CommitRowOut:
     user_id, user_name = author
-    # Its state shows (it blocks a second request); the result only to whoever may see it.
-    seen = review if sees_work(principal, user_id, project.business_project_id) else None
     is_merge = len(raw.get("parent_ids") or []) > 1
     stats = raw.get("stats") or {}
     title = raw.get("title") if isinstance(raw.get("title"), str) else ""
@@ -314,6 +314,35 @@ def _row(
         message = raw.get("message")
         lines = message.splitlines() if isinstance(message, str) else []
         title = lines[0] if lines else ""
+    return CommitRowOut(
+        sha=str(raw["id"]),
+        short_sha=str(raw.get("short_id") or raw["id"][:8]),
+        web_url=raw.get("web_url") if isinstance(raw.get("web_url"), str) else None,
+        title=title[:200],
+        authored_at=raw.get("authored_date") or raw.get("created_at"),
+        author_name=raw.get("author_name"),
+        # For the admin to link an unrecognised author to a person; nobody else needs it.
+        author_email=(raw.get("author_email") or None) if principal.is_admin else None,
+        user_id=user_id,
+        user_name=user_name,
+        is_merge=is_merge,
+        additions=stats.get("additions"),
+        deletions=stats.get("deletions"),
+        **_state(review, user_id, is_merge, principal, project),
+    )
+
+
+def _state(
+    review: Review | None,
+    user_id: int | None,
+    is_merge: bool,
+    principal: Principal,
+    project: Project,
+) -> dict[str, Any]:
+    """A commit's review state and whether the caller may pick it: the part of a listed row
+    that changes while reviews run, the same for the list and for `commit-states`."""
+    # Its state shows (it blocks a second request); the result only to whoever may see it.
+    seen = review if sees_work(principal, user_id, project.business_project_id) else None
     reason: str | None = None
     again = False
     if is_merge:
@@ -331,29 +360,16 @@ def _row(
         }.get(review.status, "đang trong hàng đợi")
     elif not may_request_review(principal, user_id, project.business_project_id):
         reason = "không thuộc quyền review của bạn"
-    return CommitRowOut(
-        sha=str(raw["id"]),
-        short_sha=str(raw.get("short_id") or raw["id"][:8]),
-        web_url=raw.get("web_url") if isinstance(raw.get("web_url"), str) else None,
-        title=title[:200],
-        authored_at=raw.get("authored_date") or raw.get("created_at"),
-        author_name=raw.get("author_name"),
-        # For the admin to link an unrecognised author to a person; nobody else needs it.
-        author_email=(raw.get("author_email") or None) if principal.is_admin else None,
-        user_id=user_id,
-        user_name=user_name,
-        is_merge=is_merge,
-        additions=stats.get("additions"),
-        deletions=stats.get("deletions"),
-        review_id=seen.id if seen else None,
-        review_status=review.status if review else None,
-        review_error=seen.error if seen and seen.status in ("failed", "skipped") else None,
-        score=float(seen.score) if seen and seen.score is not None else None,
-        verdict=seen.verdict if seen else None,
-        reviewable=reason is None,
-        reason=reason,
-        again=again,
-    )
+    return {
+        "review_id": seen.id if seen else None,
+        "review_status": review.status if review else None,
+        "review_error": seen.error if seen and seen.status in ("failed", "skipped") else None,
+        "score": float(seen.score) if seen and seen.score is not None else None,
+        "verdict": seen.verdict if seen else None,
+        "reviewable": reason is None,
+        "reason": reason,
+        "again": again,
+    }
 
 
 # "Ẩn commit đã review": a latest review in these states counts as reviewed.
@@ -476,6 +492,37 @@ def list_commits(
         read_to=read_to,
         next_skip=next_skip,
     )
+
+
+@router.post("/repos/{project_id}/commit-states", response_model=list[CommitStateOut])
+def commit_states(
+    project_id: int,
+    payload: CommitStatesIn,
+    principal: RequestPrincipal,
+    session: SessionDep,
+) -> list[CommitStateOut]:
+    """The review state of commits the request page already lists, read from the database
+    alone: the page asks this while reviews run instead of listing GitLab again. Only commits
+    stored for this repo are answered, and, as in the list, not those of people outside the
+    caller's scope; a sha left out keeps the state the page has (so does a commit whose row
+    is kept under another repo with the same sha, a fork). Whether a commit is a merge comes
+    from the stored row, where it may be unknown: `reviewable` of a merge commit is not to be
+    relied on, the list's (from GitLab) is."""
+    project = visible_repo(session, principal, project_id)
+    shas = list(dict.fromkeys(payload.shas))
+    known = session.execute(
+        select(Commit.sha, Commit.is_merge, Account.user_id)
+        .outerjoin(Account, Account.id == Commit.author_account_id)
+        .where(Commit.project_id == project.id, Commit.sha.in_(shas))
+    ).all()
+    reviews = _latest_reviews(session, [str(sha) for sha, _, _ in known])
+    out: list[CommitStateOut] = []
+    for sha, is_merge, user_id in known:
+        if not may_request_review(principal, user_id, project.business_project_id):
+            continue
+        state = _state(reviews.get(sha), user_id, bool(is_merge), principal, project)
+        out.append(CommitStateOut(sha=sha, **state))
+    return out
 
 
 @dataclass

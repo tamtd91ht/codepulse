@@ -826,6 +826,26 @@ class CommitListOut(BaseModel):
     next_skip: int | None = None
 
 
+class CommitStatesIn(BaseModel):
+    shas: list[Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]] = Field(
+        min_length=1, max_length=500
+    )
+
+
+class CommitStateOut(BaseModel):
+    """The part of a listed commit that changes while its review runs (see CommitRowOut)."""
+
+    sha: str
+    review_id: int | None
+    review_status: str | None
+    review_error: str | None = None
+    score: float | None
+    verdict: str | None
+    reviewable: bool
+    reason: str | None
+    again: bool = False
+
+
 class ReviewCommitsIn(BaseModel):
     ref: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     shas: list[Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{7,40}$")]] = Field(

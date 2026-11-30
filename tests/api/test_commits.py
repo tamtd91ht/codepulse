@@ -575,3 +575,42 @@ def test_a_list_with_more_behind_it_is_read_on_from_next_skip(
     assert by_budget == shas and requests == 5
     assert [c["sha"] for c in tail["commits"]] == shas[449:] and tail["truncated"] is False
     assert past["commits"] == [] and past["next_skip"] is None
+
+
+def test_commit_states_are_read_from_the_database_within_the_callers_scope(
+    client: TestClient, world: World, as_user: Any, db_session: Session, queue: FakeQueue
+) -> None:
+    link_accounts(db_session, world)
+    elsewhere = "f" * 40  # a commit stored for no repo of this dự án
+    db_session.add(Commit(sha=elsewhere, project_id=None))
+    db_session.flush()
+    path = f"/api/v1/repos/{world.project.id}"
+    with respx.mock(assert_all_called=False) as router:
+        gitlab(router)
+        queued = client.post(
+            f"{path}/review-commits", json={"ref": "main", "shas": [A]}, headers=as_user(world.an)
+        ).json()
+    assert queued["queued"] == [A]
+    # From here on GitLab is not asked: no mock is mounted, a call to it would fail the test.
+    asked = {"shas": [A, B, elsewhere, "e" * 40, A]}
+    as_an = client.post(f"{path}/commit-states", json=asked, headers=as_user(world.an)).json()
+    as_admin = client.post(f"{path}/commit-states", json=asked, headers=as_user(world.admin)).json()
+    short = client.post(
+        f"{path}/commit-states", json={"shas": ["abc1234"]}, headers=as_user(world.an)
+    )
+    none = client.post(f"{path}/commit-states", json={"shas": []}, headers=as_user(world.an))
+
+    # An's own commit, once: queued, so not pickable; Binh's, the stranger and the unknown
+    # sha are left out.
+    assert [s["sha"] for s in as_an] == [A]
+    assert (as_an[0]["review_status"], as_an[0]["reviewable"], as_an[0]["reason"]) == (
+        "queued",
+        False,
+        "đang trong hàng đợi",
+    )
+    assert as_an[0]["review_id"] is not None
+    # An admin is answered for every commit stored for this repo, and for no other.
+    by_sha = {s["sha"]: s for s in as_admin}
+    assert set(by_sha) == {A, B}
+    assert (by_sha[B]["review_status"], by_sha[B]["reviewable"]) == ("failed", True)
+    assert short.status_code == 422 and none.status_code == 422
