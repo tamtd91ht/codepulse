@@ -188,3 +188,23 @@ def test_an_argument_that_pastes_a_secret_is_recognised(argument: str) -> None:
 )
 def test_a_normal_argument_is_not_refused(argument: str) -> None:
     assert not looks_secret(argument)
+
+
+def test_a_quote_left_open_fails_fast_and_lines_can_be_kept() -> None:
+    import time
+
+    from app.review.masking import mask_code, mask_config
+
+    began = time.perf_counter()
+    mask_code("x = 'a" + "\\n" * 60)  # was 2^60 steps
+    assert time.perf_counter() - began < 2
+    assert mask_code('a = "x\\"y"') == "a = <chuỗi 4 ký tự>"  # an escaped quote, as before
+
+    source = 'a = 1\ns = """one\ntwo\nthree"""\nb = 2'
+    assert mask_code(source).split("\n")[-1] == "b = 2" and len(mask_code(source).split("\n")) == 3
+    kept = mask_code(source, keep_lines=True).split("\n")
+    assert len(kept) == 5 and kept[4] == "b = 2"
+    pem = "a\n-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----\nb = 2"
+    assert mask_code(pem, keep_lines=True).split("\n")[5] == "b = 2"
+    config = "a: 1\nkey: |\n  line\n  line\nb: 2"
+    assert len(mask_config(config, keep_lines=True).split("\n")) == 5

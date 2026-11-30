@@ -53,9 +53,15 @@ HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 ContextFetcher = Callable[[str], str | None]  # path at the reviewed sha -> file text
 
 
-def redact(text: str) -> str:
+def redact(text: str, keep_lines: bool = False) -> str:
+    """`keep_lines`: what replaces a secret spanning lines (a key block) keeps its line breaks,
+    so the lines after it keep their numbers."""
+
+    def hidden(match: re.Match[str]) -> str:
+        return REDACTED + ("\n" * match.group(0).count("\n") if keep_lines else "")
+
     for pattern in SECRET_PATTERNS:
-        text = pattern.sub(REDACTED, text)
+        text = pattern.sub(hidden, text)
     return ASSIGNMENT.sub(lambda m: f"{m[1]}{m[2]}{REDACTED}{m[2]}", text)
 
 

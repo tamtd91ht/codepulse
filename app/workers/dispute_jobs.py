@@ -28,6 +28,7 @@ from app.models import Connection, FindingDispute, Review, ReviewFinding
 from app.review.dispute_check import (
     MAX_CITED,
     MAX_DIFF_CHARS,
+    MAX_OTHER_CHARS,
     analyse,
     build_prompt,
     cited_commits,
@@ -36,7 +37,7 @@ from app.review.dispute_check import (
     type_names,
 )
 from app.review.masking import is_config, mask_code, mask_config
-from app.review.prepare import prepare, redact
+from app.review.prepare import HUNK_HEADER, prepare, redact
 from app.review.providers import LLMProvider, build_provider
 from app.review.resolve import repo_path
 from app.workers.closure_jobs import TREE_LIMIT, _closeness, _committed, _matches, _named
@@ -63,6 +64,8 @@ MAX_FILE_BYTES = 200_000
 MAX_OTHERS = 3  # other files shown (those the finding or the dispute name)
 MAX_NAMES = 8  # names looked up in the repo's tree
 MAX_TITLE = 200
+MAX_TRIED = 8  # shas looked up in GitLab (hex words that are no commit use these up)
+MAX_READS = 8  # files asked from GitLab for the other files (a wrong name costs one)
 GITLAB_SECONDS = 120  # all GitLab reads of one check
 REVIEW_STATUS = ("queued", "running", "done", "failed", "skipped", "superseded")
 
@@ -83,6 +86,7 @@ class Cited:
     title: str = ""
     when: datetime | None = None
     relation: str | None = None  # a key of RELATION; None: could not be established
+    unreadable: bool = False  # GitLab did not answer (an error, the deadline): not "absent"
     diff: list[Any] = field(default_factory=list)
     reviewed_at: datetime | None = None  # CodePulse's own review of this commit, if any
     reviewed_status: str | None = None
@@ -98,24 +102,63 @@ class Cited:
                 out.append(str(path))
         return out
 
+    @property
+    def old_ranges(self) -> dict[str, tuple[int, int]]:
+        """Per file, the largest block of lines this commit changes, as numbered BEFORE it:
+        where to look in the file at the reviewed commit. One block, not the span of all of
+        them: an import at the top and the fix at line 900 would show neither."""
+        out: dict[str, tuple[int, int]] = {}
+        for entry in self.diff:
+            if not isinstance(entry, dict):
+                continue
+            path = entry.get("old_path") or entry.get("new_path")
+            spans: list[tuple[int, int]] = []
+            for line in str(entry.get("diff") or "").splitlines():
+                header = HUNK_HEADER.match(line)
+                if header is None or int(header[1]) <= 0:
+                    continue  # a new file has no line before the commit
+                count = int(header[2]) if header[2] is not None else 1
+                spans.append((int(header[1]), int(header[1]) + max(count, 1) - 1))
+            if path and spans:
+                out[str(path)] = max(spans, key=lambda span: span[1] - span[0])
+        return out
+
 
 def _stamp(when: datetime | None) -> str:
     return when.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC") if when else "không rõ lúc nào"
 
 
-def read_cited(client: Any, project_id: int, shas: list[str], reviewed_sha: str) -> list[Cited]:
-    """The cited commits and where each stands against the reviewed commit. A commit GitLab
-    does not have stays in the list (`full` None): the model is told, never left to guess."""
+def read_cited(
+    client: Any,
+    project_id: int,
+    shas: list[str],
+    reviewed_sha: str,
+    sure: set[str] | None = None,
+) -> tuple[list[Cited], int]:
+    """(the cited commits and where each stands against the reviewed commit, how many plainly
+    cited ones were not read). `sure`: the shas the author plainly calls a commit (None: all);
+    they are tried first. One of those GitLab does not have, or did not answer for, stays in the
+    list (`full` None, `unreadable`): the model is told which, never left to guess. Any other
+    hex word that gives no commit is dropped: it was no commit."""
     out: list[Cited] = []
-    for sha in shas[:MAX_CITED]:
+    tried = unread = 0
+    for sha in sorted(shas, key=lambda s: sure is not None and s not in sure):
+        plainly = sure is None or sha in sure
+        if len(out) >= MAX_CITED or tried >= MAX_TRIED:
+            unread += plainly
+            continue
+        tried += 1
         cited = Cited(sha)
+        info: Any = None
         try:
             info = client.commit(project_id, sha)
-        except (GitLabError, ValueError):  # ValueError: a 200 that is not JSON (a proxy's page)
-            out.append(cited)
-            continue
+        except GitLabError as exc:
+            cited.unreadable = exc.status_code != 404  # 404 alone means "no such commit"
+        except ValueError:  # a 200 that is not JSON (a proxy's page)
+            cited.unreadable = True
         if not isinstance(info, dict) or not info.get("id"):
-            out.append(cited)
+            if plainly:
+                out.append(cited)
             continue
         cited.full = str(info["id"])
         if any(c.full == cited.full for c in out):
@@ -147,7 +190,7 @@ def read_cited(client: Any, project_id: int, shas: list[str], reviewed_sha: str)
             cited.relation = "after"
         elif base_sha:
             cited.relation = "apart"
-    return out
+    return out, unread
 
 
 def cited_facts(
@@ -163,7 +206,12 @@ def cited_facts(
     facts: list[str] = []
     for c in cited:
         if c.full is None:
-            facts.append(f"Commit {c.sha[:12]} được dẫn: không tìm thấy trong repo này.")
+            why = (
+                "không đọc được từ GitLab (lỗi hoặc quá thời gian): chưa biết gì về nó"
+                if c.unreadable
+                else "không tìm thấy trong repo này"
+            )
+            facts.append(f"Commit {c.sha[:12]} được dẫn: {why}.")
             continue
         parts = [
             RELATION.get(c.relation or "", "không xác định được thứ tự với commit được review")
@@ -265,13 +313,18 @@ def other_files(
     text: str,
     cited_paths: list[str],
     sensitive_paths: list[str],
+    around: dict[str, tuple[int, int]] | None = None,
 ) -> dict[str, str]:
-    """Other files at the reviewed commit that the finding or the dispute name (a path, a file
-    name, a class name), numbered and masked: a finding reported on a caller often has its cause
-    in another file. Files a cited commit touches come first, then the nearest ones. The tree is
-    walked only for a name no cited commit's file answers. Never raises."""
-    paths, names = _named(text)
-    names = (names + [n for n in type_names(text) if n not in names])[:MAX_NAMES]
+    """Other files at the reviewed commit that the dispute or the finding name (a path, a file
+    name, a class name; `text` in the order to honour, the dispute's reason first), numbered and
+    masked: a finding reported on a caller often has its cause in another file. Files a cited
+    commit touches come first, then the nearest ones; class names before looser words. The tree
+    is walked only for a name no cited commit's file answers. A long file is shown around the
+    lines a cited commit changes (`around`), else from its top, and says what part it is. At
+    most MAX_READS files are asked from GitLab. Never raises."""
+    paths, loose = _named(text)
+    types = type_names(text)
+    names = (types + [n for n in loose if n not in types])[:MAX_NAMES]
     wanted = [p for p in map(repo_path, paths) if p]
     pool = list(cited_paths)
     if any(not any(_matches(n, p) for p in pool) for n in names):
@@ -287,22 +340,41 @@ def other_files(
             key=lambda p: (p not in cited_paths, -_closeness(p, finding_path), p),
         )
         wanted += found[:1]
+    # What the repo is known to hold goes first: a wrong name must not use up the reads.
+    ordered = sorted(dict.fromkeys(wanted), key=lambda p: p not in pool)
     shown: dict[str, str] = {}
-    for path in dict.fromkeys(wanted):
-        if len(shown) >= MAX_OTHERS:
+    reads = 0
+    for path in ordered:
+        if len(shown) >= MAX_OTHERS or reads >= MAX_READS:
             break
         if path == finding_path or is_ignored(path, sensitive_paths):
             continue
         if is_ignored(path.rsplit("/", 1)[-1], sensitive_paths):
             continue
+        reads += 1
         try:
             raw = client.file_raw(project_id, path, ref)
         except GitLabError:
             continue  # not there at the reviewed commit (a file the fix adds, a wrong name)
         if len(raw) > MAX_FILE_BYTES or "\x00" in raw:
             continue
-        shown[path] = numbered(
-            mask_config(raw) if is_config(path, sensitive_paths) else mask_code(raw)
+        # Masked whole, every line kept as a line, then cut: the part shown has the file's
+        # own line numbers.
+        masked = (
+            mask_config(raw, max_lines=None, keep_lines=True)
+            if is_config(path, sensitive_paths)
+            else mask_code(raw, max_lines=None, keep_lines=True)
+        )
+        total = len(masked.splitlines())
+        span = (around or {}).get(path)
+        fits = len(masked) + 8 * total <= MAX_OTHER_CHARS  # 8: the number before each line
+        if span is None or fits or span[0] > total:  # past the end: the file was shorter then
+            shown[path] = numbered(masked)
+            continue
+        part, first = numbered_window(masked, span[0], min(span[1], total), MAX_OTHER_CHARS)
+        shown[path] = (
+            f"(chỉ hiện dòng {first}-{first + len(part.splitlines()) - 1}/{total}, quanh chỗ "
+            f"commit được dẫn sửa)\n{part}"
         )
     return shown
 
@@ -399,9 +471,9 @@ def run_dispute_check(
     )
     ref = review.reviewed_sha
     review_created, target_type = review.created_at, review.target_type
-    shas, elsewhere = cited_commits(reason, project_path)
+    shas, elsewhere, sure = cited_commits(reason, project_path)
     named_in = " ".join(
-        str(v) for v in (finding.title, finding.message, finding.suggestion, reason) if v
+        str(v) for v in (reason, finding.title, finding.message, finding.suggestion) if v
     )
     line_start, line_end = finding.line_start, finding.line_end
     sensitive_paths = list(settings.sensitive_paths)
@@ -413,6 +485,7 @@ def run_dispute_check(
 
     source: str | None = None
     cited: list[Cited] = []
+    unread = 0
     others: dict[str, str] = {}
     if connection is not None:
         # Bounded: a GitLab brown-out must not eat the job's time on retries; what could not
@@ -422,10 +495,11 @@ def run_dispute_check(
                 try:
                     text = client.file_raw(external_id, path, ref)
                     if len(text) <= MAX_FILE_BYTES and "\x00" not in text:
+                        # Masked whole: a finding far down a long file still has its lines.
                         text = (
-                            mask_config(text)
+                            mask_config(text, max_lines=None, keep_lines=True)
                             if is_config(path, sensitive_paths)
-                            else mask_code(text)
+                            else mask_code(text, max_lines=None, keep_lines=True)
                         )
                         source, _first = numbered_window(text, line_start, line_end)
                 except GitLabError as exc:
@@ -433,7 +507,7 @@ def run_dispute_check(
                         "dispute check: file not read",
                         extra={"dispute_id": dispute_id, "status": exc.status_code},
                     )
-            cited = read_cited(client, external_id, shas, ref)
+            cited, unread = read_cited(client, external_id, shas, ref, sure)
             others = other_files(
                 client,
                 external_id,
@@ -442,6 +516,7 @@ def run_dispute_check(
                 named_in,
                 [p for c in cited for p in c.paths],
                 sensitive_paths,
+                {p: span for c in reversed(cited) for p, span in c.old_ranges.items()},
             )
     known = [c.full for c in cited if c.full]
     if known:
@@ -456,10 +531,10 @@ def run_dispute_check(
         for c in cited:
             c.reviewed_at, c.reviewed_status = own.get(c.full, (None, None))
         session.commit()  # nothing open while the model works
-    about = cited_facts(cited, path, review_created, max(0, len(shas) - MAX_CITED), len(elsewhere))
-    if shas and connection is None:
+    about = cited_facts(cited, path, review_created, unread, len(elsewhere))
+    if sure and connection is None:
         about.append(
-            f"Có {len(shas)} commit được dẫn nhưng repo chưa có kết nối GitLab: không đọc."
+            f"Có {len(sure)} commit được dẫn nhưng repo chưa có kết nối GitLab: không đọc."
         )
     outcome = analyse(
         provider,

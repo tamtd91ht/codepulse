@@ -167,20 +167,26 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def mask_config(text: str) -> str:
-    """A configuration file as the checker may see it: keys, and for each value only a label."""
+def mask_config(text: str, max_lines: int | None = MAX_LINES, keep_lines: bool = False) -> str:
+    """A configuration file as the checker may see it: keys, and for each value only a label.
+    `keep_lines`: every line of the file gives one line (a hidden one says so), so a line of
+    the result has the number it has in the file."""
     out: list[str] = []
     in_pem = False
     block_indent: int | None = None
     open_quote: str | None = None
-    for line in text.replace("\r\n", "\n").split("\n")[:MAX_LINES]:
+    for line in text.replace("\r\n", "\n").split("\n")[:max_lines]:
         if in_pem:
             if PEM_END.search(line):
                 in_pem = False
+            if keep_lines:
+                out.append("<ẩn: dòng>")
             continue
         if open_quote is not None:  # inside a quoted value that spans lines
             if line.count(open_quote) % 2 == 1:
                 open_quote = None
+            if keep_lines:
+                out.append("<ẩn: dòng>")
             continue
         if PEM_BEGIN.search(line):
             out.append("<ẩn: khối khoá>")
@@ -188,6 +194,8 @@ def mask_config(text: str) -> str:
             continue
         if block_indent is not None:
             if not line.strip() or _indent(line) > block_indent:
+                if keep_lines:
+                    out.append("<ẩn: dòng>")
                 continue  # inside a multi-line value
             block_indent = None
         if not line.strip():
@@ -220,7 +228,9 @@ GUARDED = re.compile(
     r"|dsn|webhook|salt|cookie|session_?id|private|mật\s*khẩu|\bmk\b|khóa|khoá)"
 )
 # A string literal, with its prefix (b"", r"", f"", @"") and escapes; triple quotes too.
-STRING = re.compile(r"(?:\b[rRbBuUfF]{1,2}|@)?(\"\"\"|'''|\"|'|`)((?:\\.|(?!\1)[\s\S])*?)\1")
+# The two alternatives of the body never match the same character (an escape, or anything but
+# a backslash): a quote left open then fails in linear time, not 2^k for k backslashes after it.
+STRING = re.compile(r"(?:\b[rRbBuUfF]{1,2}|@)?(\"\"\"|'''|\"|'|`)((?:\\[\s\S]|(?!\1)[^\\])*?)\1")
 # What stays after a secret's name: dotted references and calls.
 CALL_OR_PATH = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][\w$]*(?=\s*\()")
 VALUE_TOKEN = re.compile(
@@ -232,6 +242,11 @@ RANDOM_TOKEN = re.compile(r"(?<![\w/.-])[A-Za-z0-9+/_=-]{20,}(?![\w/.-])")
 
 def _literal(match: re.Match[str]) -> str:
     return f"<chuỗi {len(match.group(2))} ký tự>"
+
+
+def _literal_lines(match: re.Match[str]) -> str:
+    """A literal spanning lines keeps its line breaks: the lines after it keep their numbers."""
+    return _literal(match) + "\n" * match.group(0).count("\n")
 
 
 def _after_name(line: str) -> str:
@@ -261,16 +276,21 @@ def _random(token: re.Match[str]) -> str:
     return "<ẩn: chuỗi ngẫu nhiên>" if TOKEN_SHAPE.search(text) else text
 
 
-def mask_code(text: str) -> str:
+def mask_code(text: str, max_lines: int | None = MAX_LINES, keep_lines: bool = False) -> str:
     """A source file as the checker may see it: every string literal as its length, values after
     secret names hidden, key blocks and random tokens hidden, the rest through `redact`."""
-    text = STRING.sub(_literal, redact(text.replace("\r\n", "\n")))
+    text = STRING.sub(
+        _literal_lines if keep_lines else _literal,
+        redact(text.replace("\r\n", "\n"), keep_lines=keep_lines),
+    )
     out: list[str] = []
     in_pem = False
-    for line in text.split("\n")[:MAX_LINES]:
+    for line in text.split("\n")[:max_lines]:
         if in_pem:
             if PEM_END.search(line):
                 in_pem = False
+            if keep_lines:
+                out.append("<ẩn: dòng>")
             continue
         if PEM_BEGIN.search(line):
             out.append("<ẩn: khối khoá>")

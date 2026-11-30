@@ -31,11 +31,18 @@ TAGS = ("finding", "khieu_nai", "ma_nguon", "du_kien", "commit_dan", "file_khac"
 MAX_CITED = 3  # commits of a dispute that are read
 MAX_DIFF_CHARS = 30_000  # all cited commits' diffs together
 MAX_OTHER_CHARS = 12_000  # one other file
-# A commit link (".../group/repo/-/commit/<sha>") or a bare sha of 8+ hex characters.
-COMMIT_URL = re.compile(r"https?://[^\s/]+/(\S+?)/-/commit/([0-9a-fA-F]{7,40})")
-BARE_SHA = re.compile(r"(?<![\w/.-])([0-9a-fA-F]{8,40})(?![\w/-])")
-# A class or type name ("MongoPendingCallMetadataRepository"): often the file's name.
-CAMEL = re.compile(r"(?<![\w.])([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)(?![\w])")
+# A commit link (".../group/repo/-/commit/<sha>", or the older ".../group/repo/commit/<sha>")
+# or a bare sha of 7+ hex characters (git's shortest), not a part of a path or a file name.
+COMMIT_URL = re.compile(r"https?://[^\s/]+/(\S+?)(?:/-)?/commit/([0-9a-fA-F]{7,40})")
+BARE_SHA = re.compile(r"(?<![\w/.-])([0-9a-fA-F]{7,40})(?![\w/-]|\.\w)")
+# The word just before a sha that says it is one ("commit 3069cd7", "commit: ..."). Not "hash"
+# or "sha": "md5 hash: 5f4dcc..." is no commit.
+SAID_COMMIT = re.compile(r"commit\s*[:#(]?\s*$", re.IGNORECASE)
+# A class or type name ("MongoPendingCallMetadataRepository", "UserDTO", "JWTFilter"): often
+# the file's name. Upper and lower case mixed, starting with a capital; not ALL_CAPS, not Word.
+CAMEL = re.compile(
+    r"(?<![\w.])((?:[A-Z][a-z0-9]+(?=[A-Z])|[A-Z]{2,}(?=[a-z]))[A-Za-z0-9]*)(?![\w])"
+)
 LINES = re.compile(r"\d+(-\d+)?")
 # Any spelling of a tag of the prompt, opening or closing (case, spaces).
 TAG = re.compile(r"<(\s*/?\s*(?:" + "|".join(TAGS) + r")\b)", re.IGNORECASE)
@@ -110,31 +117,41 @@ class CheckOutcome:
     error: str | None = None
 
 
-def cited_commits(reason: str, project_path: str) -> tuple[list[str], list[str]]:
-    """(shas of this repo, links to commits of other repos) a dispute's reason names, in the
-    order written. A link counts for this repo when its path ends with the repo's."""
+def cited_commits(reason: str, project_path: str) -> tuple[list[str], list[str], set[str]]:
+    """(shas of this repo, links to commits of other repos, the shas the author plainly calls a
+    commit) a dispute's reason names, in the order written. A link counts for this repo when its
+    path ends with the repo's. A sha is plainly one in a link or after the word "commit"; any
+    other hex word (an object id, a checksum, a colour) is only a candidate: tried, and dropped
+    without a word when the repo has no such commit."""
     mine: list[str] = []
+    sure: set[str] = set()
     elsewhere: list[str] = []
     wanted = project_path.strip("/").lower()
 
-    def same(sha: str) -> bool:
+    def take(sha: str, plainly: bool) -> None:
         # One commit written twice (a link and its short sha) is one commit.
-        return any(sha.startswith(m) or m.startswith(sha) for m in mine)
+        known = next((m for m in mine if sha.startswith(m) or m.startswith(sha)), None)
+        if known is None:
+            mine.append(sha)
+            known = sha
+        if plainly:
+            sure.add(known)
 
     for match in COMMIT_URL.finditer(reason):
         path, sha = match.group(1).strip("/").lower(), match.group(2).lower()
         if path == wanted or path.endswith("/" + wanted):
-            if not same(sha):
-                mine.append(sha)
+            take(sha, True)
         elif match.group(0) not in elsewhere:
             elsewhere.append(match.group(0))
-    for match in BARE_SHA.finditer(COMMIT_URL.sub(" ", reason)):
+    rest = COMMIT_URL.sub(" ", reason)
+    for match in BARE_SHA.finditer(rest):
         sha = match.group(1).lower()
-        # A word of hex letters only ("deadbeef", "acceded") or of digits only is not a sha.
-        if sha.isdigit() or sha.isalpha() or same(sha):
-            continue
-        mine.append(sha)
-    return mine, elsewhere
+        plainly = SAID_COMMIT.search(rest[max(0, match.start() - 24) : match.start()]) is not None
+        # A word of hex letters only ("deadbeef") or of digits only (a date, an id) is a sha
+        # only when the author says so.
+        if plainly or not (sha.isdigit() or sha.isalpha()):
+            take(sha, plainly)
+    return mine, elsewhere, sure
 
 
 def type_names(text: str) -> list[str]:
@@ -161,7 +178,9 @@ def numbered(text: str, limit: int = MAX_OTHER_CHARS) -> str:
     return "\n".join(rows)
 
 
-def numbered_window(text: str, start: int | None, end: int | None) -> tuple[str, int]:
+def numbered_window(
+    text: str, start: int | None, end: int | None, limit: int = MAX_SOURCE_CHARS
+) -> tuple[str, int]:
     """The lines around [start, end] (1-based), numbered; returns (text, first line shown)."""
     lines = text.splitlines()
     lo = max(1, (start or 1) - CONTEXT_LINES)
@@ -170,7 +189,7 @@ def numbered_window(text: str, start: int | None, end: int | None) -> tuple[str,
     # those lines are never the ones cut off.
     rows = {n: f"{n:>5} | {lines[n - 1][:MAX_LINE_CHARS]}" for n in range(lo, hi + 1)}
     first, last = (start or 1), (end or start or 1)
-    while sum(len(r) + 1 for r in rows.values()) > MAX_SOURCE_CHARS and len(rows) > 1:
+    while sum(len(r) + 1 for r in rows.values()) > limit and len(rows) > 1:
         far = lo if (first - lo) >= (hi - last) else hi
         rows.pop(far)
         lo, hi = min(rows), max(rows)

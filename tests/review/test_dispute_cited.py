@@ -16,6 +16,11 @@ from app.workers.dispute_jobs import (
     render_cited,
 )
 
+
+def read_cited_(*args: Any) -> list[Cited]:
+    return read_cited(*args)[0]
+
+
 REVIEWED = "a" * 40
 FIX = "3069cd729467d0193513eb82b5945a3db80fa1cc"
 USE_CASE = "src/main/java/voip/usecase/SubmitCallMetadataUseCase.java"
@@ -75,10 +80,19 @@ def test_commits_named_in_a_reason() -> None:
         f"{FIX}. Xem thêm 1a2b3c4d5e, https://gitlab.example.com/other/repo/-/commit/abcdef12 "
         "và deadbeef, 20261130, app/a1b2c3d4e5.py"
     )
-    mine, elsewhere = cited_commits(reason, "vihat/omicx/voip-service")
+    mine, elsewhere, sure = cited_commits(reason, "vihat/omicx/voip-service")
     assert mine == [FIX, "1a2b3c4d5e"]  # no hex word, no date, no part of a path
     assert elsewhere == ["https://gitlab.example.com/other/repo/-/commit/abcdef12"]
-    assert cited_commits("Input đã validate ở dòng trên", "demo/p") == ([], [])
+    assert sure == {FIX}  # the link; the bare word is only a candidate
+    assert cited_commits("Input đã validate ở dòng trên", "demo/p") == ([], [], set())
+    # Git's 7 characters, an older link without "/-/", and words only "commit" makes a sha.
+    assert cited_commits("fix ở commit 3069cd7.", "demo/p") == (["3069cd7"], [], {"3069cd7"})
+    assert cited_commits("xem https://g.example.com/demo/p/commit/3069cd7", "demo/p")[0] == [
+        "3069cd7"
+    ]
+    assert cited_commits(
+        "commit 1234567, commit: deadbeef, md5 hash: cafebabe, 20261130", "demo/p"
+    )[0] == ["1234567", "deadbeef"]
 
 
 def test_type_names_and_a_numbered_file() -> None:
@@ -91,7 +105,7 @@ def test_type_names_and_a_numbered_file() -> None:
 
 def test_where_a_cited_commit_stands() -> None:
     def relation(gitlab: FakeGitLab, reviewed: str = REVIEWED) -> str | None:
-        (cited,) = read_cited(gitlab, 1, [FIX[:8]], reviewed)
+        (cited,) = read_cited_(gitlab, 1, [FIX[:8]], reviewed)
         assert cited.full == FIX and cited.paths == [MONGO, ".env.prod"]
         return cited.relation
 
@@ -104,16 +118,26 @@ def test_where_a_cited_commit_stands() -> None:
     assert relation(same, reviewed=FIX) == "same"
     assert not [c for c in same.calls if c[0] == "merge_base"]
 
-    (missing,) = read_cited(FakeGitLab(), 1, ["0123abcd"], REVIEWED)
+    (missing,) = read_cited_(FakeGitLab(), 1, ["0123abcd"], REVIEWED)
     assert missing.full is None
     # The same commit written twice is read as one; at most MAX_CITED candidates are tried.
-    assert len(read_cited(FakeGitLab(), 1, [FIX, FIX[:10]], REVIEWED)) == 1
-    assert len(read_cited(FakeGitLab(), 1, ["0a1", "0a2", "0a3", "0a4"], REVIEWED)) == 3
+    assert len(read_cited_(FakeGitLab(), 1, [FIX, FIX[:10]], REVIEWED)) == 1
+    assert read_cited(FakeGitLab(), 1, ["0a1", "0a2", "0a3", "0a4"], REVIEWED)[1] == 1
+
+    # A hex word that is no commit (an object id, a checksum) is dropped without a word and
+    # does not push the real commit out; only so many are tried.
+    ids = [f"{n}a{n}b{n}c{n}d" for n in range(6)]
+    found, unread = read_cited(FakeGitLab(), 1, [*ids, FIX], REVIEWED, {FIX})
+    assert [c.full for c in found] == [FIX] and unread == 0
+    gitlab = FakeGitLab()
+    found, unread = read_cited(gitlab, 1, [*ids, "9a9b9c9d", "8a8b8c8d", FIX], REVIEWED, {FIX})
+    assert [c.full for c in found] == [FIX] and unread == 0  # the plain one is tried first
+    assert len([c for c in gitlab.calls if c[0] == "commit"]) == 8
 
 
 def test_facts_say_the_order_the_files_and_the_other_review() -> None:
     created = datetime(2026, 11, 28, 4, 0, tzinfo=UTC)
-    (cited,) = read_cited(FakeGitLab(base=REVIEWED), 1, [FIX], REVIEWED)
+    (cited,) = read_cited_(FakeGitLab(base=REVIEWED), 1, [FIX], REVIEWED)
     cited.reviewed_at = datetime(2026, 11, 28, 4, 2, tzinfo=UTC)
     cited.reviewed_status = "done"
     facts = cited_facts([cited, Cited("0123abcd")], USE_CASE, created, unread=2, elsewhere=1)
@@ -139,12 +163,16 @@ def test_facts_carry_nothing_the_author_wrote() -> None:
 
 def test_a_link_and_its_short_sha_are_one_commit() -> None:
     link = f"https://gitlab.example.com/demo/p/-/commit/{FIX}"
-    assert cited_commits(f"Đã fix ở {FIX[:8]} ({link}), xem {FIX[:10]}", "demo/p") == ([FIX], [])
+    assert cited_commits(f"Đã fix ở {FIX[:8]} ({link}), xem {FIX[:10]}", "demo/p") == (
+        [FIX],
+        [],
+        {FIX},
+    )
 
 
 def test_the_diff_is_shown_without_sensitive_files() -> None:
     settings = Settings()
-    cited = read_cited(FakeGitLab(), 1, [FIX], REVIEWED)
+    cited = read_cited_(FakeGitLab(), 1, [FIX], REVIEWED)
     shown = render_cited(cited, USE_CASE, settings)
     assert shown is not None
     assert f"## Commit {FIX[:12]}: fix: merge the pending row" in shown
@@ -234,3 +262,67 @@ def test_the_prompt_carries_facts_diff_and_other_files_as_data() -> None:
     assert "du_kien" in SYSTEM and "commit_dan" in SYSTEM
     plain = build_prompt(project="p", path="a", finding={}, reason="r", source=None)
     assert "<du_kien>" not in plain.user and "<commit_dan>" not in plain.user
+
+
+def test_a_long_file_keeps_its_lines_and_says_what_part_is_shown() -> None:
+    long = "\n".join(f"int line{n} = {n};" for n in range(1, 1201))
+    gitlab = FakeGitLab()
+    gitlab.files[MONGO] = long
+    name = "MongoPendingCallMetadataRepository"
+    # No cited commit touches it: from the top, and the cut is said with the real line count.
+    top = other_files(gitlab, 1, REVIEWED, USE_CASE, name, [MONGO], [])[MONGO]
+    assert top.startswith("    1 | int line1 = 1;") and "/1200:" in top.splitlines()[-1]
+    # A cited commit changes lines 900-905: that part, with its real numbers.
+    part = other_files(gitlab, 1, REVIEWED, USE_CASE, name, [MONGO], [], {MONGO: (900, 905)})[MONGO]
+    assert part.splitlines()[0].startswith("(chỉ hiện dòng 860-945/1200")
+    assert "  900 | int line900 = 900;" in part and "line1 = 1;" not in part
+    (cited,) = read_cited_(FakeGitLab(), 1, [FIX], REVIEWED)
+    assert cited.old_ranges == {MONGO: (10, 11), ".env.prod": (1, 1)}
+
+
+def test_wrong_names_do_not_use_up_gitlab() -> None:
+    gitlab = FakeGitLab()
+    words = " ".join(f"client/server{n} and/or{n}" for n in range(40))
+    shown = other_files(gitlab, 1, REVIEWED, USE_CASE, f"{words} {MONGO}", [], [])
+    assert len([c for c in gitlab.calls if c[0] == "file"]) <= 8  # MAX_READS
+    assert list(shown) == [MONGO]  # the file the repo holds is read before the wrong names
+
+
+def test_type_names_with_acronyms() -> None:
+    text = "UserDTO, JWTFilter và MongoDBRepository; không phải AFTER_CALL, Review hay HTTP"
+    assert type_names(text) == ["UserDTO", "JWTFilter", "MongoDBRepository"]
+
+
+def test_gitlab_not_answering_is_not_the_commit_missing() -> None:
+    class Down(FakeGitLab):
+        def commit(self, project_id: int, sha: str) -> Any:
+            raise GitLabError("502", status_code=502)
+
+    (cited,) = read_cited_(Down(), 1, [FIX], REVIEWED)
+    assert cited.full is None and cited.unreadable
+    (fact,) = cited_facts([cited], USE_CASE, None)
+    assert "không đọc được từ GitLab" in fact and "không tìm thấy" not in fact
+    (absent,) = read_cited_(FakeGitLab(), 1, ["0123abcd"], REVIEWED)
+    assert not absent.unreadable
+    assert read_cited(Down(), 1, ["0123abcd"], REVIEWED, set()) == ([], 0)  # a mere hex word
+
+
+def test_lines_keep_their_numbers_after_a_literal_spanning_lines() -> None:
+    doc = ['"""', *[f"doc {n}" for n in range(100)], '"""']
+    code = [f"int line{n} = {n};" for n in range(103, 1201)]
+    gitlab = FakeGitLab()
+    gitlab.files[MONGO] = "\n".join(doc + code)
+    name = "MongoPendingCallMetadataRepository"
+    part = other_files(gitlab, 1, REVIEWED, USE_CASE, name, [MONGO], [], {MONGO: (900, 905)})[MONGO]
+    assert "  900 | int line900 = 900;" in part and "/1200," in part.splitlines()[0]
+    # A span past the end of the file as it was then: from the top, not an empty window.
+    past = other_files(gitlab, 1, REVIEWED, USE_CASE, name, [MONGO], [], {MONGO: (5000, 5010)})
+    assert past[MONGO].startswith("    1 | ")
+
+
+def test_the_block_shown_is_one_block_of_the_commit() -> None:
+    diff = (
+        "@@ -3,2 +3,3 @@\n a\n+import x\n b\n@@ -900,10 +901,12 @@\n c\n@@ -950,0 +960,2 @@\n+d\n"
+    )
+    cited = Cited(FIX, full=FIX, diff=[{"old_path": MONGO, "diff": diff}, "junk"])
+    assert cited.old_ranges == {MONGO: (900, 909)}
