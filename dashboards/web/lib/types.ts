@@ -2290,8 +2290,12 @@ export type NotificationKind =
   | "task.commented"
   | "task.status"
   | "task.retest"
+  | "task.unblocked"
+  | "task.review"
+  | "task.test_failed"
   | "task.remind"
   | "task.alert"
+  | "task.incident"
   | "task.digest"
   | "task.summary"
   // A database transaction open too long (app/dbwatch.py): admins only.

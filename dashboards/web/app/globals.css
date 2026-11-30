@@ -7377,7 +7377,7 @@ label.fsel:focus-within,
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--danger);
+  background: var(--danger-strong);
   color: var(--on-danger);
   font-size: 10px;
   font-weight: 700;
@@ -7431,9 +7431,9 @@ button.bell-tab.on {
   min-width: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: var(--danger);
+  background: var(--danger-strong); /* white on --danger is too faint at this size */
   color: var(--on-danger);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 16px;
   text-align: center;

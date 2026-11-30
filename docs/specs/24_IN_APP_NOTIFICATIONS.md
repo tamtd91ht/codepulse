@@ -37,13 +37,13 @@ Khác spec 16 (webhook gửi ra ngoài: Slack, Teams, hệ thống khác, cấu 
 ## 4. API
 - `GET /inbox?limit=&before=&unread=&kind=&group=`: mới nhất trước, phân trang bằng `before` (id); trả `items`, `unread`, `unread_by`, `next_before`. `group` lọc theo nhóm (§6).
 - `GET /inbox/unread-count`: `unread` và `unread_by` (số chưa đọc của từng nhóm, đủ cả 5 nhóm).
-- `POST /inbox/read` `{ids?, group?}`: đánh dấu đã đọc một số, cả một nhóm, hoặc tất cả; chỉ chạm dòng của chính mình. Theo nhóm thì bỏ qua dòng đang tạm ẩn (đúng bằng số trên nút của nhóm).
+- `POST /inbox/read` `{ids?, group?}`: đánh dấu đã đọc một số, cả một nhóm (có cả `ids` thì chỉ những id thuộc nhóm), hoặc tất cả; chỉ chạm dòng của chính mình. Theo nhóm thì bỏ qua dòng đang tạm ẩn (đúng bằng số trên nút của nhóm).
 - Mỗi thông báo (danh sách và stream) mang `group` của nó.
 - Không cần quyền riêng: ai đăng nhập cũng có hộp thư của mình và chỉ thấy của mình.
 
 ## 5. Giao diện
 - **Chuông** ở góc trên bên phải của thanh trên (mọi kích thước màn hình, theo app shell omicx-ui; đổi từ chân thanh bên theo yêu cầu người dùng 2026-11-05), có số chưa đọc (99+). Bấm mở bảng 15 thông báo gần nhất: chưa đọc nền xanh nhạt và chấm xanh; "Đánh dấu đã đọc tất cả"; bấm một dòng thì mở liên kết và đánh dấu đã đọc; "Xem tất cả thông báo" sang trang lịch sử. Esc hoặc bấm ra ngoài để đóng.
-- **Lọc theo loại trong chuông** (user 2026-11-30, §6): hàng nút Tất cả / Review / Khiếu nại / Task / Nhắc việc / Khác ngay dưới tiêu đề, mỗi nút có số chưa đọc của nhóm. Mỗi lần mở chuông bắt đầu ở **Tất cả**. Đang lọc thì bảng đọc 15 thông báo gần nhất **của nhóm đó** (không phải lọc trong 15 dòng chung), nút đánh dấu đã đọc chỉ áp dụng cho nhóm đó, thông báo mới của nhóm khác chỉ tăng số trên nút của nó.
+- **Lọc theo loại trong chuông** (user 2026-11-30, §6): hàng nút Tất cả / Review / Khiếu nại / Task / Nhắc & cảnh báo / Khác ngay dưới tiêu đề, mỗi nút có số chưa đọc của nhóm. Mỗi lần mở chuông bắt đầu ở **Tất cả**. Đang lọc thì bảng đọc 15 thông báo gần nhất **của nhóm đó** (không phải lọc trong 15 dòng chung), nút đánh dấu đã đọc chỉ áp dụng cho nhóm đó, thông báo mới của nhóm khác chỉ tăng số trên nút của nó.
 - **Toast** góc trên phải khi có thông báo mới: loại, tiêu đề, mô tả, viền trái theo sắc thái; tự ẩn sau 6 giây (dừng khi rê chuột / focus), tối đa 3 cái; bấm để mở.
 - Thông báo đến thì các danh sách liên quan đang mở được tải lại (Khiếu nại, Đóng finding, Kết quả review, hoạt động review).
 - **Trang Thông báo** (`/notifications`): lịch sử, lọc Tất cả / Chưa đọc và theo loại, "Tải thêm", "Đánh dấu đã đọc tất cả"; thông báo mới đến khi đang mở trang hiện ngay trên đầu.
@@ -55,9 +55,10 @@ Khác spec 16 (webhook gửi ra ngoài: Slack, Teams, hệ thống khác, cấu 
 |---|---|---|
 | Review | `review` | `review_done`, `review_failed`, `finding_closed` |
 | Khiếu nại | `dispute` | `dispute_new`, `dispute_decided` |
-| Task | `task` | mọi `task.*` do người làm (giao, nhắc tên, bình luận, đổi trạng thái, retest…) |
-| Nhắc việc | `auto` | `task.remind`, `task.alert`, `task.digest`, `task.summary` (do lịch / luật tự gửi) |
+| Task | `task` | mọi `task.*` còn lại: việc xảy ra trên task của mình (giao, nhắc tên, bình luận, đổi trạng thái, retest, hết bị chặn, MR chờ review, testcase Failed…) |
+| Nhắc & cảnh báo | `auto` | `task.remind`, `task.alert`, `task.incident`, `task.digest`, `task.summary` (nhắc hạn, cảnh báo khẩn, tóm tắt: do lịch / luật tự gửi) |
 | Khác | `other` | còn lại (`system.*`, `feedback.*`, loại mới chưa xếp nhóm) |
 
 - **[Quyết định]** Nhóm **suy ra từ `kind`** (`group_of` / `in_group` trong `app/notifications/inbox.py`), không có cột riêng: không migration, thông báo cũ tự thuộc đúng nhóm, không phải đánh lại dữ liệu. Loại mới thêm sau này mặc định vào Task (nếu là `task.*`) hoặc Khác.
-- Trang Thông báo (`/notifications`) vẫn lọc theo từng `kind` như cũ.
+- Trang Thông báo (`/notifications`) vẫn lọc theo từng `kind` như cũ; đang mở thì dòng được đánh dấu đã đọc từ chuông (một dòng, một nhóm, tất cả) đổi theo ngay, và rời danh sách khi đang lọc Chưa đọc.
+- **Triển khai**: `group` nằm trong payload worker publish lên Redis, nên khởi động lại worker cùng lúc với API. Worker còn chạy code cũ gửi thông báo không có `group`: dashboard tạm tính vào Khác cho tới lần đọc lại số (không mất thông báo).

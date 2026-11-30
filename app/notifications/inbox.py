@@ -53,8 +53,12 @@ CLOSED_AS = {
 GROUPS = ("review", "dispute", "task", "auto", "other")
 REVIEW_KINDS = frozenset({"review_done", "review_failed", "finding_closed"})
 DISPUTE_KINDS = frozenset({"dispute_new", "dispute_decided"})
-# Sent by a schedule or a rule, not by a person acting on a task.
-AUTO_KINDS = frozenset({"task.remind", "task.alert", "task.digest", "task.summary"})
+# Reminders, urgent alerts and summaries: sent by a schedule or a rule about one's work as a
+# whole. What happens on a task of one's own (unblocked, an MR to review, a testcase failed)
+# stays with the task updates, though a tick finds it.
+AUTO_KINDS = frozenset(
+    {"task.remind", "task.alert", "task.incident", "task.digest", "task.summary"}
+)
 
 
 def group_of(kind: str) -> str:

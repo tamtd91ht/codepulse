@@ -45,8 +45,12 @@ export const KIND_LABEL: Record<NotificationKind, string> = {
   "task.commented": "Bình luận task",
   "task.status": "Task đổi trạng thái",
   "task.retest": "Cần chạy lại test",
+  "task.unblocked": "Hết bị chặn",
+  "task.review": "MR chờ review",
+  "task.test_failed": "Testcase Failed",
   "task.remind": "Nhắc việc",
   "task.alert": "Cảnh báo task",
+  "task.incident": "Sự cố",
   "task.digest": "Tóm tắt task",
   "task.summary": "Tóm tắt cuối ngày",
   "system.long_transaction": "Transaction DB chạy lâu",
@@ -64,8 +68,12 @@ const KIND_ICON: Record<NotificationKind, IconName> = {
   "task.commented": "edit",
   "task.status": "flag",
   "task.retest": "history",
+  "task.unblocked": "checkCircle",
+  "task.review": "review",
+  "task.test_failed": "alertCircle",
   "task.remind": "calendar",
   "task.alert": "alert",
+  "task.incident": "alert",
   "task.digest": "inbox",
   "task.summary": "calendar",
   "system.long_transaction": "alert",
@@ -84,6 +92,10 @@ const REFRESH: Record<NotificationKind, string[]> = {
   "task.commented": ["/tasks"],
   "task.status": ["/tasks"],
   "task.retest": ["/tasks"],
+  "task.unblocked": ["/tasks"],
+  "task.review": ["/tasks"],
+  "task.test_failed": ["/tasks"],
+  "task.incident": ["/tasks"],
   "task.remind": ["/tasks"],
   "task.alert": ["/tasks"],
   "task.digest": ["/tasks"],
@@ -99,7 +111,7 @@ export const GROUP_LABEL: Record<NoteGroup, string> = {
   review: "Review",
   dispute: "Khiếu nại",
   task: "Task",
-  auto: "Nhắc việc",
+  auto: "Nhắc & cảnh báo",
   other: "Khác",
 };
 const GROUPS = Object.keys(GROUP_LABEL) as NoteGroup[];
@@ -122,6 +134,17 @@ interface InboxState {
   snooze: (id: number) => Promise<void>;
   /** Pages showing the history apply live changes too. */
   subscribe: (listener: (note: InboxNote) => void) => () => void;
+  /** ... and what was marked read from elsewhere (the bell, a toast). */
+  subscribeRead: (listener: (read: ReadMark) => void) => () => void;
+}
+
+/** What a mark read covered: those ids, else every unread row of the group, else every one. */
+export interface ReadMark {
+  ids?: number[];
+  group?: NoteGroup;
+}
+export function isMarked(note: InboxNote, read: ReadMark): boolean {
+  return read.ids ? read.ids.includes(note.id) : !read.group || note.group === read.group;
 }
 
 const InboxContext = createContext<InboxState | null>(null);
@@ -140,6 +163,7 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
   const [recentError, setRecentError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const listeners = useRef(new Set<(note: InboxNote) => void>());
+  const readListeners = useRef(new Set<(read: ReadMark) => void>());
 
   // Answers come back in any order. Counts are whole numbers from the server, each request
   // numbered when sent: one older than the last applied is dropped.
@@ -214,8 +238,9 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
   const markRead = useCallback(
     async (ids?: number[], group?: NoteGroup) => {
       const now = new Date().toISOString();
-      const hit = (n: InboxNote) => (ids ? ids.includes(n.id) : !group || n.group === group);
-      setRecent((list) => list?.map((n) => (hit(n) ? { ...n, read_at: n.read_at ?? now } : n)) ?? list);
+      const read: ReadMark = { ids, group };
+      setRecent((list) => list?.map((n) => (isMarked(n, read) ? { ...n, read_at: n.read_at ?? now } : n)) ?? list);
+      for (const listener of readListeners.current) listener(read);
       changes.current += 1;
       writing.current += 1;
       const ticket = ++countSeq.current;
@@ -325,9 +350,16 @@ export function InboxProvider({ enabled, children }: { enabled: boolean; childre
     };
   }, []);
 
+  const subscribeRead = useCallback((listener: (read: ReadMark) => void) => {
+    readListeners.current.add(listener);
+    return () => {
+      readListeners.current.delete(listener);
+    };
+  }, []);
+
   const value = useMemo(
-    () => ({ unread, unreadBy, recent, filter, recentError, loadRecent, markRead, snooze, subscribe }),
-    [unread, unreadBy, recent, filter, recentError, loadRecent, markRead, snooze, subscribe],
+    () => ({ unread, unreadBy, recent, filter, recentError, loadRecent, markRead, snooze, subscribe, subscribeRead }),
+    [unread, unreadBy, recent, filter, recentError, loadRecent, markRead, snooze, subscribe, subscribeRead],
   );
   return (
     <InboxContext.Provider value={enabled ? value : null}>
@@ -583,7 +615,7 @@ export function NotificationBell({ className }: { className?: string }) {
               );
             })}
           </div>
-          <div className="bell-list">
+          <div className="bell-list" aria-live="polite" aria-busy={recent === null && !recentError}>
             {recentError ? (
               <p className="bell-empty error">
                 {recentError}{" "}

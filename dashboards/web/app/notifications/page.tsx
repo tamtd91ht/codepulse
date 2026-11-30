@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { KIND_LABEL, NoteRow, useInbox } from "@/components/Inbox";
+import { isMarked, KIND_LABEL, NoteRow, useInbox } from "@/components/Inbox";
 import { TaskNotifyPrefs } from "@/components/tasks/TaskNotifyPrefs";
 import { Alert, Card, EmptyState, Loading, PageHeader, Segmented } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -56,6 +56,20 @@ export default function NotificationsPage() {
       setItems((list) => (list ? [note, ...list.filter((n) => n.id !== note.id)] : list));
     });
   }, [inbox, kind]);
+
+  // Marked read from the bell or a toast while this page is open: the rows here follow (a
+  // snoozed row is left alone by a group mark, and is not unread here either way).
+  useEffect(() => {
+    if (!inbox) return;
+    return inbox.subscribeRead((read) => {
+      const now = new Date().toISOString();
+      setItems((list) => {
+        if (!list) return list;
+        if (show === "unread") return list.filter((n) => !isMarked(n, read));
+        return list.map((n) => (isMarked(n, read) && !n.read_at ? { ...n, read_at: now } : n));
+      });
+    });
+  }, [inbox, show]);
 
   async function more() {
     if (!next) return;

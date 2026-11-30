@@ -267,7 +267,11 @@ def test_groups_filter_the_bell_and_count_unread_apart(
     # "Mark read" under a filter clears that group only: one's own rows, and not one snoozed
     # right now (it is out of the bell and of the count, and comes back unread tomorrow).
     add_notes(db_session, world.binh.id, ["task.status"])
-    snoozed = notes(db_session, world.an.id)[-1].id
+    mine = notes(db_session, world.an.id)
+    snoozed = mine[-1].id
+    # Ids with a group: those of the ids that are in the group (here none: a review row).
+    body = {"ids": [mine[0].id], "group": "task"}
+    assert client.post("/api/v1/inbox/read", headers=me, json=body).json()["unread"] == 26
     held = client.post("/api/v1/inbox/snooze", headers=me, json={"ids": [snoozed]}).json()
     assert held["unread"] == 25 and held["unread_by"]["task"] == 19
     left = client.post("/api/v1/inbox/read", headers=me, json={"group": "task"}).json()
@@ -288,6 +292,8 @@ def test_the_api_takes_the_groups_the_counts_report() -> None:
 
 def test_every_kind_has_one_group_in_python_and_in_sql(world: World, db_session: Session) -> None:
     kinds = ["review_failed", "dispute_new", "task.assigned", "task.alert", "task.incident", "x"]
+    kinds += ["task.unblocked", "task.review", "task.test_failed"]
+    assert inbox.group_of("task.incident") == "auto" and inbox.group_of("task.review") == "task"
     kinds += ["task.remind", "task.digest", "task.summary", "task.", "task_x", "tasks.x", "Task.x"]
     kinds += ["system.long_transaction", "feedback.status", "finding_closed"]
     add_notes(db_session, world.an.id, kinds)

@@ -59,7 +59,7 @@ class InboxPage(BaseModel):
 
 class ReadIn(BaseModel):
     ids: list[int] | None = None  # None: every unread one
-    group: Group | None = None  # with no ids: every unread one of this group only
+    group: Group | None = None  # every unread one of this group (of `ids`, when given)
 
 
 class SnoozeIn(BaseModel):
@@ -126,8 +126,8 @@ def unread_count(principal: CurrentPrincipal, session: SessionDep) -> dict[str, 
 
 @router.post("/inbox/read")
 def mark_read(body: ReadIn, principal: CurrentPrincipal, session: SessionDep) -> dict[str, Any]:
-    """Mark some (`ids`), one group (`group`) or all of one's unread notifications read;
-    returns what is left."""
+    """Mark some (`ids`), one group (`group`; of `ids` when both are given) or all of one's
+    unread notifications read; returns what is left."""
     query = update(UserNotification).where(
         UserNotification.user_id == principal.user_id, UserNotification.read_at.is_(None)
     )
@@ -135,6 +135,8 @@ def mark_read(body: ReadIn, principal: CurrentPrincipal, session: SessionDep) ->
         if not body.ids:
             return _unread(session, principal.user_id)
         query = query.where(UserNotification.id.in_(body.ids[:500]))
+        if body.group is not None:
+            query = query.where(in_group(body.group))
     elif body.group is not None:
         # What the group's count shows, no more: a row snoozed right now is not in the bell,
         # so the button over the list does not mark it read behind the person's back.
