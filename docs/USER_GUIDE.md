@@ -98,7 +98,7 @@ Menu **Task** (docs/specs/31) quản lý việc của dự án như Jira, độc
 
 ## 3b. Yêu cầu review và kết luận merge
 
-- Menu **Yêu cầu review**: chọn repo, branch, người (bỏ trống = mọi người bạn được review) và khoảng thời gian, bấm *Xem commit* rồi *Review N commit*. Kết quả hiện ngay trên bảng khi xong và lưu như review tự động. Bạn review được việc của mình; lead thêm người mình lead; admin mọi người.
+- Menu **Yêu cầu review**: chọn repo, branch, người (bỏ trống = mọi người bạn được review) và khoảng thời gian, bấm *Xem commit* rồi *Review N commit*. Trang tìm hết commit khớp bộ lọc trong khoảng ngày đã chọn (khoảng dài sẽ mất một lúc): trong lúc tìm các nút bị khoá và có thanh tiến độ, bấm *Dừng tìm* để dùng luôn phần đã tìm thấy; tìm xong có thông báo ngay dưới nút Review. Kết quả hiện ngay trên bảng khi xong và lưu như review tự động. Bạn review được việc của mình; lead thêm người mình lead; admin mọi người.
 - Mỗi review có **kết luận merge**: ✅ APPROVE (không có critical/high), ⚠️ FIX REQUIRED (có high), ❌ BLOCK (có critical), kèm risk = critical×10 + high×3 + medium×1. Điểm 0–100 vẫn là chỉ số theo dõi theo thời gian; kết luận là câu trả lời cho một thay đổi cụ thể. Khiếu nại được chấp nhận sẽ cập nhật cả điểm lẫn kết luận.
 - Mục *Thay đổi làm gì và có đúng hướng không* là nhận xét thiết kế của reviewer (đúng với mô tả MR chưa, over/under-engineering, quan ngại kiến trúc), không tính vào điểm.
 - Finding có nhãn quy tắc (ví dụ *Tenant isolation*) nghĩa là vi phạm quy tắc do admin/lead của dự án đặt.

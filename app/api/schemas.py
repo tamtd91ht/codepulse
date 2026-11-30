@@ -810,7 +810,9 @@ class CommitListOut(BaseModel):
     ref: str
     commits: list[CommitRowOut]
     hidden: int  # commits by people outside the caller's scope
-    truncated: bool  # more commits exist in the window than `limit`
+    # More commits lie behind this list (it is full, or the read ran out of budget): the
+    # same as `next_skip` being set.
+    truncated: bool
     batch_max: int  # REVIEW_BATCH_MAX: how many may be queued in one request
     limit: int = 200  # commits listed per repo at most (Admin > Cấu hình review)
     reviewed_hidden: int = 0  # left out by `exclude_reviewed` (reviewed or being reviewed)
@@ -818,6 +820,10 @@ class CommitListOut(BaseModel):
     # Set when a filtered read ran out of budget before the window ended: the commit date it
     # got back to. Ending the window there reads the rest.
     read_until: datetime | None = None
+    # The commit date of the oldest commit this read looked at (how far back it got).
+    read_to: datetime | None = None
+    # Set when more commits lie behind this list: `skip` for the request that reads on.
+    next_skip: int | None = None
 
 
 class ReviewCommitsIn(BaseModel):

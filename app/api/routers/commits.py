@@ -361,7 +361,9 @@ REVIEWED_OR_RUNNING = ("done", "queued", "running")
 # With a filter on (reviewed left out, or only some people), GitLab is read page by page until
 # the list is full or the window ends: the commits wanted may all lie behind thousands that
 # the filter drops. Two bounds keep one request from pinning a worker; a read they cut short
-# says how far back it got (`read_until`), so the rest is reached by ending the window there.
+# says how far back it got (`read_until`). Every list that has more behind it (cut short, or
+# full) answers `next_skip`: the same request with `skip` set to it reads on from there, which
+# is how the request page lists everything a filter matches, one bounded request at a time.
 SCAN_CHUNK = 100  # one GitLab page; reviews and authors are looked up per chunk
 SCAN_MAX = 20_000
 SCAN_SECONDS = 30.0
@@ -380,13 +382,18 @@ def list_commits(
     user_id: Annotated[list[int] | None, Query()] = None,
     limit: Annotated[int | None, Query(ge=1, le=2000)] = None,
     exclude_reviewed: bool = False,
+    skip: Annotated[int, Query(ge=0, le=5_000_000)] = 0,
 ) -> CommitListOut:
     """Recent commits of a branch, straight from GitLab, with who wrote them and whether a
     review exists. People outside your scope are left out (and counted in `hidden`).
     `limit`: at most REVIEW_COMMITS_LIST_MAX (Admin > Cấu hình review), its default.
     `exclude_reviewed`: commits already reviewed or being reviewed are left out (counted in
     `reviewed_hidden`). With it or `user_id`, GitLab is read on until `limit` commits pass the
-    filter or the window ends (see SCAN_MAX / SCAN_SECONDS and `read_until`)."""
+    filter or the window ends (see SCAN_MAX / SCAN_SECONDS and `read_until`).
+    `skip`: leave out that many of the newest commits GitLab lists; a list with more behind it
+    answers `next_skip`, the `skip` that reads on from where this one ended. It is an offset
+    into a live list: commits pushed between two requests are met again (the reader keeps a
+    sha once), and history rewritten meanwhile (a force-push) can leave some out."""
     project = visible_repo(session, principal, project_id)
     connection = _connection(session, project)
     from app.admin_settings import effective
@@ -405,10 +412,12 @@ def list_commits(
     hidden = reviewed_hidden = scanned = passed = 0
     truncated = False
     read_until: str | None = None
+    read_to: str | None = None
+    next_skip: int | None = None
     started = time.monotonic()
     try:
         with _client(box, connection) as client:
-            stream = client.iter_commits_on_ref(project.external_id, ref, since, until)
+            stream = client.iter_commits_on_ref(project.external_id, ref, since, until, skip)
             while not truncated:
                 chunk = list(islice(stream, SCAN_CHUNK))
                 if not chunk:
@@ -419,6 +428,7 @@ def list_commits(
                 )
                 for c in chunk:
                     scanned += 1
+                    read_to = c.get("committed_date") or c.get("created_at") or read_to
                     review = reviews.get(str(c["id"]))
                     if (
                         exclude_reviewed
@@ -433,6 +443,7 @@ def list_commits(
                         continue
                     if passed == limit:  # one more than the list holds: there is more
                         truncated = True
+                        next_skip = skip + scanned - 1  # this one is read again
                         break
                     passed += 1
                     # Other people's commits are not even listed for members; managers/admins
@@ -446,6 +457,7 @@ def list_commits(
                     # Out of budget with the list not full: more only if GitLab has another.
                     if next(stream, None) is not None:
                         truncated = True
+                        next_skip = skip + scanned
                         last = chunk[-1]
                         read_until = last.get("committed_date") or last.get("created_at")
                     break
@@ -461,6 +473,8 @@ def list_commits(
         reviewed_hidden=reviewed_hidden,
         scanned=scanned,
         read_until=read_until,
+        read_to=read_to,
+        next_skip=next_skip,
     )
 
 

@@ -531,6 +531,7 @@ def test_leaving_reviewed_commits_out_reads_on_until_the_unreviewed_ones_are_rea
     assert [c["sha"] for c in first["commits"]] == unreviewed[:20]
     assert first["truncated"] is True and first["reviewed_hidden"] == 650
     assert first["read_until"] is None
+    assert first["next_skip"] == 670 and everything["next_skip"] is None
     assert [c["sha"] for c in everything["commits"]] == unreviewed
     assert everything["truncated"] is False and everything["scanned"] == 700
     # No filter: the newest `limit`, one page read.
@@ -538,3 +539,39 @@ def test_leaving_reviewed_commits_out_reads_on_until_the_unreviewed_ones_are_rea
     assert plain["truncated"] is True and plain["scanned"] == 21
     assert cut["commits"] == [] and cut["truncated"] is True and cut["scanned"] == 200
     assert cut["read_until"] == "2026-09-29T10:00:00Z"
+    assert cut["next_skip"] == 200 and cut["read_to"] == "2026-09-29T10:00:00Z"
+
+
+def test_a_list_with_more_behind_it_is_read_on_from_next_skip(
+    client: TestClient, world: World, as_user: Any, db_session: Session, monkeypatch: Any
+) -> None:
+    # 450 commits nobody reviewed: read 20 a request, then with a scan budget of one page.
+    shas = [f"{i:040x}" for i in range(1, 451)]
+    path = f"/api/v1/repos/{world.project.id}/commits"
+    admin = as_user(world.admin)
+
+    def read_all(params: dict[str, Any]) -> tuple[list[str], int]:
+        found: list[str] = []
+        skip: int | None = 0
+        requests = 0
+        while skip is not None:
+            body = client.get(path, params={**params, "skip": skip}, headers=admin).json()
+            requests += 1
+            assert body["next_skip"] is None or body["next_skip"] > skip  # always moves on
+            assert (body["next_skip"] is not None) == body["truncated"]
+            found += [c["sha"] for c in body["commits"]]
+            skip = body["next_skip"]
+        return found, requests
+
+    with respx.mock(assert_all_called=False) as router:
+        gitlab(router)
+        _paged_commits(router, shas)
+        by_limit, _ = read_all({"ref": "main", "limit": 20})
+        monkeypatch.setattr("app.api.routers.commits.SCAN_MAX", 100)
+        by_budget, requests = read_all({"ref": "main", "exclude_reviewed": "true", "limit": 200})
+        tail = client.get(path, params={"ref": "main", "skip": 449}, headers=admin).json()
+        past = client.get(path, params={"ref": "main", "skip": 450}, headers=admin).json()
+    assert by_limit == shas  # each commit once, none left out between two requests
+    assert by_budget == shas and requests == 5
+    assert [c["sha"] for c in tail["commits"]] == shas[449:] and tail["truncated"] is False
+    assert past["commits"] == [] and past["next_skip"] is None

@@ -1098,6 +1098,10 @@ export interface CommitList {
   scanned?: number; // commits read from GitLab to build the list
   /** A filtered read that ran out of budget: the commit date it got back to (older ones unread). */
   read_until?: string | null;
+  /** The commit date of the oldest commit this read looked at. */
+  read_to?: string | null;
+  /** More commits lie behind this list: the `skip` that reads on from where it ended. */
+  next_skip?: number | null;
 }
 
 export interface ReviewCommitsResult {

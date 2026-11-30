@@ -1,17 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useMemo, useState } from "react";
-import { useSWRConfig } from "swr";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { type DayRange, DateRangePicker } from "@/components/DateRangePicker";
-import { Icon } from "@/components/icons";
+import { Icon, IconButton } from "@/components/icons";
 import { LinkAuthor } from "@/components/LinkAuthor";
 import { MultiSelect } from "@/components/MultiSelect";
 import { announceReviewQueued } from "@/components/ReviewActivity";
 import { Alert, Avatar, Card, EmptyState, Loading, PageHeader, Pill } from "@/components/ui";
 import { ApiError, api, qs, useApi } from "@/lib/api";
+import { type SearchPhase, useCommitSearch } from "@/lib/commitSearch";
 import { VERDICT_LABEL, dateTime, localDay, relative, shiftDays, thisMonth } from "@/lib/format";
 import type { Branch, CommitList, CommitRow, Person, Repo, ReviewCommitsResult } from "@/lib/types";
 
@@ -30,8 +30,12 @@ function quickPicks(today: string): { label: string; range: DayRange }[] {
 const ALL = "all";
 const POLL_MS = 10_000;
 const POLL_HIDDEN_MS = 60_000; // a tab not shown asks GitLab less often
-// Commit lists fetched at once (each asks GitLab): the next repo starts when one is in.
+// Repos searched at once (each asks GitLab): the next one starts when one is through.
 const LOAD_AT_ONCE = 4;
+const ROWS_AT_ONCE = 200; // rows drawn first, then "Hiện thêm": a long window finds thousands
+const NOTICE_MS = 12_000; // how long "Đã tìm xong" stays up by itself
+const count = (n: number) => n.toLocaleString("vi-VN");
+const dayOf = (ms: number) => new Date(ms).toLocaleDateString("vi-VN");
 
 /** Local days to the API's window: from the start of `from`; up to now when `to` is today. */
 function sinceOf(range: DayRange): { since?: string; until?: string } {
@@ -109,8 +113,27 @@ interface Scope {
   ref: string;
   params: string;
   repos: number[];
+  /** The window asked for, to say how far through it the search is (no start: not known). */
+  sinceMs: number | null;
+  untilMs: number;
 }
 const commitsPath = (repoId: number, params: string) => `/repos/${repoId}/commits?${params}`;
+
+/** What one repo's search has come to, as its tab reports it. */
+interface RepoState {
+  phase: SearchPhase;
+  list: CommitList | undefined;
+}
+const through = (phase: SearchPhase | undefined) => phase === "done" || phase === "error";
+
+/** 0..1 of the window read: GitLab lists newest first, so the last date read says how far. */
+function progressOf(state: RepoState | undefined, scope: Scope): number | null {
+  if (state?.phase === "done") return 1;
+  if (scope.sinceMs === null) return null;
+  const at = state?.list?.read_to ? Date.parse(state.list.read_to) : Number.NaN;
+  if (Number.isNaN(at) || scope.untilMs <= scope.sinceMs) return 0;
+  return Math.min(0.99, Math.max(0, (scope.untilMs - at) / (scope.untilMs - scope.sinceMs)));
+}
 
 type Outcome = ReviewCommitsResult | { error: string };
 
@@ -118,7 +141,6 @@ type Outcome = ReviewCommitsResult | { error: string };
 export default function RequestReviewPage() {
   const repos = useApi<Repo[]>("/repos");
   const people = useApi<Person[]>("/people?for=review");
-  const { mutate } = useSWRConfig();
   const [bp, setBp] = useState(ALL);
   const [repoIds, setRepoIds] = useState<number[]>([]);
   const [branch, setBranch] = useState("");
@@ -128,10 +150,13 @@ export default function RequestReviewPage() {
   const [excludeReviewed, setExcludeReviewed] = useState(false);
   const [scope, setScope] = useState<Scope | null>(null);
   const [tab, setTab] = useState<number | null>(null);
-  const [lists, setLists] = useState<Record<number, CommitList | undefined>>({});
-  // The per-repo cap the server applied (REVIEW_COMMITS_LIST_MAX, Admin › Cấu hình review).
-  const listLimit = Object.values(lists).find((l) => l?.limit)?.limit;
-  const [failed, setFailed] = useState<Record<number, boolean>>({});
+  const [states, setStates] = useState<Record<number, RepoState>>({});
+  // "Dừng tìm": every search stops where it is and keeps what it found, until "Tìm tiếp".
+  const [halted, setHalted] = useState(false);
+  // Bumped per repo after its commits were queued: its tab reads the review states again.
+  const [reread, setReread] = useState<Record<number, number>>({});
+  // "Đã tìm xong" is shown for the scope with this seq (once per search).
+  const [notice, setNotice] = useState<number | null>(null);
   const [selected, setSelected] = useState<Record<number, Set<string>>>({});
   const [outcomes, setOutcomes] = useState<Record<number, Outcome> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -193,23 +218,29 @@ export default function RequestReviewPage() {
     if (until) params.set("until", until);
     for (const id of who) params.append("user_id", String(id));
     if (excludeReviewed) params.set("exclude_reviewed", "true");
-    const next: Scope = { seq: (scope?.seq ?? 0) + 1, ref: branch.trim(), params: params.toString(), repos: picked.map((r) => r.id) };
-    if (scope && next.params === scope.params && next.repos.join() === scope.repos.join()) {
-      // Same scope again = refresh every tab.
-      for (const id of next.repos) void mutate(commitsPath(id, next.params));
-      return;
-    }
+    // Every submit is a new search (the same scope again reads GitLab again from the start).
+    const next: Scope = {
+      seq: (scope?.seq ?? 0) + 1,
+      ref: branch.trim(),
+      params: params.toString(),
+      repos: picked.map((r) => r.id),
+      sinceMs: since ? Date.parse(since) : null,
+      untilMs: until ? Date.parse(until) : Date.now(),
+    };
     setSelected({});
-    setLists({});
-    setFailed({});
+    setStates({});
+    setHalted(false);
+    setNotice(null);
     setScope(next);
     setTab(next.repos[0]);
   }
 
-  const onList = (repoId: number, list: CommitList | undefined, error: boolean) => {
-    setLists((prev) => ({ ...prev, [repoId]: list }));
-    setFailed((prev) => ({ ...prev, [repoId]: error }));
-  };
+  const onState = (repoId: number, state: RepoState) => setStates((prev) => ({ ...prev, [repoId]: state }));
+  const lists = useMemo(() => {
+    const out: Record<number, CommitList | undefined> = {};
+    for (const [id, s] of Object.entries(states)) out[Number(id)] = s.list;
+    return out;
+  }, [states]);
   const setRepoSelected = (repoId: number, update: (prev: Set<string>) => Set<string>) =>
     setSelected((prev) => ({ ...prev, [repoId]: update(prev[repoId] ?? new Set()) }));
 
@@ -222,11 +253,37 @@ export default function RequestReviewPage() {
   const againCount = chosen.reduce((n, c) => n + c.rows.filter((r) => r.again).length, 0);
   const tooMany = chosen.filter((c) => c.rows.length > c.max);
   const reposChosen = chosen.filter((c) => c.rows.length > 0).length;
-  // Repos whose commit list is in (or failed): the next ones may start loading.
-  const settled = (scope?.repos ?? []).filter((id) => lists[id] !== undefined || failed[id]).length;
+  // Repos searched to the end (or failed): the next ones may start.
+  const settled = (scope?.repos ?? []).filter((id) => through(states[id]?.phase)).length;
+  const pending = scope ? scope.repos.length - settled : 0;
+  // Searching: some repo is not through and nobody stopped it. The buttons that act on the
+  // result wait for it, so nothing is sent on a list that is still growing.
+  const searching = pending > 0 && !halted;
+  const found = (scope?.repos ?? []).reduce((n, id) => n + (lists[id]?.commits.length ?? 0), 0);
+  const scanned = (scope?.repos ?? []).reduce((n, id) => n + (lists[id]?.scanned ?? 0), 0);
+  const failedRepos = (scope?.repos ?? []).filter((id) => states[id]?.phase === "error").length;
+  const parts = scope ? scope.repos.map((id) => progressOf(states[id], scope)) : [];
+  const progress =
+    parts.length && parts.every((p) => p !== null) ? parts.reduce<number>((n, p) => n + (p ?? 0), 0) / parts.length : null;
+  // The oldest date any running search has reached, for "tới ngày dd/mm".
+  const reachedMs = (scope?.repos ?? [])
+    .filter((id) => !through(states[id]?.phase))
+    .reduce<number | null>((min, id) => {
+      const at = Date.parse(lists[id]?.read_to ?? "");
+      return Number.isNaN(at) ? min : min === null ? at : Math.min(min, at);
+    }, null);
+
+  // The search of this scope has just come to its end: say so once, at the button to press next.
+  const wasSearching = useRef(false);
+  const seq = scope?.seq ?? null;
+  useEffect(() => {
+    if (wasSearching.current && !searching && !halted && seq !== null && pending === 0) setNotice(seq);
+    wasSearching.current = searching;
+  }, [searching, halted, seq, pending]);
 
   async function queue() {
-    if (!scope || total === 0 || tooMany.length) return;
+    if (!scope || searching || total === 0 || tooMany.length) return;
+    setNotice(null);
     if (againCount > 0) {
       // Reviewing again spends LLM budget on work that has a result: say how much, by verdict.
       const byVerdict = new Map<string, number>();
@@ -275,7 +332,11 @@ export default function RequestReviewPage() {
         return next;
       });
       if (Object.values(out).some((o) => !("error" in o) && o.queued.length)) announceReviewQueued();
-      await Promise.all(sent.map((c) => mutate(commitsPath(c.id, scope.params))));
+      setReread((prev) => {
+        const next = { ...prev };
+        for (const c of sent) next[c.id] = (next[c.id] ?? 0) + 1;
+        return next;
+      });
     } finally {
       setBusy(false);
     }
@@ -423,10 +484,25 @@ export default function RequestReviewPage() {
 
             <div className="rq-foot">
               <span className="muted small">
-                Danh sách lấy thẳng từ GitLab, {listLimit ? `tối đa ${listLimit}` : "số"} commit mỗi repo theo cấu hình (Admin › Cấu hình review).
+                Tìm hết commit khớp bộ lọc trong khoảng ngày đã chọn, đọc thẳng từ GitLab. Khoảng ngày dài hoặc repo lớn sẽ mất một
+                lúc; dừng lúc nào cũng được.
               </span>
-              <button className={scope ? undefined : "primary ink"} type="submit" disabled={busy || picked.length === 0 || !branch.trim()}>
-                <Icon name="search" size={14} /> Xem commit
+              <button
+                className={scope ? undefined : "primary ink"}
+                type="submit"
+                disabled={busy || searching || picked.length === 0 || !branch.trim()}
+                aria-busy={searching}
+                title={searching ? "Đang tìm, chờ tìm xong hoặc bấm Dừng tìm" : undefined}
+              >
+                {searching ? (
+                  <>
+                    <span className="spinner inline" aria-hidden="true" /> Đang tìm…
+                  </>
+                ) : (
+                  <>
+                    <Icon name="search" size={14} /> Xem commit
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -441,18 +517,70 @@ export default function RequestReviewPage() {
           collapsible={false}
           subtitle={`${scope.repos.length} repo · đang chọn ${total} commit${reposChosen > 1 ? ` ở ${reposChosen} repo` : ""}${tooMany.length ? ` · ${tooMany.map((c) => `${byId.get(c.id)?.path_with_namespace ?? c.id} quá ${c.max}`).join(", ")}, bỏ bớt để gửi` : ""}`}
           actions={
-            <button
-              className="primary"
-              type="button"
-              disabled={busy || total === 0 || tooMany.length > 0}
-              title={tooMany.length ? "Mỗi repo có giới hạn số commit mỗi lần" : undefined}
-              onClick={() => void queue()}
-            >
-              {busy ? "Đang đưa vào hàng đợi…" : `Review ${total} commit`}
-            </button>
+            <span className="rq-anchor">
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || searching || total === 0 || tooMany.length > 0}
+                title={
+                  searching
+                    ? "Đang tìm commit, chờ tìm xong rồi chọn"
+                    : tooMany.length
+                      ? "Mỗi repo có giới hạn số commit mỗi lần"
+                      : undefined
+                }
+                onClick={() => void queue()}
+              >
+                {busy ? "Đang đưa vào hàng đợi…" : searching ? "Đang tìm…" : `Review ${total} commit`}
+              </button>
+              {notice === scope.seq && !searching && (
+                <FoundNotice
+                  found={found}
+                  picked={total}
+                  repos={scope.repos.length}
+                  failed={failedRepos}
+                  onClose={() => setNotice(null)}
+                />
+              )}
+            </span>
           }
           flush
         >
+          {(searching || (halted && pending > 0)) && (
+            <div className={`rq-search${halted ? " paused" : ""}`}>
+              <div className="rq-search-line">
+                {halted ? <Icon name="stop" size={14} /> : <span className="spinner" aria-hidden="true" />}
+                <strong>{halted ? "Đã dừng tìm" : "Đang tìm commit khớp bộ lọc…"}</strong>
+                <span className="muted small">
+                  {scope.repos.length > 1 ? `${settled}/${scope.repos.length} repo xong · ` : ""}
+                  đã đọc {count(scanned)} commit
+                  {reachedMs !== null ? `, tới ngày ${dayOf(reachedMs)}` : ""} · tìm thấy {count(found)}
+                </span>
+                <span className="spacer" />
+                <button type="button" className="sm" onClick={() => setHalted(!halted)}>
+                  {halted ? "Tìm tiếp" : "Dừng tìm"}
+                </button>
+              </div>
+              <div
+                className={`rq-bar${progress === null && !halted ? " unknown" : ""}`}
+                role="progressbar"
+                aria-label="Tiến độ tìm commit"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress === null ? undefined : Math.round(progress * 100)}
+              >
+                <span style={progress === null ? undefined : { width: `${Math.max(2, Math.round(progress * 100))}%` }} />
+              </div>
+              {halted && (
+                <span className="muted small">
+                  Các commit đã tìm thấy vẫn chọn và gửi review được; bấm Tìm tiếp để đọc phần còn lại.
+                </span>
+              )}
+            </div>
+          )}
+          <span className="sr-only" role="status">
+            {searching ? "Đang tìm commit" : halted && pending > 0 ? "Đã dừng tìm" : ""}
+          </span>
           {againCount > 0 && (
             <div style={{ padding: "0 18px" }}>
               <Alert tone="warning">
@@ -487,6 +615,7 @@ export default function RequestReviewPage() {
           <div className="tabs repo-tabs" role="tablist" aria-label="Repo" onKeyDown={onTabKey} style={{ padding: "0 18px" }}>
             {scope.repos.map((id) => {
               const list = lists[id];
+              const phase = states[id]?.phase ?? "waiting";
               const n = chosen.find((c) => c.id === id)?.rows.length ?? 0;
               const on = id === activeTab;
               return (
@@ -503,12 +632,24 @@ export default function RequestReviewPage() {
                   title={byId.get(id)?.path_with_namespace}
                 >
                   {byId.get(id)?.path_with_namespace ?? `#${id}`}
-                  {failed[id] && !list ? (
+                  {phase === "error" ? (
                     <span className="error small"> lỗi</span>
+                  ) : phase === "searching" && !halted ? (
+                    <span className="muted small" title="Đang tìm">
+                      {" "}
+                      <span className="spinner inline" aria-hidden="true" />
+                      {list ? ` ${list.commits.length}` : ""}
+                      <span className="sr-only"> đang tìm</span>
+                    </span>
+                  ) : phase !== "done" ? (
+                    <span className="muted small" title={halted ? "Đã dừng tìm" : "Chờ tới lượt tìm"}>
+                      {" "}
+                      {list ? `${list.commits.length}…` : "chờ"}
+                    </span>
                   ) : (
                     <span className="muted small" title={list ? `đã chọn ${n} trên ${list.commits.length} commit` : undefined}>
                       {" "}
-                      {list ? (n ? `${n}/${list.commits.length}` : list.commits.length) : "…"}
+                      {list ? (n ? `${n}/${list.commits.length}` : list.commits.length) : 0}
                     </span>
                   )}
                 </button>
@@ -519,13 +660,17 @@ export default function RequestReviewPage() {
             <RepoCommits
               key={`${scope.seq}:${id}`}
               repoId={id}
+              path={commitsPath(id, scope.params)}
               // A few at a time (LOAD_AT_ONCE), the shown tab always: many repos must not ask
               // GitLab all at once.
-              path={id === activeTab || index < settled + LOAD_AT_ONCE ? commitsPath(id, scope.params) : null}
+              enabled={id === activeTab || index < settled + LOAD_AT_ONCE}
+              halted={halted}
+              reread={reread[id] ?? 0}
               active={id === activeTab}
               selected={selected[id] ?? new Set()}
               setSelected={(update) => setRepoSelected(id, update)}
-              onList={onList}
+              onState={onState}
+              onResume={() => setHalted(false)}
             />
           ))}
         </Card>
@@ -534,92 +679,216 @@ export default function RequestReviewPage() {
   );
 }
 
-/** One repo's tab: it fetches (and polls while a review of it runs) even when not shown, so the tab counts are live. */
+/**
+ * "Đã tìm xong", said once at the button to press next. When that button is off screen (the
+ * reader scrolled down a long list) it shows as a toast at the top instead, with a way back up.
+ */
+function FoundNotice({
+  found,
+  picked,
+  repos,
+  failed,
+  onClose,
+}: {
+  found: number;
+  picked: number;
+  repos: number;
+  failed: number;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const [floating, setFloating] = useState(false);
+  useEffect(() => {
+    const anchor = box.current?.parentElement?.getBoundingClientRect();
+    if (anchor) setFloating(anchor.bottom < 0 || anchor.top > window.innerHeight);
+    const timer = setTimeout(() => close.current(), NOTICE_MS);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") close.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  const none = found === 0;
+  const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return (
+    <div ref={box} className={`rq-notice${floating ? " floating" : ""}${none || failed ? " warn" : ""}`} role="status">
+      <Icon name={none ? "info" : "checkCircle"} size={18} />
+      <div className="rq-notice-body">
+        <strong>{none ? "Không có commit nào khớp bộ lọc" : "Đã tìm xong"}</strong>
+        <span>
+          {none
+            ? "Thử khoảng ngày rộng hơn, branch khác hoặc bỏ lọc thành viên."
+            : `Tìm thấy ${count(found)} commit${repos > 1 ? ` ở ${repos} repo` : ""}. ` +
+              (picked
+                ? `Đã chọn sẵn ${count(picked)} commit chưa review: xem lại danh sách rồi bấm Review ${count(picked)} commit.`
+                : "Chưa chọn commit nào: tick commit cần review rồi bấm Review.")}
+          {failed > 0 && ` ${failed} repo tìm bị lỗi, mở tab của repo đó để thử lại.`}
+        </span>
+        {floating && !none && (
+          <button
+            type="button"
+            className="sm"
+            onClick={() => {
+              box.current?.parentElement?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+              setFloating(false);
+            }}
+          >
+            Lên chỗ chọn và gửi
+          </button>
+        )}
+      </div>
+      <IconButton icon="close" label="Đóng" onClick={onClose} size={14} />
+    </div>
+  );
+}
+
+/**
+ * One repo's tab: it searches (and re-reads while a review of it runs) even when not shown, so
+ * the tab counts are live. Rows show as they are found; picking waits for the search to settle.
+ */
 function RepoCommits({
   repoId,
   path,
+  enabled,
+  halted,
+  reread,
   active,
   selected,
   setSelected,
-  onList,
+  onState,
+  onResume,
 }: {
   repoId: number;
-  /** null: waiting for its turn to load. */
-  path: string | null;
+  path: string;
+  /** false: waiting for its turn to search. */
+  enabled: boolean;
+  /** The reader stopped every search ("Dừng tìm"). */
+  halted: boolean;
+  /** Bumped when this repo's review states changed (commits were queued). */
+  reread: number;
   active: boolean;
   selected: Set<string>;
   setSelected: (update: (prev: Set<string>) => Set<string>) => void;
-  onList: (repoId: number, list: CommitList | undefined, error: boolean) => void;
+  onState: (repoId: number, state: RepoState) => void;
+  onResume: () => void;
 }) {
-  const [polling, setPolling] = useState(false);
   // What linking an author did to their earlier reviews (LinkAuthor), until the next link.
   const [linkNote, setLinkNote] = useState<string | null>(null);
-  const commits = useApi<CommitList>(path, {
-    keepPreviousData: true,
-    refreshInterval: polling ? (active ? POLL_MS : POLL_HIDDEN_MS) : 0,
-  });
-  const list = commits.data;
-  const failed = !!commits.error;
+  const [shown, setShown] = useState(ROWS_AT_ONCE);
+  const search = useCommitSearch(path, enabled && !halted);
+  const { phase, list, stop, resume, refresh, refreshing, tookMs } = search;
   useEffect(() => {
-    setPolling(!!list?.commits.some((c) => c.review_status === "queued" || c.review_status === "running"));
-    onList(repoId, list, failed);
-    // onList is a fresh closure each render; only a new list (or error) is news.
-  }, [list, failed, repoId]);
-  const batchMax = list?.batch_max ?? 50;
+    onState(repoId, { phase, list });
+    // onState is a fresh closure each render; only a new list or phase is news.
+  }, [phase, list, repoId]);
 
-  // The first list starts with the not-yet-reviewed commits selected (up to the batch limit); a
-  // refresh only drops shas that stopped being reviewable, never re-checks boxes.
-  const [primed, setPrimed] = useState(false);
   useEffect(() => {
-    if (!list) return;
-    const ok = new Set(list.commits.filter((c) => c.reviewable).map((c) => c.sha));
-    if (!primed) {
-      setSelected(() => new Set(list.commits.filter(fresh).slice(0, list.batch_max).map((c) => c.sha)));
-      setPrimed(true);
-    } else {
-      setSelected((prev) => new Set([...prev].filter((sha) => ok.has(sha))));
+    if (halted) stop();
+    else if (enabled && phase === "stopped") resume();
+  }, [halted, enabled, phase, stop, resume]);
+
+  useEffect(() => {
+    if (reread > 0) refresh();
+  }, [reread, refresh]);
+
+  // While a review of a listed commit waits or runs, the states are read again; a search that
+  // took long is read again less often.
+  const live = !!list?.commits.some((c) => c.review_status === "queued" || c.review_status === "running");
+  useEffect(() => {
+    if (phase !== "done" || !live || refreshing) return;
+    const every = Math.max(active ? POLL_MS : POLL_HIDDEN_MS, tookMs * 3);
+    const timer = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, every);
+    return () => clearInterval(timer);
+  }, [phase, live, refreshing, active, tookMs, refresh, list]);
+
+  // A search that settles starts with the not-yet-reviewed commits selected (up to the batch
+  // limit) unless the reader has picked by hand; a re-read only drops shas that stopped being
+  // reviewable, never re-checks boxes.
+  const settled = phase === "done" || phase === "stopped" || phase === "error";
+  const wasSettled = useRef(false);
+  const touched = useRef(false);
+  useEffect(() => {
+    if (list && settled) {
+      if (!wasSettled.current && !touched.current) {
+        setSelected(() => new Set(list.commits.filter(fresh).slice(0, list.batch_max).map((c) => c.sha)));
+      } else {
+        const ok = new Set(list.commits.filter((c) => c.reviewable).map((c) => c.sha));
+        setSelected((prev) => new Set([...prev].filter((sha) => ok.has(sha))));
+      }
     }
-  }, [list]); // setSelected is a fresh closure each render
+    wasSettled.current = settled;
+  }, [list, settled]); // setSelected is a fresh closure each render
 
+  const batchMax = list?.batch_max ?? 50;
   const reviewable = (list?.commits ?? []).filter((c) => c.reviewable);
   const unreviewed = reviewable.filter((c) => !c.again);
   const reviewed = (list?.commits ?? []).filter((c) => c.review_status === "done").length;
   const chosen = reviewable.filter((c) => selected.has(c.sha));
   const allOn = unreviewed.length > 0 && unreviewed.slice(0, batchMax).every((c) => selected.has(c.sha));
   const allPicked = reviewable.length > 0 && reviewable.slice(0, batchMax).every((c) => selected.has(c.sha));
+  const pick = (update: (prev: Set<string>) => Set<string>) => {
+    touched.current = true;
+    setSelected(update);
+  };
   const toggle = (sha: string, on: boolean) =>
-    setSelected((prev) => {
+    pick((prev) => {
       const next = new Set(prev);
       if (on) next.add(sha);
       else next.delete(sha);
       return next;
     });
+  const rest = Math.max(0, (list?.commits.length ?? 0) - shown);
+  const waitHint = "Đang tìm, chọn được khi tìm xong";
 
   return (
     <div role="tabpanel" id={`repo-panel-${repoId}`} aria-labelledby={`repo-tab-${repoId}`} hidden={!active}>
       {!active ? null : !list ? (
-        <div style={{ padding: "0 18px 16px", display: "grid", gap: 8 }}>
-          <Loading error={commits.error} />
-          {commits.error && (
-            <div>
-              <button type="button" className="sm" onClick={() => void commits.mutate()}>
-                Thử lại
+        <div className="rq-panel-state">
+          {phase === "error" ? (
+            <>
+              <Loading error={search.error ?? undefined} />
+              <div>
+                <button type="button" className="sm" onClick={resume}>
+                  Thử lại
+                </button>
+              </div>
+            </>
+          ) : phase === "stopped" ? (
+            <EmptyState icon="search" title="Repo này chưa được tìm">
+              Việc tìm đã dừng trước khi tới repo này.{" "}
+              <button type="button" className="sm" onClick={onResume}>
+                Tìm tiếp
               </button>
-            </div>
+            </EmptyState>
+          ) : (
+            <>
+              <Loading>{phase === "waiting" ? `Chờ tới lượt (tìm ${LOAD_AT_ONCE} repo một lúc)…` : "Đang đọc commit từ GitLab…"}</Loading>
+              <Loading rows={4} />
+            </>
           )}
         </div>
       ) : (
         <>
           <div className="toolbar" style={{ margin: 0, padding: "0 18px 10px" }}>
             <span className="muted small">
-              {`${list.commits.length} commit${list.read_until ? ` (mới đọc ${list.scanned ?? 0} commit, tới ${dateTime(list.read_until)}; đặt ngày kết thúc về mốc đó để đọc tiếp)` : list.truncated ? " (còn nữa, thu hẹp khoảng thời gian)" : ""}${list.reviewed_hidden ? ` · bỏ ${list.reviewed_hidden} đã review` : ""} · ${reviewed} đã review · ${reviewable.length} chọn được · tối đa ${batchMax} mỗi lần${list.hidden ? ` · ${list.hidden} của người ngoài phạm vi của bạn` : ""}${chosen.length > batchMax ? ` · đang chọn ${chosen.length}, bỏ bớt để gửi` : ""}`}
+              {`${count(list.commits.length)} commit${phase === "searching" ? " (đang tìm tiếp)" : phase === "stopped" ? " (đã dừng, còn phần chưa đọc)" : phase === "error" ? " (tìm dở dang)" : ""}${list.reviewed_hidden ? ` · bỏ ${count(list.reviewed_hidden)} đã review` : ""} · ${count(reviewed)} đã review · ${count(reviewable.length)} chọn được · tối đa ${batchMax} mỗi lần${list.hidden ? ` · ${count(list.hidden)} của người ngoài phạm vi của bạn` : ""}${chosen.length > batchMax ? ` · đang chọn ${chosen.length}, bỏ bớt để gửi` : ""}`}
             </span>
+            {refreshing && <span className="spinner inline" role="img" aria-label="Đang cập nhật trạng thái review" title="Đang cập nhật trạng thái review" />}
             <span className="spacer" />
             {unreviewed.length > 0 && (
               <button
                 type="button"
                 className="sm"
-                onClick={() => setSelected(() => (allOn ? new Set() : new Set(unreviewed.slice(0, batchMax).map((c) => c.sha))))}
+                disabled={!settled}
+                title={settled ? undefined : waitHint}
+                onClick={() => pick(() => (allOn ? new Set() : new Set(unreviewed.slice(0, batchMax).map((c) => c.sha))))}
               >
                 {allOn ? "Bỏ chọn hết" : `Chọn ${Math.min(unreviewed.length, batchMax)} chưa review`}
               </button>
@@ -629,27 +898,44 @@ function RepoCommits({
               <button
                 type="button"
                 className="sm"
-                title="Gồm cả commit đã có kết quả (review lại thành lần mới); commit bị bỏ qua không được chọn"
-                onClick={() =>
-                  setSelected(() =>
-                    allPicked ? new Set() : new Set(reviewable.slice(0, batchMax).map((c) => c.sha)),
-                  )
+                disabled={!settled}
+                title={
+                  settled ? "Gồm cả commit đã có kết quả (review lại thành lần mới); commit bị bỏ qua không được chọn" : waitHint
                 }
+                onClick={() => pick(() => (allPicked ? new Set() : new Set(reviewable.slice(0, batchMax).map((c) => c.sha))))}
               >
                 {allPicked ? "Bỏ chọn tất cả" : `Chọn tất cả ${Math.min(reviewable.length, batchMax)} (cả đã review)`}
               </button>
             )}
-            {commits.error && <span className="error small">Không làm mới được: {commits.error.message}</span>}
+            {search.refreshError && <span className="error small">Không làm mới được: {search.refreshError.message}</span>}
             {linkNote && (
               <span className="muted small" role="status">
                 {linkNote}
               </span>
             )}
           </div>
+          {phase === "error" && (
+            <div style={{ padding: "0 18px" }}>
+              <Alert tone="error">
+                Tìm tới đây thì lỗi: {search.error?.message}. Các commit đã tìm thấy vẫn chọn được.{" "}
+                <button type="button" className="sm" onClick={resume}>
+                  Tìm tiếp
+                </button>
+              </Alert>
+            </div>
+          )}
           {list.commits.length === 0 ? (
-            <EmptyState icon="inbox" title="Không có commit nào trong khoảng này">
-              Thử branch khác, khoảng thời gian rộng hơn, hoặc bỏ lọc người.
-            </EmptyState>
+            phase === "searching" ? (
+              <div className="rq-panel-state">
+                <Loading>Chưa thấy commit nào khớp, đang đọc tiếp…</Loading>
+              </div>
+            ) : phase === "done" ? (
+              <EmptyState icon="inbox" title="Không có commit nào khớp bộ lọc">
+                Thử branch khác, khoảng thời gian rộng hơn, hoặc bỏ lọc người.
+              </EmptyState>
+            ) : (
+              <EmptyState icon="inbox" title="Chưa thấy commit nào khớp trong phần đã đọc" />
+            )
           ) : (
             <div className="table-wrap">
               <table className="commit-table">
@@ -660,9 +946,10 @@ function RepoCommits({
                         type="checkbox"
                         aria-label="Chọn mọi commit chưa review"
                         checked={allOn}
-                        disabled={unreviewed.length === 0}
+                        disabled={!settled || unreviewed.length === 0}
+                        title={settled ? undefined : waitHint}
                         onChange={(e) =>
-                          setSelected(() => (e.target.checked ? new Set(unreviewed.slice(0, batchMax).map((c) => c.sha)) : new Set()))
+                          pick(() => (e.target.checked ? new Set(unreviewed.slice(0, batchMax).map((c) => c.sha)) : new Set()))
                         }
                       />
                     </th>
@@ -674,15 +961,15 @@ function RepoCommits({
                   </tr>
                 </thead>
                 <tbody>
-                  {list.commits.map((c) => (
+                  {list.commits.slice(0, shown).map((c) => (
                     <tr key={c.sha} className={c.reviewable ? undefined : "muted"}>
                       <td className="select-col">
                         <input
                           type="checkbox"
                           aria-label={c.again ? `Review lại ${c.short_sha}` : `Chọn ${c.short_sha}`}
-                          title={c.again ? "Đã review: chọn để review lại thành lần mới" : undefined}
+                          title={!settled ? waitHint : c.again ? "Đã review: chọn để review lại thành lần mới" : undefined}
                           checked={selected.has(c.sha)}
-                          disabled={!c.reviewable}
+                          disabled={!settled || !c.reviewable}
                           onChange={(e) => toggle(c.sha, e.target.checked)}
                         />
                       </td>
@@ -712,7 +999,7 @@ function RepoCommits({
                               name={c.author_name}
                               onDone={(note) => {
                                 setLinkNote(note);
-                                void commits.mutate();
+                                refresh();
                               }}
                             />
                           </>
@@ -739,6 +1026,16 @@ function RepoCommits({
                   ))}
                 </tbody>
               </table>
+              {(rest > 0 || phase === "searching") && (
+                <div className="rq-more">
+                  {rest > 0 && (
+                    <button type="button" className="sm" onClick={() => setShown(shown + ROWS_AT_ONCE)}>
+                      Hiện thêm {count(Math.min(ROWS_AT_ONCE, rest))} (còn {count(rest)})
+                    </button>
+                  )}
+                  {phase === "searching" && <Loading>Đang tìm tiếp…</Loading>}
+                </div>
+              )}
             </div>
           )}
         </>

@@ -47,7 +47,8 @@ function describeDetail(detail: unknown): string {
 }
 
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  /** `init`: an AbortSignal for a read the reader may stop. */
+  get: <T>(path: string, init?: RequestInit) => request<T>(path, init),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) }),
   patch: <T>(path: string, body: unknown) =>

@@ -3035,6 +3035,162 @@ textarea.rules {
   }
 }
 
+/* Yêu cầu review: the search in progress (spinner, how far, stop / go on) above the repo tabs */
+.rq-search {
+  display: grid;
+  gap: 8px;
+  margin: 0 18px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  background: var(--info-soft);
+}
+.rq-search.paused {
+  background: var(--surface-2);
+}
+.rq-search-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rq-search-line .spacer {
+  flex: 1;
+}
+.rq-search-line .spinner {
+  flex: none;
+}
+.rq-bar {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+.rq-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.4s var(--ease-standard);
+}
+.rq-search.paused .rq-bar > span {
+  background: var(--faint);
+}
+/* No start date: how far through is not known, so the bar only shows that it is working. */
+.rq-bar.unknown > span {
+  width: 35%;
+  animation: rq-slide 1.4s var(--ease-standard) infinite;
+}
+@keyframes rq-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+.rq-panel-state {
+  display: grid;
+  gap: 10px;
+  padding: 0 18px 16px;
+}
+.rq-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border);
+}
+.rq-more .loading-line {
+  margin: 0;
+}
+/* "Đã tìm xong": a tooltip under the Review button, or a toast when that button is off screen */
+.rq-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.card.flush:has(.rq-notice) {
+  overflow: visible;
+}
+.rq-notice {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(340px, calc(100vw - 48px));
+  padding: 12px 8px 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--good);
+  border-radius: var(--radius-field);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+  animation: toast-in var(--duration-fast) var(--ease-standard);
+}
+.rq-notice::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: 28px;
+  width: 10px;
+  height: 10px;
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  transform: rotate(45deg);
+}
+.rq-notice > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--good);
+}
+.rq-notice.warn {
+  border-left-color: var(--warning);
+}
+.rq-notice.warn > svg {
+  color: var(--warn);
+}
+.rq-notice-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.rq-notice-body strong {
+  color: var(--text);
+  font-size: 14px;
+}
+.rq-notice.floating {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 80;
+  width: min(380px, calc(100vw - 32px));
+}
+.rq-notice.floating::before {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rq-notice,
+  .rq-bar.unknown > span {
+    animation: none;
+  }
+  .rq-bar > span {
+    transition: none;
+  }
+}
+
 /* MultiSelect (components/MultiSelect.tsx): a select box that picks several */
 .msel {
   position: relative;

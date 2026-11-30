@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -252,11 +253,19 @@ class GitLabClient:
         return out
 
     def iter_commits_on_ref(
-        self, project_id: int, ref: str, since: datetime | None, until: datetime | None
+        self,
+        project_id: int,
+        ref: str,
+        since: datetime | None,
+        until: datetime | None,
+        skip: int = 0,
     ) -> Iterator[Any]:
         """The same list one commit at a time, a page fetched only when it is reached: for a
-        caller that filters and cannot say beforehand how far back it has to read."""
+        caller that filters and cannot say beforehand how far back it has to read. `skip`
+        leaves out that many of the newest, so a read cut short is taken up where it ended."""
         params: dict[str, Any] = {"with_stats": "true"}
+        if skip:
+            params["page"] = skip // PER_PAGE + 1
         if ref == ALL_BRANCHES:
             params["all"] = "true"
         else:
@@ -265,7 +274,8 @@ class GitLabClient:
             params["since"] = since.isoformat()
         if until:
             params["until"] = until.isoformat()
-        return self.paginate(f"/projects/{project_id}/repository/commits", params)
+        items = self.paginate(f"/projects/{project_id}/repository/commits", params)
+        return islice(items, skip % PER_PAGE, None)
 
     def merge_requests(self, project_id: int, updated_after: datetime | None) -> Iterator[Any]:
         params: dict[str, Any] = {"state": "all", "order_by": "updated_at", "sort": "asc"}

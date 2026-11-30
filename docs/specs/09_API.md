@@ -62,7 +62,7 @@ Base: `/api/v1`. Auth: SSO (OIDC với GitLab) – đã chốt ở Phase 0. Open
 | GET | `/repos` | Repo đang theo dõi kèm dự án | đăng nhập |
 | GET | `/people` | Người trong phạm vi của người gọi | đăng nhập |
 | GET | `/repos/{id}/branches?search=` | Branch từ GitLab | đăng nhập |
-| GET | `/repos/{id}/commits?ref&since&until&user_id&limit` | Commit gần đây kèm trạng thái review (ẩn người ngoài phạm vi) | đăng nhập |
+| GET | `/repos/{id}/commits?ref&since&until&user_id&limit&exclude_reviewed&skip` | Commit gần đây kèm trạng thái review (ẩn người ngoài phạm vi). Còn commit phía sau thì trả `next_skip`: gọi lại với `skip` đó để đọc tiếp; `read_to` = ngày commit cũ nhất đã đọc | đăng nhập |
 | POST | `/repos/{id}/review-commits` | Xếp hàng review các commit đã chọn (≤ REVIEW_BATCH_MAX) | theo tác giả: mình; quản lý dự án / admin mọi người |
 | GET | `/reviews?verdict=&trigger=` | Lọc thêm theo kết luận merge và nguồn yêu cầu | như cũ |
 | PATCH | `/business-projects/{id}` `review_rules`, `/projects/{id}` `review_rules`, `review_rules_paths` | Quy tắc review | admin |

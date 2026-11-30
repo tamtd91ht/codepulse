@@ -161,3 +161,35 @@ def test_commits_on_ref_lists_one_branch_or_every_branch(client: GitLabClient) -
     client.commits_on_ref(7, "*", None, None, 10)
     params = route.calls.last.request.url.params
     assert params["all"] == "true" and "ref_name" not in params
+
+
+@respx.mock
+def test_commits_on_ref_are_taken_up_after_a_skip(client: GitLabClient) -> None:
+    # 250 skipped: the read starts on page 3 and leaves out its first 50.
+    route = respx.get(f"{API}/projects/7/repository/commits")
+    third = [{"id": f"c{n}"} for n in range(200, 300)]
+    route.side_effect = [
+        httpx.Response(200, json=third, headers={"X-Next-Page": "4"}),
+        httpx.Response(200, json=[{"id": "c300"}]),
+    ]
+    found = [c["id"] for c in client.iter_commits_on_ref(7, "main", None, None, skip=250)]
+    assert found == [f"c{n}" for n in range(250, 301)]
+    first, second = route.calls[0].request.url.params, route.calls[1].request.url.params
+    assert first["page"] == "3" and first["per_page"] == "100" and first["ref_name"] == "main"
+    assert second["page"] == "4" and second["ref_name"] == "main"
+
+
+@respx.mock
+def test_a_skip_follows_the_next_link_and_a_whole_page_skip_drops_nothing(
+    client: GitLabClient,
+) -> None:
+    route = respx.get(f"{API}/projects/7/repository/commits")
+    link = f'<{API}/projects/7/repository/commits?page=3&per_page=100&ref_name=main>; rel="next"'
+    route.side_effect = [
+        httpx.Response(200, json=[{"id": "c100"}, {"id": "c101"}], headers={"Link": link}),
+        httpx.Response(200, json=[{"id": "c200"}]),
+    ]
+    found = [c["id"] for c in client.iter_commits_on_ref(7, "main", None, None, skip=100)]
+    assert found == ["c100", "c101", "c200"]
+    assert route.calls[0].request.url.params["page"] == "2"
+    assert route.calls[1].request.url.params["page"] == "3"
