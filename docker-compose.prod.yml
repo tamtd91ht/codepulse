@@ -58,9 +58,13 @@ services:
 
   # Also takes reviews when it has nothing else (app/workers/queues.py): every replica of it is
   # one more review at once, so scale it for the `default` queue only (1-2 is plenty).
+  # How many depends on the machine: WORKERS / REVIEW_WORKERS in .env.local (docs/RUNBOOK.md
+  # "Hết RAM"), not `--scale`, which the next deploy forgets.
   worker:
     <<: [*app, *worker-memory]
     command: ["python", "-m", "app.workers"]
+    deploy:
+      replicas: ${WORKERS:-2}
     healthcheck:
       test: ["CMD", "python", "-m", "app.workers.healthcheck"]
       interval: 30s
@@ -76,7 +80,7 @@ services:
     <<: [*app, *worker-memory]
     command: ["python", "-m", "app.workers", "reviews"]
     deploy:
-      replicas: ${REVIEW_WORKERS:-2}
+      replicas: ${REVIEW_WORKERS:-3}
     healthcheck:
       test: ["CMD", "python", "-m", "app.workers.healthcheck"]
       interval: 30s

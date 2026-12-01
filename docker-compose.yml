@@ -43,6 +43,8 @@ services:
   worker:
     build: .
     command: ["python", "-m", "app.workers"]
+    deploy:
+      replicas: ${WORKERS:-2}
     healthcheck:
       test: ["CMD", "python", "-m", "app.workers.healthcheck"]
       interval: 30s
@@ -64,7 +66,7 @@ services:
     build: .
     command: ["python", "-m", "app.workers", "reviews"]
     deploy:
-      replicas: ${REVIEW_WORKERS:-2}
+      replicas: ${REVIEW_WORKERS:-3}
     healthcheck:
       test: ["CMD", "python", "-m", "app.workers.healthcheck"]
       interval: 30s

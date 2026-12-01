@@ -1,7 +1,8 @@
 """Which RQ queue a job goes to (docs/specs/13 "Hàng đợi review").
 
 Reviews have queues of their own, served by the review workers (`review-worker`,
-`REVIEW_WORKERS` of them, each running one review at a time), in two tiers:
+`REVIEW_WORKERS` of them, each running one review at a time; the `WORKERS` default workers take
+reviews too when idle), in two tiers:
 
 - asked (`reviews_asked:*`): what one member asked for and waits on (user 2026-11-09): `/review`
   from Telegram, "Chạy lại" of a review, the AI check of a close request (web or Claude Code
