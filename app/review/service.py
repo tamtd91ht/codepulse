@@ -12,6 +12,7 @@ transaction around the whole review, which is what the integration tests do with
 rolled-back session.
 """
 
+import contextlib
 import logging
 import time
 from collections.abc import Callable, Mapping
@@ -21,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from rq.timeouts import JobTimeoutException
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -98,8 +100,13 @@ from app.static_analysis.runner import (
     run_static,
 )
 from app.static_analysis.runner import available as static_available
+from app.static_analysis.slots import static_slot
 
 NOTHING_TO_REVIEW = "no reviewable files"
+# The basis note of a review whose static step found every STATIC_MAX_PARALLEL slot taken.
+STATIC_BUSY = "máy đang chạy đủ số lượt kiểm tra tĩnh, bỏ qua"
+# Given the time.monotonic() to wait until, yields whether the static tools may run now.
+StaticGate = Callable[[float], contextlib.AbstractContextManager[bool]]
 
 log = logging.getLogger(__name__)
 
@@ -186,6 +193,8 @@ class ReviewSettings:
     static_analysis: bool = True
     semgrep_config: str = "p/default"
     static_timeout_s: float = 120.0
+    # Runs at once over every worker (app/static_analysis/slots.py); 0: no limit.
+    static_max_parallel: int = 0
     static_max_files: int = 60
     static_max_file_bytes: int = 1_000_000
     # docs/specs/30 §9: GỢI Ý KIỂM THỬ in the prompt when logic changes come without tests.
@@ -249,6 +258,7 @@ class ReviewService:
         short_transactions: bool = False,
         static_runner: Callable[..., StaticReport] | None = None,
         static_tools: Callable[[], dict[str, str | None]] | None = None,
+        static_gate: StaticGate | None = None,
     ) -> None:
         """`short_transactions` (docs/specs/19 §4.6, the workers): the service commits after
         the claim, the preparation and the save, so no lock or transaction outlives a step
@@ -273,6 +283,7 @@ class ReviewService:
         # docs/specs/07: the static tools (tests pass fakes) and each review's report.
         self._static_runner = static_runner or run_static
         self._static_tools = static_tools or static_available
+        self._static_gate = static_gate  # None: the Redis slots of STATIC_MAX_PARALLEL
         self._static: dict[int, StaticReport] = {}
 
     # -- entry points --------------------------------------------------------------------------
@@ -1036,20 +1047,49 @@ class ReviewService:
             if is_ignored(path, s.sensitive_paths):
                 sensitive.add(path)  # scanned for secrets; no line of it is kept
         try:
-            report = self._static_runner(
-                files,
-                added,
-                semgrep_config=s.semgrep_config,
-                timeout_s=s.static_timeout_s,
-                tools=tools,
-                deadline=deadline,
-                sensitive=sensitive,
-            )
+            # A slot is waited for while the tools still keep one whole STATIC_TIMEOUT_S; a
+            # review that gets none goes on without hints (docs/specs/07, the 2026-12-01 OOM).
+            with self._static_slot(deadline - s.static_timeout_s) as free:
+                if free:
+                    report = self._static_runner(
+                        files,
+                        added,
+                        semgrep_config=s.semgrep_config,
+                        timeout_s=s.static_timeout_s,
+                        tools=tools,
+                        deadline=deadline,
+                        sensitive=sensitive,
+                    )
+                else:
+                    log.info("static analysis skipped: no slot", extra={"review_id": review.id})
+                    report = StaticReport(
+                        tools={name: ToolRun(error=STATIC_BUSY) for name in tools}
+                    )
+        except JobTimeoutException:
+            raise  # the job is over: not a tool error to carry on from
         except Exception:
             log.exception("static analysis failed", extra={"review_id": review.id})
             return
         self._static[review.id] = report
         target.static = render_hints(report.findings)
+
+    def _static_slot(self, wait_until: float) -> contextlib.AbstractContextManager[bool]:
+        """The right to run the static tools now (app/static_analysis/slots.py)."""
+        s = self._settings
+        if self._static_gate is not None:
+            return self._static_gate(wait_until)
+        if s.static_max_parallel <= 0:
+            return contextlib.nullcontext(True)
+        from app.db import get_redis  # lazy: only a worker with a limit needs Redis here
+
+        return static_slot(
+            get_redis(),
+            s.static_max_parallel,
+            # The step's whole budget, and a margin for the tools' version probes (20 s each)
+            # and the kill of a timed-out process group.
+            ttl_s=2 * s.static_timeout_s + 90,
+            wait_until=wait_until,
+        )
 
     def _store_static(self, review: Review, ai: list[Any]) -> None:
         """The static findings of this review, each marked when an AI finding sits on the same

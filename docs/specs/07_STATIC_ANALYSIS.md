@@ -53,8 +53,36 @@ gộp với finding AI qua fingerprint); SonarQube / Code Quality artifact khi c
 ### Gia cố sau review độc lập (2026-11-12)
 
 - Một thay đổi không tắt được công cụ cho chính nó: `.gitleaks.toml`, `.gitleaksignore`, `.semgrepignore`, `.semgrep*` không bao giờ được ghi vào thư mục quét; một `.semgrepignore` rỗng của CodePulse (Semgrep không bỏ qua `tests/`, `vendor/`… như mặc định) và `--gitleaks-ignore-path` trỏ tới file rỗng.
-- Một hạn chót cho cả bước (đọc file ≤ ½ STATIC_TIMEOUT_S, cả bước ≤ 2 × STATIC_TIMEOUT_S, đã cộng vào thời gian tối đa của job review); hết giờ thì dừng cả nhóm tiến trình (Semgrep sinh tiến trình con); Semgrep `--jobs 2 --max-memory 2000`; phiên bản công cụ hỏi một lần mỗi tiến trình.
+- Một hạn chót cho cả bước (đọc file ≤ ½ STATIC_TIMEOUT_S, cả bước ≤ 2 × STATIC_TIMEOUT_S, đã cộng vào thời gian tối đa của job review); hết giờ thì dừng cả nhóm tiến trình (Semgrep sinh tiến trình con); Semgrep `--jobs 2 --max-memory 2000` (từ 2026-12-01: `1000`, xem “Giới hạn chạy đồng thời”); phiên bản công cụ hỏi một lần mỗi tiến trình.
 - Bộ luật Semgrep tải một lần lúc build vào image (`SEMGREP_CONFIG=/opt/semgrep/rules/default.yml`): review không cần mạng tới semgrep.dev.
 - Thông điệp công cụ cũng được che (không chỉ đoạn code); file nhạy cảm (`.env*`) vẫn được quét nhưng không lưu dòng nào; stderr của công cụ chỉ vào log debug, basis chỉ ghi mã lỗi.
 - Gitleaks kiểm theo sha256 ghim sẵn cho amd64 / arm64 (không chỉ file checksum đi kèm).
 - Đã chạy với công cụ thật trong image (`tests/test_static_tools.py`, tự bỏ qua khi máy không cài): số dòng khớp, `tests/` được quét, file cấu hình độc hại bị bỏ qua, secret không lộ.
+
+### Giới hạn chạy đồng thời (2026-12-01, sau sự cố hết RAM) **[Quyết định]**
+
+Sự cố: 08:03 ngày 2026-12-01 máy production (7,5 GB RAM, 4 CPU) hết RAM, kernel kill `uvicorn`
+(api). Bảng tiến trình lúc đó: 10 `pysemgrep` (~208 MB mỗi cái) và 27 `semgrep-core`
+(~100–200 MB mỗi cái), tổng ~5,3 GB. Nguyên nhân: 12 worker (10 `worker` + 2 `review-worker`,
+worker `default` cũng nhận review) nhận một lô review trong cùng một giây và 10 cái bật Semgrep
+cùng lúc; không có gì giới hạn tổng. Không tiến trình nào lớn bất thường: vấn đề là số lượt.
+
+| Câu hỏi | Chọn | Vì sao |
+|---|---|---|
+| Giới hạn ở đâu | Số lượt kiểm tra tĩnh chạy cùng lúc trên **mọi worker dùng chung Redis**: `STATIC_MAX_PARALLEL` (mặc định 2, `0` = không giới hạn), khoá `codepulse:static:slot:<n>` (`SET NX EX`) | Giới hạn theo từng worker không chặn được 12 worker cùng chạy; Redis là thứ mọi worker đã dùng chung |
+| Hết lượt | Chờ tới khi còn đúng một `STATIC_TIMEOUT_S` cho công cụ (tức chờ ≤ ½–1 × `STATIC_TIMEOUT_S`, vẫn trong hạn 2 × của bước), rồi **bỏ qua bước**: basis ghi “máy đang chạy đủ số lượt kiểm tra tĩnh, bỏ qua”, review vẫn chạy | Kết quả tĩnh chỉ là gợi ý, chưa tính điểm: mất gợi ý của vài review trong một lô lớn rẻ hơn nhiều so với sập api |
+| Worker chết giữa chừng | Lượt tự hết hạn sau 2 × `STATIC_TIMEOUT_S` + 90 s; chỉ người giữ mới trả được lượt (so token) | Không lượt nào kẹt mãi, không trả nhầm lượt của review khác |
+| Redis lỗi | Coi như không có lượt (bỏ qua bước) | Bỏ gợi ý thì an toàn, chạy không giới hạn thì không |
+| Mỗi lượt | Semgrep `--jobs 2 --max-memory 1000` (trước là 2000) | Trần của bước: 2 lượt × 2 job × 1 GB, vừa máy 7,5 GB; bước chỉ quét ≤ 60 file ≤ 1 MB |
+| Container | `docker-compose.prod.yml`: `worker` / `review-worker` có `mem_limit` (`WORKER_MEMORY`, mặc định 3g) và `oom_score_adj: 300`; `api` có `oom_score_adj: -500` | Một worker phình ra thì chỉ nó bị kill; hết RAM cả máy thì kernel chọn worker trước api |
+
+Code: `app/static_analysis/slots.py`, `ReviewService._static_slot`. Test:
+`tests/test_static_slots.py`,
+`tests/review/test_service.py::test_static_analysis_is_skipped_when_every_slot_is_taken`.
+Vận hành: RUNBOOK “Hết RAM (OOM)”.
+
+Giới hạn còn lại (biết, chưa xử lý): worker bị kill thẳng (RQ kill khi job quá giờ, container
+chạm `mem_limit`) để lại Semgrep của nó chạy trong session riêng tới khi tự xong, trong lúc lượt
+đã hết hạn: khi đó có thể vượt giới hạn một lượt. `mem_limit` tính **theo từng container**, nên
+không tự bảo vệ được cả máy: trần của máy là `STATIC_MAX_PARALLEL` và số worker. Review bỏ qua
+bước ghi log `static analysis skipped: no slot`.

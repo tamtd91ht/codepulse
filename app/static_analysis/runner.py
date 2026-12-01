@@ -265,8 +265,10 @@ def _semgrep(
             "1000000",
             "--jobs",
             "2",
+            # Per semgrep-core job, in MiB: with --jobs 2 and STATIC_MAX_PARALLEL runs at once
+            # (app/static_analysis/slots.py) this bounds what the step may take from the host.
             "--max-memory",
-            "2000",
+            "1000",
             str(root),
         ],
         capture_output=True,

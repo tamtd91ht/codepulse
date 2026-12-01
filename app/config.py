@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     static_analysis: bool = True
     semgrep_config: str = "p/default"
     static_timeout_s: int = Field(default=120, ge=10, le=900)
+    # Static runs at once over every worker of this Redis (app/static_analysis/slots.py): each
+    # is ~0.5 GB and up; twelve workers starting ten at once ran a 7.5 GB host out of memory
+    # (2026-12-01). 0: no limit.
+    static_max_parallel: int = Field(default=2, ge=0, le=64)
     # docs/specs/30 §9: the GỢI Ý KIỂM THỬ block when source changes come without tests.
     review_test_hint: bool = True
     review_agent: bool = Field(

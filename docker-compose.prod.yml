@@ -23,6 +23,13 @@ x-app: &app
   network_mode: host
   env_file: [.env.local]
 
+# Memory (docs/RUNBOOK.md "Hết RAM", the 2026-12-01 OOM): a worker that grows past WORKER_MEMORY
+# is killed alone (RQ fails its job, the container goes on), and when the whole host runs out
+# the kernel takes a worker before the api (oom_score_adj), which every screen needs.
+x-worker-memory: &worker-memory
+  mem_limit: ${WORKER_MEMORY:-3g}
+  oom_score_adj: 300
+
 # Command runs (Admin > Chạy command, app/commands): the command worker writes the files, the
 # api sends them; both mount the same folder at COMMAND_RUNS_DIR.
 x-runs: &runs
@@ -38,6 +45,7 @@ services:
       # Only local processes reach the api, so trust X-Forwarded-For from the dashboard proxy;
       # WEBHOOK_ALLOWED_IPS then sees GitLab's address, not the proxy's.
       FORWARDED_ALLOW_IPS: "*"
+    oom_score_adj: -500  # the last of ours the kernel kills when the host is out of memory
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
       interval: 15s
@@ -48,8 +56,10 @@ services:
       - avatars:/srv/data/avatars  # AVATAR_DIR (app/avatars.py): kept across rebuilds
       - task-files:/srv/data/task-files  # TASK_FILES_DIR (docs/specs/31): task attachments
 
+  # Also takes reviews when it has nothing else (app/workers/queues.py): every replica of it is
+  # one more review at once, so scale it for the `default` queue only (1-2 is plenty).
   worker:
-    <<: *app
+    <<: [*app, *worker-memory]
     command: ["python", "-m", "app.workers"]
     healthcheck:
       test: ["CMD", "python", "-m", "app.workers.healthcheck"]
@@ -63,7 +73,7 @@ services:
   # to a few hundred MB of RAM for a checkout); raise it while the provider's rate limit
   # and the machine allow.
   review-worker:
-    <<: *app
+    <<: [*app, *worker-memory]
     command: ["python", "-m", "app.workers", "reviews"]
     deploy:
       replicas: ${REVIEW_WORKERS:-2}

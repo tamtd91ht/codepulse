@@ -1,5 +1,6 @@
 import io
 import tarfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1320,3 +1321,114 @@ def test_static_analysis_hints_are_kept_apart_and_never_scored(
             static_tools=lambda: {"gitleaks": "/bin/gitleaks", "semgrep": None},
         ).review_mr(project, merge_request, HEAD, force=True)
     assert seen == {}
+
+
+def test_static_analysis_takes_a_redis_slot_when_a_limit_is_set(
+    db_session: Session, mr: tuple[Project, MergeRequest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """STATIC_MAX_PARALLEL > 0 and no gate handed in: the tools run holding a slot of the
+    workers' Redis, whose TTL outlasts the step, and give it back."""
+    from dataclasses import replace
+
+    from app.static_analysis.runner import StaticReport, ToolRun
+    from app.static_analysis.slots import KEY
+    from tests.test_static_slots import FakeRedis
+
+    project, merge_request = mr
+    redis = FakeRedis()
+    monkeypatch.setattr("app.db.get_redis", lambda: redis)
+    during: list[dict[str, int]] = []
+
+    def fake_runner(files: dict[str, str], added: dict[str, set[int]], **kw: Any) -> StaticReport:
+        during.append({key: redis.ttl[key] for key in redis.keys})
+        return StaticReport(tools={"semgrep": ToolRun(ran=True)}, files=len(files))
+
+    settings = replace(SETTINGS, static_max_parallel=1)
+    with respx.mock(assert_all_called=False) as router, GitLabClient(BASE, "t") as client:
+        router.get(url__regex=rf"{API}/projects/1001/repository/files/.*/raw").respond(
+            text="line\n" * 40
+        )
+        mount(router)
+        router.get(f"{API}/projects/1001/merge_requests/1").respond(
+            json=fixture("merge_requests.json")[0]
+        )
+        review = ReviewService(
+            db_session,
+            client,
+            FakeLLMProvider(sqli),
+            settings,
+            static_runner=fake_runner,
+            static_tools=lambda: {"gitleaks": None, "semgrep": "/bin/semgrep"},
+        ).review_mr(project, merge_request, HEAD)
+
+    assert review is not None and review.status == "done"
+    assert during == [{KEY.format(0): int(2 * settings.static_timeout_s + 90)}]
+    assert redis.keys == {}
+
+
+@pytest.mark.parametrize("free", [False, True])
+def test_static_analysis_is_skipped_when_every_slot_is_taken(
+    db_session: Session, mr: tuple[Project, MergeRequest], free: bool
+) -> None:
+    """docs/specs/07 "Giới hạn chạy đồng thời" (the 2026-12-01 OOM): with no slot free the tools
+    never start, the review goes on without hints and its basis says why; with one, they run
+    inside it."""
+    import contextlib
+    from collections.abc import Iterator
+
+    from app.review.service import STATIC_BUSY
+    from app.static_analysis.runner import StaticReport, ToolRun
+
+    project, merge_request = mr
+    runs: list[bool] = []  # whether the gate was held when the tools ran
+    held: list[bool] = []
+    waits: list[float] = []
+
+    def fake_runner(files: dict[str, str], added: dict[str, set[int]], **kw: Any) -> StaticReport:
+        runs.append(bool(held))
+        return StaticReport(tools={"semgrep": ToolRun(ran=True)}, files=len(files))
+
+    @contextlib.contextmanager
+    def gate(wait_until: float) -> Iterator[bool]:
+        waits.append(wait_until)
+        held.append(True)
+        try:
+            yield free
+        finally:
+            held.clear()
+
+    with respx.mock(assert_all_called=False) as router, GitLabClient(BASE, "t") as client:
+        router.get(url__regex=rf"{API}/projects/1001/repository/files/.*/raw").respond(
+            text="line\n" * 40
+        )
+        mount(router)
+        router.get(f"{API}/projects/1001/merge_requests/1").respond(
+            json=fixture("merge_requests.json")[0]
+        )
+        review = ReviewService(
+            db_session,
+            client,
+            FakeLLMProvider(sqli),
+            SETTINGS,
+            static_runner=fake_runner,
+            static_tools=lambda: {"gitleaks": None, "semgrep": "/bin/semgrep"},
+            static_gate=gate,
+        ).review_mr(project, merge_request, HEAD)
+
+    assert review is not None and review.status == "done" and review.basis is not None
+    assert len(waits) == 1 and held == []  # asked once, and given back
+    # Waited for until the tools still keep one STATIC_TIMEOUT_S of the step's 2 x budget.
+    latest = time.monotonic() + SETTINGS.static_timeout_s
+    assert latest - 60 < waits[0] <= latest
+    semgrep = review.basis["static"]["tools"]["semgrep"]
+    if free:
+        assert runs == [True] and semgrep["ran"] is True  # the tools ran while holding it
+    else:
+        assert runs == []
+        assert semgrep == {
+            "ran": False,
+            "found": 0,
+            "seconds": 0.0,
+            "error": STATIC_BUSY,
+            "version": None,
+        }
