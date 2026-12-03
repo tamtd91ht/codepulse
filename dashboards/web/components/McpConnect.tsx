@@ -145,3 +145,8 @@ export function FixFindingsFile() {
 export function ReviewPushFile() {
   return <CommandFile name="review-push" />;
 }
+
+/** The /project-docs slash command (docs/specs/29 §20): look a dự án's documents up, update them. */
+export function ProjectDocsFile() {
+  return <CommandFile name="project-docs" />;
+}

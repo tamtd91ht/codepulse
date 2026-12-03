@@ -84,7 +84,7 @@ export interface DocProject {
 
 export interface DocVersion {
   number: number;
-  source: "upload" | "editor" | "template" | "restore" | "link";
+  source: "upload" | "editor" | "template" | "restore" | "link" | "mcp";
   note: string | null;
   chars: number;
   file_name: string | null;
@@ -269,6 +269,8 @@ export const SOURCE_LABEL: Record<DocVersion["source"], string> = {
   template: "Tạo từ mẫu",
   restore: "Khôi phục",
   link: "Tổng hợp từ link (AI)",
+  // docs/specs/29 §20: written by an agent through the MCP server, as its token's owner.
+  mcp: "Qua MCP (Claude Code)",
 };
 
 export const KIND_LABEL: Record<string, string> = {

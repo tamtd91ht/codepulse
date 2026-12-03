@@ -40,7 +40,9 @@ def upgrade() -> None:
         sa.Column("body", sa.String(), nullable=False),
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("source_name", sa.String(), nullable=True),
-        sa.Column("paths", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False),
+        sa.Column(
+            "paths", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
+        ),
         sa.Column(
             "keywords", postgresql.JSONB(astext_type=sa.Text()), server_default="[]", nullable=False
         ),

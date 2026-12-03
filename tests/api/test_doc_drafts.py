@@ -126,11 +126,19 @@ def test_new_document_from_a_link(
 
     applied = client.post(
         f"/api/v1/docs/drafts/{draft['id']}/apply",
-        json={"body": got["body"] + "\n\nĐã duyệt."},
+        json={
+            "body": got["body"] + "\n\nĐã duyệt.",
+            "code": "PAY-API-001",
+            "doc_types": ["API spec"],
+            "tags": ["thanh-toan"],
+        },
         headers=admin,
     )
     assert applied.status_code == 200, applied.text
     doc = applied.json()
+    # The optional facts of a new document go with the draft (docs/specs/29 §19).
+    assert doc["code"] == "PAY-API-001" and doc["doc_types"] == ["API spec"]
+    assert doc["tags"] == ["thanh-toan"]
     assert doc["title"] == "API thanh toán" and doc["category"] == "api"
     assert doc["summary"] == "Cách gọi API hoàn tiền."
     assert doc["current"]["source"] == "link" and doc["body"].endswith("Đã duyệt.")

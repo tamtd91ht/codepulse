@@ -24,12 +24,13 @@ from app.api.deps import get_queue, get_session
 from app.api.routers.project_docs import (
     Category,
     DocDetail,
+    Labels,
     Person,
+    ProjectId,
     _convert,
     _detail,
     _file_name,
     _iso,
-    _next_position,
     _people,
     _read_body,
 )
@@ -96,6 +97,12 @@ class ApplyIn(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=docs.TITLE_MAX)
     summary: str | None = Field(default=None, max_length=300)
     category: Category | None = None  # "new" only
+    # "new" only (docs/specs/29 §19): the other dự án the document is made for, and its
+    # optional facts, as when one is written on the screen.
+    project_ids: list[ProjectId] = Field(default_factory=list, max_length=50)
+    code: str | None = Field(default=None, max_length=docs.CODE_MAX)
+    doc_types: Labels = Field(default_factory=list)
+    tags: Labels = Field(default_factory=list)
     note: str | None = Field(default=None, max_length=docs.NOTE_MAX)
 
 
@@ -494,20 +501,26 @@ def apply_draft(
     note = body.note or f"{synthesis.MODE_LABEL[draft.mode]} từ {what or 'nguồn'}"
     if draft.mode == "new":
         bp = docs.project_for(session, principal, draft.business_project_id, edit=True)
-        doc = ProjectDocument(
-            business_project_id=bp.id,
-            title=docs.clean_title(body.title or draft.title or "Tài liệu tổng hợp"),
+        doc, shared = docs.new_document(
+            session,
+            principal,
+            bp,
+            title=body.title or draft.title or "Tài liệu tổng hợp",
+            body=text,
+            source="link",
             category=body.category or draft.category,
-            summary=((body.summary if body.summary is not None else draft.summary) or "").strip()
-            or None,
-            position=_next_position(session, bp.id),
-            created_by=principal.user_id,
-            updated_by=principal.user_id,
+            summary=body.summary if body.summary is not None else draft.summary,
+            note=note,
+            meta=meta,
+            project_ids=body.project_ids,
+            code=body.code,
+            doc_types=body.doc_types,
+            tags=body.tags,
         )
-        session.add(doc)
-        session.flush()
         draft.document_id = doc.id
+        number = doc.version_count
     else:
+        shared = []
         if draft.document_id is None:
             raise HTTPException(409, "tài liệu không còn")
         doc = docs.document_for(session, principal, draft.document_id, edit=True)
@@ -524,11 +537,11 @@ def apply_draft(
             doc.title = docs.clean_title(body.title)
         if body.summary is not None:
             doc.summary = body.summary.strip() or None
-    version = docs.add_version(
-        session, doc, text, source="link", user_id=principal.user_id, note=note, meta=meta
-    )
+        number = docs.add_version(
+            session, doc, text, source="link", user_id=principal.user_id, note=note, meta=meta
+        ).number
     draft.status = "applied"
-    draft.applied_version = version.number
+    draft.applied_version = number
     # The screenshots served their purpose: the version keeps their names only.
     session.execute(
         delete(ProjectDocumentDraftImage).where(ProjectDocumentDraftImage.draft_id == draft.id)
@@ -539,10 +552,11 @@ def apply_draft(
         "doc.synthesize.apply",
         f"doc:{doc.id}",
         draft=draft.id,
-        version=version.number,
+        version=number,
+        shared=shared or None,
         edited=body.body is not None and body.body.strip() != (draft.body or "").strip(),
     )
-    session.commit()
+    docs.commit(session)
     return _detail(session, principal, doc)
 
 

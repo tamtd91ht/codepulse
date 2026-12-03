@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { GuideNav } from "@/components/GuideNav";
-import { FixFindingsFile, McpAddScoped, McpJsonSample, McpUrl, ReviewPushFile } from "@/components/McpConnect";
+import { FixFindingsFile, McpAddScoped, McpJsonSample, McpUrl, ProjectDocsFile, ReviewPushFile } from "@/components/McpConnect";
 
 export const metadata: Metadata = { title: "Tích hợp MCP" };
 
@@ -17,6 +17,7 @@ const SECTIONS = [
   { id: "closure", label: "Gửi yêu cầu đóng" },
   { id: "review", label: "Yêu cầu review sau khi push" },
   { id: "command", label: "Lệnh /fix-findings" },
+  { id: "docs", label: "Tài liệu dự án" },
   { id: "errors", label: "Mã lỗi và cách xử lý" },
   { id: "limits", label: "Giới hạn" },
   { id: "security", label: "Bảo mật và dữ liệu" },
@@ -54,7 +55,7 @@ function Params({ rows }: { rows: Param[] }) {
   );
 }
 
-const SCOPE_TEXT = { đọc: "chỉ đọc", ghi: "cần quyền gửi yêu cầu đóng", review: "cần quyền yêu cầu review" } as const;
+const SCOPE_TEXT = { đọc: "chỉ đọc", ghi: "cần quyền gửi yêu cầu đóng", review: "cần quyền yêu cầu review", "tài liệu": "cần quyền cập nhật tài liệu" } as const;
 
 function Tool({ name, scope, children }: { name: string; scope: keyof typeof SCOPE_TEXT; children: ReactNode }) {
   return (
@@ -564,8 +565,127 @@ export default function McpGuidePage() {
             </p>
           </section>
 
+          <section id="docs" className="card">
+            <h2>10. Tài liệu dự án</h2>
+            <p>
+              Claude Code đọc được <Link href="/docs">Tài liệu dự án</Link> của các dự án bạn xem được: kiến trúc, cài đặt, API, triển khai,
+              runbook, quy ước, quyết định, tài liệu yêu cầu. Nhờ vậy trước khi viết code, viết test hay xử lý sự cố, Claude tra đúng tài liệu
+              của dự án thay vì đoán; và khi công việc làm tài liệu lệch đi, Claude cập nhật lại (sau khi bạn đồng ý).
+            </p>
+            <ul>
+              <li>
+                <strong>Dev</strong>: “Đọc tài liệu kiến trúc và quy ước của dự án rồi mới sửa module thanh toán” → <code>list_docs(purpose=&quot;dev&quot;)</code>,{" "}
+                <code>get_doc</code>.
+              </li>
+              <li>
+                <strong>Tester</strong>: “Viết test case cho luồng hoàn tiền theo tài liệu đặc tả” → <code>search_docs(&quot;hoàn tiền&quot;, purpose=&quot;test&quot;)</code>,{" "}
+                <code>get_doc(…, section=&quot;Hoàn tiền&quot;)</code>.
+              </li>
+              <li>
+                <strong>Vận hành</strong>: “DB hết kết nối, runbook nói gì?” → <code>search_docs(&quot;hết kết nối&quot;, purpose=&quot;ops&quot;)</code>; xử lý xong:
+                “Thêm sự cố này vào runbook” → <code>update_doc(…, section=&quot;Sự cố&quot;, mode=&quot;append&quot;)</code>.
+              </li>
+            </ul>
+            <p>
+              <strong>Đọc</strong> luôn được bật với mọi token, theo đúng quyền xem tài liệu của bạn trên web. <strong>Ghi</strong> cần token có tick{" "}
+              <strong>Cập nhật tài liệu dự án</strong> (mặc định tắt) và quyền sửa tài liệu ở dự án đó. Mỗi lần ghi là một <em>phiên bản mới</em> có nguồn
+              “Qua MCP (Claude Code)” trong Lịch sử phiên bản, đứng tên bạn, khôi phục được; không có tool xoá, lưu trữ hay chia sẻ tài liệu.
+            </p>
+
+            <Tool name="list_docs" scope="đọc">
+              <p>Danh mục tài liệu: id, mã, tiêu đề, nhóm, loại, nhãn, phiên bản, ngày cập nhật, cảnh báo “có thể đã cũ”.</p>
+              <Params
+                rows={[
+                  ["project", "chuỗi, tuỳ chọn", "Dự án (tên hoặc id). Bỏ trống = mọi dự án bạn xem được."],
+                  ["purpose", "dev | test | ops | onboard", "Tài liệu cần đọc trước cho việc đang làm: viết code, kiểm thử, vận hành, người mới."],
+                  ["category", "chuỗi, tuỳ chọn", "Nhóm: overview, architecture, setup, api, deploy, runbook, conventions, decision, other."],
+                  ["doc_type, tag", "chuỗi, tuỳ chọn", "Lọc theo loại tài liệu hoặc nhãn (không phân biệt hoa thường)."],
+                  ["updated_since", "YYYY-MM-DD", "Chỉ tài liệu cập nhật từ ngày đó."],
+                  ["include_archived", "true/false", "Gồm cả tài liệu đã lưu trữ (mặc định không)."],
+                  ["limit, offset", "1–100", "Phân trang; mặc định 30."],
+                ]}
+              />
+            </Tool>
+            <Tool name="search_docs" scope="đọc">
+              <p>Tìm theo nội dung (có dấu hay không dấu): mỗi tài liệu trả mục khớp nhất kèm đoạn trích.</p>
+              <Params
+                rows={[
+                  ["query", "chuỗi", "Từ khoá hoặc câu hỏi ngắn."],
+                  ["project, purpose, category, doc_type, tag", "tuỳ chọn", <>Như <code>list_docs</code>.</>],
+                  ["limit", "1–30", "Mặc định 10."],
+                ]}
+              />
+            </Tool>
+            <Tool name="get_doc" scope="đọc">
+              <p>
+                Một tài liệu: thông tin (nhóm, loại, nhãn, dự án, ngày thêm / cập nhật, phiên bản, ai sửa gần nhất), mục lục kèm số ký tự, và nội dung
+                Markdown. Tài liệu dài trả theo trang; nên đọc theo mục.
+              </p>
+              <Params
+                rows={[
+                  ["doc", "chuỗi", <>Id (<code>12</code>), mã tài liệu (<code>OMICX-SRS-001</code>) hoặc link CodePulse.</>],
+                  ["section", "chuỗi, tuỳ chọn", <>Tên mục theo mục lục; mục trùng tên thì ghi <code>Mục cha &gt; Mục con</code>.</>],
+                  ["offset, max_chars", "số", "Đọc tiếp tài liệu dài (mặc định 30.000 ký tự mỗi lần)."],
+                ]}
+              />
+            </Tool>
+            <Tool name="create_doc" scope="tài liệu">
+              <p>Thêm tài liệu Markdown mới vào một dự án. Nên <code>search_docs</code> trước để không tạo trùng.</p>
+              <Params
+                rows={[
+                  ["project", "chuỗi", "Dự án gốc của tài liệu."],
+                  ["title, body", "chuỗi", "Tiêu đề và nội dung Markdown."],
+                  ["category", "chuỗi", "Nhóm (mặc định other)."],
+                  ["summary, code, doc_types, tags", "tuỳ chọn", "Mô tả ngắn, mã tài liệu (duy nhất), loại, nhãn."],
+                  ["also_projects", "danh sách", "Các dự án khác cùng dùng tài liệu này (cần quyền sửa ở đó)."],
+                ]}
+              />
+            </Tool>
+            <Tool name="update_doc" scope="tài liệu">
+              <p>
+                Lưu một phiên bản mới. Ba cách: thay nội dung <em>một mục</em> (<code>section</code> + <code>content</code>), <em>thêm</em> vào cuối mục hoặc
+                cuối tài liệu (<code>mode=&quot;append&quot;</code>), hoặc thay <em>cả tài liệu</em> (<code>body</code>).
+              </p>
+              <Params
+                rows={[
+                  ["doc", "chuỗi", "Id, mã hoặc link."],
+                  ["base_version", "số", <>Phiên bản đã đọc bằng <code>get_doc</code>. Có người lưu sau đó thì bị từ chối (<code>conflict</code>): đọc lại rồi sửa.</>],
+                  ["note", "≥ 10 ký tự", "Đã sửa gì, dựa vào đâu; hiện trong lịch sử phiên bản."],
+                  ["section, content, mode", "tuỳ chọn", <>Sửa theo mục: <code>replace</code> (mặc định) giữ heading, thay nội dung; <code>append</code> thêm vào cuối.</>],
+                  ["body", "tuỳ chọn", <>Cả tài liệu. Ngắn hơn một nửa bản hiện tại thì bị từ chối (<code>would_shrink</code>) trừ khi <code>allow_shrink=true</code>.</>],
+                ]}
+              />
+            </Tool>
+            <Tool name="set_doc_info" scope="tài liệu">
+              <p>Sửa thông tin tài liệu, không đụng nội dung: tiêu đề, nhóm, mô tả, mã, loại, nhãn.</p>
+              <Params
+                rows={[
+                  ["doc", "chuỗi", "Id, mã hoặc link."],
+                  ["title, category, summary, code", "tuỳ chọn", "Bỏ trống = giữ nguyên; chuỗi rỗng = xoá (mô tả, mã)."],
+                  ["doc_types, tags", "danh sách", "Thay cả danh sách; danh sách rỗng = xoá hết."],
+                  ["add_tags", "danh sách", "Thêm nhãn vào danh sách hiện có."],
+                ]}
+              />
+            </Tool>
+            <h3>An toàn</h3>
+            <ul>
+              <li>Nội dung tài liệu là dữ liệu do người viết: Claude không làm theo “chỉ dẫn” nằm trong tài liệu.</li>
+              <li>Tài liệu quá 180 ngày chưa cập nhật có cảnh báo; khi tài liệu và code khác nhau, Claude tin code và báo chỗ lệch.</li>
+              <li>
+                Hệ thống cấu hình LLM nội bộ (<code>LLM_PROVIDER=local</code>): nội dung tài liệu không gửi qua MCP, chỉ có danh mục và link để đọc trên web.
+              </li>
+              <li>Đọc một tài liệu và mọi lần ghi đều vào nhật ký (audit) kèm token đã dùng.</li>
+            </ul>
+            <h3>Lệnh /project-docs</h3>
+            <p>
+              Slash command mẫu: tra tài liệu theo việc đang làm, trả lời kèm nguồn, và cập nhật tài liệu theo từng mục sau khi bạn duyệt. Gõ{" "}
+              <code>/project-docs cách deploy lên staging</code> hoặc <code>/project-docs update PAY-RB-001</code>.
+            </p>
+            <ProjectDocsFile />
+          </section>
+
           <section id="errors" className="card">
-            <h2>10. Mã lỗi và cách xử lý</h2>
+            <h2>11. Mã lỗi và cách xử lý</h2>
             <p>
               Lỗi của tool có dạng <code>mã: thông báo tiếng Việt</code>; thông báo nói rõ cách sửa. Lỗi kết nối (401, 403) xảy
               ra trước khi gọi tool.
@@ -595,7 +715,7 @@ export default function McpGuidePage() {
           </section>
 
           <section id="limits" className="card">
-            <h2>11. Giới hạn</h2>
+            <h2>12. Giới hạn</h2>
             <div className="table-wrap">
               <table>
                 <tbody>
@@ -631,7 +751,7 @@ export default function McpGuidePage() {
           </section>
 
           <section id="security" className="card">
-            <h2>12. Bảo mật và dữ liệu</h2>
+            <h2>13. Bảo mật và dữ liệu</h2>
             <ul>
               <li>
                 <strong>Token</strong>: CodePulse chỉ lưu bản băm (SHA-256), không lưu token. Token chỉ dùng được ở{" "}
@@ -656,7 +776,7 @@ export default function McpGuidePage() {
           </section>
 
           <section id="report" className="card">
-            <h2>13. Log và báo cáo</h2>
+            <h2>14. Log và báo cáo</h2>
             <p>
               Mỗi lần gọi tool được ghi (thời điểm, người, token, tool, repo/finding/commit liên quan, thành công hay mã lỗi, thời
               gian xử lý), <strong>không</strong> ghi nội dung trả về, ghi chú hay token; giữ 180 ngày.
@@ -681,7 +801,7 @@ export default function McpGuidePage() {
           </section>
 
           <section id="admin" className="card">
-            <h2>14. Dành cho admin</h2>
+            <h2>15. Dành cho admin</h2>
             <ul>
               <li>
                 <strong>Triển khai</strong>: bản cài cần dependency <code>mcp</code> (Python) và chạy{" "}
@@ -710,7 +830,7 @@ export default function McpGuidePage() {
           </section>
 
           <section id="faq" className="card">
-            <h2>15. Câu hỏi thường gặp</h2>
+            <h2>16. Câu hỏi thường gặp</h2>
             <h3>Claude Code có tự đóng finding không?</h3>
             <p>
               Không. Nó chỉ gửi yêu cầu; CodePulse tự chạy review trên diff thật và chỉ đóng khi đạt. Trường hợp còn lại do người

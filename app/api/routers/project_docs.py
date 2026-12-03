@@ -420,45 +420,9 @@ def _sources(session: Session, doc_id: int) -> list[DocSource]:
     return list(out.values())
 
 
-def _facts(
-    session: Session,
-    code: str | None,
-    doc_types: list[str] | None,
-    tags: list[str] | None,
-    except_id: int | None = None,
-) -> tuple[str | None, list[str], list[str]]:
-    """The optional facts of a document as kept (§19); 409 when the code is another's."""
-    cleaned = docs.clean_code(code)
-    if cleaned is not None and docs.code_taken(session, cleaned, except_id):
-        raise HTTPException(409, f"mã tài liệu “{cleaned}” đã được dùng cho tài liệu khác")
-    return (
-        cleaned,
-        docs.clean_labels(doc_types, "loại tài liệu"),
-        docs.clean_labels(tags, "nhãn"),
-    )
-
-
-def _taken(session: Session, exc: IntegrityError) -> None:
-    session.rollback()
-    if "uq_project_documents_code" in str(exc.orig):
-        raise HTTPException(409, "mã tài liệu đã được dùng cho tài liệu khác") from None
-    raise exc
-
-
-def _flush(session: Session) -> None:
-    """Write the document now. Two documents given the same code at once both pass the check
-    of `_facts`; the unique index refuses the second here (409, not a server error)."""
-    try:
-        session.flush()
-    except IntegrityError as exc:
-        _taken(session, exc)
-
-
-def _commit(session: Session) -> None:
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        _taken(session, exc)
+_facts = docs.facts
+_flush = docs.flush
+_commit = docs.commit
 
 
 async def _read_body(request: Request, session: Session) -> bytes:
@@ -782,13 +746,7 @@ def get_original(
 # -- writing ---------------------------------------------------------------------------------------
 
 
-def _next_position(session: Session, bp_id: int) -> int:
-    last = session.scalar(
-        select(func.max(ProjectDocument.position)).where(
-            ProjectDocument.business_project_id == bp_id
-        )
-    )
-    return int(last if last is not None else -1) + 1
+_next_position = docs.next_position
 
 
 @router.post("/docs", response_model=DocDetail, status_code=201)
@@ -797,31 +755,21 @@ def create_doc(body: DocCreateIn, principal: CurrentPrincipal, session: SessionD
     bp = docs.project_for(session, principal, body.business_project_id, edit=True)
     if body.template is not None and body.template not in BY_KEY:
         raise HTTPException(422, "mẫu không tồn tại")
-    others = docs.extra_projects(session, principal, bp.id, body.project_ids)
-    code, doc_types, tags = _facts(session, body.code, body.doc_types, body.tags)
-    doc = ProjectDocument(
-        business_project_id=bp.id,
-        title=docs.clean_title(body.title),
-        category=body.category,
-        summary=(body.summary or "").strip() or None,
-        code=code,
-        doc_types=doc_types,
-        tags=tags,
-        position=_next_position(session, bp.id),
-        created_by=principal.user_id,
-        updated_by=principal.user_id,
-    )
-    session.add(doc)
-    _flush(session)
-    docs.link_projects(session, doc, others, principal.user_id)
-    docs.add_version(
+    doc, others = docs.new_document(
         session,
-        doc,
-        body.body,
+        principal,
+        bp,
+        title=body.title,
+        body=body.body,
         source="template" if body.template else "editor",
-        user_id=principal.user_id,
+        category=body.category,
+        summary=body.summary,
         note=body.note or ("Tạo từ mẫu" if body.template else "Tạo mới"),
         meta={"template": body.template} if body.template else None,
+        project_ids=body.project_ids,
+        code=body.code,
+        doc_types=body.doc_types,
+        tags=body.tags,
     )
     audit(
         session,

@@ -19,7 +19,7 @@ from app.api.audit import audit
 from app.api.deps import get_session
 from app.api.schemas import ORM
 from app.api.security import AdminPrincipal, CurrentPrincipal
-from app.mcp.tokens import DEFAULT_DAYS, MCP_SCOPES, create_token, revoke
+from app.mcp.tokens import DEFAULT_DAYS, MCP_SCOPES, SCOPE_DOCS, create_token, revoke
 from app.models import ApiToken, BusinessProject, User
 
 router = APIRouter(tags=["tokens"])
@@ -46,7 +46,8 @@ class TokenCreated(TokenOut):
 
 class TokenIn(BaseModel):
     name: str
-    scopes: list[str] = Field(default_factory=lambda: list(MCP_SCOPES))
+    # Writing to Tài liệu dự án is asked for, never given by default (docs/specs/29 §20).
+    scopes: list[str] = Field(default_factory=lambda: [s for s in MCP_SCOPES if s != SCOPE_DOCS])
     days: int = DEFAULT_DAYS
     business_project_id: int | None = None
 

@@ -10,6 +10,7 @@ import { DocHistory } from "@/components/DocHistory";
 import { DocMarkdown, docOutline, fold, type OutlineItem } from "@/components/DocMarkdown";
 import { Icon, IconButton, type IconName } from "@/components/icons";
 import { MoreMenu } from "@/components/MoreMenu";
+import { MultiSelect } from "@/components/MultiSelect";
 import { Alert, EmptyState, Loading, Message, PageHeader, Pill, Segmented, Skeleton } from "@/components/ui";
 import { UploadDrop, type UploadItem, UploadList, fileSize, uploadAll } from "@/components/UploadDrop";
 import { ApiError, api, can, useApi } from "@/lib/api";
@@ -453,14 +454,38 @@ function DocTree({
   setArchived: (v: boolean) => void;
   onOpen: (id: number) => void;
 }) {
+  // Narrow the tree by kind and label (docs/specs/29 §19): a document is kept when it has one
+  // of the picked kinds and one of the picked labels, whatever the letter case.
+  const [kinds, setKinds] = useState<string[]>([]);
+  const [labels, setLabels] = useState<string[]>([]);
+  const offered = useMemo(() => {
+    const collect = (pick: (d: DocItem) => string[] | undefined) => {
+      const seen = new Map<string, { value: string; label: string; count: number }>();
+      for (const d of list?.docs ?? [])
+        for (const w of pick(d) ?? []) {
+          const key = w.toLowerCase();
+          const got = seen.get(key);
+          if (got) got.count += 1;
+          else seen.set(key, { value: key, label: w, count: 1 });
+        }
+      return [...seen.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "vi"));
+    };
+    return { kinds: collect((d) => d.doc_types), labels: collect((d) => d.tags) };
+  }, [list]);
+  // A filter on a word no document of this dự án has any more (another dự án, an edit) is dropped.
+  const pickedKinds = kinds.filter((k) => offered.kinds.some((o) => o.value === k));
+  const pickedLabels = labels.filter((k) => offered.labels.some((o) => o.value === k));
+  const filtered = pickedKinds.length + pickedLabels.length > 0;
   const groups = useMemo(() => {
-    const docs = list?.docs ?? [];
+    const has = (words: string[] | undefined, picked: string[]) => !picked.length || (words ?? []).some((w) => picked.includes(w.toLowerCase()));
+    const docs = (list?.docs ?? []).filter((d) => has(d.doc_types, pickedKinds) && has(d.tags, pickedLabels));
     const pinned = archived ? [] : docs.filter((d) => d.pinned);
     return [
       ...(pinned.length ? [{ key: "pinned", label: "Đã ghim", docs: pinned }] : []),
       ...CATEGORY_ORDER.map((c) => ({ key: c, label: CATEGORY_LABEL[c], docs: docs.filter((d) => d.category === c && (archived || !d.pinned)) })).filter((g) => g.docs.length),
     ];
-  }, [list, archived]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the picked words, by value
+  }, [list, archived, pickedKinds.join("|"), pickedLabels.join("|")]);
   if (error)
     return (
       <Alert tone="error">
@@ -474,7 +499,55 @@ function DocTree({
   return (
     <nav className="docs-tree" aria-label="Tài liệu theo nhóm">
       <Coverage list={list} />
-      {groups.length === 0 && <p className="muted small">{archived ? "Không có tài liệu đã lưu trữ." : "Dự án chưa có tài liệu nào."}</p>}
+      {(offered.kinds.length > 0 || offered.labels.length > 0) && (
+        <div className="docs-tree-filter">
+          {offered.kinds.length > 0 && (
+            <MultiSelect<string>
+              label="Lọc theo loại"
+              options={offered.kinds.map((o) => ({ value: o.value, label: o.label, note: String(o.count) }))}
+              value={pickedKinds}
+              onChange={setKinds}
+              empty="Loại: tất cả"
+              placeholder="Tìm loại…"
+              unit="loại"
+            />
+          )}
+          {offered.labels.length > 0 && (
+            <MultiSelect<string>
+              label="Lọc theo nhãn"
+              options={offered.labels.map((o) => ({ value: o.value, label: `#${o.label}`, note: String(o.count) }))}
+              value={pickedLabels}
+              onChange={setLabels}
+              empty="Nhãn: tất cả"
+              placeholder="Tìm nhãn…"
+              unit="nhãn"
+            />
+          )}
+        </div>
+      )}
+      {groups.length === 0 && (
+        <p className="muted small">
+          {filtered ? (
+            <>
+              Không có tài liệu khớp bộ lọc.{" "}
+              <button
+                type="button"
+                className="link sm"
+                onClick={() => {
+                  setKinds([]);
+                  setLabels([]);
+                }}
+              >
+                Bỏ lọc
+              </button>
+            </>
+          ) : archived ? (
+            "Không có tài liệu đã lưu trữ."
+          ) : (
+            "Dự án chưa có tài liệu nào."
+          )}
+        </p>
+      )}
       {groups.map((g) => (
         <div key={g.key} className="docs-group">
           <div className="docs-group-title">

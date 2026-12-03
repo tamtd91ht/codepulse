@@ -280,3 +280,11 @@ Tham số: `review_ids` (≤ 20) hoặc `commits` (≤ 20, lấy round mới nh�
 
 ### 22.6 Kiểm thử
 `tests/mcp/test_review_tools.py`: xếp hàng đúng trigger/người/hàng ưu tiên/job id, bỏ merge, gọi lại trỏ về review cũ; commit chưa push không xếp hàng gì; tên nhánh giống SHA bị từ chối; token cũ thiếu scope; tham số sai; commit của người khác bị bỏ qua; repo tắt review; giới hạn 24 giờ; trạng thái theo id và theo commit, người ngoài không xem được.
+
+## 23. Tài liệu dự án
+
+Sáu tool `list_docs`, `search_docs`, `get_doc` (đọc, `findings:read`) và `create_doc`,
+`update_doc`, `set_doc_info` (ghi, scope `docs:write`, mặc định tắt khi tạo token) nằm trên cùng
+server này. Thiết kế, quyết định và quy tắc an toàn: `29_PROJECT_DOCS.md` §20. Mã lỗi thêm:
+`would_shrink` (thay cả tài liệu bằng nội dung ngắn hơn nhiều), `ambiguous` (tên dự án / tên mục
+khớp nhiều).

@@ -23636,3 +23636,10 @@ button.doc-label-x:hover:not(:disabled) {
     display: none;
   }
 }
+
+/* Tài liệu dự án: the tree narrowed by kind and label (docs/specs/29 §19). */
+.docs-tree-filter {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+}

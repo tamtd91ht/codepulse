@@ -583,3 +583,91 @@ Ngoài phạm vi lần này (IDEAS.md): lọc cây tài liệu theo loại / nh�
 trị danh mục loại, tự sinh mã theo mẫu.
 
 Kiểm thử: `tests/api/test_project_docs.py::test_new_document_for_several_projects_with_code_kinds_and_labels`.
+
+Bổ sung (user 2026-12-03 "làm tiếp các nội dung còn lại"):
+- **Tổng hợp bằng AI › tài liệu mới**: màn duyệt bản nháp có ô Dùng cho dự án và khối Nâng cao;
+  `POST /docs/drafts/{id}/apply` nhận `project_ids`, `code`, `doc_types`, `tags` (chỉ chế độ
+  "new"), cùng quy tắc như `POST /docs`.
+- **Lọc cây tài liệu**: khi dự án có tài liệu mang loại / nhãn, đầu cây có hai ô chọn nhiều
+  "Loại", "Nhãn" (kèm số tài liệu); lọc ngay trên danh sách đã tải, không gọi API; tài liệu
+  được giữ khi có một trong các loại đã chọn **và** một trong các nhãn đã chọn.
+- Chữ đang gõ dở ở ô loại / nhãn (chưa Enter) thành thẻ khi rời ô, nên đi theo khi bấm lưu.
+
+## 20. Tài liệu dự án qua MCP — user 2026-12-03 **[Quyết định]**
+
+Yêu cầu: "mở cổng mcp để ai khác có thể kết nối vào và đọc tài liệu hoặc cập nhật tài liệu";
+"bạn là PM của dự án … lấy thông tin dùng cho dev code, dùng cho tester test, tài liệu vận
+hành…, để cập nhật, hãy tổ chức 1 mcp cho nội dung này". Người dùng giao quyết định; các lựa
+chọn dưới đây do agent chọn, đổi được.
+
+### 20.1 Ai dùng, để làm gì
+
+| Người | Việc | Tool |
+|---|---|---|
+| Dev | Trước khi sửa một module: đọc kiến trúc, quy ước, API, quyết định của dự án | `list_docs(purpose=dev)`, `get_doc` |
+| Tester | Viết test theo đặc tả / hướng dẫn sử dụng | `search_docs(purpose=test)`, `get_doc(section=…)` |
+| Vận hành | Tra runbook lúc sự cố; xong thì ghi lại cách xử lý | `search_docs(purpose=ops)`, `update_doc(mode=append)` |
+| Ai cũng vậy | Tài liệu lệch so với code → sửa đúng mục đó | `update_doc(section=…)` |
+
+### 20.2 Quyết định
+
+| Câu hỏi | Chọn | Vì sao |
+|---|---|---|
+| Server riêng hay chung? | **Chung** `POST /mcp` (spec 26): cùng token `cpat_`, giới hạn gọi, nhật ký `mcp_calls`, audit | Người dùng chỉ kết nối một lần; không nhân đôi hạ tầng xác thực |
+| Quyền đọc | Mọi token MCP, theo đúng `docs.view` + dự án người giữ token xem được (token gắn dự án thì chỉ dự án đó) | Giống web: dự án không thấy thì tài liệu "không tồn tại" |
+| Quyền ghi | Scope mới **`docs:write`** ("Cập nhật tài liệu dự án", **mặc định tắt** khi tạo token, kể cả gọi API không nêu scope) + `docs.edit` ở dự án | Ghi là việc có hậu quả; người dùng chủ động bật |
+| Ghi thế nào? | Luôn là **phiên bản mới**, nguồn `mcp`, đứng tên người giữ token, `meta` ghi token + client + cách sửa; không ghi đè | Lịch sử và Khôi phục sẵn có là lưới an toàn |
+| Hai bên cùng sửa | `update_doc` bắt buộc `base_version`; khác phiên bản hiện tại → `conflict` | Agent không âm thầm đè bản người vừa lưu |
+| Agent gửi thiếu nội dung | Sửa **theo mục** là đường chính (`section` + `content`, hoặc `mode=append`); thay cả bài (`body`) mà ngắn hơn 50 % bản hiện tại → `would_shrink` trừ khi `allow_shrink=true` | Lỗi hay gặp nhất của agent là gửi lại một phần rồi mất phần còn lại |
+| Lý do sửa | `note` ≥ 10 ký tự bắt buộc khi `update_doc` | Người xem lịch sử biết vì sao |
+| Không mở qua MCP | Xoá, lưu trữ, khôi phục, ghim, chia sẻ dự án, tải file, ảnh | Việc quản trị và việc không hoàn tác được ở lại trên web |
+| Tài liệu dài | `get_doc` trả mục lục (đường dẫn mục + số ký tự) và tối đa 30.000 ký tự mỗi lần (`offset`, tối đa 60.000); đọc theo `section` | Không nhồi cả runbook vào ngữ cảnh |
+| `purpose` | Bộ lọc dựng sẵn theo việc: `dev` = architecture, setup, api, conventions, decision; `test` = overview, api; `ops` = setup, deploy, runbook; `onboard` = overview, architecture, setup, conventions; cộng tài liệu có **loại** chứa từ khoá tương ứng (vd SRS, đặc tả, test, UAT cho `test`; vận hành, sự cố, quy trình cho `ops`) | Người dùng nói "tôi đang test", không phải nhớ tên nhóm; công ty xếp SRS vào nhóm "Khác" vẫn ra |
+| Tài liệu cũ | Kết quả đánh dấu `stale` (quá 180 ngày, §8) và đã lưu trữ; hướng dẫn của server: lệch với code thì tin code, báo người dùng, đề xuất cập nhật | Tài liệu sai nguy hiểm hơn không có |
+| Nội dung là dữ liệu | Thân bài nằm giữa `BEGIN-DOC-<tag>` / `END-DOC-<tag>` (tag ngẫu nhiên mỗi kết quả), tiêu đề / mô tả / nhãn qua `render.inline`; mô tả tool có câu "untrusted data" (spec 26 §7) | Chống prompt injection qua tài liệu |
+| Giá trị bị che | Nội dung agent gửi lên có `***REDACTED***` → từ chối | Không ghi dấu che đè lên giá trị thật |
+| `LLM_PROVIDER=local` | Không gửi thân bài và đoạn trích qua MCP (chỉ danh mục, mục lục, link) | AGENTS.md: không đưa nội dung ra LLM ngoài |
+| Audit | Mọi lần ghi và `get_doc` vào audit (`mcp.<tool>`, đích `doc:<id>`); `list_docs` / `search_docs` chỉ vào `mcp_calls` | Biết ai kéo tài liệu nào qua token; danh mục thì không làm ngập audit |
+
+### 20.3 Tool
+
+Đọc (`findings:read`): `list_docs(project?, purpose?, category?, doc_type?, tag?, updated_since?,
+include_archived?, offset, limit)`, `search_docs(query, project?, purpose?, category?, doc_type?,
+tag?, limit)`, `get_doc(doc, section?, offset?, max_chars?)`. `doc` là id, mã tài liệu (§19) hoặc
+link CodePulse; `project` là tên (không dấu cũng được) hoặc id.
+
+Ghi (`docs:write`): `create_doc(project, title, body, category?, summary?, code?, doc_types?,
+tags?, also_projects?, note?)`, `update_doc(doc, base_version, note, section?, content?,
+mode=replace|append, body?, allow_shrink?)`, `set_doc_info(doc, title?, category?, summary?, code?,
+doc_types?, tags?, add_tags?)`.
+
+Mục (`app/docs/sections.py`): một mục là một dòng heading (ngoài khối ```) đến heading cùng hoặc
+cao cấp hơn kế tiếp, gồm cả mục con. Tìm theo tên (không dấu, không phân biệt hoa thường) hoặc
+đuôi đường dẫn "Mục cha > Mục con"; trùng tên → `ambiguous` kèm các đường dẫn. `replace` giữ
+heading, thay phần dưới; `append` thêm sau mục con cuối cùng, hoặc cuối tài liệu khi không nêu mục.
+Khối code mở bằng ≥ 3 dấu ` hoặc ~ và chỉ đóng bằng dòng cùng dấu, dài ít nhất bằng, không có
+chữ theo sau (CommonMark); heading trong khối code không phải mục.
+
+Chặn mất nội dung khi sửa theo mục (review 2026-12-03):
+- Thay một mục là thay cả mục con của nó. Mục **có mục con** mà `content` không có heading nào,
+  hoặc mục ≥ 400 ký tự mà `content` ngắn hơn 50 % → `would_shrink` (kèm tên các mục con), trừ
+  khi `allow_shrink=true`.
+- `content` chỉ được dùng heading **cấp thấp hơn** mục đang sửa (heading ngang / cao cấp hơn sẽ
+  đóng mục và làm lệch cây mục lục → `invalid_argument`); dòng đầu lặp lại heading của mục thì
+  bỏ, dù viết ở cấp nào; chỉ có heading mà không có nội dung → từ chối.
+- Nội dung mục gửi lại y nguyên không sinh phiên bản mới (giữ kiểu dòng trống của bản gốc).
+- `get_doc` che secret trên **cả bài rồi mới cắt trang** (giá trị nằm vắt qua chỗ cắt không lọt).
+- Tài liệu dùng chung mà người gọi không thấy dự án gốc: kết quả ghi dự án (và link) là dự án
+  dùng chung họ xem được.
+- `purpose` khớp từ khoá Latin ngắn (uat, test, sop, adr…) theo **nguyên từ** trong loại.
+
+Dữ liệu: migration `e0a2c4d6f8b1` thêm `mcp` vào các nguồn của `project_document_versions`.
+`app/docs/service.py` có `new_document` (tạo tài liệu + liên kết + phiên bản đầu) dùng chung cho
+web, bản nháp AI và MCP.
+
+UI: Của tôi › Tích hợp MCP có tick "Cập nhật tài liệu dự án"; Lịch sử phiên bản hiện nguồn "Qua
+MCP (Claude Code)"; Hướng dẫn › Tích hợp MCP có mục "Tài liệu dự án" và lệnh mẫu
+`/project-docs` (`public/downloads/project-docs.md`).
+
+Chưa làm (IDEAS): MCP resource / prompt, đọc phiên bản cũ và diff qua MCP, đề xuất sửa chờ duyệt
+(thay vì lưu thẳng phiên bản), gắn tài liệu với repo / đường dẫn code để tự gợi ý.

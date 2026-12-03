@@ -808,6 +808,8 @@ export type ApiTokenScope =
   | "reviews:request"
   // docs/specs/31 §10: move / comment / log work on tasks over MCP.
   | "tasks:write"
+  // docs/specs/29 §20: add and update Tài liệu dự án over MCP.
+  | "docs:write"
   // docs/specs/30 §15 (G11): the public testcase API.
   | "testcases:read"
   | "testcases:write"

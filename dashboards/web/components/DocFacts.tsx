@@ -14,7 +14,7 @@ import { DOC_CODE_MAX, DOC_CODE_RE, DOC_LABEL_MAX, DOC_LABELS_MAX, type DocFacts
  */
 
 /** The other dự án a new document is made for, besides the one it is added in (its home). */
-export function ProjectsField({ homeId, homeName, value, onChange, disabled }: { homeId: number; homeName: string; value: number[]; onChange: (ids: number[]) => void; disabled?: boolean }) {
+export function ProjectsField({ homeId, homeName, value, onChange, disabled }: { homeId: number; homeName?: string; value: number[]; onChange: (ids: number[]) => void; disabled?: boolean }) {
   const projects = useApi<DocProject[]>("/docs/projects");
   const others = (projects.data ?? []).filter((p) => p.id !== homeId);
   return (
@@ -22,7 +22,7 @@ export function ProjectsField({ homeId, homeName, value, onChange, disabled }: {
       <span className="small muted">Dùng cho dự án</span>
       <div className="doc-projects">
         <span className="chip small" title="Dự án gốc: nơi tài liệu được thêm; chỉ dự án gốc xoá được tài liệu">
-          {homeName || "Dự án hiện tại"} · gốc
+          {homeName || (projects.data ?? []).find((p) => p.id === homeId)?.name || "Dự án hiện tại"} · gốc
         </span>
         <MultiSelect<number>
           label="Dự án dùng chung"

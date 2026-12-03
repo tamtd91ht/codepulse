@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { Modal } from "@/components/CriteriaParts";
+import { FactsFields, ProjectsField, codeError, emptyFacts, factsBody } from "@/components/DocFacts";
 import { TextDiff } from "@/components/DocHistory";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { Icon, IconButton } from "@/components/icons";
@@ -16,6 +17,7 @@ import {
   type DocCategory,
   type DocDetail,
   type DocDraft,
+  type DocFacts,
   type DocItem,
   type DraftImage,
   type DraftList,
@@ -504,6 +506,9 @@ export function DraftReview({
   const [title, setTitle] = useState<string | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
   const [category, setCategory] = useState<DocCategory | null>(null);
+  // A new document only (docs/specs/29 §19): the other dự án it is made for, its optional facts.
+  const [shared, setShared] = useState<number[]>([]);
+  const [facts, setFacts] = useState<DocFacts>(emptyFacts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const status = draft?.status;
@@ -536,6 +541,7 @@ export function DraftReview({
         title: title ?? null,
         summary: summary ?? null,
         category: draft.mode === "new" ? category : null,
+        ...(draft.mode === "new" ? { project_ids: shared, ...factsBody(facts) } : {}),
       });
       await onApplied(doc, draft);
     });
@@ -582,7 +588,7 @@ export function DraftReview({
             </button>
           )}
           {ready && (
-            <button type="button" className="primary" onClick={() => void apply()} disabled={busy || !text.trim() || newer}>
+            <button type="button" className="primary" onClick={() => void apply()} disabled={busy || !text.trim() || newer || (draft?.mode === "new" && Boolean(codeError(facts.code)))}>
               <Icon name="check" size={14} /> {draft?.mode === "new" ? "Tạo tài liệu" : `Lưu thành phiên bản ${(current.data?.version ?? 0) + 1}`}
             </button>
           )}
@@ -662,6 +668,12 @@ export function DraftReview({
                 />
               </label>
             </div>
+            {draft.mode === "new" && (
+              <>
+                <ProjectsField homeId={draft.business_project_id} value={shared} onChange={setShared} disabled={busy} />
+                <FactsFields value={facts} onChange={setFacts} disabled={busy} />
+              </>
+            )}
             <div className="docs-draft-tabs">
               <Segmented<"preview" | "diff" | "edit">
                 value={view}

@@ -83,6 +83,13 @@ def test_answers_at_exactly_mcp(env: Env, world: Any, http: TestClient) -> None:
         "move_task",
         "comment_task",
         "log_work",
+        # docs/specs/29 §20
+        "list_docs",
+        "search_docs",
+        "get_doc",
+        "create_doc",
+        "update_doc",
+        "set_doc_info",
     }
 
 

@@ -29,4 +29,5 @@
 - (feedback #1, 2026-11-19) Dán Ctrl+V không cần focus ở ngăn / trang chi tiết task (hiện chỉ form tạo task); cân nhắc vì ở chi tiết, mô tả là chế độ xem chứ không phải ô nhập.
 - (feedback #2, 2026-11-19) Có đổi ngăn chi tiết sang dạng đè ở Board / Backlog như Danh sách không: chờ người dùng phản hồi.
 - (2026-11-23, spec 33) Trạng thái online: đẩy thay đổi qua SSE thay cho polling 10 giây; chấm online cạnh avatar ở các màn khác; trạng thái tự đặt ("Đang họp", "Đừng làm phiền"); khung giờ làm việc + ngày nghỉ để tính offline trong giờ; bảng tổng hợp theo ngày khi `presence_segments` lớn; xuất Excel.
-- Tài liệu dự án (29 §19): lọc cây tài liệu theo loại / nhãn, bấm nhãn để tìm; màn quản trị danh mục loại; tự sinh mã tài liệu theo mẫu của dự án.
+- Tài liệu dự án (29 §19): bấm loại / nhãn ở chi tiết tài liệu để lọc cây; màn quản trị danh mục loại; tự sinh mã tài liệu theo mẫu của dự án.
+- Tài liệu qua MCP (29 §20): MCP resource / prompt; đọc phiên bản cũ và diff; chế độ “đề xuất sửa chờ người duyệt” thay vì lưu thẳng phiên bản; gắn tài liệu với repo / đường dẫn code để Claude tự gợi ý tài liệu liên quan; báo cáo tài liệu nào được agent đọc nhiều / không ai đọc.

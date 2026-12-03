@@ -9,12 +9,14 @@ indexed for search (accent-folded full text, the same folding as Stetho's knowle
 
 import hashlib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, case, delete, func, literal, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.security import Principal
@@ -250,6 +252,52 @@ def link_projects(
         )
 
 
+def facts(
+    session: Session,
+    code: str | None,
+    doc_types: list[str] | None,
+    tags: list[str] | None,
+    except_id: int | None = None,
+) -> tuple[str | None, list[str], list[str]]:
+    """The optional facts of a document as kept (§19); 409 when the code is another's."""
+    cleaned = clean_code(code)
+    if cleaned is not None and code_taken(session, cleaned, except_id):
+        raise HTTPException(409, f"mã tài liệu “{cleaned}” đã được dùng cho tài liệu khác")
+    return cleaned, clean_labels(doc_types, "loại tài liệu"), clean_labels(tags, "nhãn")
+
+
+def _taken(session: Session, exc: IntegrityError) -> None:
+    session.rollback()
+    if "uq_project_documents_code" in str(exc.orig):
+        raise HTTPException(409, "mã tài liệu đã được dùng cho tài liệu khác") from None
+    raise exc
+
+
+def flush(session: Session) -> None:
+    """Write the document now. Two documents given the same code at once both pass the check
+    of `facts`; the unique index refuses the second here (409, not a server error)."""
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        _taken(session, exc)
+
+
+def commit(session: Session) -> None:
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        _taken(session, exc)
+
+
+def next_position(session: Session, bp_id: int) -> int:
+    last = session.scalar(
+        select(func.max(ProjectDocument.position)).where(
+            ProjectDocument.business_project_id == bp_id
+        )
+    )
+    return int(last if last is not None else -1) + 1
+
+
 def title_from(file_name: str, body: str) -> str:
     """A title for an uploaded file: its first `#` heading; else its first line when that reads
     like a title (short, not a sentence, not a table or page marker: a .doc or a PDF has no
@@ -317,6 +365,48 @@ def add_version(
     doc.updated_at = datetime.now(UTC)
     index(session, doc, text)
     return version
+
+
+def new_document(
+    session: Session,
+    principal: Principal,
+    bp: BusinessProject,
+    *,
+    title: str,
+    body: str,
+    source: str,
+    category: str = "other",
+    summary: str | None = None,
+    note: str | None = None,
+    meta: dict[str, Any] | None = None,
+    project_ids: list[int] | None = None,
+    code: str | None = None,
+    doc_types: list[str] | None = None,
+    tags: list[str] | None = None,
+) -> tuple[ProjectDocument, list[int]]:
+    """A document written as text (the editor, an applied AI draft, an MCP tool), with its
+    first version: for `bp` (its home, where the caller edits) and the other dự án of
+    `project_ids`, with its optional facts. Returns it and those other dự án. The caller
+    audits and commits (`commit`)."""
+    others = extra_projects(session, principal, bp.id, project_ids)
+    kept_code, kinds, labels = facts(session, code, doc_types, tags)
+    doc = ProjectDocument(
+        business_project_id=bp.id,
+        title=clean_title(title),
+        category=category,
+        summary=(summary or "").strip() or None,
+        code=kept_code,
+        doc_types=kinds,
+        tags=labels,
+        position=next_position(session, bp.id),
+        created_by=principal.user_id,
+        updated_by=principal.user_id,
+    )
+    session.add(doc)
+    flush(session)
+    link_projects(session, doc, others, principal.user_id)
+    add_version(session, doc, body, source=source, user_id=principal.user_id, note=note, meta=meta)
+    return doc, others
 
 
 def index(session: Session, doc: ProjectDocument, body: str) -> int:
@@ -394,6 +484,7 @@ def search(
     *,
     bp_id: int | None = None,
     limit: int = 20,
+    where: Sequence[ColumnElement[bool]] = (),
 ) -> list[Hit]:
     """Sections that best match `q` in the documents one may read (archived ones left out),
     most of the query's words first, then rank; one hit per document (its best section)."""
@@ -433,6 +524,9 @@ def search(
     )
     if bp_id is not None:
         stmt = stmt.where(in_project(bp_id))
+    # Narrowed by facts of the document (its group, kinds, labels): the MCP tools' filters.
+    for clause in where:
+        stmt = stmt.where(clause)
     seen = principal.visible_projects()
     if seen is not None:
         stmt = stmt.where(in_projects(seen))

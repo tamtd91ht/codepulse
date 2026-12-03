@@ -27,7 +27,9 @@ SCOPE_CLOSE = "findings:close_request"
 SCOPE_REVIEW = "reviews:request"
 # docs/specs/31 §10: move, comment on and log time to CodePulse tasks from Claude Code.
 SCOPE_TASKS = "tasks:write"
-MCP_SCOPES = (SCOPE_READ, SCOPE_CLOSE, SCOPE_REVIEW, SCOPE_TASKS)
+# docs/specs/29 §20: add and update Tài liệu dự án from an MCP client.
+SCOPE_DOCS = "docs:write"
+MCP_SCOPES = (SCOPE_READ, SCOPE_CLOSE, SCOPE_REVIEW, SCOPE_TASKS, SCOPE_DOCS)
 # docs/specs/30 §15 (G11): the public testcase API (/api/v1/testcases/*, app/api/security.py).
 SCOPE_TC_READ = "testcases:read"
 SCOPE_TC_WRITE = "testcases:write"

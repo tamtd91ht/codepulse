@@ -42,7 +42,8 @@ DOC_CATEGORIES = (
     "other",
 )
 # "link": written by the LLM from links (docs/specs/29 §12), approved by a person.
-VERSION_SOURCES = ("upload", "editor", "template", "restore", "link")
+# "mcp": written by an agent through the MCP server (docs/specs/29 §20), as its token's owner.
+VERSION_SOURCES = ("upload", "editor", "template", "restore", "link", "mcp")
 DRAFT_MODES = ("new", "merge", "upgrade")
 DRAFT_STATUSES = ("queued", "fetching", "writing", "ready", "failed", "applied", "discarded")
 
