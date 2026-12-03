@@ -37,6 +37,25 @@ def test_redacts_assignment_values_but_keeps_the_key() -> None:
     assert "s3cr3t" not in redact("postgres://app:s3cr3t@db:5432/x")
 
 
+def test_basic_credentials_are_masked_but_prose_is_not() -> None:
+    for header in (
+        "Authorization: Basic dXNlcjpwYXNzd29yZA==",
+        "authorization: basic YWRtaW46aHVudGVyMg",
+        "curl -H 'Authorization: Basic Ym90OnMzY3IzdA=='",
+    ):
+        assert REDACTED in redact(header), header
+        assert "dXNl" not in redact(header) and "YWRt" not in redact(header)
+    # A word after "basic" is a sentence, not a secret (docs/specs/29 §20: a document that
+    # reads back masked cannot be written back).
+    for prose in (
+        "Basic authentication is enabled for the admin area.",
+        "The basic configuration lives in config.yml.",
+        "BASIC REQUIREMENTS of the release",
+        "Xem phần basic troubleshooting bên dưới.",
+    ):
+        assert redact(prose) == prose
+
+
 def test_redacts_private_key_blocks() -> None:
     block = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nabc\n-----END RSA PRIVATE KEY-----"
     assert redact(block) == REDACTED

@@ -98,6 +98,13 @@ def test_read_catalogue_search_and_sections(env: Env, world: Any) -> None:
     assert doc.id not in [d["id"] for d in dev] and len(dev) == 1
     assert [d["id"] for d in _data(invoke(an, "list_docs", {"tag": "PROD"}))["docs"]] == [doc.id]
     assert _data(invoke(an, "list_docs", {"doc_type": "srs"}))["docs"] == []
+    # Kinds and labels are compared without accents, case or punctuation.
+    spaced = _data(invoke(an, "list_docs", {"tag": "#Thanh Toan"}))["docs"]
+    assert [d["id"] for d in spaced] == [doc.id]
+    dashed = _data(invoke(an, "list_docs", {"tag": "thanh-toan"}))["docs"]
+    assert [d["id"] for d in dashed] == [doc.id]
+    upper = _data(invoke(an, "list_docs", {"doc_type": "RUNBOOK"}))["docs"]
+    assert [d["id"] for d in upper] == [doc.id]
     assert invoke(an, "list_docs", {"project": "không có"}).is_error
 
     found = invoke(an, "search_docs", {"query": "rollback"})
@@ -399,3 +406,40 @@ def test_parent_section_archived_and_unchanged(env: Env, world: Any) -> None:
     env.session.commit()
     late = invoke(admin, "update_doc", {**base, "base_version": 2, "body": RUNBOOK + "\nThêm."})
     assert late.is_error and _data(late)["error"]["code"] == "conflict"
+
+
+def test_kinds_match_without_accents_and_as_whole_words(env: Env, world: Any) -> None:
+    bp = env.session.get(BusinessProject, world.project.business_project_id)
+    assert bp is not None
+    admin_p = load_principal(env.session, world.admin.id, env.settings)
+
+    def make(title: str, kinds: list[str]) -> int:
+        doc, _ = docs.new_document(
+            env.session,
+            admin_p,
+            bp,
+            title=title,
+            body=f"# {title}\n\nnội dung",
+            source="editor",
+            category="other",
+            doc_types=kinds,
+            tags=["Đặc tả"],
+        )
+        return int(doc.id)
+
+    spec = make("Đặc tả hoàn tiền", ["Đặc tả API"])
+    plain = make("Dac ta khong dau", ["dac ta"])
+    uat = make("Kế hoạch UAT", ["UAT plan"])
+    other = make("Đánh giá nhà cung cấp", ["Evaluation", "Latest notes"])
+    env.session.commit()
+    admin = caller_for(env.session, env.settings, world.admin, (SCOPE_READ,))
+
+    def ids(args: dict[str, Any]) -> set[int]:
+        return {d["id"] for d in _data(invoke(admin, "list_docs", args))["docs"]}
+
+    # "Evaluation" holds the letters "uat" and "Latest" holds "test": neither is a test document.
+    assert ids({"purpose": "test"}) == {spec, plain, uat}
+    assert ids({"doc_type": "dac ta api"}) == {spec}
+    assert ids({"doc_type": "Đặc Tả"}) == {plain}
+    assert ids({"tag": "dac ta"}) == {spec, plain, uat, other}
+    assert ids({"doc_type": "không có loại này"}) == set()

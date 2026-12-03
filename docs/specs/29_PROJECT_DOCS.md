@@ -659,7 +659,13 @@ Chặn mất nội dung khi sửa theo mục (review 2026-12-03):
 - `get_doc` che secret trên **cả bài rồi mới cắt trang** (giá trị nằm vắt qua chỗ cắt không lọt).
 - Tài liệu dùng chung mà người gọi không thấy dự án gốc: kết quả ghi dự án (và link) là dự án
   dùng chung họ xem được.
-- `purpose` khớp từ khoá Latin ngắn (uat, test, sop, adr…) theo **nguyên từ** trong loại.
+- Lọc `doc_type`, `tag` và từ khoá của `purpose` so **không dấu, không phân biệt hoa thường,
+  theo nguyên từ** (`dac ta` ra “Đặc tả”; “Evaluation” không tính là UAT). Cách làm: đọc các
+  loại / nhãn đang dùng (ít, là từ vựng của công ty), so trong Python, rồi lọc tài liệu theo
+  đúng cách viết đã lưu; không phụ thuộc collation của database.
+- Mẫu che `basic <chuỗi>` (spec 08) chỉ che chuỗi trông như base64 (có số, `+ / =` hoặc chữ
+  hoa ở giữa): “Basic authentication” trong tài liệu không còn bị che, nên đọc ra rồi ghi
+  lại được.
 
 Dữ liệu: migration `e0a2c4d6f8b1` thêm `mcp` vào các nguồn của `project_document_versions`.
 `app/docs/service.py` có `new_document` (tạo tài liệu + liên kết + phiên bản đầu) dùng chung cho

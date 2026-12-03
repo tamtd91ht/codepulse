@@ -9,14 +9,13 @@ history shows and a person can restore. Document text is data written by people,
 instructions: it is fenced by the result's random tag like finding text (docs/specs/26 §7).
 """
 
-import json
 import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, Text, cast, func, or_, select
+from sqlalchemy import ColumnElement, false, func, or_, select, true
 from sqlalchemy.orm import Session, undefer
 
 from app.admin_settings import with_overrides
@@ -178,24 +177,53 @@ def _section_error(exc: sections.SectionError) -> queries.McpError:
     return queries.McpError(code, f"{exc}. Các mục: {choices}" if choices else str(exc))
 
 
-def _has_label(column: Any, word: str) -> ColumnElement[bool]:
-    """A JSONB list of words holds `word`, whatever the letter case."""
-    needle = json.dumps(word.strip().lower(), ensure_ascii=False)
-    return func.lower(cast(column, Text)).contains(needle, autoescape=True)
+def _words(text: str) -> str:
+    """Lower case, no accents, single spaces: how kinds, labels and filters are compared."""
+    return " ".join(re.findall(r"[a-z0-9]+", fold(text)))
 
 
-def _kind_has(kinds: Any, word: str) -> ColumnElement[bool]:
-    """A kind holds `word`. A short Latin word ("uat", "test", "sop") as a whole word only:
-    "Evaluation" is not UAT; a Vietnamese phrase anywhere in the kind."""
-    if word.isascii() and word.isalnum():
-        found: ColumnElement[bool] = kinds.op("~")(f"(^|[^a-z0-9]){word}([^a-z0-9]|$)")
-        return found
-    part: ColumnElement[bool] = kinds.contains(word, autoescape=True)
-    return part
+def _used(session: Session, column: Any) -> list[str]:
+    """Every kind (or label) in use, as written. They are few (a company's vocabulary), so the
+    words are matched here without accents and the documents then picked by the exact
+    spelling: no accent-folding in SQL, and no dependence on the database's collation."""
+    words = func.jsonb_array_elements_text(column).table_valued("word").render_derived()
+    return list(
+        session.scalars(
+            select(words.c.word).select_from(ProjectDocument).join(words, true()).distinct()
+        )
+    )
+
+
+def _holds(column: Any, spellings: list[str]) -> ColumnElement[bool]:
+    """The JSONB list holds one of `spellings` (exact); nothing when there is none."""
+    if not spellings:
+        return false()
+    return or_(*(column.contains([s]) for s in spellings))
+
+
+def _has_label(session: Session, column: Any, word: str) -> ColumnElement[bool]:
+    """A JSONB list of words holds `word`, whatever the letter case and the accents
+    ("dac ta" finds "Đặc tả")."""
+    key = _words(word)
+    return _holds(column, [w for w in _used(session, column) if key and _words(w) == key])
+
+
+def _kinds_meaning(session: Session, words: tuple[str, ...]) -> ColumnElement[bool]:
+    """Documents with a kind that holds one of `words` as whole words, accents aside: "UAT
+    plan" and "Dac ta API" count, "Evaluation" (which only contains "uat") does not."""
+    keys = [f" {_words(w)} " for w in words]
+    used = _used(session, ProjectDocument.doc_types)
+    return _holds(
+        ProjectDocument.doc_types, [w for w in used if any(k in f" {_words(w)} " for k in keys)]
+    )
 
 
 def _filters(
-    category: str | None, doc_type: str | None, tag: str | None, purpose: str | None
+    session: Session,
+    category: str | None,
+    doc_type: str | None,
+    tag: str | None,
+    purpose: str | None,
 ) -> list[ColumnElement[bool]]:
     out: list[ColumnElement[bool]] = []
     if category:
@@ -205,17 +233,16 @@ def _filters(
             )
         out.append(ProjectDocument.category == category)
     if doc_type and doc_type.strip():
-        out.append(_has_label(ProjectDocument.doc_types, doc_type))
+        out.append(_has_label(session, ProjectDocument.doc_types, doc_type))
     if tag and tag.strip():
-        out.append(_has_label(ProjectDocument.tags, tag.lstrip("#")))
+        out.append(_has_label(session, ProjectDocument.tags, tag.lstrip("#")))
     if purpose:
         if purpose not in PURPOSES:
             raise queries.McpError(
                 "invalid_argument", f"purpose là một trong: {', '.join(PURPOSES)}"
             )
         groups, words = PURPOSES[purpose]
-        kinds = func.lower(cast(ProjectDocument.doc_types, Text))
-        out.append(or_(ProjectDocument.category.in_(groups), *(_kind_has(kinds, w) for w in words)))
+        out.append(or_(ProjectDocument.category.in_(groups), _kinds_meaning(session, words)))
     return out
 
 
@@ -342,7 +369,7 @@ def list_docs_work(
         query = query.where(docs.in_projects({p.id for p in seen}))
     if not include_archived:
         query = query.where(ProjectDocument.archived_at.is_(None))
-    for clause in _filters(category, doc_type, tag, purpose):
+    for clause in _filters(session, category, doc_type, tag, purpose):
         query = query.where(clause)
     if updated_since:
         try:
@@ -433,7 +460,7 @@ def search_docs_work(
         query,
         bp_id=bp.id if bp else None,
         limit=limit,
-        where=_filters(category, doc_type, tag, purpose),
+        where=_filters(session, category, doc_type, tag, purpose),
     )
     facts.result_count = len(hits)
     hidden = content_hidden(settings)

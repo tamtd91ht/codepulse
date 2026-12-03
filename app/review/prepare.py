@@ -27,7 +27,10 @@ SECRET_PATTERNS = [
         r"\bxox[abpors]-[A-Za-z0-9-]{10,}",
         r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
         r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}",
-        r"(?i)\bbasic\s+[A-Za-z0-9+/=]{8,}",
+        # HTTP Basic credentials (base64 of user:password). A plain word after "basic"
+        # ("Basic authentication", "basic configuration") is prose, not a secret: the value
+        # must hold a digit, one of + / =, or a capital inside it, as base64 does.
+        r"(?i)\bbasic\s+(?-i:(?=[A-Za-z0-9+/=]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9+/=]{8,})",
         r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}",
         r"\bAIza[0-9A-Za-z_\-]{30,}",
         r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+",
