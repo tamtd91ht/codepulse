@@ -9,6 +9,7 @@ browser's viewer) and its text converted to Markdown, which is what is rendered 
 
 import hashlib
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, unquote
@@ -16,7 +17,7 @@ from urllib.parse import quote, unquote
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 from starlette.concurrency import run_in_threadpool
@@ -39,6 +40,7 @@ from app.models import (
 from app.models.project_docs import DOC_CATEGORIES
 
 router = APIRouter(tags=["project-docs"])
+LABELS_SHOWN = 100
 SessionDep = Annotated[Session, Depends(get_session)]
 Category = Literal[
     "overview",
@@ -51,6 +53,9 @@ Category = Literal[
     "decision",
     "other",
 ]
+ProjectId = Annotated[int, Field(ge=1, le=2_147_483_647)]
+# Kinds or labels as sent: more than the service keeps is refused there, with the reason.
+Labels = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=50)]
 MIME = {
     ".pdf": "application/pdf",
     ".md": "text/markdown; charset=utf-8",
@@ -85,6 +90,10 @@ class DocItem(BaseModel):
     updated_at: str | None
     updated_by: Person | None
     stale: bool
+    # Optional facts (§19): its code, the kinds it is, its labels.
+    code: str | None = None
+    doc_types: list[str] = []
+    tags: list[str] = []
     # Shared (§17): how many dự án it belongs to; when listed in a dự án it is shared with,
     # the name of its home.
     projects: int = 1
@@ -179,6 +188,11 @@ class DocCreateIn(BaseModel):
     summary: str | None = Field(default=None, max_length=300)
     body: str = Field(min_length=1, max_length=docs.MAX_BODY_CHARS)
     template: str | None = None
+    # The other dự án it is made for besides `business_project_id`, its home (§17, §19).
+    project_ids: list[ProjectId] = Field(default_factory=list, max_length=50)
+    code: str | None = Field(default=None, max_length=docs.CODE_MAX)
+    doc_types: Labels = Field(default_factory=list)
+    tags: Labels = Field(default_factory=list)
     note: str | None = Field(default=None, max_length=docs.NOTE_MAX)
 
 
@@ -196,6 +210,18 @@ class DocPatchIn(BaseModel):
     pinned: bool | None = None
     position: int | None = Field(default=None, ge=0, le=10_000)
     archived: bool | None = None
+    # Sent = set (None or empty clears); left out = unchanged.
+    code: str | None = Field(default=None, max_length=docs.CODE_MAX)
+    doc_types: Labels | None = None
+    tags: Labels | None = None
+
+
+class LabelsOut(BaseModel):
+    """Kinds and labels already used on the documents one sees, most used first (the kinds
+    after them are the ones offered by default)."""
+
+    doc_types: list[str]
+    tags: list[str]
 
 
 class TemplateOut(BaseModel):
@@ -265,6 +291,9 @@ def _item(
         updated_at=_iso(doc.updated_at),
         updated_by=people.get(doc.updated_by) if doc.updated_by else None,
         stale=doc.archived_at is None and _stale(doc.updated_at, now),
+        code=doc.code,
+        doc_types=list(doc.doc_types or []),
+        tags=list(doc.tags or []),
     )
 
 
@@ -391,6 +420,47 @@ def _sources(session: Session, doc_id: int) -> list[DocSource]:
     return list(out.values())
 
 
+def _facts(
+    session: Session,
+    code: str | None,
+    doc_types: list[str] | None,
+    tags: list[str] | None,
+    except_id: int | None = None,
+) -> tuple[str | None, list[str], list[str]]:
+    """The optional facts of a document as kept (§19); 409 when the code is another's."""
+    cleaned = docs.clean_code(code)
+    if cleaned is not None and docs.code_taken(session, cleaned, except_id):
+        raise HTTPException(409, f"mã tài liệu “{cleaned}” đã được dùng cho tài liệu khác")
+    return (
+        cleaned,
+        docs.clean_labels(doc_types, "loại tài liệu"),
+        docs.clean_labels(tags, "nhãn"),
+    )
+
+
+def _taken(session: Session, exc: IntegrityError) -> None:
+    session.rollback()
+    if "uq_project_documents_code" in str(exc.orig):
+        raise HTTPException(409, "mã tài liệu đã được dùng cho tài liệu khác") from None
+    raise exc
+
+
+def _flush(session: Session) -> None:
+    """Write the document now. Two documents given the same code at once both pass the check
+    of `_facts`; the unique index refuses the second here (409, not a server error)."""
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        _taken(session, exc)
+
+
+def _commit(session: Session) -> None:
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        _taken(session, exc)
+
+
 async def _read_body(request: Request, session: Session) -> bytes:
     limit = docs.MAX_FILE_MB * 1024 * 1024
     await run_in_threadpool(session.commit)  # nothing written yet: frees the connection
@@ -494,6 +564,37 @@ def doc_meta(principal: CurrentPrincipal) -> LimitsOut:
             )
             for t in TEMPLATES
         ],
+    )
+
+
+@router.get("/docs/labels", response_model=LabelsOut)
+def doc_labels(principal: CurrentPrincipal, session: SessionDep) -> LabelsOut:
+    """What the kind and label boxes suggest: the words already on the documents one sees."""
+    if not principal.can("docs.view"):
+        raise HTTPException(403, "không có quyền xem tài liệu dự án")
+    query = select(ProjectDocument.doc_types, ProjectDocument.tags).where(
+        ProjectDocument.archived_at.is_(None),
+        or_(
+            func.jsonb_array_length(ProjectDocument.doc_types) > 0,
+            func.jsonb_array_length(ProjectDocument.tags) > 0,
+        ),
+    )
+    seen = principal.visible_projects()
+    if seen is not None:
+        query = query.where(docs.in_projects(seen))
+    kinds: Counter[str] = Counter()
+    labels: Counter[str] = Counter()
+    written: dict[str, str] = {}  # the same word whatever its case is one suggestion
+    for doc_types, tags in session.execute(query):
+        for counter, words in ((kinds, doc_types or []), (labels, tags or [])):
+            for word in words:
+                counter[word.casefold()] += 1
+                written.setdefault(word.casefold(), word)
+    used = [k for k, _ in kinds.most_common(LABELS_SHOWN)]
+    return LabelsOut(
+        doc_types=[written[k] for k in used]
+        + [k for k in docs.DEFAULT_TYPES if k.casefold() not in used],
+        tags=[written[k] for k, _ in labels.most_common(LABELS_SHOWN)],
     )
 
 
@@ -696,17 +797,23 @@ def create_doc(body: DocCreateIn, principal: CurrentPrincipal, session: SessionD
     bp = docs.project_for(session, principal, body.business_project_id, edit=True)
     if body.template is not None and body.template not in BY_KEY:
         raise HTTPException(422, "mẫu không tồn tại")
+    others = docs.extra_projects(session, principal, bp.id, body.project_ids)
+    code, doc_types, tags = _facts(session, body.code, body.doc_types, body.tags)
     doc = ProjectDocument(
         business_project_id=bp.id,
         title=docs.clean_title(body.title),
         category=body.category,
         summary=(body.summary or "").strip() or None,
+        code=code,
+        doc_types=doc_types,
+        tags=tags,
         position=_next_position(session, bp.id),
         created_by=principal.user_id,
         updated_by=principal.user_id,
     )
     session.add(doc)
-    session.flush()
+    _flush(session)
+    docs.link_projects(session, doc, others, principal.user_id)
     docs.add_version(
         session,
         doc,
@@ -723,8 +830,9 @@ def create_doc(body: DocCreateIn, principal: CurrentPrincipal, session: SessionD
         f"doc:{doc.id}",
         business_project=bp.id,
         title=doc.title,
+        shared=others,
     )
-    session.commit()
+    _commit(session)
     return _detail(session, principal, doc)
 
 
@@ -737,16 +845,33 @@ async def upload_doc(
     filename: Annotated[str, Query(min_length=1, max_length=255)],
     category: Category = "other",
     title: Annotated[str | None, Query(max_length=docs.TITLE_MAX)] = None,
+    project_ids: Annotated[list[ProjectId] | None, Query(max_length=50)] = None,
+    code: Annotated[str | None, Query(max_length=docs.CODE_MAX)] = None,
+    doc_types: Annotated[list[str] | None, Query(max_length=50)] = None,
+    tags: Annotated[list[str] | None, Query(max_length=50)] = None,
 ) -> DocDetail:
-    """A new document from one file (raw bytes as the body); several files = several calls."""
+    """A new document from one file (raw bytes as the body); several files = several calls.
+    `project_ids`: the other dự án it is made for; `code`, `doc_types`, `tags`: optional (§19)."""
     name, kind = _file_name(filename)
-    await run_in_threadpool(docs.project_for, session, principal, business_project_id, True)
+
+    def allowed() -> None:
+        """Refused before the file is read (checked again when it is stored)."""
+        bp = docs.project_for(session, principal, business_project_id, edit=True)
+        docs.extra_projects(session, principal, bp.id, project_ids)
+        _facts(session, code, doc_types, tags)
+
+    await run_in_threadpool(allowed)
     data = await _read_body(request, session)
 
     def store() -> DocDetail:
         bp = docs.project_for(session, principal, business_project_id, edit=True)
+        others = docs.extra_projects(session, principal, bp.id, project_ids)
+        kept_code, kinds, labels = _facts(session, code, doc_types, tags)
         text, meta = _convert(name, kind, data)
         doc = ProjectDocument(
+            code=kept_code,
+            doc_types=kinds,
+            tags=labels,
             business_project_id=bp.id,
             title=docs.clean_title(title)
             if title and title.strip()
@@ -757,7 +882,8 @@ async def upload_doc(
             updated_by=principal.user_id,
         )
         session.add(doc)
-        session.flush()
+        _flush(session)
+        docs.link_projects(session, doc, others, principal.user_id)
         docs.add_version(
             session,
             doc,
@@ -776,8 +902,9 @@ async def upload_doc(
             business_project=bp.id,
             file=name,
             size=len(data),
+            shared=others,
         )
-        session.commit()
+        _commit(session)
         return _detail(session, principal, doc)
 
     return await run_in_threadpool(store)
@@ -908,6 +1035,7 @@ def update_doc(
     doc_id: int, body: DocPatchIn, principal: CurrentPrincipal, session: SessionDep
 ) -> DocItem:
     doc = docs.document_for(session, principal, doc_id, edit=True)
+    session.refresh(doc, with_for_update=True)
     changes: dict[str, Any] = {}
     if body.title is not None:
         title = docs.clean_title(body.title)
@@ -927,12 +1055,27 @@ def update_doc(
     if body.archived is not None and body.archived != (doc.archived_at is not None):
         doc.archived_at = datetime.now(UTC) if body.archived else None
         changes["archived"] = body.archived
+    sent = body.model_fields_set
+    code, doc_types, tags = _facts(
+        session,
+        body.code if "code" in sent else None,
+        body.doc_types if "doc_types" in sent else None,
+        body.tags if "tags" in sent else None,
+        except_id=doc.id,
+    )
+    if "code" in sent and code != doc.code:
+        doc.code = changes["code"] = code
+    if "doc_types" in sent and doc_types != list(doc.doc_types or []):
+        doc.doc_types = changes["doc_types"] = doc_types
+    if "tags" in sent and tags != list(doc.tags or []):
+        doc.tags = changes["tags"] = tags
     if changes:
         doc.updated_by = principal.user_id
-        if "title" in changes:
+        _flush(session)
+        if changes.keys() & {"title", "code", "doc_types", "tags"}:
             docs.reindex_title(session, doc)
         audit(session, principal.user_id, "doc.update", f"doc:{doc.id}", **changes)
-        session.commit()
+        _commit(session)
         session.refresh(doc)
     version = (
         session.get(ProjectDocumentVersion, doc.current_version_id)

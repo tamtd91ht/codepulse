@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Modal } from "@/components/CriteriaParts";
 import { DocEditor, type EditorStart } from "@/components/DocEditor";
+import { FactsFields, ProjectsField, codeError, emptyFacts, factsBody } from "@/components/DocFacts";
 import { DraftReview, DraftsCard, LinkForm, useDrafts } from "@/components/DocFromLinks";
 import { DocHistory } from "@/components/DocHistory";
 import { DocMarkdown, docOutline, fold, type OutlineItem } from "@/components/DocMarkdown";
@@ -17,6 +18,7 @@ import {
   CATEGORY_ORDER,
   type DocCategory,
   type DocDetail,
+  type DocFacts,
   type DocHit,
   type DocItem,
   type DocList,
@@ -228,7 +230,7 @@ export default function DocsPage() {
                 meta={meta.data}
                 canEdit={canEdit}
                 onOpen={(id) => go({ doc: id, v: null })}
-                onTemplate={(t) => projectId && setEditor({ kind: "new", projectId, title: t.title, category: t.category, body: t.body, template: t.key, summary: t.summary })}
+                onTemplate={(t) => projectId && setEditor({ kind: "new", projectId, projectName: project?.name, title: t.title, category: t.category, body: t.body, template: t.key, summary: t.summary })}
                 onAdd={() => setAdding("upload")}
                 drafts={canEdit ? drafts.data : undefined}
                 onDraft={setReview}
@@ -297,11 +299,11 @@ export default function DocsPage() {
           }}
           onTemplate={(t) => {
             setAdding(false);
-            setEditor({ kind: "new", projectId, title: t.title, category: t.category, body: t.body, template: t.key, summary: t.summary });
+            setEditor({ kind: "new", projectId, projectName: project?.name, title: t.title, category: t.category, body: t.body, template: t.key, summary: t.summary });
           }}
           onBlank={() => {
             setAdding(false);
-            setEditor({ kind: "new", projectId, title: "", category: "other", body: "# Tiêu đề\n\n" });
+            setEditor({ kind: "new", projectId, projectName: project?.name, title: "", category: "other", body: "# Tiêu đề\n\n" });
           }}
         />
       )}
@@ -819,6 +821,11 @@ function DocView({
       <article className="card docs-doc" aria-labelledby="doc-title">
         <div className="docs-crumbs small muted">
           {doc.business_project} › {CATEGORY_LABEL[doc.category]}
+          {doc.code && (
+            <code className="docs-code" title="Mã tài liệu">
+              {doc.code}
+            </code>
+          )}
           {doc.archived && <Pill tone="warn">Đã lưu trữ</Pill>}
         </div>
         <div className="docs-title-row">
@@ -845,7 +852,7 @@ function DocView({
             )}
             <MoreMenu
                 items={[
-                  ...(doc.can_edit && !doc.archived ? [{ icon: "settings" as const, label: "Đổi tên, nhóm", run: () => setRenaming(true) }] : []),
+                  ...(doc.can_edit && !doc.archived ? [{ icon: "settings" as const, label: "Thông tin tài liệu", run: () => setRenaming(true) }] : []),
                   ...(doc.can_edit && !doc.archived ? [{ icon: "link" as const, label: "Dự án dùng tài liệu này", run: () => setSharing(true) }] : []),
                   { icon: "printer" as const, label: "In / lưu PDF", run: () => window.print() },
                   ...(doc.can_edit && !doc.archived
@@ -864,6 +871,30 @@ function DocView({
           </div>
         </div>
         {doc.summary && <p className="docs-summary">{doc.summary}</p>}
+        {((doc.doc_types?.length ?? 0) > 0 || (doc.tags?.length ?? 0) > 0) && (
+          <div className="docs-facts">
+            {(doc.doc_types?.length ?? 0) > 0 && (
+              <span className="docs-facts-row" aria-label="Loại tài liệu">
+                <span className="small muted">Loại:</span>
+                {doc.doc_types?.map((t) => (
+                  <span key={t} className="chip small">
+                    {t}
+                  </span>
+                ))}
+              </span>
+            )}
+            {(doc.tags?.length ?? 0) > 0 && (
+              <span className="docs-facts-row" aria-label="Nhãn">
+                <span className="small muted">Nhãn:</span>
+                {doc.tags?.map((t) => (
+                  <span key={t} className="tag">
+                    #{t}
+                  </span>
+                ))}
+              </span>
+            )}
+          </div>
+        )}
         <div className="docs-meta small muted">
           <span>Phiên bản {shown.number}</span>
           <span title={shown.created_at ? dateTimeMin(shown.created_at) : undefined}>
@@ -877,6 +908,12 @@ function DocView({
             </span>
           )}
           <span>~{readMinutes(shown.chars)} phút đọc</span>
+          {!old && doc.created_at && (
+            <span title={`Thêm bởi ${doc.created_by?.name ?? "—"}`}>
+              Thêm {dateTimeMin(doc.created_at)}
+              {doc.updated_at && doc.updated_at !== doc.created_at ? ` · cập nhật ${dateTimeMin(doc.updated_at)}` : ""}
+            </span>
+          )}
           {doc.shared.length + doc.hidden_projects > 1 && (
             <span className="docs-shared-line">
               <Icon name="link" size={12} /> Dùng chung:{" "}
@@ -1243,13 +1280,14 @@ function RenameDoc({ doc, onClose, onSaved }: { doc: DocDetail; onClose: () => v
   const [title, setTitle] = useState(doc.title);
   const [category, setCategory] = useState<DocCategory>(doc.category);
   const [summary, setSummary] = useState(doc.summary ?? "");
+  const [facts, setFacts] = useState<DocFacts>({ code: doc.code ?? "", doc_types: doc.doc_types ?? [], tags: doc.tags ?? [] });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api.patch(`/docs/${doc.id}`, { title: title.trim(), category, summary: summary.trim() || null });
+      await api.patch(`/docs/${doc.id}`, { title: title.trim(), category, summary: summary.trim() || null, ...factsBody(facts) });
       await onSaved();
     } catch (e) {
       setError(errorText(e));
@@ -1261,13 +1299,13 @@ function RenameDoc({ doc, onClose, onSaved }: { doc: DocDetail; onClose: () => v
       title="Thông tin tài liệu"
       onClose={onClose}
       busy={busy}
-      width={480}
+      width={560}
       footer={
         <>
           <button type="button" className="ghost" onClick={onClose} disabled={busy}>
             Huỷ
           </button>
-          <button type="button" className="primary" onClick={() => void save()} disabled={busy || !title.trim()}>
+          <button type="button" className="primary" onClick={() => void save()} disabled={busy || !title.trim() || Boolean(codeError(facts.code))}>
             Lưu
           </button>
         </>
@@ -1299,6 +1337,11 @@ function RenameDoc({ doc, onClose, onSaved }: { doc: DocDetail; onClose: () => v
           <span className="small muted">Mô tả ngắn</span>
           <input value={summary} maxLength={300} onChange={(e) => setSummary(e.target.value)} />
         </label>
+        <FactsFields value={facts} onChange={setFacts} disabled={busy} plain />
+        <p className="muted small">
+          Thêm {doc.created_at ? dateTimeMin(doc.created_at) : "—"} bởi {doc.created_by?.name ?? "—"} · cập nhật {doc.updated_at ? dateTimeMin(doc.updated_at) : "—"}
+          {doc.updated_by ? ` bởi ${doc.updated_by.name}` : ""}
+        </p>
       </form>
     </Modal>
   );
@@ -1335,11 +1378,26 @@ function AddDocs({
   const [category, setCategory] = useState<DocCategory>("other");
   const [items, setItems] = useState<UploadItem[]>([]);
   const [busy, setBusy] = useState(false);
+  // docs/specs/29 §19: the other dự án the files are for, and their optional facts.
+  const [alsoIn, setAlsoIn] = useState<number[]>([]);
+  const [facts, setFacts] = useState<DocFacts>(emptyFacts);
+  const [note, setNote] = useState<string | null>(null);
   const upload = async (files: File[]) => {
     setBusy(true);
+    setNote(null);
     let last: number | null = null;
+    const sent = factsBody(facts);
+    // A code names one document: with several files it is left for each to be given later.
+    const code = files.length === 1 ? sent.code : null;
+    if (sent.code && !code) setNote(`Mã “${sent.code}” không được gán vì bạn tải ${files.length} file (mỗi tài liệu một mã): gán sau trong “Thông tin tài liệu”.`);
+    const extra = new URLSearchParams();
+    alsoIn.forEach((id) => extra.append("project_ids", String(id)));
+    if (code) extra.set("code", code);
+    sent.doc_types.forEach((t) => extra.append("doc_types", t));
+    sent.tags.forEach((t) => extra.append("tags", t));
+    const more = extra.size ? `&${extra}` : "";
     const ok = await uploadAll(files, meta.kinds, meta.max_mb, setItems, async (f) => {
-      const d = await api.postRaw<DocDetail>(`/docs/upload?business_project_id=${projectId}&category=${category}&filename=${encodeURIComponent(f.name)}`, f);
+      const d = await api.postRaw<DocDetail>(`/docs/upload?business_project_id=${projectId}&category=${category}&filename=${encodeURIComponent(f.name)}${more}`, f);
       last = d.id;
       return `“${d.title}”${d.current.meta?.pages ? ` · ${d.current.meta.pages} trang` : ""}`;
     });
@@ -1385,10 +1443,13 @@ function AddDocs({
               ))}
             </select>
           </label>
+          <ProjectsField homeId={projectId} homeName={projectName} value={alsoIn} onChange={setAlsoIn} disabled={busy} />
+          <FactsFields value={facts} onChange={setFacts} disabled={busy} codeNote="Mã chỉ gán khi tải một file." />
+          {note && <Alert tone="info">{note}</Alert>}
           <UploadDrop
             kinds={meta.kinds}
             maxMb={meta.max_mb}
-            disabled={busy}
+            disabled={busy || Boolean(codeError(facts.code))}
             onFiles={(f) => void upload(f)}
             hint={`Word (.doc, .docx), PDF, Markdown, Text, Excel · tối đa ${meta.max_mb} MB mỗi file · mỗi file thành một tài liệu`}
           />

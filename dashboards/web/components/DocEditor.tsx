@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DocMarkdown, type ImageAlign, ImageResize, imageLine, imageSize } from "@/components/DocMarkdown";
+import { FactsFields, ProjectsField, codeError, emptyFacts, factsBody, factsChanged } from "@/components/DocFacts";
 import { Icon } from "@/components/icons";
 import { Alert, Drawer, Segmented } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { CATEGORY_LABEL, CATEGORY_ORDER, type DocCategory, type DocDetail, placeholders } from "@/lib/docs";
+import { CATEGORY_LABEL, CATEGORY_ORDER, type DocCategory, type DocDetail, type DocFacts, placeholders } from "@/lib/docs";
 import { type PastedImage, htmlToMarkdown, textOf } from "@/lib/htmlpaste";
 import {
   type ColumnAlign,
@@ -29,7 +30,7 @@ type Mode = "split" | "write" | "preview";
 /** What the editor starts from: an existing document (a new version) or a new one. */
 export type EditorStart =
   | { kind: "edit"; doc: DocDetail }
-  | { kind: "new"; projectId: number; title: string; category: DocCategory; body: string; template?: string; summary?: string };
+  | { kind: "new"; projectId: number; projectName?: string; title: string; category: DocCategory; body: string; template?: string; summary?: string };
 
 const DRAFT_KEY = (start: EditorStart) => (start.kind === "edit" ? `cp:doc-draft:${start.doc.id}` : `cp:doc-draft:new:${start.projectId}:${start.template ?? "blank"}`);
 
@@ -79,6 +80,11 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
   const [category, setCategory] = useState<DocCategory>(start.kind === "edit" ? start.doc.category : start.category);
   const [summary, setSummary] = useState(start.kind === "edit" ? (start.doc.summary ?? "") : (start.summary ?? ""));
   const [note, setNote] = useState("");
+  // Optional (docs/specs/29 §19): code, kinds, labels; for a new one, the other dự án it is for.
+  const [facts, setFacts] = useState<DocFacts>(
+    start.kind === "edit" ? { code: start.doc.code ?? "", doc_types: start.doc.doc_types ?? [], tags: start.doc.tags ?? [] } : emptyFacts,
+  );
+  const [alsoIn, setAlsoIn] = useState<number[]>([]);
   const [mode, setMode] = useState<Mode>("split");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,14 +130,15 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
   }, [dirty]);
 
   const save = useCallback(async () => {
-    if (busy || !body.trim() || !title.trim()) return;
+    if (busy || !body.trim() || !title.trim() || codeError(facts.code)) return;
     setBusy(true);
     setError(null);
     try {
       let doc: DocDetail;
       if (start.kind === "edit") {
-        if (title.trim() !== start.doc.title || category !== start.doc.category || summary.trim() !== (start.doc.summary ?? "")) {
-          await api.patch(`/docs/${start.doc.id}`, { title: title.trim(), category, summary: summary.trim() || null });
+        const facted = factsChanged(facts, start.doc);
+        if (facted || title.trim() !== start.doc.title || category !== start.doc.category || summary.trim() !== (start.doc.summary ?? "")) {
+          await api.patch(`/docs/${start.doc.id}`, { title: title.trim(), category, summary: summary.trim() || null, ...(facted ? factsBody(facts) : {}) });
         }
         doc = await api.put<DocDetail>(`/docs/${start.doc.id}/content`, { body, note: note.trim() || null, base_version: start.doc.version });
       } else {
@@ -143,6 +150,8 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
           body,
           template: start.template ?? null,
           note: note.trim() || null,
+          project_ids: alsoIn,
+          ...factsBody(facts),
         });
       }
       writeDraft(key, null);
@@ -158,7 +167,7 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
     } finally {
       setBusy(false);
     }
-  }, [busy, body, title, start, category, summary, note, key, onSaved]);
+  }, [busy, body, title, start, category, summary, note, facts, alsoIn, key, onSaved]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -387,8 +396,10 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
     }
   }
 
+  // Code, kinds, labels and the other dự án are not in the browser draft: asked about too.
+  const factsDirty = start.kind === "edit" ? factsChanged(facts, start.doc) : factsChanged(facts, {}) || alsoIn.length > 0;
   const close = () => {
-    if (dirty && !window.confirm("Bỏ các thay đổi chưa lưu? (Bản nháp vẫn được giữ trong trình duyệt này.)")) return;
+    if ((dirty || factsDirty) && !window.confirm(dirty ? "Bỏ các thay đổi chưa lưu? (Bản nháp nội dung vẫn được giữ trong trình duyệt này.)" : "Bỏ các thay đổi chưa lưu ở mã, loại, nhãn, dự án?")) return;
     onClose();
   };
 
@@ -402,7 +413,7 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
           <button type="button" className="ghost" onClick={close} disabled={busy}>
             Huỷ
           </button>
-          <button type="button" className="primary" onClick={() => void save()} disabled={busy || !body.trim() || !title.trim()} title="Ctrl/⌘ + S">
+          <button type="button" className="primary" onClick={() => void save()} disabled={busy || !body.trim() || !title.trim() || Boolean(codeError(facts.code))} title="Ctrl/⌘ + S">
             {busy ? "Đang lưu…" : start.kind === "edit" ? `Lưu phiên bản ${start.doc.version + 1}` : "Tạo tài liệu"}
           </button>
         </>
@@ -455,6 +466,14 @@ export function DocEditor({ start, onClose, onSaved }: { start: EditorStart; onC
             <span className="small muted">Mô tả ngắn (hiện dưới tiêu đề)</span>
             <input value={summary} maxLength={300} onChange={(e) => setSummary(e.target.value)} placeholder="Tài liệu này dành cho ai, trả lời câu hỏi gì" />
           </label>
+          {start.kind === "new" && (
+            <div className="doc-editor-summary">
+              <ProjectsField homeId={start.projectId} homeName={start.projectName ?? ""} value={alsoIn} onChange={setAlsoIn} disabled={busy} />
+            </div>
+          )}
+          <div className="doc-editor-summary">
+            <FactsFields value={facts} onChange={setFacts} disabled={busy} />
+          </div>
         </div>
         <div className="doc-editor-bar">
           <div className="doc-editor-tools" role="toolbar" aria-label="Định dạng">

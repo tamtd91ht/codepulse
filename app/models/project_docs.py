@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, deferred, mapped_column
@@ -48,7 +49,11 @@ DRAFT_STATUSES = ("queued", "fetching", "writing", "ready", "failed", "applied",
 
 class ProjectDocument(TimestampMixin, Base):
     __tablename__ = "project_documents"
-    __table_args__ = (CheckConstraint(f"category IN {DOC_CATEGORIES}", name="category"),)
+    __table_args__ = (
+        CheckConstraint(f"category IN {DOC_CATEGORIES}", name="category"),
+        # One code, one document, whatever the letter case (docs/specs/29 §19).
+        Index("uq_project_documents_code", text("lower(code)"), unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     business_project_id: Mapped[int] = mapped_column(
@@ -57,6 +62,11 @@ class ProjectDocument(TimestampMixin, Base):
     title: Mapped[str]
     category: Mapped[str] = mapped_column(server_default="other")
     summary: Mapped[str | None]  # one line under the title, optional
+    # Optional facts of a document (docs/specs/29 §19): its code ("OMICX-SRS-001"), the kinds
+    # it is (free words, several: "SRS", "Biên bản họp") and its labels.
+    code: Mapped[str | None]
+    doc_types: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
+    tags: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
     position: Mapped[int] = mapped_column(server_default="0", default=0)
     pinned: Mapped[bool] = mapped_column(server_default="false", default=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

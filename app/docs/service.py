@@ -31,6 +31,21 @@ MAX_FILE_MB = 20
 MAX_BODY_CHARS = 400_000
 TITLE_MAX = 200
 NOTE_MAX = 300
+# Optional facts of a document (§19).
+CODE_MAX = 40
+CODE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
+LABEL_MAX = 40
+MAX_LABELS = 12
+# Kinds offered before anyone has typed one; any other word is accepted.
+DEFAULT_TYPES = (
+    "SRS",
+    "BRD",
+    "Thiết kế",
+    "Hướng dẫn sử dụng",
+    "Quy trình",
+    "Biên bản họp",
+    "Báo cáo",
+)
 CHUNK_CHARS = 1_200
 SEARCH_CANDIDATES = 60
 SNIPPET_CHARS = 220
@@ -177,6 +192,64 @@ def clean_title(raw: str) -> str:
     return title[:TITLE_MAX]
 
 
+def clean_code(raw: str | None) -> str | None:
+    """A document's code as kept ("OMICX-SRS-001"), None for none. Letters, digits and . _ - /
+    only: it is typed into search boxes, links and (later) tool calls."""
+    code = (raw or "").strip()
+    if not code:
+        return None
+    if len(code) > CODE_MAX or not CODE_RE.fullmatch(code):
+        raise HTTPException(
+            422, f"mã tài liệu: tối đa {CODE_MAX} ký tự, chỉ chữ không dấu, số và . _ - /"
+        )
+    return code
+
+
+def clean_labels(raw: list[str] | None, what: str) -> list[str]:
+    """Kinds or labels as kept: trimmed, a leading # dropped, the same word (whatever the letter
+    case) once, in the order given."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw or []:
+        label = " ".join("".join(ch for ch in item if ch.isprintable()).split()).lstrip("#").strip()
+        if not label or label.casefold() in seen:
+            continue
+        if len(label) > LABEL_MAX:
+            raise HTTPException(422, f"{what}: mỗi mục tối đa {LABEL_MAX} ký tự")
+        seen.add(label.casefold())
+        out.append(label)
+    if len(out) > MAX_LABELS:
+        raise HTTPException(422, f"{what}: tối đa {MAX_LABELS} mục")
+    return out
+
+
+def code_taken(session: Session, code: str, except_id: int | None = None) -> bool:
+    query = select(ProjectDocument.id).where(func.lower(ProjectDocument.code) == code.lower())
+    if except_id is not None:
+        query = query.where(ProjectDocument.id != except_id)
+    return session.scalar(query.limit(1)) is not None
+
+
+def extra_projects(
+    session: Session, principal: Principal, home: int, ids: list[int] | None
+) -> list[int]:
+    """The other dự án a new document is made for besides its home (§17, §19): each needs the
+    right to edit documents there, like sharing it afterwards."""
+    wanted = list(dict.fromkeys(i for i in ids or [] if i != home))
+    for bp_id in wanted:
+        project_for(session, principal, bp_id, edit=True)
+    return wanted
+
+
+def link_projects(
+    session: Session, doc: ProjectDocument, ids: list[int], user_id: int | None
+) -> None:
+    for bp_id in ids:
+        session.add(
+            ProjectDocumentLink(document_id=doc.id, business_project_id=bp_id, linked_by=user_id)
+        )
+
+
 def title_from(file_name: str, body: str) -> str:
     """A title for an uploaded file: its first `#` heading; else its first line when that reads
     like a title (short, not a sentence, not a table or page marker: a .doc or a PDF has no
@@ -247,11 +320,14 @@ def add_version(
 
 
 def index(session: Session, doc: ProjectDocument, body: str) -> int:
-    """Replace the sections of `doc` (its title searchable with each)."""
+    """Replace the sections of `doc` (its title, code, kinds and labels searchable with each)."""
     session.execute(delete(ProjectDocumentChunk).where(ProjectDocumentChunk.document_id == doc.id))
     pieces = split(body, CHUNK_CHARS)
+    facts = " ".join([doc.code or "", *(doc.doc_types or []), *(doc.tags or [])])
     for i, piece in enumerate(pieces):
-        searchable = fold(" ".join(x for x in (doc.title, piece.heading or "", piece.body) if x))
+        searchable = fold(
+            " ".join(x for x in (doc.title, facts, piece.heading or "", piece.body) if x)
+        )
         session.add(
             ProjectDocumentChunk(
                 document_id=doc.id,
@@ -266,7 +342,8 @@ def index(session: Session, doc: ProjectDocument, body: str) -> int:
 
 
 def reindex_title(session: Session, doc: ProjectDocument) -> None:
-    """After a rename: the title is part of every section's vector."""
+    """After a rename or a change of code, kinds or labels: they are part of every section's
+    vector."""
     version = (
         session.get(ProjectDocumentVersion, doc.current_version_id)
         if doc.current_version_id

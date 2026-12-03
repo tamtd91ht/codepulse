@@ -23496,3 +23496,143 @@ button.fbk-status-trigger svg:last-child {
   color: var(--muted);
   font-weight: 400;
 }
+
+/* Tài liệu dự án: the optional facts of a document (docs/specs/29 §19): the other dự án it is
+   for, its code, kinds and labels, in the add dialog, the editor and on the document. */
+.doc-projects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.doc-projects .msel {
+  flex: 1 1 220px;
+}
+.doc-advanced {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  background: var(--surface);
+}
+.doc-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+  border-radius: var(--radius-field);
+}
+.doc-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.doc-advanced > summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.doc-advanced > summary svg {
+  flex: none;
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.doc-advanced[open] > summary svg {
+  transform: none;
+}
+.doc-advanced > .doc-facts-grid {
+  padding: 4px 12px 12px;
+}
+.doc-facts-grid {
+  display: grid;
+  gap: 12px;
+}
+.doc-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-field);
+  background: var(--bg-elevated);
+}
+.doc-labels:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.doc-labels.disabled {
+  opacity: 0.6;
+}
+.doc-labels input:not([type="checkbox"]):not([type="radio"]) {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.doc-labels input:focus-visible {
+  outline: none;
+}
+.doc-labels .chip.small {
+  gap: 2px;
+  padding-right: 3px;
+}
+.doc-labels .tag,
+.docs-facts .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 20px;
+}
+button.doc-label-x {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+button.doc-label-x:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.docs-code {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+.docs-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 10px;
+}
+.docs-facts-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+@media print {
+  .doc-advanced {
+    display: none;
+  }
+}

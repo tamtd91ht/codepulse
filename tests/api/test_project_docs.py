@@ -284,3 +284,117 @@ def test_one_document_shared_by_several_projects(
     assert client.get(f"/api/v1/docs/{doc['id']}", headers=admin).json()["projects"] == 2
     assert client.get(f"/api/v1/docs/{doc['id']}", headers=outsider).status_code == 404
     assert client.get(f"/api/v1/docs/assets/{image['id']}", headers=outsider).status_code == 404
+
+
+def test_new_document_for_several_projects_with_code_kinds_and_labels(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/29 §19: a document is made for several dự án at once; its code, kinds and
+    labels are optional, shown with it, searchable and changed later."""
+    from app.models import BusinessProject
+
+    be = world.project.business_project_id
+    assert be is not None
+    fe, other = BusinessProject(name="OMICX FE"), BusinessProject(name="Khác")
+    db_session.add_all([fe, other])
+    db_session.flush()
+    db_session.execute(
+        delete(ProjectGrant).where(
+            ProjectGrant.business_project_id == be, ProjectGrant.user_id == world.manager.id
+        )
+    )
+    grant(db_session, world.manager, fe.id, "manage")
+    db_session.commit()
+    admin, manager = as_user(world.admin), as_user(world.manager)
+
+    # Nothing optional given: a plain document, as before.
+    plain = _upload(client, admin, be, "plain.md", b"# Plain\n\nNoi dung.").json()
+    assert plain["code"] is None and plain["doc_types"] == [] and plain["tags"] == []
+    assert plain["projects"] == 1 and plain["created_at"] and plain["updated_at"]
+
+    made = client.post(
+        "/api/v1/docs",
+        json={
+            "business_project_id": be,
+            "title": "Đặc tả cuộc gọi",
+            "body": "# Đặc tả\n\nLuồng gọi ra.",
+            "project_ids": [fe.id, be, fe.id],
+            "code": " OMICX-SRS-001 ",
+            "doc_types": ["SRS", "srs", " Thiết kế "],
+            "tags": ["#tổng đài", "callcenter"],
+        },
+        headers=admin,
+    )
+    assert made.status_code == 201, made.text
+    doc = made.json()
+    assert doc["code"] == "OMICX-SRS-001"
+    assert doc["doc_types"] == ["SRS", "Thiết kế"] and doc["tags"] == ["tổng đài", "callcenter"]
+    assert [p["id"] for p in doc["shared"]] == [be, fe.id] and doc["projects"] == 2
+    # A document of FE too: its manager lists it there and finds it by label, kind or code.
+    listed = client.get(
+        "/api/v1/docs", params={"business_project_id": fe.id}, headers=manager
+    ).json()
+    item = next(d for d in listed["docs"] if d["id"] == doc["id"])
+    assert item["code"] == "OMICX-SRS-001" and item["tags"] == ["tổng đài", "callcenter"]
+    for q in ("callcenter", "tong dai", "thiet ke", "OMICX-SRS-001"):
+        hits = client.get("/api/v1/docs/search", params={"q": q}, headers=manager).json()
+        assert [h["document_id"] for h in hits] == [doc["id"]], q
+
+    # An upload takes the same facts in its query.
+    up = _upload(
+        client,
+        admin,
+        be,
+        "bien-ban.md",
+        b"# Bien ban\n\nHop ngay 3.",
+        project_ids=[fe.id],
+        code="BB-01",
+        doc_types=["Biên bản họp"],
+        tags=["sprint 12", "callcenter"],
+    )
+    assert up.status_code == 201, up.text
+    assert up.json()["projects"] == 2 and up.json()["doc_types"] == ["Biên bản họp"]
+
+    # A code is one document's, whatever the letter case; a malformed one is refused.
+    taken = _upload(client, admin, be, "x.md", b"# x", code="omicx-srs-001")
+    assert taken.status_code == 409, taken.text
+    assert _upload(client, admin, be, "x.md", b"# x", code="mã có dấu").status_code == 422
+    assert _upload(client, admin, be, "x.md", b"# x", tags=["a" * 41]).status_code == 422
+    # Not made for a dự án one does not run, nor one that one does not see.
+    pushed = client.post(
+        "/api/v1/docs",
+        json={"business_project_id": fe.id, "title": "X", "body": "x", "project_ids": [other.id]},
+        headers=manager,
+    )
+    assert pushed.status_code == 404
+    grant(db_session, world.manager, other.id, "view")
+    db_session.commit()
+    pushed = client.post(
+        "/api/v1/docs",
+        json={"business_project_id": fe.id, "title": "X", "body": "x", "project_ids": [other.id]},
+        headers=manager,
+    )
+    assert pushed.status_code == 403
+
+    # Changed later: what is sent is set, what is left out stays; search follows.
+    path = f"/api/v1/docs/{doc['id']}"
+    assert client.patch(path, json={"code": "BB-01"}, headers=admin).status_code == 409
+    kept = client.patch(path, json={"code": "omicx-srs-001", "pinned": True}, headers=admin)
+    assert kept.status_code == 200 and kept.json()["tags"] == ["tổng đài", "callcenter"]
+    patched = client.patch(
+        path, json={"code": None, "doc_types": [], "tags": ["hotline"]}, headers=manager
+    )
+    assert patched.status_code == 200, patched.text
+    after = client.get(path, headers=admin).json()
+    assert after["code"] is None and after["doc_types"] == [] and after["tags"] == ["hotline"]
+    assert after["updated_by"]["id"] == world.manager.id
+    hits = client.get("/api/v1/docs/search", params={"q": "hotline"}, headers=admin).json()
+    assert [h["document_id"] for h in hits] == [doc["id"]]
+    gone = client.get("/api/v1/docs/search", params={"q": "tong dai"}, headers=admin).json()
+    assert doc["id"] not in [h["document_id"] for h in gone]
+
+    # The boxes suggest what is in use (most used first), then the kinds offered by default.
+    labels = client.get("/api/v1/docs/labels", headers=admin).json()
+    assert set(labels["tags"]) == {"callcenter", "hotline", "sprint 12"}
+    assert labels["doc_types"][0] == "Biên bản họp" and "SRS" in labels["doc_types"]
+    assert labels["doc_types"].count("Biên bản họp") == 1

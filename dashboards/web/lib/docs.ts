@@ -22,6 +22,10 @@ export interface DocItem {
   updated_at: string | null;
   updated_by: Person | null;
   stale: boolean;
+  /** Optional facts (docs/specs/29 §19): its code, the kinds it is, its labels. */
+  code?: string | null;
+  doc_types?: string[];
+  tags?: string[];
   /** How many dự án it belongs to (docs/specs/29 §17). */
   projects?: number;
   /** Listed in a dự án it is shared with: the name of its home. */
@@ -35,6 +39,24 @@ export interface DocSharedProject {
   home: boolean;
   can_edit: boolean;
 }
+
+/** Code, kinds and labels as a form holds them (an empty code is none). */
+export interface DocFacts {
+  code: string;
+  doc_types: string[];
+  tags: string[];
+}
+
+/** What the kind and label boxes suggest (GET /docs/labels). */
+export interface DocLabels {
+  doc_types: string[];
+  tags: string[];
+}
+
+export const DOC_CODE_MAX = 40;
+export const DOC_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+export const DOC_LABEL_MAX = 40;
+export const DOC_LABELS_MAX = 12;
 
 export interface CategoryCount {
   key: DocCategory;

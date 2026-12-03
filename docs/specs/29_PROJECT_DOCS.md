@@ -532,3 +532,54 @@ Thanh công cụ của tài liệu (user 2026-11-12): các thao tác ít dùng g
 - Chép một ảnh đơn lẻ (clipboard có file ảnh, không có chữ): dán như ảnh (§13), không tải lại theo
   địa chỉ.
 
+
+## 19. Chọn nhiều dự án khi thêm; mã, loại, nhãn của tài liệu — user 2026-12-03 **[Quyết định]**
+
+Yêu cầu: (1) một tài liệu dùng cho nhiều dự án nên **chọn nhiều dự án ngay lúc thêm**; (2) ngoài
+nội dung, tài liệu được gán thêm **loại** (nhiều, không bắt buộc), **nhãn / tag** (nhiều, không
+bắt buộc), **mã tài liệu** (không bắt buộc); các mục không bắt buộc nằm trong phần **Nâng cao**,
+không bắt điền khi thêm nhưng hiện ở chi tiết tài liệu; lưu thời gian thêm và thời gian cập nhật.
+(Bước sau, làm khi phần này được duyệt: mở cổng MCP để đọc / cập nhật tài liệu.)
+
+| Câu hỏi | Chọn | Vì sao |
+|---|---|---|
+| Nhiều dự án lưu thế nào? | **Giữ mô hình §17** (dự án gốc + liên kết): dự án đang đứng là gốc, các dự án chọn thêm thành liên kết ngay trong cùng lần tạo | Không đổi quyền, ảnh, bản nháp AI đang dựa trên dự án gốc; chọn lúc thêm hay sửa sau (“Dự án dùng tài liệu này”) cho cùng một kết quả |
+| Quyền khi chọn thêm dự án | Như §17: cần quyền sửa tài liệu **ở từng dự án được chọn** (không thấy dự án → 404, thấy mà không sửa được → 403; cả lần tạo bị từ chối, không tạo nửa chừng) | Không đẩy tài liệu vào dự án mình không quản lý |
+| “Loại” khác “Nhóm” (§3) thế nào? | **Nhóm** giữ nguyên: 1 giá trị trong 9 nhóm cố định, quyết định chỗ trong cây và độ đầy đủ. **Loại** là thuộc tính thêm: nhiều giá trị, chữ tự do (SRS, BRD, Biên bản họp…) | Nhóm cố định để đo độ đầy đủ; loại theo cách gọi của từng công ty nên không khoá danh sách |
+| Loại / nhãn nhập thế nào? | Gõ rồi Enter hoặc dấu phẩy thành thẻ; gợi ý từ các loại / nhãn **đang dùng** trên tài liệu mình xem được (dùng nhiều trước), loại có thêm 7 gợi ý sẵn (SRS, BRD, Thiết kế, Hướng dẫn sử dụng, Quy trình, Biên bản họp, Báo cáo) | Không cần màn quản trị danh mục; gợi ý giữ cho cả team dùng cùng một chữ |
+| Giới hạn | Mỗi loại / nhãn ≤ 40 ký tự, ≤ 12 mục mỗi thứ; bỏ `#` đầu, trùng (không phân biệt hoa thường) tính một | |
+| Mã tài liệu | ≤ 40 ký tự, chữ không dấu, số và `. _ - /`, bắt đầu bằng chữ hoặc số; **duy nhất trên toàn hệ thống, không phân biệt hoa thường** (409 nếu trùng) | Mã dùng để trích dẫn và (bước MCP) để gọi đúng một tài liệu; tài liệu dùng chung nhiều dự án nên duy nhất theo dự án là không đủ. Hệ quả chấp nhận: người tạo biết được một mã đã có người dùng, kể cả ở dự án họ không thấy (chỉ lộ sự tồn tại của mã) |
+| Tải nhiều file một lượt | Dự án, loại, nhãn áp cho mọi file; **mã chỉ gán khi tải đúng 1 file** (nhiều file → báo rõ, gán sau) | Một mã, một tài liệu |
+| Tìm kiếm | Mã, loại, nhãn nằm trong chỉ mục toàn văn của mọi mục của tài liệu (như tiêu đề); đổi chúng thì lập lại chỉ mục | Gõ mã hoặc nhãn là ra tài liệu |
+| Thời gian | Dùng `created_at` / `updated_at` sẵn có của `project_documents`; `updated_at` đổi khi lưu phiên bản mới **và** khi sửa thông tin (tên, nhóm, mã, loại, nhãn…) | Không thêm cột; “có thể đã cũ” (§8) tính từ lần chạm gần nhất |
+
+Dữ liệu (migration `d9f1b3c5e7a0`): `project_documents` thêm `code` (text, null), `doc_types`,
+`tags` (JSONB mảng chuỗi, mặc định `[]`); chỉ mục duy nhất `uq_project_documents_code` trên
+`lower(code)` (tài liệu không có mã không bị ràng buộc).
+
+API:
+- `POST /docs` thêm `project_ids` (các dự án ngoài dự án gốc), `code`, `doc_types`, `tags`;
+  `POST /docs/upload` nhận cùng các mục đó ở query (`project_ids`, `doc_types`, `tags` lặp lại).
+- `PATCH /docs/{id}` thêm `code`, `doc_types`, `tags`: mục có gửi thì đặt (`null` / `[]` là xoá),
+  không gửi thì giữ nguyên; audit `doc.update` ghi giá trị mới.
+- `GET /docs/labels` (`docs.view`): `doc_types`, `tags` gợi ý, chỉ lấy từ tài liệu đang dùng của
+  các dự án người gọi xem được.
+- Danh sách và chi tiết tài liệu trả `code`, `doc_types`, `tags`; audit `doc.create` /
+  `doc.upload` ghi `shared` (các dự án chọn thêm).
+
+UI (`components/DocFacts.tsx`):
+- **Thêm tài liệu › Tải file lên** và **trình soạn tài liệu mới**: ô **Dùng cho dự án** hiện dự án
+  gốc (khoá) + ô chọn nhiều “Thêm dự án dùng chung” (dự án không có quyền sửa thì mờ kèm lý do);
+  bên dưới là khối gập **Nâng cao · mã, loại, nhãn (không bắt buộc)**, mặc định đóng.
+- **Sửa** tài liệu: trình soạn có khối Nâng cao (mở sẵn khi đã có giá trị); menu **… › Thông tin
+  tài liệu** (trước là “Đổi tên, nhóm”) sửa tên, nhóm, mô tả, mã, loại, nhãn và ghi thời gian
+  thêm / cập nhật kèm người làm.
+- **Chi tiết tài liệu**: mã cạnh đường dẫn nhóm, dòng Loại (thẻ) và Nhãn (`#nhãn`) dưới mô tả,
+  dòng “Thêm hh:mm dd/mm/yyyy · cập nhật …”. Mục nào trống thì không hiện.
+- Tab **Tổng hợp bằng AI** chưa có các ô này: tài liệu tạo từ bản nháp AI gán dự án, mã, loại,
+  nhãn sau khi lưu (Thông tin tài liệu / Dự án dùng tài liệu này).
+
+Ngoài phạm vi lần này (IDEAS.md): lọc cây tài liệu theo loại / nhãn, bấm nhãn để tìm, màn quản
+trị danh mục loại, tự sinh mã theo mẫu.
+
+Kiểm thử: `tests/api/test_project_docs.py::test_new_document_for_several_projects_with_code_kinds_and_labels`.
