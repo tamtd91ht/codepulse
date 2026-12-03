@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from starlette.websockets import WebSocketDisconnect
 
 from app import presence
+from app.api.access import project_people
 from app.api.audit import audit
 from app.api.deps import get_session
 from app.api.security import (
@@ -290,14 +291,18 @@ def sign_out_all(principal: AdminPrincipal, session: SessionDep) -> dict[str, in
 # -- the monitoring screen -------------------------------------------------------------------------
 
 
-def _visible(principal: Principal) -> set[int] | None:
+def _visible(session: Session, principal: Principal) -> set[int] | None:
     """Whose presence one sees: None = everyone ("all"); the people one leads or manages
-    ("team"); oneself ("own")."""
+    ("team"); also everyone of the dự án one manages ("project", docs/specs/21 §14); oneself
+    ("own")."""
     scope = principal.scope(PERMISSION)
     if scope == "all":
         return None
-    if scope == "team":
-        return {principal.user_id} | principal.team_people(PERMISSION)
+    if scope in ("team", "project"):
+        people = {principal.user_id} | principal.team_people(PERMISSION)
+        if scope == "project":
+            people |= project_people(session, principal.managed_projects() or set())
+        return people
     if scope == "own":
         return {principal.user_id}
     raise HTTPException(403, "thiếu quyền xem trạng thái online")
@@ -373,7 +378,7 @@ def get_presence(
     day = day or today
     if day > today or day < today - timedelta(days=presence.KEEP_DAYS):
         raise HTTPException(422, "ngày ngoài khoảng lưu lịch sử")
-    visible = _visible(principal)
+    visible = _visible(session, principal)
     query = select(User).where(User.active.is_not(False))
     if visible is not None:
         query = query.where(User.id.in_(sorted(visible)))
@@ -460,7 +465,7 @@ def get_presence_user(
 ) -> dict[str, Any]:
     """One person's days: totals and the stretches of each day (for the timeline), newest
     first. At most MAX_DAYS days; the last 7 when no range is given."""
-    visible = _visible(principal)
+    visible = _visible(session, principal)
     user = session.get(User, user_id)
     if user is None or (visible is not None and user_id not in visible):
         raise HTTPException(404, "user not found")

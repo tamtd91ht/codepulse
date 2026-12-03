@@ -119,7 +119,11 @@ def test_permission_set_items_and_token_secret(
     base = f"{API}/admin/permission-sets"
     made = client.post(
         base,
-        json={"name": "Kiểm toán", "items": [{"permission": "review.view", "scope": "all"}]},
+        json={
+            "name": "Kiểm toán",
+            "items": [{"permission": "review.view", "scope": "all"}],
+            "confirm_sensitive": True,
+        },
         headers=admin,
     )
     assert made.status_code == 201, made.text
@@ -138,7 +142,7 @@ def test_permission_set_items_and_token_secret(
     # The items are rewritten (deleted in bulk, added again): the same key is one update.
     patched = client.patch(
         f"{base}/{sid}",
-        json={"items": [{"permission": "review.view", "scope": "team"}]},
+        json={"items": [{"permission": "review.view", "scope": "team"}], "confirm_sensitive": True},
         headers=admin,
     )
     assert patched.status_code == 200, patched.text
@@ -149,7 +153,7 @@ def test_permission_set_items_and_token_secret(
     # Unchanged on a second identical write: nothing recorded.
     again = client.patch(
         f"{base}/{sid}",
-        json={"items": [{"permission": "review.view", "scope": "team"}]},
+        json={"items": [{"permission": "review.view", "scope": "team"}], "confirm_sensitive": True},
         headers=admin,
     )
     assert again.status_code == 200

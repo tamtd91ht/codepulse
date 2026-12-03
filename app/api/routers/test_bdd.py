@@ -389,6 +389,7 @@ def export_feature(
     section_id: int | None = None,
 ) -> Response:
     suite = tc.suite_for(session, principal, suite_id)
+    tc.guard_export(principal, tc.projects_of(session, suite))
     if section_id is not None:
         section = session.get(TestSection, section_id)
         if section is None or section.suite_id != suite.id:

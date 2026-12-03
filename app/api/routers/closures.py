@@ -273,6 +273,29 @@ def _finding(
     return finding, review
 
 
+def _closes_by_hand(session: Session, principal: Principal, review: Review) -> bool:
+    """`finding.close_manual` over the review's dự án (docs/specs/21 §14): "project" = a dự án
+    one manages, "all" = every dự án one sees; a repo outside every dự án is the admins'.
+    Never one's own finding (docs/specs/21 §3 rule 1: nobody settles their own work)."""
+    if principal.is_admin:
+        return True
+    if review.author_user_id is not None and review.author_user_id == principal.user_id:
+        return False
+    repo = review_repo(session, review)
+    return principal.covers_project(
+        "finding.close_manual", repo.business_project_id if repo else None
+    )
+
+
+def _manual_finding(
+    session: Session, principal: Principal, finding_id: int
+) -> tuple[ReviewFinding, Review]:
+    finding, review = _finding(session, principal, finding_id)
+    if not _closes_by_hand(session, principal, review):
+        raise HTTPException(403, "bạn không có quyền đóng / mở lại finding thủ công ở dự án này")
+    return finding, review
+
+
 def _sweep(session: Session, finding_id: int | None = None) -> None:
     """Checks that will not end become `failed` (and can be run again): begun by a worker longer
     than CHECK_STALE ago (it died), or never begun QUEUE_STALE after "Chạy review" (the job was
@@ -876,7 +899,7 @@ def close_by_admin(
 ) -> FindingClosure:
     """An admin closes by hand: with the fixing commits, as `fixed` (severity and score kept);
     without one, accepting the risk at the severity chosen (re-scored), or as wrong."""
-    finding, _ = _finding(session, principal, finding_id)
+    finding, _ = _manual_finding(session, principal, finding_id)
     if finding.status != "open":
         raise HTTPException(409, f"finding đang ở trạng thái {finding.status}")
     if not body.commits and body.outcome is None:
@@ -966,7 +989,7 @@ def close_decided(
         )
     repo = review_repo(session, review)
     author, bp_id = review.author_user_id, (repo.business_project_id if repo else None)
-    if not (principal.can("finding.close_manual") or _may_decide(principal, author, bp_id)):
+    if not (_closes_by_hand(session, principal, review) or _may_decide(principal, author, bp_id)):
         raise HTTPException(403, "chỉ admin hoặc người duyệt yêu cầu đóng của tác giả")
     note = body.note.strip()
     reason = "Finding được duyệt là không phải lỗi: đóng thủ công." + (f" {note}" if note else "")
@@ -1025,7 +1048,7 @@ def reopen_by_admin(
     session: SessionDep,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> FindingClosure:
-    finding, _ = _finding(session, principal, finding_id)
+    finding, _ = _manual_finding(session, principal, finding_id)
     # The newest record of the finding: a close not undone since (a reopen adds its own row).
     newest = session.scalars(
         select(FindingClosure)

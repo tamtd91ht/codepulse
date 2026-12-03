@@ -138,6 +138,27 @@ export function canIn(me: Me | undefined, key: string, bpId: number): boolean {
   return Boolean(me.project_permissions?.[String(bpId)]?.includes(key));
 }
 
+/** `canIn` for the signed-in person (docs/specs/21 §14: export buttons and the like). True
+ * until /auth/me answers, so a button does not flash away; the server decides anyway. */
+export function useCanIn(key: string, bpId: number | null | undefined): boolean {
+  const { data: me } = useApi<Me>("/auth/me");
+  if (!me) return true;
+  return bpId == null ? can(me, key) : canIn(me, key, bpId);
+}
+
+const SCOPE_RANK: Record<string, number> = { own: 1, team: 2, project: 3, all: 4, flag: 4 };
+
+/** docs/specs/21 §14: granting `p` at `scope` is confirmed as sensitive (some rights only from
+ * "team" up: one's own reviews or hours are not someone else's data). */
+export function sensitiveAt(
+  p: { sensitive: boolean; sensitive_from?: string | null } | undefined,
+  scope: string | undefined,
+): boolean {
+  if (!p?.sensitive) return false;
+  if (!p.sensitive_from || !scope) return true;
+  return (SCOPE_RANK[scope] ?? 0) >= (SCOPE_RANK[p.sensitive_from] ?? 0);
+}
+
 /** docs/specs/21 §10: the dự án `me` sets up (null: every one, admin.projects). */
 export function setupProjects(me: Me | undefined): number[] | null {
   if (!me) return [];

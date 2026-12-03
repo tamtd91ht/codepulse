@@ -5,7 +5,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, Responsiv
 
 import { Icon, type IconName } from "@/components/icons";
 import { Alert, Card, ChartTip, EmptyState, Kpi, Loading, Pill, Segmented } from "@/components/ui";
-import { api, qs, useApi } from "@/lib/api";
+import { api, qs, useApi, useCanIn } from "@/lib/api";
 
 /**
  * Tab "Báo cáo" of Testcase (docs/specs/30 §15, G4): a report picker, the filters, the report
@@ -185,6 +185,7 @@ function present(meta: StatusMeta[], rows: Counts[]): StatusMeta[] {
 }
 
 export function TestcaseReports({ projectId }: { projectId: number }) {
+  const mayExport = useCanIn("tests.export", projectId);
   const [f, setF] = useState<F>(START);
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -280,9 +281,11 @@ export function TestcaseReports({ projectId }: { projectId: number }) {
         {f.report === "compare" && <RunPicker runs={o?.runs ?? []} value={f.runs} onChange={(runs) => set({ runs })} />}
         <span className="spacer" />
         <div className="tc-report-actions">
-          <a className={`button sm${needsRuns || needsMilestone ? " disabled" : ""}`} href={needsRuns || needsMilestone ? undefined : `/api/v1/testcases/reports/${f.report}/export${q}`} download aria-disabled={needsRuns || needsMilestone}>
+          {mayExport && (
+            <a className={`button sm${needsRuns || needsMilestone ? " disabled" : ""}`} href={needsRuns || needsMilestone ? undefined : `/api/v1/testcases/reports/${f.report}/export${q}`} download aria-disabled={needsRuns || needsMilestone}>
             <Icon name="download" size={14} /> Xuất Excel
           </a>
+          )}
           <button type="button" className="ghost sm" onClick={() => window.print()}>
             <Icon name="printer" size={14} /> In / Lưu PDF
           </button>

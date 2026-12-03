@@ -1546,6 +1546,7 @@ def bulk_results(
 @router.get("/testcases/runs/{run_id:int}/export")
 def export_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
     run = _run_for(session, principal, run_id)
+    tc.guard_export(principal, [run.business_project_id])
     tests = list(
         session.scalars(
             select(TestRunTest)

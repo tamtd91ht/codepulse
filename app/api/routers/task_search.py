@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_session
 from app.api.routers.tasks import Viewer
 from app.api.security import Principal
-from app.models import Sprint, Task, TaskField, TaskFilter, TaskStatus
+from app.models import Sprint, Task, TaskField, TaskFilter, TaskSpace, TaskStatus
 from app.tasks import search as sx
 from app.tasks import service as ts
 
@@ -240,15 +240,28 @@ def _csv(session: Session, tasks: list[Task]) -> Response:
 
 
 def _export(session: Session, principal: Principal, body: SearchIn) -> Response:
+    if not principal.can("tasks.export"):
+        raise HTTPException(403, "thiếu quyền xuất task (tasks.export)")
     body = body.model_copy(update={"limit": EXPORT_MAX, "offset": 0})
     tree = _tree(session, principal, body)
     for bp in body.space:
         ts.space_or_404(session, principal, bp)
+    # docs/specs/21 §14: only the dự án `tasks.export` covers leave as a file.
+    wanted = body.space or [
+        int(bp)
+        for bp in session.scalars(select(TaskSpace.business_project_id))
+        if ts.can_view_space(principal, int(bp))
+    ]
+    spaces = [bp for bp in wanted if principal.covers_project("tasks.export", bp)]
+    if wanted and (not spaces or (body.space and len(spaces) != len(wanted))):
+        raise HTTPException(403, "thiếu quyền xuất task (tasks.export) ở dự án đã chọn")
+    if not spaces:  # no dự án with Task in one's view: an empty file, as before
+        return _csv(session, [])
     tasks, _total = sx.search(
         session,
         principal,
         tree,
-        spaces=body.space,
+        spaces=spaces,
         sort=body.sort,
         order=body.order,
         limit=EXPORT_MAX,

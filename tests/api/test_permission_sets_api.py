@@ -95,6 +95,7 @@ def test_create_assign_preview_and_delete(
                 {"permission": "review.view", "scope": "all"},
                 {"permission": "insights.view", "scope": "flag"},
             ],
+            "confirm_sensitive": True,  # other people's reviews (docs/specs/21 §14)
         },
         headers=admin,
     )
@@ -102,7 +103,11 @@ def test_create_assign_preview_and_delete(
     sid = created.json()["id"]
     assert created.json()["builtin"] is False and created.json()["member_count"] == 0
 
-    assigned = client.put(f"{BASE}/{sid}/users", json={"user_ids": [world.an.id]}, headers=admin)
+    assigned = client.put(
+        f"{BASE}/{sid}/users",
+        json={"user_ids": [world.an.id], "confirm_sensitive": True},
+        headers=admin,
+    )
     assert assigned.status_code == 200, assigned.text
     assert assigned.json()["member_count"] == 1
     assert [m["id"] for m in assigned.json()["members"]] == [world.an.id]
@@ -245,7 +250,11 @@ def test_a_non_admin_permission_manager_cannot_raise_themselves(
     # Within what they hold: allowed, for others, never for themselves.
     fine = client.post(
         BASE,
-        json={"name": "Team", "items": [{"permission": "review.view", "scope": "team"}]},
+        json={
+            "name": "Team",
+            "items": [{"permission": "review.view", "scope": "team"}],
+            "confirm_sensitive": True,
+        },
         headers=lead,
     )
     assert fine.status_code == 201, fine.text
@@ -258,7 +267,9 @@ def test_a_non_admin_permission_manager_cannot_raise_themselves(
     )
     assert (
         client.put(
-            f"{BASE}/{sid}/users", json={"user_ids": [world.an.id]}, headers=lead
+            f"{BASE}/{sid}/users",
+            json={"user_ids": [world.an.id], "confirm_sensitive": True},
+            headers=lead,
         ).status_code
         == 200
     )

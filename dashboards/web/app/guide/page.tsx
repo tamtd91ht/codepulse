@@ -20,6 +20,7 @@ const SECTIONS = [
   { id: "testcase", label: "Testcase: vai trò, duyệt, hàng loạt" },
   { id: "testcase-more", label: "Testcase: BDD, khám phá, baseline, nhật ký, tham số" },
   { id: "docs", label: "Tài liệu dự án" },
+  { id: "permissions", label: "Phân quyền theo vai trong team" },
 ];
 
 /** §15.9 G7: the five sample permission sets of Testcase and what each holds. */
@@ -1041,6 +1042,83 @@ export default function GuidePage() {
             <strong>Hướng dẫn › Tích hợp MCP › Tài liệu dự án</strong>
           </Link>
           .
+        </p>
+      </section>
+
+      <section id="permissions" className="card">
+        <h2>15. Phân quyền theo vai trong team</h2>
+        <p>
+          Quyền của một người là <strong>hợp</strong> các bộ quyền họ có, mỗi quyền lấy phạm vi rộng nhất: <em>Của mình</em>,{" "}
+          <em>Team</em> (người mình lead), <em>Dự án</em> (dự án mình quản lý), <em>Tất cả</em> (dự án mình xem được). Mỗi người xem
+          quyền của mình và lý do ở <Link href="/me/permissions">Quyền của tôi</Link>; admin chỉnh ở Admin › Phân quyền.
+        </p>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Vai</th>
+                <th>Cách có quyền</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Dev</td>
+                <td>Bộ <strong>Thành viên</strong>, tự có: việc của mình, xem Task / Testcase / Tài liệu / Task Jira, xuất file, tạo token MCP</td>
+              </tr>
+              <tr>
+                <td>Tester</td>
+                <td>Cờ tester hoặc thuộc team QA: bộ <strong>Tester</strong>, tự có</td>
+              </tr>
+              <tr>
+                <td>Leader, sublead</td>
+                <td>Vai trò lead của team (sublead: lead của team con): bộ <strong>Lead</strong>, tự có</td>
+              </tr>
+              <tr>
+                <td>PM</td>
+                <td>
+                  Quyền quản lý ở dự án: bộ <strong>Quản lý dự án</strong>. Thêm vai trò Manager dự án: bộ <strong>Quản trị dự án</strong>{" "}
+                  (repo, thành viên dự án, phân quyền trong dự án)
+                </td>
+              </tr>
+              <tr>
+                <td>BA</td>
+                <td>Bộ quyền tự tạo (ví dụ sửa và lưu trữ tài liệu, thiết kế testcase), gán cho người hoặc team BA</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Những quyền hay cần chỉnh</h3>
+        <ul>
+          <li>
+            <strong>Xem dữ liệu của người trong dự án</strong>: “Xem hồ sơ tháng”, “Xem điểm tuần lưu sẵn”, “Xem trạng thái online” có bậc{" "}
+            <em>Dự án</em>. PM không cần chọn <em>Tất cả</em> nữa. Mặc định chưa cấp: admin thêm vào bộ khi công ty muốn PM xem.
+          </li>
+          <li>
+            <strong>Thành viên dự án</strong>: Manager dự án thêm, bớt người xem và Lead dự án ở Quản trị dự án › Quyền truy cập. Quyền
+            quản lý và vai trò Manager dự án vẫn do admin cấp.
+          </li>
+          <li>
+            <strong>Xuất file</strong>: “Xuất danh sách task” và “Xuất testcase, test run, báo cáo test” là quyền riêng. Muốn chỉ PM xuất
+            được: bỏ hai quyền này khỏi bộ Thành viên, cấp cho PM ở bậc <em>Dự án</em>.
+          </li>
+          <li>
+            <strong>Tài liệu</strong>: “Lưu trữ / khôi phục tài liệu” tách khỏi quyền sửa; ai đang sửa được thì vẫn lưu trữ được.
+          </li>
+          <li>
+            <strong>Task Jira</strong>: xem cần quyền “Xem Task Jira”; chuyển trạng thái và liên kết commit của người khác cần quyền ở
+            dự án của issue (mặc định: người quản lý dự án).
+          </li>
+          <li>
+            <strong>Token MCP</strong>: tạo token cần quyền “Tạo token MCP / API của mình”. Thu hồi token của mình thì luôn được.
+          </li>
+          <li>
+            <strong>Audit log</strong>: người có quyền “Xem audit log” thấy menu <Link href="/audit-log">Audit log</Link>. Bậc{" "}
+            <em>Dự án</em> chỉ thấy nhật ký của dự án mình quản lý; bậc <em>Tất cả</em> thấy cả thay đổi phân quyền, tài khoản.
+          </li>
+        </ul>
+        <p className="muted">
+          Quyền có nhãn <strong>Nhạy cảm</strong> phải xác nhận khi cấp. “Xem kết quả review” và “Ghi giờ làm” chỉ nhạy cảm từ bậc Team
+          trở lên. Bộ quyền không còn dùng thì <strong>lưu trữ</strong>: ẩn khỏi danh sách, không gán thêm, người đang có vẫn giữ quyền.
         </p>
       </section>
 

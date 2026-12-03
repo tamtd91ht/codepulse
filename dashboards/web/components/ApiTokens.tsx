@@ -8,7 +8,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { Icon } from "@/components/icons";
 import { CopyBlock, mcpAddCommand, useMcpUrl } from "@/components/McpConnect";
 import { Alert, Card, Drawer, EmptyState, Expander, Loading, Message, Pill } from "@/components/ui";
-import { ApiError, api, useApi } from "@/lib/api";
+import { ApiError, api, useApi, useCanIn } from "@/lib/api";
 import { date, relative } from "@/lib/format";
 import type { TcProject } from "@/lib/testcases";
 import type { ApiToken, ApiTokenCreated, ApiTokenScope } from "@/lib/types";
@@ -476,6 +476,8 @@ export function MyTokensCard() {
   const [created, setCreated] = useState<ApiTokenCreated | null>(null);
   const activeCount = tokens.data?.filter((t) => t.active).length ?? 0;
   const full = activeCount >= TOKEN_LIMIT;
+  // docs/specs/21 §14: making a token is `mcp.self`; listing and revoking one's own stay open.
+  const mayCreate = useCanIn("mcp.self", null);
 
   return (
     <Card
@@ -491,8 +493,14 @@ export function MyTokensCard() {
         <button
           type="button"
           className="primary sm"
-          disabled={!tokens.data || full}
-          title={full ? `Đã đủ ${TOKEN_LIMIT} token còn hiệu lực: thu hồi một token trước` : undefined}
+          disabled={!tokens.data || full || !mayCreate}
+          title={
+            !mayCreate
+              ? "Bạn chưa có quyền tạo token (mcp.self): nhờ admin cấp ở Admin › Phân quyền"
+              : full
+                ? `Đã đủ ${TOKEN_LIMIT} token còn hiệu lực: thu hồi một token trước`
+                : undefined
+          }
           onClick={() => setCreating(true)}
         >
           <Icon name="plus" size={14} />

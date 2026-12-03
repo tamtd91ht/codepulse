@@ -2,7 +2,17 @@
 catalog.py), each at a scope, given to people. Built-in sets follow a role (`auto_role`)
 instead of being given by hand."""
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint, func, text
+from datetime import datetime
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -52,6 +62,9 @@ class PermissionSet(TimestampMixin, Base):
     business_project_id: Mapped[int | None] = mapped_column(
         ForeignKey("business_projects.id", ondelete="CASCADE"), index=True
     )
+    # docs/specs/21 §14: a custom set put away: out of the default list and given to nobody
+    # new. Whoever already holds it keeps what it gives until it is taken from them.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class PermissionSetItem(Base):

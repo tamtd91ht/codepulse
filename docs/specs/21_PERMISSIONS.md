@@ -388,3 +388,127 @@ sửa, xoá, gán người). Tab Quyền truy cập giữ nguyên để thêm ng
 
 **Giai đoạn (đã làm 2026-11-19):** P1 bộ tiêu chí riêng (spec 22 §11, `c7e2a9d4b6f1`) → P2 lớp quyền
 theo dự án (`d8f3b1a5c7e2`) → P3 quyền `project.permissions`, API, UI (`e4a6c8b0d2f9`).
+
+## 14. Nâng cấp danh mục quyền (người dùng 2026-12-03)
+
+> Yêu cầu: tài liệu "Nâng cấp danh mục quyền" (khảo sát màn Admin › Phân quyền) và "phân quyền sát cho
+> mọi thành viên team product: PM, leader, sublead, dev, tester, BA". Người dùng giao đối chiếu với code
+> và quyết định mục nào làm. Không đổi mô hình: vẫn danh mục + phạm vi + bộ quyền. Migration
+> `a3d5f7b9c1e6`.
+
+**Nguyên tắc.** (1) Không ai mất quyền sau khi nâng cấp: quyền mới nào trước đây "đi kèm vai trò" thì
+bộ có sẵn của vai trò đó nhận luôn. (2) Không tự nới quyền xem dữ liệu cá nhân: chỉ **mở thêm bậc**, admin
+bật khi cần. (3) Không thêm quyền cho chức năng chưa có.
+
+### 14.1 Bậc `project` cho quyền theo người
+
+| key | Trước | Sau |
+|---|---|---|
+| `metrics.person` | own/team/all | own/team/**project**/all |
+| `evidence.view` | own/team/all | own/team/**project**/all |
+| `evidence.lead` | team/all | team/**project**/all |
+| `presence.view` | own/team/all | own/team/**project**/all |
+| `finding.close_manual` | all | **project**/all |
+
+- `project` = mọi người trong dự án mình **manage** (cùng nghĩa với `evaluation.view`, `dpi.view`); PM
+  không phải chọn `all` nữa. `finding.close_manual` ở `project`: finding trong repo của dự án mình manage
+  (`Principal.covers_project`); `all`: dự án mình xem được; repo ngoài mọi dự án vẫn chỉ admin.
+  Người không phải admin **không đóng / mở lại thủ công finding của chính mình** (§3 luật 1).
+- **Mặc định giữ nguyên**: bộ Quản lý dự án / Quản lý tổng **không** nhận `metrics.person`,
+  `evidence.view`, `presence.view`. Hồ sơ tháng và điểm lưu sẵn theo quyết định Phase 0 là của người đó
+  và lead trực tiếp; thời gian online là dữ liệu giám sát. Admin thêm vào bộ (một lần chọn) nếu muốn.
+- **Không làm**: `metrics.team` và `dpi.distribution` ở bậc `project`. Hai quyền này đọc số liệu **lưu theo
+  team** (`metrics_team_periods`, phân phối theo team); team không thuộc dự án nào, nên "team của dự án"
+  sẽ lộ số của người ngoài dự án. Số liệu theo dự án đã có ở `report.member`, Luồng làm việc, `dpi.view`
+  = project.
+
+### 14.2 Quyền mới
+
+| key | Việc | Phạm vi | Mặc định |
+|---|---|---|---|
+| `audit.view` (nhạy cảm) | Xem audit log (`GET /audit-log`, trang `/audit-log`) | project/all | (chỉ admin) |
+| `project.members` | Thêm, bớt người xem dự án và Lead dự án | project/all | Quản trị dự án: project |
+| `jira.view` | Xem Task Jira của dự án mình xem được | flag | Thành viên |
+| `jira.sync` | Chuyển trạng thái issue trên Jira, liên kết / gỡ commit của người khác | project/all | QLDA project; QLT all |
+| `docs.archive` | Lưu trữ / khôi phục tài liệu dự án (tách khỏi `docs.edit`) | project/all | QLDA project; QLT all; mọi bộ đang có `docs.edit` nhận cùng phạm vi |
+| `tasks.export` | Xuất danh sách task ra CSV | project/all | Thành viên: all |
+| `tests.export` | Xuất testcase, test run, báo cáo, truy vết, nhật ký thay đổi | project/all | Thành viên: all |
+| `mcp.self` | Tạo token MCP / API của mình | flag | Thành viên |
+
+- **`audit.view`**: `all` đọc mọi dòng, kể cả dòng toàn hệ thống (bộ quyền, tài khoản, token); `project`
+  chỉ dòng có `business_project_id` thuộc dự án mình manage, **trừ** dòng `permission_set.*` và
+  `api_token.*` (ai được cấp quyền gì, token của ai: chỉ bậc `all`). Chỉ đọc; lọc theo dự án, người, hành động
+  (hoặc tiền tố), văn bản, khoảng ngày (mặc định 30 ngày, tối đa 366). Đọc log không ghi log. Không bộ có
+  sẵn nào giữ: nhật ký có lượt xem dữ liệu cá nhân, admin cấp cho PM khi cần.
+- **`project.members`**: việc Manager dự án vẫn làm (§10) nay là một quyền, để admin thu lại hoặc cấp thêm.
+  `Principal.can_staff_project(bp)` = `admin.projects`, hoặc người quản trị được dự án đó
+  (`can_setup_project`) **và** giữ `project.members` ở `all`, hoặc ở `project` khi là Manager dự án của bp
+  (cùng cách đọc với `project.permissions`). Giới hạn cũ giữ nguyên: chỉ sửa dòng **Xem** / **Lead dự
+  án**, không sửa dòng của mình, không đụng admin / Quản lý tổng / người giữ `admin.*`; quyền manage và
+  Manager dự án vẫn do admin cấp. Một PM chỉ có quyền manage thường: admin giao vai trò Lead / Manager dự
+  án (§10) rồi cấp quyền này; không mở màn Quản trị dự án cho mọi người manage (quyết định 2026-11-16).
+  `/auth/me` trả `staff_projects`.
+- **Jira**: màn Task Jira trước không có quyền riêng (ai cũng vào được, thấy issue của dự án mình xem).
+  `jira.view` là flag vì phạm vi thấy vẫn là "dự án mình xem được" như `tasks.view`; tài liệu yêu cầu đề
+  xuất own/project/all nhưng `own` cho Thành viên sẽ làm họ mất issue của đồng đội. `jira.sync` thay điều
+  kiện "manager của dự án" khi chuyển trạng thái và liên kết commit của người khác; tác giả vẫn tự liên kết
+  commit của mình. Đồng bộ thủ công toàn hệ thống vẫn thuộc `jira.admin`.
+- **Xuất file**: phạm vi là **dự án** (`covers_project`), không phải own/team: file xuất là kết quả lọc
+  của cả dự án. Xuất task nhiều dự án: chỉ các dự án quyền này phủ; chọn dự án không được phủ thì 403.
+  Thành viên giữ `all` để không ai mất nút xuất; muốn siết thì bỏ khỏi bộ Thành viên và cấp `project` cho
+  PM. **Không thêm `review.export`**: chưa có chức năng xuất review / finding (báo cáo thành viên đã có
+  `report.export`, báo cáo MCP đã có `report.mcp`).
+- **`mcp.self`**: chỉ chặn **tạo** token. Token đã có vẫn chạy; xem và thu hồi token của mình luôn được.
+
+### 14.3 Cờ nhạy cảm theo phạm vi
+
+- `report.export` là nhạy cảm (file chứa đúng dữ liệu của `report.member`).
+- `review.view` và `tasks.worklog` nhạy cảm **từ bậc team trở lên** (`Permission.sensitive_from`,
+  `sensitive_at(scope)`): xem review / giờ làm của chính mình không cần xác nhận, của người khác thì cần.
+  Danh mục trả `sensitive_from`; màn Phân quyền chỉ hỏi xác nhận khi phạm vi đang cấp là nhạy cảm. Trong bộ
+  quyền của dự án (mức duy nhất `project`) hai quyền này luôn cần xác nhận.
+- Sửa kèm: gán nhiều bộ cho một người, phạm vi dùng để xét nhạy cảm là phạm vi **rộng nhất** trong các bộ
+  (trước lấy bộ sau cùng).
+
+### 14.4 Lưu trữ bộ quyền
+
+- `permission_sets.archived_at`. `POST /admin/permission-sets/{id}/archive {archived}`; bộ có sẵn: 409.
+- Bộ đã lưu trữ: ẩn khỏi danh sách mặc định (ô "Hiện N bộ đã lưu trữ"), **không gán thêm** cho người /
+  team (409), gỡ thì được. **Người đang giữ vẫn giữ quyền**: lưu trữ không đổi quyền của ai, nên không cần
+  luật "trong phạm vi quyền mình có"; khôi phục thì cần (bộ gán lại được). Audit
+  `permission_set.archive|unarchive`.
+- Năm bộ mẫu `Testcase - *` do migration `f9b1d3e5a7c0` tạo (spec 30 §15.9), không phải dữ liệu thử:
+  không xoá, admin lưu trữ bộ nào không dùng.
+
+### 14.5 Không đổi tên key
+
+`report.mcp`, `project.criteria`, `gitlab_members.import` giữ nguyên. Key là định danh đã lưu trong
+`permission_set_items`, audit log, snapshot và tài liệu; trên màn hình cả ba đã nằm đúng nhóm. Đổi tên cần
+alias hai chiều và migration dữ liệu mà người dùng không thấy khác gì.
+
+### 14.6 Kiểm chứng "không ai mất quyền"
+
+`codepulse permissions-snapshot --out before.json` → `alembic upgrade head` →
+`codepulse permissions-snapshot --out after.json` → `codepulse permissions-snapshot-diff before.json
+after.json` (thoát mã 1 nếu có người mất hoặc bị thu hẹp quyền). Snapshot chứa key và phạm vi hiệu lực của
+từng người đang hoạt động, kể cả quyền theo dự án (`app/permissions/snapshot.py`). Snapshot chỉ so key
+và phạm vi: thay đổi cách đọc một phạm vi (ví dụ `finding.close_manual` = all nay tính theo dự án mình xem
+được, không còn với tới repo ngoài mọi dự án) không hiện ở đây.
+
+**Triển khai:** chạy migration **trước** khi đổi sang code mới. Code mới trên database chưa migrate thì
+người không phải admin bị 403 ở xuất file, Task Jira, tạo token và thêm thành viên dự án.
+
+### 14.7 Gợi ý phân quyền cho team product
+
+| Vai | Cách có quyền |
+|---|---|
+| Dev | bộ Thành viên (tự có) |
+| Tester | cờ tester hoặc team QA → bộ Tester (tự có) |
+| Leader / Sublead | vai trò `lead` trong team (team con cho sublead) → bộ Lead |
+| PM | quyền manage ở dự án → bộ Quản lý dự án; thêm vai trò Manager dự án → bộ Quản trị dự án (`project.setup`, `project.members`, `project.permissions`); cấp tay `audit.view`, `evidence.view`, `presence.view` ở `project` nếu cần |
+| BA | bộ tự tạo, ví dụ `docs.edit` + `docs.archive` + `tests.edit` ở `all` (dự án mình xem được), hoặc bộ quyền riêng của dự án (§13) |
+
+### 14.8 Ngoài phạm vi
+
+Quyền theo repo; tri thức Stetho theo dự án; tách `tasks.worklog` thành của mình / của người khác;
+`metrics.team` theo dự án (cần số liệu lưu theo dự án); bộ quyền mẫu BA / PM có sẵn (IDEAS.md).

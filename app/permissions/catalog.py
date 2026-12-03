@@ -38,10 +38,19 @@ class Permission:
     # just those one leads: a manager sees team aggregates, never per-person data (Phase 0), so
     # only the close-request decisions a manager made before spec 21 say yes.
     managed_team: bool = False
+    # docs/specs/21 §14: sensitive only from this scope up (one's own reviews or hours are not
+    # personal data of someone else; a team's are). None: at every scope, when `sensitive`.
+    sensitive_from: Scope | None = None
 
     @property
     def is_flag(self) -> bool:
         return not self.scopes
+
+    def sensitive_at(self, scope: str) -> bool:
+        """Granting this permission at `scope` is confirmed and audited as sensitive."""
+        if not self.sensitive:
+            return False
+        return self.sensitive_from is None or RANK.get(scope, 0) >= RANK[self.sensitive_from]
 
 
 def _p(
@@ -51,14 +60,16 @@ def _p(
     scopes: str = "",
     sensitive: bool = False,
     managed_team: bool = False,
+    sensitive_from: Scope | None = None,
 ) -> Permission:
     return Permission(
         key,
         group,
         label,
         tuple(scopes.split()) if scopes else (),  # type: ignore[arg-type]
-        sensitive,
+        sensitive or sensitive_from is not None,
         managed_team,
+        sensitive_from,
     )
 
 
@@ -67,7 +78,13 @@ CATALOG: tuple[Permission, ...] = (
     _p("insights.view", "Luồng làm việc", "Xem Luồng làm việc"),
     _p("members.view", "Thành viên", "Xem trang Thành viên"),
     _p("evaluation.view", "Thành viên", "Xem đánh giá từng người", "own team project all", True),
-    _p("metrics.person", "Thành viên", "Xem điểm tuần lưu sẵn của một người", "own team all", True),
+    _p(
+        "metrics.person",
+        "Thành viên",
+        "Xem điểm tuần lưu sẵn của một người",
+        "own team project all",
+        True,
+    ),
     _p(
         "metrics.team",
         "Thành viên",
@@ -84,7 +101,8 @@ CATALOG: tuple[Permission, ...] = (
         "own team project all",
         True,
     ),
-    _p("report.export", "Báo cáo thành viên", "Xuất Excel báo cáo thành viên"),
+    # §14: the file holds what `report.member` shows, so it is as sensitive.
+    _p("report.export", "Báo cáo thành viên", "Xuất Excel báo cáo thành viên", sensitive=True),
     # docs/specs/26 §13.2: the Claude Code (MCP) report, scoped like `report.member`; its call
     # log is admins' only. A coaching signal, never part of DPI or review scores.
     _p(
@@ -94,7 +112,17 @@ CATALOG: tuple[Permission, ...] = (
         "own team project all",
         True,
     ),
-    _p("review.view", "Review", "Xem kết quả review và finding", "own team project all"),
+    # §14: making one's own Claude Code (MCP) / API tokens. Tokens already made keep working
+    # without it, and anyone may always revoke their own.
+    _p("mcp.self", "Tích hợp MCP", "Tạo token MCP (Claude Code) / API của mình"),
+    # §14: other people's findings feed their scores: sensitive from "team" up.
+    _p(
+        "review.view",
+        "Review",
+        "Xem kết quả review và finding",
+        "own team project all",
+        sensitive_from="team",
+    ),
     _p("review.request", "Review", "Yêu cầu review commit/MR", "own project all"),
     _p("review.rerun", "Review", "Chạy lại review (tốn ngân sách LLM)", "project all"),
     _p("review.author", "Review", "Gắn tác giả cho review", "project all"),
@@ -113,13 +141,20 @@ CATALOG: tuple[Permission, ...] = (
         "team project all",
         managed_team=True,
     ),
-    _p("finding.close_manual", "Đóng finding", "Đóng / mở lại finding thủ công", "all"),
+    # §14: "project" = the findings in the repos of a dự án one manages.
+    _p("finding.close_manual", "Đóng finding", "Đóng / mở lại finding thủ công", "project all"),
     _p("dispute.raise", "Khiếu nại", "Khiếu nại finding của mình", "own"),
     _p("dispute.decide", "Khiếu nại", "Duyệt khiếu nại", "team project all"),
     _p("dispute.ai_check", "Khiếu nại", "Nhờ AI phân tích khiếu nại", "team project all"),
-    _p("evidence.view", "Hồ sơ tháng", "Xem hồ sơ tháng", "own team all", True),
+    _p("evidence.view", "Hồ sơ tháng", "Xem hồ sơ tháng", "own team project all", True),
     _p("evidence.edit_self", "Hồ sơ tháng", "Viết phần của mình trong hồ sơ", "own"),
-    _p("evidence.lead", "Hồ sơ tháng", "Nhận xét, chốt, bản nháp AI của hồ sơ", "team all", True),
+    _p(
+        "evidence.lead",
+        "Hồ sơ tháng",
+        "Nhận xét, chốt, bản nháp AI của hồ sơ",
+        "team project all",
+        True,
+    ),
     # docs/specs/25 §7: the monthly DPI scorecard and its cycle.
     _p("dpi.view", "DPI", "Xem scorecard DPI", "own team project all", True),
     _p("dpi.self", "DPI", "Tự khai, gửi bước tự đánh giá", "own"),
@@ -137,15 +172,27 @@ CATALOG: tuple[Permission, ...] = (
         "Tích hợp Jira",
         "Cấu hình kết nối Jira (URL, token), dự án Jira, quy đổi trường, nguồn task DPI",
     ),
+    # §14: the Task Jira screen had no right of its own. Reading covers the dự án one sees (as
+    # tasks.view does); changing an issue's status on Jira and linking other people's commits
+    # was the dự án manager's: "project" = the dự án one manages, "all" = every dự án one sees.
+    _p("jira.view", "Tích hợp Jira", "Xem Task Jira đã đồng bộ của các dự án mình xem được"),
+    _p(
+        "jira.sync",
+        "Tích hợp Jira",
+        "Chuyển trạng thái issue trên Jira, liên kết / gỡ commit của người khác với issue",
+        "project all",
+    ),
     # docs/specs/29: Tài liệu dự án. Reading covers the dự án one sees; editing: the dự án one
     # manages (project) or every dự án one sees (all).
     _p("docs.view", "Tài liệu dự án", "Xem tài liệu dự án"),
     _p(
         "docs.edit",
         "Tài liệu dự án",
-        "Thêm, sửa, tải phiên bản mới, lưu trữ tài liệu dự án",
+        "Thêm, sửa, tải phiên bản mới tài liệu dự án",
         "project all",
     ),
+    # §14: taking a document out of everyone's list (and bringing it back) is its own right.
+    _p("docs.archive", "Tài liệu dự án", "Lưu trữ / khôi phục tài liệu dự án", "project all"),
     # docs/specs/30 §2 (user 2026-11-12: "bổ sung module testcase vào bộ quyền"), roles as in
     # TestRail: who designs cases, who runs tests, who leads the testing.
     _p("tests.view", "Testcase", "Xem testcase, test run, test plan, milestone"),
@@ -186,6 +233,14 @@ CATALOG: tuple[Permission, ...] = (
         "team project all",
         managed_team=True,
     ),
+    # §14: files leave the system, so exporting is a right apart from reading. "project" = the
+    # dự án one manages, "all" = every dự án one sees.
+    _p(
+        "tests.export",
+        "Testcase",
+        "Xuất testcase, test run, báo cáo test, truy vết, nhật ký thay đổi (Excel / CSV)",
+        "project all",
+    ),
     # docs/specs/31 §4.1: CodePulse's own task tracker (Task), its rights split as Jira's
     # permission scheme (user 2026-11-16: "phân quyền cho menu này, giống phân quyền jira").
     # own = tasks one reported or is assigned; project = tasks of a dự án one manages; all =
@@ -222,12 +277,14 @@ CATALOG: tuple[Permission, ...] = (
     ),
     _p("tasks.comment", "Task", "Bình luận (Add comments)"),
     _p("tasks.attach", "Task", "Đính kèm file, ảnh, dán ảnh chụp màn hình (Create attachments)"),
+    # §14: other people's hours are personal data: sensitive from "team" up.
     _p(
         "tasks.worklog",
         "Task",
         "Ghi giờ làm (Work on issues)",
         "own team project all",
         managed_team=True,
+        sensitive_from="team",
     ),
     _p(
         "tasks.link",
@@ -258,6 +315,7 @@ CATALOG: tuple[Permission, ...] = (
         "team project all",
         managed_team=True,
     ),
+    _p("tasks.export", "Task", "Xuất danh sách task ra CSV", "project all"),
     _p("knowledge.view", "Tiền đề review", "Xem Tiền đề review của repo"),
     _p(
         "knowledge.edit",
@@ -305,6 +363,16 @@ CATALOG: tuple[Permission, ...] = (
         "project all",
         True,
     ),
+    # §14: who sees the dự án and who its Leads are, on the dự án one sets up. "project" = the
+    # dự án one is Manager dự án of (what the Manager always did, now a right an admin can take
+    # away or give); "all" = every dự án one sets up. Other managers and Managers stay the
+    # admins' to name.
+    _p(
+        "project.members",
+        "Quản trị dự án",
+        "Thêm, bớt người xem dự án và Lead dự án (không tạo tài khoản, không cấp quyền manage)",
+        "project all",
+    ),
     # docs/specs/32: Phản ánh & Đề xuất. Everyone sends; only admins (or a set an admin grants
     # it in) read every report, triage and export them.
     _p("feedback.submit", "Phản ánh & Đề xuất", "Gửi phản ánh, đề xuất; xem phản ánh của mình"),
@@ -320,9 +388,18 @@ CATALOG: tuple[Permission, ...] = (
         "presence.view",
         "Trạng thái online",
         "Xem trạng thái online / vắng / offline và thời lượng từng người",
-        "own team all",
+        "own team project all",
         True,
         managed_team=True,
+    ),
+    # §14: the audit log had no reader but the database. "project" = the rows of the dự án one
+    # manages; "all" = every row, the system-wide ones (permission sets, accounts) included.
+    _p(
+        "audit.view",
+        "Quản trị",
+        "Xem audit log: thay đổi cấu hình, phân quyền, lượt xem dữ liệu cá nhân",
+        "project all",
+        True,
     ),
     _p("admin.connections", "Quản trị", "Kết nối GitLab"),
     _p(
@@ -380,6 +457,10 @@ PROJECT_ASSIGNABLE: frozenset[str] = frozenset(
         "dpi.assess",
         "dpi.defects",
         "docs.edit",
+        "docs.archive",
+        "jira.sync",
+        "tests.export",
+        "tasks.export",
         "tests.edit",
         "tests.delete",
         "tests.approve",
@@ -449,6 +530,11 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "tasks.link": "own",
             "feedback.submit": FLAG,
             "presence.view": "own",
+            # §14: what everyone could do before these were rights of their own.
+            "jira.view": FLAG,
+            "mcp.self": FLAG,
+            "tasks.export": "all",
+            "tests.export": "all",
         },
     ),
     BuiltinSet(
@@ -518,6 +604,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "criteria.assign": "project",
             "dpi.view": "project",
             "dpi.defects": "project",
+            "jira.sync": "project",
+            "docs.archive": "project",
             "docs.view": FLAG,
             "docs.edit": "project",
             "tests.view": FLAG,
@@ -562,6 +650,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "dpi.distribution": "all",
             "dpi.calibrate": "all",
             "dpi.defects": "all",
+            "jira.sync": "all",
+            "docs.archive": "all",
             "docs.view": FLAG,
             "docs.edit": "all",
             "tests.view": FLAG,
@@ -595,6 +685,7 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "project.setup": "project",
             "project.criteria": "project",
             "project.permissions": "project",
+            "project.members": "project",
         },
     ),
     # docs/specs/31 §21.0 (R2): users.is_tester, or a current member of a team with is_qa.

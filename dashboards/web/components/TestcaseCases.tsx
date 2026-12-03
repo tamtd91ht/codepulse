@@ -26,7 +26,7 @@ import { CaseDrawer, ExportMenu, ImportModal, PriorityPill, ShareModal, StatusPi
 import { CASE_DRAG_TYPE, SectionOptions, SectionTree } from "@/components/TestcaseSections";
 import { CreateRunModal } from "@/components/TestRuns";
 import { Alert, EmptyState, Loading, Message, Pill, Skeleton } from "@/components/ui";
-import { api, useApi } from "@/lib/api";
+import { api, useApi, useCanIn } from "@/lib/api";
 import type { TestProjectSettings } from "@/lib/testruns";
 import {
   AI_ACTIVE,
@@ -245,6 +245,7 @@ export function CasesTab({
   const suiteList = suites.data ?? [];
   const sectionList = sections.data;
   const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS) || term.trim() !== "" || (!!fieldFilter.key && fieldFilter.value !== "");
+  const mayExport = useCanIn("tests.export", project.id);
   const exportHref = (fmt: string) => `/api/v1/testcases/export?business_project_id=${project.id}${suite ? `&suite_id=${suite.id}` : ""}&format=${fmt}`;
   const chosenSection = sectionId !== null ? sectionList?.find((s) => s.id === sectionId) : undefined;
   const milestoneName = (id: number | null | undefined) => {
@@ -310,7 +311,7 @@ export function CasesTab({
         ...(suite.can_edit && suite.total > 1 ? [{ icon: "sparkle" as const, label: "Tìm trùng lặp bằng AI", run: () => void findDuplicates(suite.id) }] : []),
         ...(suite.can_edit && !suite.archived && suite.total ? [{ icon: "search" as const, label: "Tìm & thay", run: () => setModal("replace") }] : []),
         ...(suite.can_edit && !suite.archived ? [{ icon: "upload" as const, label: "Nhập .feature", run: () => setModal("feature") }] : []),
-        ...(suite.total
+        ...(suite.total && mayExport
           ? [
               {
                 icon: "download" as const,
@@ -501,7 +502,7 @@ export function CasesTab({
           </div>
           <div className="tc-actions">
             <ColumnChooser fields={suiteFields} value={columnKeys} onChange={setColumnKeys} />
-            <ExportMenu href={exportHref} />
+            {mayExport && <ExportMenu href={exportHref} />}
             {suite?.can_edit && (
               <button className="sm" onClick={() => setModal("generate")}>
                 <Icon name="sparkle" size={14} /> Sinh bằng AI

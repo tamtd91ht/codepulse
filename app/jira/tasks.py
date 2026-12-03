@@ -468,10 +468,11 @@ def issue_projects(session: Session, issue: Issue) -> set[int]:
 
 
 def may_move(principal: Principal, bps: set[int]) -> bool:
-    """Change the issue's status on Jira: admins, jira.admin, managers of one of its dự án."""
+    """Change the issue's status on Jira: admins, jira.admin, and `jira.sync` over one of its
+    dự án (docs/specs/21 §14: "project" = a dự án one manages, as before the right existed)."""
     if principal.is_admin or principal.can("jira.admin"):
         return True
-    return any(principal.can_manage_project(bp) for bp in bps)
+    return any(principal.covers_project("jira.sync", bp) for bp in bps)
 
 
 def may_link(principal: Principal, bps: set[int], author_user_id: int | None = None) -> bool:

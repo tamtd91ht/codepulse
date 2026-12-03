@@ -92,6 +92,11 @@ def may_edit(principal: Principal, bp_id: int | None) -> bool:
     return scope == "all" or principal.can_manage_project(bp_id)
 
 
+def may_archive(principal: Principal, bp_id: int | None) -> bool:
+    """docs/specs/21 §14: archiving and bringing back, a right apart from editing."""
+    return principal.can("docs.view") and principal.covers_project("docs.archive", bp_id)
+
+
 def viewable_projects(session: Session, principal: Principal) -> list[BusinessProject]:
     if not principal.can("docs.view"):
         return []
@@ -162,6 +167,10 @@ def may_view_doc(session: Session, principal: Principal, doc: ProjectDocument) -
 def may_edit_doc(session: Session, principal: Principal, doc: ProjectDocument) -> bool:
     """Who may edit it in any of its dự án may edit it (it is one text everywhere)."""
     return any(may_edit(principal, bp) for bp in projects_of(session, doc))
+
+
+def may_archive_doc(session: Session, principal: Principal, doc: ProjectDocument) -> bool:
+    return any(may_archive(principal, bp) for bp in projects_of(session, doc))
 
 
 def may_delete_doc(principal: Principal, doc: ProjectDocument) -> bool:

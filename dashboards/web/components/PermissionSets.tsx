@@ -6,7 +6,7 @@ import { type SubNav, SubPanel, type SubTab, SubTabs, pickSub } from "@/componen
 import { Icon, IconButton } from "@/components/icons";
 import { Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
 import { ProfilePermissions } from "@/components/ProfilePermissions";
-import { ApiError, api, useApi } from "@/lib/api";
+import { ApiError, api, sensitiveAt, useApi } from "@/lib/api";
 import type { CatalogPermission, Person, PermissionCatalog, PermissionItem, PermissionSetRow, UserPermissions } from "@/lib/types";
 
 const RANK: Record<string, number> = { own: 1, team: 2, project: 3, all: 4, flag: 4 };
@@ -87,8 +87,12 @@ function SetsView() {
   const { catalog, byKey, scopeLabel } = useCatalog();
   const [selected, setSelected] = useState<number | null>(null);
   const [creating, setCreating] = useState<{ from?: PermissionSetRow } | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
   const { message, setMessage, busy, run } = useRun();
-  const rows = sets.data ?? [];
+  const everySet = sets.data ?? [];
+  const archivedCount = everySet.filter((s) => s.archived).length;
+  // docs/specs/21 §14: archived sets stay out of the list until asked for.
+  const rows = showArchived ? everySet : everySet.filter((s) => !s.archived);
   const current = rows.find((s) => s.id === selected) ?? rows[0];
 
   if (!sets.data || !catalog.data) return <Loading error={sets.error ?? catalog.error} rows={4} />;
@@ -162,11 +166,17 @@ function SetsView() {
                     {s.auto_role ? (
                       <span className="small muted">Tự gán theo vai trò: {ROLE_LABEL[s.auto_role] ?? s.auto_role}</span>
                     ) : (
-                      <span className="small muted">Gán tay</span>
+                      <span className="small muted">{s.archived ? "Gán tay · Đã lưu trữ" : "Gán tay"}</span>
                     )}
                   </button>
                 );
               })}
+              {archivedCount > 0 && (
+                <label className="small muted" style={{ display: "flex", gap: 6, alignItems: "center", padding: "6px 10px" }}>
+                  <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+                  Hiện {archivedCount.toLocaleString("vi-VN")} bộ đã lưu trữ
+                </label>
+              )}
             </div>
           </Card>
         </div>
@@ -246,15 +256,16 @@ function SetEditor({
     }
   }
 
-  /** Ask once for the sensitive permissions `keys` grants, then run `go(confirmed)`. */
-  function withConfirm(keys: string[], go: (confirmed: boolean) => void) {
-    const sensitive = keys.filter((k) => byKey[k]?.sensitive);
+  /** Ask once for the sensitive permissions `keys` grants (at the scope given), then run
+   * `go(confirmed)`. */
+  function withConfirm(keys: string[], scopes: Record<string, string>, go: (confirmed: boolean) => void) {
+    const sensitive = keys.filter((k) => sensitiveAt(byKey[k], scopes[k]));
     if (sensitive.length) setConfirming({ keys: sensitive, go: () => go(true) });
     else go(false);
   }
 
   const save = () =>
-    withConfirm(widened(original, draft), (confirmed) => {
+    withConfirm(widened(original, draft), draft, (confirmed) => {
       setConfirming(null);
       void act(async () => {
         await api.patch(`/admin/permission-sets/${set.id}`, {
@@ -302,7 +313,10 @@ function SetEditor({
           onSave={(ids) => {
             const before = new Set(set.members.map((m) => m.id));
             const added = ids.some((id) => !before.has(id));
-            withConfirm(added ? set.items.map((i) => i.permission) : [], (confirmed) => {
+            withConfirm(
+              added ? set.items.map((i) => i.permission) : [],
+              Object.fromEntries(set.items.map((i) => [i.permission, i.scope])),
+              (confirmed) => {
               setConfirming(null);
               void act(async () => {
                 await api.put(`/admin/permission-sets/${set.id}/users`, { user_ids: ids, confirm_sensitive: confirmed });
@@ -321,7 +335,10 @@ function SetEditor({
           onSave={(ids) => {
             const before = new Set((set.teams ?? []).map((t) => t.id));
             const added = ids.some((id) => !before.has(id));
-            withConfirm(added ? set.items.map((i) => i.permission) : [], (confirmed) => {
+            withConfirm(
+              added ? set.items.map((i) => i.permission) : [],
+              Object.fromEntries(set.items.map((i) => [i.permission, i.scope])),
+              (confirmed) => {
               setConfirming(null);
               void act(async () => {
                 await api.put(`/admin/permission-sets/${set.id}/teams`, { team_ids: ids, confirm_sensitive: confirmed });
@@ -349,14 +366,41 @@ function SetEditor({
             </button>
             {!set.builtin && (
               <>
-                <button type="button" className="sm ghost" onClick={() => setAssigning(true)} disabled={busy}>
+                <button
+                  type="button"
+                  className="sm ghost"
+                  onClick={() => setAssigning(true)}
+                  disabled={busy}
+                  title={set.archived ? "Bộ đã lưu trữ: chỉ gỡ được người, không gán thêm" : undefined}
+                >
                   <Icon name="members" size={14} />
                   Gán người
                 </button>
-                <button type="button" className="sm ghost" onClick={() => setAssigningTeams(true)} disabled={busy}>
+                <button
+                  type="button"
+                  className="sm ghost"
+                  onClick={() => setAssigningTeams(true)}
+                  disabled={busy}
+                  title={set.archived ? "Bộ đã lưu trữ: chỉ gỡ được team, không gán thêm" : undefined}
+                >
                   <Icon name="members" size={14} />
                   Gán cho team
                 </button>
+                <IconButton
+                  icon={set.archived ? "history" : "folder"}
+                  label={
+                    set.archived
+                      ? "Khôi phục bộ quyền"
+                      : "Lưu trữ bộ quyền: ẩn khỏi danh sách, không gán thêm; người đang có vẫn giữ quyền"
+                  }
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await api.post(`/admin/permission-sets/${set.id}/archive`, { archived: !set.archived });
+                      await onSaved();
+                    }, set.archived ? `Đã khôi phục bộ quyền "${set.name}".` : `Đã lưu trữ bộ quyền "${set.name}".`)
+                  }
+                />
                 <IconButton
                   icon="remove"
                   label="Xoá bộ quyền"

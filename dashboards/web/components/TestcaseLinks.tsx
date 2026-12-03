@@ -6,7 +6,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { Icon } from "@/components/icons";
 import { CaseDrawer, StatusPill, errorText } from "@/components/TestcaseParts";
 import { Alert, Card, EmptyState, Loading, Pagination, Pill } from "@/components/ui";
-import { api, useApi } from "@/lib/api";
+import { api, useApi, useCanIn } from "@/lib/api";
 import {
   type AiRun,
   type IssueDoc,
@@ -274,6 +274,7 @@ const TRACE_PAGE = 100;
 
 /** "Ma trận truy vết": Jira issue → testcase → latest result → bug, with filters and CSV. */
 export function TraceView({ projectId, canEdit, onAsked }: { projectId: number; canEdit: boolean; onAsked?: (run: AiRun) => void }) {
+  const mayExport = useCanIn("tests.export", projectId);
   const suiteList = useApi<Suite[]>(canEdit ? `/testcases/suites?business_project_id=${projectId}` : null);
   const suites = (suiteList.data ?? []).filter((s) => s.can_edit);
   const [q, setQ] = useState("");
@@ -345,9 +346,11 @@ export function TraceView({ projectId, canEdit, onAsked }: { projectId: number; 
           <input type="checkbox" checked={uncovered} onChange={(e) => setUncovered(e.target.checked)} /> Chỉ issue chưa có testcase
         </label>
         <span className="spacer" />
-        <a className="button sm" href={`/api/v1/testcases/traceability/export?${params}`} download>
-          <Icon name="download" size={14} /> Xuất CSV
-        </a>
+        {mayExport && (
+          <a className="button sm" href={`/api/v1/testcases/traceability/export?${params}`} download>
+            <Icon name="download" size={14} /> Xuất CSV
+          </a>
+        )}
       </div>
       {message && (
         <Alert tone="success" onClose={() => setMessage(null)}>

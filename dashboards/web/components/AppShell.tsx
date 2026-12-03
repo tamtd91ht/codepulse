@@ -132,6 +132,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     ...(me && !isAdmin && (setup === null || setup.length > 0 || can(me, "project.setup"))
       ? [{ href: "/project-admin", label: "Quản trị dự án", icon: "folder" } as Item]
       : []),
+    // docs/specs/21 §14: the audit log, for whoever holds audit.view (an admin included).
+    ...(can(me, "audit.view") ? [{ href: "/audit-log", label: "Audit log", icon: "history" } as Item] : []),
     // Stetho (docs/specs/28): one menu, tabs Tri thức | Lịch sử inside (components/StethoTabs);
     // the link opens the first tab one may see.
     ...(me && stethoHome(me) ? [{ href: stethoHome(me) as string, label: "Stetho", icon: "stethoscope" } as Item] : []),

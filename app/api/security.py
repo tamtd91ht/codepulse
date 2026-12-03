@@ -330,15 +330,15 @@ class Principal:
         return {bp for bp in ids if self.can_setup_project(bp)}
 
     def can_staff_project(self, bp_id: int | None) -> bool:
-        """Change who sees dự án `bp_id` and name its Leads: `admin.projects`, or its Manager
-        (project_grants.admin_role = "manager") who may set it up."""
+        """Change who sees dự án `bp_id` and name its Leads: `admin.projects`, or
+        `project.members` (docs/specs/21 §14) on a dự án one sets up: at "project" the dự án
+        one is Manager dự án of (project_grants.admin_role = "manager"), at "all" every one."""
         if self.can("admin.projects"):
             return not self._bound_out(bp_id)
-        return (
-            bp_id is not None
-            and self.project_admin.get(bp_id) == "manager"
-            and self.can_setup_project(bp_id)
-        )
+        if bp_id is None or not self.can_setup_project(bp_id):
+            return False
+        held = self.perms.get("project.members")
+        return held == "all" or (held == "project" and self.project_admin.get(bp_id) == "manager")
 
     # -- a dự án's own rights (docs/specs/21 §13) ----------------------------------------------
 

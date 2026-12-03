@@ -130,6 +130,17 @@ def may_manage(principal: Principal, bp_id: int | None) -> bool:
     return may_view(principal, bp_id) and _scoped(principal, "tests.manage", bp_id)
 
 
+def may_export(principal: Principal, bp_id: int | None) -> bool:
+    """docs/specs/21 §14: cases, runs, reports and the trail as a file."""
+    return may_view(principal, bp_id) and principal.covers_project("tests.export", bp_id)
+
+
+def guard_export(principal: Principal, bp_ids: Iterable[int | None]) -> None:
+    """403 unless `tests.export` covers one of these dự án (a shared suite: any of its)."""
+    if not any(may_export(principal, bp) for bp in bp_ids):
+        raise HTTPException(403, "thiếu quyền xuất dữ liệu test (tests.export) ở dự án này")
+
+
 def viewable_projects(session: Session, principal: Principal) -> list[BusinessProject]:
     if not principal.can("tests.view"):
         return []

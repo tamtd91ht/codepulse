@@ -21,6 +21,7 @@ from app.crypto import SecretBox, secret_box
 from app.identity.autolink import unmapped_accounts
 from app.identity.csv_import import CsvImportError, import_identity
 from app.models import Connection, Project, ReviewFinding
+from app.permissions import snapshot as permission_snapshot
 from app.reporting import review_metrics
 from app.review.status import CARRIED, carry_all
 from app.scoring.aggregate import recompute
@@ -230,6 +231,34 @@ def review_metrics_compare(out: TextIO, before: Path, after: Path, markdown: boo
         out.write(review_metrics.dumps(comparison) + "\n")
 
 
+def permissions_snapshot(session: Session, out: TextIO, out_file: Path | None) -> None:
+    """docs/specs/21 §14: everyone's effective permissions, to compare before / after."""
+    text = permission_snapshot.dumps(permission_snapshot.snapshot(session, get_settings()))
+    if out_file is None:
+        out.write(text + "\n")
+    else:
+        out_file.write_text(text, encoding="utf-8")
+        out.write(f"-> {out_file}\n")
+
+
+def permissions_snapshot_diff(out: TextIO, before: Path, after: Path) -> bool:
+    """Prints what changed; False (exit 1) when someone lost a right."""
+    try:
+        old = json.loads(before.read_text(encoding="utf-8"))
+        new = json.loads(after.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CliError(f"cannot read snapshot: {exc}") from exc
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        raise CliError("a snapshot file must hold the JSON object written by permissions-snapshot")
+    found = permission_snapshot.diff(old, new)
+    for line in found["lost"]:
+        out.write(f"LOST    {line}\n")
+    for line in found["gained"]:
+        out.write(f"gained  {line}\n")
+    out.write(f"{len(found['lost'])} lost, {len(found['gained'])} gained\n")
+    return not found["lost"]
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="codepulse")
     sub = parser.add_subparsers(dest="group", required=True)
@@ -321,6 +350,17 @@ def build_parser() -> argparse.ArgumentParser:
     rmc.add_argument("before", type=Path)
     rmc.add_argument("after", type=Path)
     rmc.add_argument("--md", action="store_true", help="print a Markdown table")
+    snap = sub.add_parser(
+        "permissions-snapshot",
+        help="everyone's effective permissions as JSON (docs/specs/21 §14)",
+    )
+    snap.add_argument("--out", type=Path, help="write the snapshot here (for the diff)")
+    snap_diff = sub.add_parser(
+        "permissions-snapshot-diff",
+        help="rights lost / gained between two snapshots; exit 1 when someone lost one",
+    )
+    snap_diff.add_argument("before", type=Path)
+    snap_diff.add_argument("after", type=Path)
     return parser
 
 
@@ -341,6 +381,10 @@ def run(
             )
         case ("review-metrics-compare", None):
             review_metrics_compare(out, args.before, args.after, args.md)
+        case ("permissions-snapshot", None):
+            permissions_snapshot(session, out, args.out)
+        case ("permissions-snapshot-diff", None):
+            return permissions_snapshot_diff(out, args.before, args.after)
         case ("connections", "add"):
             connections_add(session, box, out, args.name, args.url, args.token, args.webhook_secret)
         case ("connections", "list"):

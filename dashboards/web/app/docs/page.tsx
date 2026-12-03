@@ -928,7 +928,7 @@ function DocView({
                   ...(doc.can_edit && !doc.archived ? [{ icon: "settings" as const, label: "Thông tin tài liệu", run: () => setRenaming(true) }] : []),
                   ...(doc.can_edit && !doc.archived ? [{ icon: "link" as const, label: "Dự án dùng tài liệu này", run: () => setSharing(true) }] : []),
                   { icon: "printer" as const, label: "In / lưu PDF", run: () => window.print() },
-                  ...(doc.can_edit && !doc.archived
+                  ...(doc.can_archive && !doc.archived
                     ? [
                         {
                           icon: "folder" as const,
@@ -1040,7 +1040,7 @@ function DocView({
             Tài liệu chưa được cập nhật hơn 6 tháng: có thể không còn đúng với hệ thống hiện tại.{doc.can_edit ? " Xem lại và lưu phiên bản mới nếu cần." : ""}
           </Alert>
         )}
-        {doc.archived && doc.can_edit && (
+        {doc.archived && doc.can_archive && (
           <Alert tone="warning">
             Tài liệu đã lưu trữ: không hiện trong danh sách và kết quả tìm kiếm.{" "}
             <button type="button" className="link sm" disabled={busy} onClick={() => void act(() => api.patch(`/docs/${doc.id}`, { archived: false }), "Đã đưa tài liệu trở lại.")}>
@@ -1107,9 +1107,11 @@ function DocView({
             <span>
               Tạo {doc.created_at ? relative(doc.created_at) : "—"} bởi {doc.created_by?.name ?? "—"}
             </span>
-            <button type="button" className="link sm" disabled={busy} onClick={() => void act(() => api.patch(`/docs/${doc.id}`, { archived: true }), "Đã lưu trữ tài liệu.")}>
-              Lưu trữ tài liệu
-            </button>
+            {doc.can_archive && (
+              <button type="button" className="link sm" disabled={busy} onClick={() => void act(() => api.patch(`/docs/${doc.id}`, { archived: true }), "Đã lưu trữ tài liệu.")}>
+                Lưu trữ tài liệu
+              </button>
+            )}
           </div>
         )}
       </article>
@@ -1176,7 +1178,7 @@ function DocView({
               <button type="button" className="ghost" onClick={() => setConfirmDelete(false)} disabled={busy}>
                 Huỷ
               </button>
-              {!doc.archived && (
+              {!doc.archived && doc.can_archive && (
                 <button
                   type="button"
                   disabled={busy}
@@ -1220,7 +1222,7 @@ function DocView({
             <li>kết quả tìm kiếm và bản nháp AI của tài liệu này</li>
           </ul>
           <p className="muted small">Không khôi phục được. Ảnh đã dán vào tài liệu vẫn giữ trong dự án.</p>
-          {!doc.archived && (
+          {!doc.archived && doc.can_archive && (
             <Alert tone="info">
               Chỉ muốn ẩn tài liệu cũ? <strong>Lưu trữ</strong> thì tài liệu biến khỏi danh sách và tìm kiếm nhưng vẫn khôi phục được.
             </Alert>

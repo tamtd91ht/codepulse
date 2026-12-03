@@ -7,7 +7,7 @@ import useSWR from "swr";
 import { Icon, IconButton } from "@/components/icons";
 import { EmptyState, Loading, Message, Segmented, SortTh } from "@/components/ui";
 import { useUndo } from "@/components/UndoToast";
-import { type ApiError, api, qs } from "@/lib/api";
+import { type ApiError, api, canIn, qs } from "@/lib/api";
 import { date, relative } from "@/lib/format";
 import type { Me, TaskRow, TaskSearchPage, TaskSpace, TaskStatusRef } from "@/lib/types";
 import { useTaskLive } from "@/lib/useTaskLive";
@@ -641,7 +641,9 @@ export function TaskList({ space, me, onOpen }: { space: TaskSpace; me: Me | und
         total={total}
         saved={<SavedFilterMenu bp={bp} me={me} value={value} onApply={setValue} onReset={reset} />}
         display={display}
-        actions={<IconLink href={exportHref} label="Xuất CSV theo bộ lọc hiện tại" />}
+        actions={
+          !me || canIn(me, "tasks.export", bp) ? <IconLink href={exportHref} label="Xuất CSV theo bộ lọc hiện tại" /> : undefined
+        }
         replaceWith={bulkBar}
       />
       {message && <Message text={message} onClose={() => setMessage(null)} />}

@@ -235,6 +235,8 @@ def report_export(
     value: FieldValue = None,
 ) -> Response:
     """The report as Excel: one sheet per section, every cell text (no formula)."""
+    tc.project_for(session, principal, business_project_id)
+    tc.guard_export(principal, [business_project_id])
     f = _filters(
         session,
         principal,

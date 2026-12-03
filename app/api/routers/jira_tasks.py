@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
-from app.api.security import CurrentPrincipal
+from app.api.security import CurrentPrincipal, Principal
 from app.config import Settings, get_settings
 from app.dpi.task_source import task_source
 from app.jira import tasks
@@ -21,7 +21,15 @@ from app.jira.client import JiraClient, JiraError
 from app.jira.settings import connection, effective_base_url
 from app.models import Commit, Issue, IssueCommitLink, Project, Review, User
 
-router = APIRouter(tags=["jira"])
+
+def _viewer(principal: CurrentPrincipal) -> Principal:
+    """docs/specs/21 §14: Task Jira is `jira.view`'s (who configures Jira sees it too)."""
+    if not (principal.can("jira.view") or principal.can("jira.admin")):
+        raise HTTPException(403, "thiếu quyền xem Task Jira (jira.view)")
+    return principal
+
+
+router = APIRouter(tags=["jira"], dependencies=[Depends(_viewer)])
 
 SessionDep = Annotated[Session, Depends(get_session)]
 Page = Annotated[int, Query(ge=1, le=10_000)]
@@ -208,7 +216,9 @@ def link_commit(
         raise HTTPException(409, "commit này chưa được review: yêu cầu review trước khi liên kết")
     bps = tasks.issue_projects(session, issue)
     if not tasks.may_link(principal, bps, tasks.commit_author(session, commit.sha)):
-        raise HTTPException(403, "chỉ quản lý dự án hoặc tác giả commit mới liên kết được")
+        raise HTTPException(
+            403, "chỉ tác giả commit hoặc người có quyền jira.sync ở dự án mới liên kết được"
+        )
     if bps:  # only a commit of the issue's dự án (as the search offers)
         commit_bp = session.scalar(
             select(Project.business_project_id).where(Project.id == commit.project_id)
@@ -261,7 +271,9 @@ def unlink_commit(
     bps = tasks.issue_projects(session, issue)
     mine = link.linked_by == principal.user_id
     if not (mine or tasks.may_move(principal, bps)):
-        raise HTTPException(403, "chỉ người đã liên kết hoặc quản lý dự án mới gỡ được")
+        raise HTTPException(
+            403, "chỉ người đã liên kết hoặc người có quyền jira.sync ở dự án mới gỡ được"
+        )
     session.delete(link)
     audit(session, principal.user_id, "jira.commit.unlink", f"issue:{issue.key}", sha=link.sha)
     session.commit()
@@ -283,7 +295,7 @@ def transitions(
     """The statuses the issue can move to now (Jira's workflow for the service account)."""
     issue = _issue(session, principal, key)
     if not tasks.may_move(principal, tasks.issue_projects(session, issue)):
-        raise HTTPException(403, "chỉ manager của dự án hoặc admin chuyển trạng thái được")
+        raise HTTPException(403, "chuyển trạng thái cần quyền jira.sync ở dự án của issue")
     try:
         with _jira(session, settings) as client:
             moves = client.transitions(str(issue.key))
@@ -319,7 +331,7 @@ def move_issue(
     status back so Task Jira shows it at once."""
     issue = _issue(session, principal, key)
     if not tasks.may_move(principal, tasks.issue_projects(session, issue)):
-        raise HTTPException(403, "chỉ manager của dự án hoặc admin chuyển trạng thái được")
+        raise HTTPException(403, "chuyển trạng thái cần quyền jira.sync ở dự án của issue")
     who = session.get(User, principal.user_id)
     name = (who.full_name or who.primary_email) if who else f"#{principal.user_id}"
     note = (body.comment or "").strip()

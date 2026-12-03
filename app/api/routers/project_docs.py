@@ -111,6 +111,7 @@ class DocListOut(BaseModel):
     business_project_id: int
     business_project: str
     can_edit: bool
+    can_archive: bool = False
     docs: list[DocItem]
     categories: list[CategoryCount]
     coverage: float  # share of CORE_CATEGORIES with at least one active document
@@ -161,6 +162,7 @@ class DocDetail(DocItem):
     body: str
     current: VersionOut
     can_edit: bool
+    can_archive: bool = False  # docs.archive (docs/specs/21 §14)
     can_delete: bool = False  # only its home's editors (§17)
     # The dự án it belongs to that the reader sees (home first), and how many others.
     shared: list[DocProject] = []
@@ -364,6 +366,7 @@ def _detail(session: Session, principal: Principal, doc: ProjectDocument) -> Doc
         body=version.body,
         current=_version_out(version, people, bool(_has_original(session, [version.id]))),
         can_edit=docs.may_edit_doc(session, principal, doc),
+        can_archive=docs.may_archive_doc(session, principal, doc),
         can_delete=docs.may_delete_doc(principal, doc),
         shared=[
             DocProject(
@@ -630,6 +633,7 @@ def list_docs(
         business_project_id=bp.id,
         business_project=bp.name,
         can_edit=docs.may_edit(principal, bp.id),
+        can_archive=docs.may_archive(principal, bp.id),
         docs=[item(d) for d in rows],
         categories=_categories({k: int(v) for k, v in active.items()}),
         coverage=covered / len(docs.CORE_CATEGORIES),
@@ -982,8 +986,23 @@ def restore_version(
 def update_doc(
     doc_id: int, body: DocPatchIn, principal: CurrentPrincipal, session: SessionDep
 ) -> DocItem:
-    doc = docs.document_for(session, principal, doc_id, edit=True)
+    doc = docs.document_for(session, principal, doc_id)
+    # docs/specs/21 §14: archiving is docs.archive's; everything else docs.edit's.
+    if body.model_fields_set - {"archived"} and not docs.may_edit_doc(session, principal, doc):
+        raise HTTPException(403, "bạn không có quyền sửa tài liệu của dự án này")
+    may_archive = docs.may_archive_doc(session, principal, doc)
+    refused = HTTPException(403, "bạn không có quyền lưu trữ / khôi phục tài liệu của dự án này")
+
+    def archiving() -> bool:
+        return body.archived is not None and body.archived != (doc.archived_at is not None)
+
+    # Checked before the row lock (one who may not archive never takes it for that) and again
+    # after it (someone else may have archived the document meanwhile).
+    if archiving() and not may_archive:
+        raise refused
     session.refresh(doc, with_for_update=True)
+    if archiving() and not may_archive:
+        raise refused
     changes: dict[str, Any] = {}
     if body.title is not None:
         title = docs.clean_title(body.title)

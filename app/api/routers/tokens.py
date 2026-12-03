@@ -96,6 +96,9 @@ def my_tokens(principal: CurrentPrincipal, session: SessionDep) -> list[TokenOut
 
 @router.post("/me/tokens", response_model=TokenCreated, status_code=201)
 def make_token(body: TokenIn, principal: CurrentPrincipal, session: SessionDep) -> TokenCreated:
+    # docs/specs/21 §14: listing and revoking one's own stay open to everyone.
+    if not principal.can("mcp.self"):
+        raise HTTPException(403, "thiếu quyền tạo token MCP / API (mcp.self)")
     bp_id = body.business_project_id
     if bp_id is not None and (
         session.get(BusinessProject, bp_id) is None or not principal.can_view_project(bp_id)

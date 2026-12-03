@@ -50,14 +50,23 @@ def test_manager_du_an_makes_a_set_within_what_they_hold_and_gives_it(
     assert beyond.status_code == 403
     off = client.post(url, json={"name": "QA", "permissions": ["admin.people"]}, headers=an)
     assert off.status_code == 422
-    made = client.post(url, json={"name": "QA", "permissions": ["review.view"]}, headers=an)
+    made = client.post(
+        url,
+        json={"name": "QA", "permissions": ["review.view"], "confirm_sensitive": True},
+        headers=an,
+    )
     assert made.status_code == 201, made.text
     set_id = made.json()["id"]
 
     review = f"{API}/reviews/{world.an_review.id}"
     assert client.get(review, headers=as_user(world.binh)).status_code in (403, 404)
     users = f"{url}/{set_id}/users"
-    assert client.put(users, json={"user_ids": [world.binh.id]}, headers=an).status_code == 200
+    assert (
+        client.put(
+            users, json={"user_ids": [world.binh.id], "confirm_sensitive": True}, headers=an
+        ).status_code
+        == 200
+    )
     assert client.get(review, headers=as_user(world.binh)).status_code == 200
     binh_me = client.get(f"{API}/auth/me", headers=as_user(world.binh)).json()
     assert binh_me["project_permissions"] == {str(bp): ["review.view"]}
@@ -91,7 +100,7 @@ def test_lead_du_an_and_other_du_an_cannot_hand_out_rights(
     )
     made = client.post(
         f"{API}/business-projects/{bp}/permission-sets",
-        json={"name": "S", "permissions": ["review.view"]},
+        json={"name": "S", "permissions": ["review.view"], "confirm_sensitive": True},
         headers=as_user(world.an),
     ).json()
     # Binh runs Other: Demo's set does not exist there.
@@ -128,12 +137,16 @@ def test_ticking_rights_for_one_person_and_the_manager_is_locked(
     name_admins(client, world, as_user, bp, an="manager", binh="manager")
     assert (
         client.put(
-            url, json={"set_ids": [], "permissions": ["review.view"]}, headers=an
+            url,
+            json={"set_ids": [], "permissions": ["review.view"], "confirm_sensitive": True},
+            headers=an,
         ).status_code
         == 403
     )
     admin = client.put(
-        url, json={"set_ids": [], "permissions": ["review.view"]}, headers=as_user(world.admin)
+        url,
+        json={"set_ids": [], "permissions": ["review.view"], "confirm_sensitive": True},
+        headers=as_user(world.admin),
     )
     assert admin.status_code == 200
 
@@ -146,13 +159,19 @@ def test_a_set_held_by_someone_locked_cannot_be_changed_by_the_manager(
     bp = staff_demo(client, world, as_user, db_session)
     an, admin = as_user(world.an), as_user(world.admin)
     url = f"{API}/business-projects/{bp}/permission-sets"
-    made = client.post(url, json={"name": "S", "permissions": ["review.view"]}, headers=an).json()
+    made = client.post(
+        url,
+        json={"name": "S", "permissions": ["review.view"], "confirm_sensitive": True},
+        headers=an,
+    ).json()
     name_admins(client, world, as_user, bp, an="manager", binh="manager")
-    body = {"user_ids": [world.binh.id]}
+    body = {"user_ids": [world.binh.id], "confirm_sensitive": True}
     given = client.put(f"{url}/{made['id']}/users", json=body, headers=admin)
     assert given.status_code == 200, given.text
     edit = client.patch(
-        f"{url}/{made['id']}", json={"permissions": ["review.view", "review.rerun"]}, headers=an
+        f"{url}/{made['id']}",
+        json={"permissions": ["review.view", "review.rerun"], "confirm_sensitive": True},
+        headers=an,
     )
     assert edit.status_code == 403
     assert client.delete(f"{url}/{made['id']}", headers=an).status_code == 403

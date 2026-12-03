@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { SubPanel, type SubTab, SubTabs } from "@/components/AdminTabs";
 import { Pill } from "@/components/ui";
-import { ApiError, api, useApi } from "@/lib/api";
+import { ApiError, api, sensitiveAt, useApi } from "@/lib/api";
 import type { CatalogPermission, PermissionCatalog, PermissionSetRow, UserPermissions } from "@/lib/types";
 
 const RANK: Record<string, number> = { own: 1, team: 2, project: 3, all: 4, flag: 4 };
@@ -37,8 +37,12 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
   }, [catalog.data]);
   const scopeLabel = (scope: string) =>
     scope === "flag" ? "Có" : (catalog.data?.scopes.find((s) => s.key === scope)?.label ?? scope);
-  const custom = useMemo(() => (sets.data ?? []).filter((s) => !s.builtin && s.auto_role == null), [sets.data]);
   const given = useMemo(() => new Set((held.data?.sets ?? []).filter((s) => s.via === "given").map((s) => s.id)), [held.data]);
+  // docs/specs/21 §14: an archived set is given to nobody new; one already held stays listed.
+  const custom = useMemo(
+    () => (sets.data ?? []).filter((s) => !s.builtin && s.auto_role == null && (!s.archived || given.has(s.id))),
+    [sets.data, given],
+  );
   useEffect(() => {
     if (own.data) setDraft({ ...own.data });
   }, [own.data]);
@@ -100,7 +104,7 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
   const savePerms = () => {
     const items = Object.fromEntries(Object.entries(draft).filter(([, v]) => v));
     const widened = Object.keys(items).filter((k) => !ownBefore[k] || RANK[items[k]] > RANK[ownBefore[k]]);
-    const sensitive = widened.filter((k) => byKey[k]?.sensitive);
+    const sensitive = widened.filter((k) => sensitiveAt(byKey[k], items[k]));
     const go = (confirmed: boolean) =>
       void run(() => api.put(`/admin/users/${userId}/own-permissions`, { items, confirm_sensitive: confirmed }), "Đã lưu quyền riêng.");
     if (sensitive.length) setConfirm({ keys: sensitive, go: () => go(true) });
@@ -108,7 +112,11 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
   };
   const saveSets = () => {
     const added = custom.filter((s) => chosen.has(s.id) && !given.has(s.id));
-    const sensitive = [...new Set(added.flatMap((s) => s.items.map((i) => i.permission)).filter((k) => byKey[k]?.sensitive))];
+    const sensitive = [
+      ...new Set(
+        added.flatMap((s) => s.items.filter((i) => sensitiveAt(byKey[i.permission], i.scope)).map((i) => i.permission)),
+      ),
+    ];
     const go = (confirmed: boolean) =>
       void run(
         () => api.put(`/admin/users/${userId}/permission-sets`, { set_ids: [...chosen], confirm_sensitive: confirmed }),
@@ -247,7 +255,7 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
                     />
                     <span>
                       <strong>{s.name}</strong> <span className="muted">· {s.items.length} quyền</span>
-                      {s.items.some((i) => byKey[i.permission]?.sensitive) && (
+                      {s.items.some((i) => sensitiveAt(byKey[i.permission], i.scope)) && (
                         <>
                           {" "}
                           <Pill tone="warn">Nhạy cảm</Pill>

@@ -212,6 +212,8 @@ def traceability_export(
     uncovered: bool = False,
 ) -> Response:
     """Every issue matching the filters (up to TRACE_EXPORT), read page by page."""
+    tc.project_for(session, principal, business_project_id)
+    tc.guard_export(principal, [business_project_id])
     trace = _trace(
         session,
         principal,

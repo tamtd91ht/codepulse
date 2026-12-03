@@ -136,6 +136,8 @@ class PermissionOut(BaseModel):
     scopes: list[str]
     flag: bool
     sensitive: bool
+    # docs/specs/21 §14: sensitive from this scope up only (None: at every scope).
+    sensitive_from: str | None = None
 
 
 class GroupOut(BaseModel):
@@ -172,6 +174,8 @@ class SetOut(BaseModel):
     members: list[PersonOut]
     # The teams given a custom set (docs/specs/21 §11).
     teams: list[TeamRefOut] = []
+    # §14: put away: hidden from the default list, given to nobody new.
+    archived: bool = False
 
 
 class SourceOut(BaseModel):
@@ -376,7 +380,7 @@ def _widened(old: dict[str, str], new: dict[str, str]) -> dict[str, str]:
 
 
 def _confirm_sensitive(granted: dict[str, str], confirmed: bool) -> None:
-    sensitive = sorted(k for k in granted if BY_KEY[k].sensitive)
+    sensitive = sorted(k for k, scope in granted.items() if BY_KEY[k].sensitive_at(scope))
     if sensitive and not confirmed:
         raise HTTPException(
             422,
@@ -439,6 +443,7 @@ def _set_out(
         member_count=count,
         members=members,
         teams=_teams_of(session, row.id) if row.auto_role is None else [],
+        archived=row.archived_at is not None,
     )
 
 
@@ -481,6 +486,7 @@ def permission_catalog(principal: PermissionsAdmin) -> CatalogOut:
                 scopes=list(p.scopes),
                 flag=p.is_flag,
                 sensitive=p.sensitive,
+                sensitive_from=p.sensitive_from,
             )
         )
     return CatalogOut(
@@ -630,6 +636,45 @@ def delete_permission_set(
     return Response(status_code=204)
 
 
+class ArchiveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    archived: bool
+
+
+@router.post("/admin/permission-sets/{set_id}/archive")
+def archive_permission_set(
+    set_id: int,
+    body: ArchiveIn,
+    principal: PermissionsAdmin,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> SetOut:
+    """docs/specs/21 §14: put a custom set away, or bring it back. Nobody's rights change: its
+    holders keep it; an archived set is only given to nobody new. Bringing one back makes it
+    grantable again, so that needs the rights it holds, as giving it does."""
+    row = _get_set(session, set_id)
+    if row.builtin or row.auto_role is not None:
+        raise HTTPException(409, "bộ có sẵn không lưu trữ được")
+    if body.archived != (row.archived_at is not None):
+        if not body.archived:
+            _within_own(principal, _items(session, row.id))
+        row.archived_at = datetime.now(UTC) if body.archived else None
+        audit(
+            session,
+            principal.user_id,
+            "permission_set.archive" if body.archived else "permission_set.unarchive",
+            f"permission_set:{row.id}",
+            name=row.name,
+        )
+        session.commit()
+    return _one_out(session, settings, row)
+
+
+def _not_archived(row: PermissionSet) -> None:
+    if row.archived_at is not None:
+        raise HTTPException(409, f"bộ quyền “{row.name}” đã lưu trữ: khôi phục trước khi gán")
+
+
 @router.put("/admin/permission-sets/{set_id}/users")
 def set_permission_set_users(
     set_id: int,
@@ -650,6 +695,7 @@ def set_permission_set_users(
     added, removed = wanted - current, current - wanted
     items = _items(session, row.id)
     if added:
+        _not_archived(row)
         if not principal.is_admin:
             if principal.user_id in added:
                 raise HTTPException(403, "không tự gán bộ quyền cho mình")
@@ -714,6 +760,7 @@ def set_permission_set_teams(
             raise HTTPException(403, "không gán bộ quyền cho team của chính mình")
         _within_own(principal, items)
     if added:
+        _not_archived(row)
         _confirm_sensitive(items, body.confirm_sensitive)
     if removed:
         session.execute(
@@ -966,8 +1013,10 @@ def set_user_permission_sets(
     added, removed = wanted - current, current - wanted
     granted: dict[str, str] = {}
     for set_id in sorted(added):
+        _not_archived(rows[set_id])
         for key, scope in _items(session, set_id).items():
-            granted[key] = scope
+            if key not in granted or RANK[scope] > RANK[granted[key]]:  # the widest given
+                granted[key] = scope
     if not principal.is_admin:
         for set_id in sorted(added | removed):
             _within_own(principal, _items(session, set_id))

@@ -22,6 +22,7 @@ from app.api.routers import (
     admin,
     assistant,
     assistant_docs,
+    audit_log,
     claude_repo,
     closures,
     commands,
@@ -185,6 +186,7 @@ for api_router in (
     # §15.12-§15.14, before testcases: /testcases/baselines, /audit, /import/feature...
     test_baselines.router,
     test_audit.router,
+    audit_log.router,  # docs/specs/21 §14
     test_bdd.router,
     test_runs.router,
     testcases.router,

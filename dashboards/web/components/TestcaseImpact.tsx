@@ -8,7 +8,7 @@ import { RunDrawer } from "@/components/TestcaseAi";
 import { CaseDrawer, PriorityPill, errorText } from "@/components/TestcaseParts";
 import { CreateRunModal } from "@/components/TestRuns";
 import { Alert, Card, EmptyState, Loading, Pill } from "@/components/ui";
-import { api, useApi } from "@/lib/api";
+import { api, useApi, useCanIn } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
 import { AI_ACTIVE, AI_STATUS_LABEL, type AiBrief, type AiRun, type ImpactCase, type MrImpact, type Regression, type Suite } from "@/lib/testcases";
 
@@ -158,6 +158,7 @@ export function MrImpactCard({ mrId }: { mrId: number }) {
 
 /** Tab "Cần test lại": the MRs merged in a period and every case they call for. */
 export function RegressionView({ projectId, canEdit, onRunCreated }: { projectId: number; canEdit: boolean; onRunCreated?: (runId: number) => void }) {
+  const mayExport = useCanIn("tests.export", projectId);
   const [days, setDays] = useState(14);
   const [branch, setBranch] = useState("");
   const params = `business_project_id=${projectId}&days=${days}${branch ? `&target_branch=${encodeURIComponent(branch)}` : ""}`;
@@ -209,9 +210,11 @@ export function RegressionView({ projectId, canEdit, onRunCreated }: { projectId
           </select>
         </label>
         <span className="spacer" />
-        <a className="button sm" href={`/api/v1/testcases/regression/export?${params}`} download>
-          <Icon name="download" size={14} /> Xuất Excel
-        </a>
+        {mayExport && (
+          <a className="button sm" href={`/api/v1/testcases/regression/export?${params}`} download>
+            <Icon name="download" size={14} /> Xuất Excel
+          </a>
+        )}
         {canEdit && (
           <button type="button" className="sm primary" onClick={() => setCreating(true)} disabled={!d?.cases.length}>
             <Icon name="plus" size={14} /> Tạo test run

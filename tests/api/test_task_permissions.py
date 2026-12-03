@@ -54,6 +54,7 @@ def test_the_member_set_keeps_what_it_allowed(db_session: Session) -> None:
     """The migration carried tasks.view / tasks.edit into the new rights."""
     assert held(db_session, member_set(db_session).id) == {
         "tasks.view": "flag",
+        "tasks.export": "all",  # docs/specs/21 §14: what everyone could already do
         "tasks.create": "flag",
         "tasks.edit": "own",
         "tasks.assign": "own",

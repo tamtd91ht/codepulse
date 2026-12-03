@@ -27,7 +27,7 @@ import {
   useStatuses,
 } from "@/components/TestRunParts";
 import { Alert, Card, Drawer, EmptyState, Loading, Segmented } from "@/components/ui";
-import { api, qs, useApi } from "@/lib/api";
+import { api, qs, useApi, useCanIn } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
 import {
   type CaseType,
@@ -470,6 +470,7 @@ type Dialog = "edit" | "add" | "close" | "delete" | "remove" | null;
 
 export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: number; projectId: number; onBack: () => void; onOpenPlan?: (id: number) => void }) {
   const { data: me } = useApi<Me>("/auth/me");
+  const mayExport = useCanIn("tests.export", projectId);
   const run = useApi<RunOut>(`/testcases/runs/${runId}`);
   const { people } = useSetupLists(projectId);
   const { defs: statuses } = useStatuses(projectId);
@@ -580,13 +581,17 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
           )}
           <MoreMenu
             items={[
-              {
-                icon: "download",
-                label: "Xuất Excel",
-                run: () => {
-                  window.location.href = `/api/v1/testcases/runs/${r.id}/export`;
-                },
-              },
+              ...(mayExport
+                ? [
+                    {
+                      icon: "download" as const,
+                      label: "Xuất Excel",
+                      run: () => {
+                        window.location.href = `/api/v1/testcases/runs/${r.id}/export`;
+                      },
+                    },
+                  ]
+                : []),
               ...(editable ? [{ icon: "checkCircle" as const, label: "Đóng run", run: () => setDialog("close") }] : []),
               ...(r.can_edit ? [{ icon: "remove" as const, label: "Xoá run", danger: true, run: () => setDialog("delete") }] : []),
             ]}

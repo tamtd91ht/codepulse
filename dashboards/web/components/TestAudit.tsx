@@ -5,7 +5,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icons";
 import { DiffText, textDiff } from "@/components/TestcaseBulk";
 import { Alert, Card, EmptyState, Loading, Skeleton } from "@/components/ui";
-import { api, qs, useApi } from "@/lib/api";
+import { api, qs, useApi, useCanIn } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
 import {
   AUDIT_ACTION_LABEL,
@@ -146,6 +146,7 @@ export function AuditView({ projectId }: { projectId: number }) {
     }
   };
 
+  const mayExport = useCanIn("tests.export", projectId);
   const exportHref = (format: "xlsx" | "csv") => `/api/v1/testcases/audit/export${qs({ ...params, format })}`;
   const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS) || term.trim() !== "";
   const toggle = (id: number) =>
@@ -210,12 +211,16 @@ export function AuditView({ projectId }: { projectId: number }) {
             </button>
           )}
           <span className="spacer" />
-          <a className="button sm" href={exportHref("xlsx")} download>
-            <Icon name="download" size={14} /> Excel
-          </a>
-          <a className="button sm" href={exportHref("csv")} download>
-            <Icon name="download" size={14} /> CSV
-          </a>
+          {mayExport && (
+            <>
+              <a className="button sm" href={exportHref("xlsx")} download>
+                <Icon name="download" size={14} /> Excel
+              </a>
+              <a className="button sm" href={exportHref("csv")} download>
+                <Icon name="download" size={14} /> CSV
+              </a>
+            </>
+          )}
         </div>
         {facets.error && <Alert tone="warning">Không tải được danh sách bộ lọc ({facets.error.message}).</Alert>}
         {!first.data ? (

@@ -1501,6 +1501,7 @@ def export(
 ) -> Response:
     """Each suite on a tab (.xlsx), or a .csv; `testrail`: TestRail's CSV, one row per step."""
     bp = tc.project_for(session, principal, business_project_id)
+    tc.guard_export(principal, [bp.id])
     if suite_id is not None:
         suite = tc.suite_for(session, principal, suite_id)
         if bp.id not in tc.projects_of(session, suite):
@@ -1723,6 +1724,8 @@ def regression_export(
     target_branch: Annotated[str | None, Query(max_length=255)] = None,
     format: Literal["xlsx", "csv"] = "xlsx",
 ) -> Response:
+    tc.project_for(session, principal, business_project_id)
+    tc.guard_export(principal, [business_project_id])
     out, why = _regression(session, principal, business_project_id, days, target_branch or None)
     cases, _ = _lookup(session, set(why))
     groups: dict[str, list[TestCase]] = {}

@@ -127,7 +127,7 @@ export default function ProjectAdminPage() {
           busy={pending > 0}
           notice={notice}
           limited
-          staff={mine === null || me?.project_admin?.[String(open.id)] === "manager"}
+          staff={mine === null || me?.staff_projects === null || (me?.staff_projects ?? []).includes(open.id)}
         />
       )}
     </>

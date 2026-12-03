@@ -34,6 +34,8 @@ export interface Me {
   setup_projects?: number[] | null;
   /** docs/specs/21 §13: the dự án whose rights this person hands out (null: every one). */
   permit_projects?: number[] | null;
+  /** docs/specs/21 §14: the dự án whose access list this person changes (null: every one). */
+  staff_projects?: number[] | null;
 }
 
 /** docs/specs/21 §10: the Lead or Manager of a dự án sets it up; the Manager also staffs it. */
@@ -50,6 +52,8 @@ export interface CatalogPermission {
   scopes: PermissionScope[];
   flag: boolean;
   sensitive: boolean;
+  /** docs/specs/21 §14: sensitive from this scope up only (null: at every scope). */
+  sensitive_from?: PermissionScope | null;
 }
 
 export interface PermissionCatalog {
@@ -77,6 +81,8 @@ export interface PermissionSetRow {
   members: { id: number; full_name: string | null; email: string | null }[];
   /** Custom sets: the teams given it, everyone in them holds it (docs/specs/21 §11). */
   teams?: { id: number; name: string }[];
+  /** docs/specs/21 §14: put away: out of the default list, given to nobody new. */
+  archived?: boolean;
 }
 
 export interface UserPermissions {

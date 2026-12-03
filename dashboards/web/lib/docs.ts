@@ -117,6 +117,8 @@ export interface DocDetail extends DocItem {
   /** Every link the document was written from (Tổng hợp từ link), newest first. */
   sources: DocSource[];
   can_delete: boolean;
+  /** docs.archive (docs/specs/21 §14). */
+  can_archive?: boolean;
   shared: DocSharedProject[];
   hidden_projects: number;
 }

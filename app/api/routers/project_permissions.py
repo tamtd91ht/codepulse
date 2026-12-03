@@ -164,7 +164,7 @@ def _within(principal: Principal, bp_id: int, keys: set[str]) -> None:
 
 
 def _confirm(keys: set[str], confirmed: bool) -> None:
-    sensitive = sorted(k for k in keys if BY_KEY[k].sensitive)
+    sensitive = sorted(k for k in keys if BY_KEY[k].sensitive_at(PROJECT_SCOPE))
     if sensitive and not confirmed:
         raise HTTPException(
             422,

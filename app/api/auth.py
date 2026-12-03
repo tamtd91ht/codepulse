@@ -253,6 +253,11 @@ def me(
         "permit_projects": None
         if (permit := principal.permit_projects()) is None
         else sorted(permit),
+        # docs/specs/21 §14: the dự án whose access list this person changes (`project.members`;
+        # null: every one, admin.projects).
+        "staff_projects": None
+        if mine is None
+        else sorted(bp for bp in mine if principal.can_staff_project(bp)),
         # Admin > Chạy command (COMMAND_RUNS_ENABLED); always false for everyone else.
         "command_runs": principal.is_admin and settings.command_runs_enabled,
         # Luồng làm việc: lead and above (app/api/security.require_insights).
@@ -260,7 +265,8 @@ def me(
         # Thành viên: lead and above too (app/api/security.require_members_page).
         "members_page": principal.can("members.view"),
         # Task Jira (docs/specs/27 §18): shown once Jira is connected.
-        "jira_tasks": _jira_connected(session, settings),
+        "jira_tasks": (principal.can("jira.view") or principal.can("jira.admin"))
+        and _jira_connected(session, settings),
         # docs/specs/21: what this person may do (catalog key -> scope, or "flag").
         "permissions": principal.perms,
         # docs/specs/21 §13: dự án id -> the rights that dự án's own sets give there.
