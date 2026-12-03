@@ -19,6 +19,7 @@ const SECTIONS = [
   { id: "dpi", label: "DPI hàng tháng" },
   { id: "testcase", label: "Testcase: vai trò, duyệt, hàng loạt" },
   { id: "testcase-more", label: "Testcase: BDD, khám phá, baseline, nhật ký, tham số" },
+  { id: "docs", label: "Tài liệu dự án" },
 ];
 
 /** §15.9 G7: the five sample permission sets of Testcase and what each holds. */
@@ -600,6 +601,11 @@ export default function GuidePage() {
           commit hoặc theo MR), sửa code ngay trong repo rồi <strong>gửi yêu cầu đóng</strong> kèm commit, file đã sửa và kết
           quả test. Yêu cầu đi đúng luồng duyệt như gửi trên web.
         </p>
+        <p>
+          Cũng qua kết nối đó, Claude Code <strong>đọc Tài liệu dự án</strong> (kiến trúc, cài đặt, API, triển khai, runbook, tài liệu yêu cầu)
+          để viết code, viết test hay xử lý sự cố đúng theo tài liệu của dự án, và <strong>cập nhật lại tài liệu</strong> khi bạn cho phép: xem{" "}
+          <a href="#docs">mục 14</a>.
+        </p>
         <ol>
           <li>
             Tạo token ở <strong>Của tôi → Tích hợp MCP → Tạo token</strong> (chỉ hiện một lần).
@@ -613,8 +619,8 @@ export default function GuidePage() {
           </li>
         </ol>
         <p>
-          Tài liệu đầy đủ (cài đặt theo hệ điều hành, tham số từng tool, gửi yêu cầu đóng, lệnh mẫu <code>/fix-findings</code>,
-          mã lỗi, giới hạn, bảo mật, dành cho admin):{" "}
+          Tài liệu đầy đủ (cài đặt theo hệ điều hành, tham số từng tool, gửi yêu cầu đóng, tài liệu dự án, lệnh mẫu{" "}
+          <code>/fix-findings</code>, <code>/review-push</code>, <code>/project-docs</code>, mã lỗi, giới hạn, bảo mật, dành cho admin):{" "}
           <Link href="/guide/mcp">
             <strong>Hướng dẫn › Tích hợp MCP</strong>
           </Link>
@@ -926,6 +932,116 @@ export default function GuidePage() {
             <code>C12[3]</code> ghi kết quả cho dòng 3, <code>C12</code> cho mọi dòng.
           </li>
         </ul>
+      </section>
+
+      <section id="docs" className="card">
+        <h2>14. Tài liệu dự án</h2>
+        <p>
+          Trang <Link href="/docs">Tài liệu dự án</Link> giữ tài liệu của từng dự án: tổng quan, kiến trúc, cài đặt, API, triển khai,
+          runbook, quy ước, quyết định và tài liệu khác. Tài liệu hiện ngay trên web, tìm được theo nội dung (gõ không dấu cũng ra), và mỗi lần
+          lưu là một phiên bản: không có gì bị ghi đè.
+        </p>
+        <h3>Ai làm được gì</h3>
+        <ul>
+          <li>
+            <strong>Xem</strong>: người có quyền xem tài liệu, ở các dự án mình được xem. Dự án không thấy thì tài liệu của nó cũng không hiện.
+          </li>
+          <li>
+            <strong>Thêm, sửa</strong>: người có quyền sửa tài liệu ở dự án đó (thường là Lead, Manager dự án, admin).
+          </li>
+          <li>
+            <strong>Xoá</strong>: chỉ ở dự án gốc của tài liệu. Không dùng nữa thì nên <em>Lưu trữ</em> thay vì xoá.
+          </li>
+        </ul>
+        <h3>Thêm tài liệu</h3>
+        <ul>
+          <li>
+            <strong>Tải file lên</strong>: Markdown, Word, PDF, Excel, văn bản… (tối đa 20 MB mỗi file, nhiều file một lượt). Nội dung được chuyển
+            thành văn bản để hiện và tìm kiếm; file gốc vẫn tải về được.
+          </li>
+          <li>
+            <strong>Viết trên web</strong>: trình soạn Markdown có bảng, ảnh dán trực tiếp, dán từ Google Docs / Word giữ định dạng; hoặc bắt đầu
+            từ <strong>mẫu</strong> của từng nhóm.
+          </li>
+          <li>
+            <strong>Tổng hợp bằng AI</strong>: đưa link, file, ảnh chụp màn hình hoặc văn bản; AI viết bản nháp theo chuẩn tài liệu của dự án. Bạn
+            xem lại, sửa rồi mới lưu: chưa duyệt thì chưa có gì vào tài liệu.
+          </li>
+        </ul>
+        <h3>Một tài liệu cho nhiều dự án</h3>
+        <p>
+          Khi thêm tài liệu, ô <strong>Dùng cho dự án</strong> cho chọn thêm các dự án khác cùng dùng (ví dụ một tài liệu OMICX dùng cho cả dự án
+          BE, FE và Mobile). Dự án đang đứng là <em>dự án gốc</em>; các dự án chọn thêm thấy, tìm và sửa tài liệu đó như của mình, chỉ có một bản
+          nội dung. Bạn cần quyền sửa tài liệu ở từng dự án được chọn. Đổi danh sách dự án sau này ở menu <strong>… › Dự án dùng tài liệu này</strong>.
+        </p>
+        <h3>Mã, loại, nhãn (không bắt buộc)</h3>
+        <p>
+          Trong khối <strong>Nâng cao</strong> khi thêm hoặc sửa, và ở <strong>… › Thông tin tài liệu</strong>:
+        </p>
+        <ul>
+          <li>
+            <strong>Mã tài liệu</strong>, ví dụ <code>OMICX-SRS-001</code>: chữ không dấu, số và <code>. _ - /</code>, tối đa 40 ký tự, không trùng
+            với tài liệu nào khác trong hệ thống. Dùng để trích dẫn và để gọi đúng tài liệu qua MCP.
+          </li>
+          <li>
+            <strong>Loại</strong> (nhiều): chữ tự do theo cách gọi của công ty, ví dụ SRS, BRD, Biên bản họp, Runbook. Khác với <em>Nhóm</em>:
+            nhóm là một trong 9 nhóm cố định, quyết định chỗ của tài liệu trong cây và độ đầy đủ.
+          </li>
+          <li>
+            <strong>Nhãn</strong> (nhiều): từ khoá để gom tài liệu, ví dụ <code>#thanh-toan</code>, <code>#sprint-12</code>.
+          </li>
+        </ul>
+        <p>
+          Gõ rồi Enter (hoặc dấu phẩy) để thành thẻ; hệ thống gợi ý các loại và nhãn đang dùng để cả team dùng cùng một chữ. Mã, loại, nhãn hiện
+          ở đầu trang chi tiết cùng thời gian <strong>thêm</strong> và <strong>cập nhật</strong>, và đều tìm được ở ô tìm kiếm.
+        </p>
+        <h3>Tìm và lọc</h3>
+        <ul>
+          <li>Ô tìm kiếm tìm trong nội dung, tiêu đề, mã, loại và nhãn của mọi tài liệu bạn xem được; kết quả dẫn đến đúng mục khớp.</li>
+          <li>
+            Đầu cây tài liệu có hai ô <strong>Loại</strong> và <strong>Nhãn</strong> (hiện khi dự án có tài liệu mang loại / nhãn): chọn một hay
+            nhiều giá trị để thu hẹp cây.
+          </li>
+          <li>
+            <strong>Độ đầy đủ</strong> cho biết dự án đã có những nhóm tài liệu chính nào; chấm cảnh báo cạnh tên là tài liệu hơn 180 ngày chưa
+            cập nhật, có thể đã cũ.
+          </li>
+        </ul>
+        <h3>Phiên bản</h3>
+        <p>
+          <strong>Lịch sử phiên bản</strong> ghi ai lưu, lúc nào, bằng cách nào (tải file, sửa trên web, từ mẫu, tổng hợp bằng AI, khôi phục, qua
+          MCP) kèm ghi chú; so sánh được hai phiên bản và khôi phục phiên bản cũ thành phiên bản mới nhất. Hai người cùng sửa: người lưu sau được
+          báo để không đè lên thay đổi của người trước.
+        </p>
+        <h3>Dùng tài liệu từ Claude Code (MCP)</h3>
+        <p>
+          Đã <a href="#mcp">kết nối MCP</a> thì Claude Code tra được tài liệu dự án mà không cần mở web:
+        </p>
+        <ul>
+          <li>
+            <strong>Dev</strong>: “Đọc tài liệu kiến trúc và quy ước của dự án rồi mới sửa module thanh toán.”
+          </li>
+          <li>
+            <strong>Tester</strong>: “Viết test case cho luồng hoàn tiền theo tài liệu đặc tả.”
+          </li>
+          <li>
+            <strong>Vận hành</strong>: “DB hết kết nối, runbook nói gì?”, xử lý xong: “Thêm sự cố này vào runbook.”
+          </li>
+        </ul>
+        <p>
+          <strong>Đọc</strong> dùng được với mọi token, theo đúng quyền xem của bạn. <strong>Ghi</strong> (thêm tài liệu, lưu phiên bản mới, sửa
+          thông tin) cần tạo token có tick <strong>Cập nhật tài liệu dự án</strong> ở <strong>Của tôi → Tích hợp MCP</strong> (mặc định tắt) và
+          quyền sửa tài liệu ở dự án đó. Claude sửa theo từng mục và mỗi lần ghi là một phiên bản mới đứng tên bạn, nguồn “Qua MCP (Claude
+          Code)”, khôi phục được; xoá, lưu trữ và chia sẻ dự án vẫn chỉ làm trên web. Nếu tài liệu khác với code hiện tại, Claude tin code và
+          báo bạn chỗ lệch.
+        </p>
+        <p>
+          Chi tiết từng tool, quy tắc an toàn và lệnh mẫu <code>/project-docs</code>:{" "}
+          <Link href="/guide/mcp#docs">
+            <strong>Hướng dẫn › Tích hợp MCP › Tài liệu dự án</strong>
+          </Link>
+          .
+        </p>
       </section>
 
       <p style={{ marginTop: 16 }}>
