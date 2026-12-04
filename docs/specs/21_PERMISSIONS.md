@@ -512,3 +512,23 @@ người không phải admin bị 403 ở xuất file, Task Jira, tạo token v�
 
 Quyền theo repo; tri thức Stetho theo dự án; tách `tasks.worklog` thành của mình / của người khác;
 `metrics.team` theo dự án (cần số liệu lưu theo dự án); bộ quyền mẫu BA / PM có sẵn (IDEAS.md).
+
+## 15. Tài liệu phân quyền trong menu Hướng dẫn (người dùng 2026-12-04)
+
+> Yêu cầu: "vấn đề về phân quyền khá rối, tôi cần tài liệu chi tiết và dễ hiểu nhất liên quan đến phân
+> quyền và đưa nó vào 1 nội dung của Menu Hướng dẫn".
+
+- Trang riêng `/guide/permissions` ("Phân quyền") trong thanh tài liệu của menu Hướng dẫn, mọi người đăng
+  nhập đều đọc được. Mục 15 của Hướng dẫn sử dụng chỉ còn tóm tắt và dẫn sang trang này.
+- 12 mục: hiểu trong một phút; ba câu hỏi (vào dự án nào, có quyền gì, phạm vi tới đâu); phạm vi; năm
+  nguồn quyền; bộ có sẵn; vai trò ở dự án; từng vai team product (Dev, Tester, Leader, Sublead, PM, BA,
+  Manager của team, Admin); việc admin hay làm; phân quyền trong dự án; quyền nhạy cảm và luật chung; tình
+  huống thường gặp; bảng tra mọi quyền.
+- **Bảng tra không chép tay.** `app/permissions/guide.py` xuất danh mục (nhãn, bậc, nhạy cảm, mặc định của
+  bảy bộ có sẵn, quyền đặt được trong dự án) ra `dashboards/web/lib/permission-catalog.json`; trang đọc
+  file này. Test `tests/permissions/test_guide.py` so file với danh mục, nên đổi danh mục mà quên tạo lại
+  thì test đỏ. Tạo lại: `python -m app.permissions.guide dashboards/web/lib/permission-catalog.json`.
+- Bảng tra là **mặc định khi cài đặt**; bộ có sẵn admin sửa được, nên trang dẫn người đọc tới Admin ›
+  Phân quyền và "Quyền của tôi" để xem số liệu thật. Không gọi API danh mục (cần `admin.permissions`).
+- Phần chữ (vai, tình huống) viết tay: đổi mặc định của bộ có sẵn trong danh mục thì soát lại mục 5 và 7.
+

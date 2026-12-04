@@ -1,0 +1,1480 @@
+{
+  "scopes": [
+    {
+      "key": "own",
+      "label": "Của mình"
+    },
+    {
+      "key": "team",
+      "label": "Team"
+    },
+    {
+      "key": "project",
+      "label": "Dự án"
+    },
+    {
+      "key": "all",
+      "label": "Tất cả"
+    }
+  ],
+  "sets": [
+    {
+      "role": "member",
+      "name": "Thành viên",
+      "description": "Mọi người đang hoạt động: việc của chính mình.",
+      "count": 35
+    },
+    {
+      "role": "lead",
+      "name": "Lead",
+      "description": "Lead của một team: thấy và duyệt việc của người trong team mình.",
+      "count": 25
+    },
+    {
+      "role": "manager",
+      "name": "Manager",
+      "description": "Manager của team (và team con): chỉ số tổng hợp của team, duyệt yêu cầu đóng finding.",
+      "count": 8
+    },
+    {
+      "role": "project_manager",
+      "name": "Quản lý dự án",
+      "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
+      "count": 37
+    },
+    {
+      "role": "manage_all",
+      "name": "Quản lý tổng",
+      "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
+      "count": 39
+    },
+    {
+      "role": "project_admin",
+      "name": "Quản trị dự án",
+      "description": "Lead / Manager của một dự án: thêm repo, cấu hình repo, repo .claude, file quy tắc và quy tắc review của dự án đó.",
+      "count": 4
+    },
+    {
+      "role": "tester",
+      "name": "Tester",
+      "description": "Người có cờ tester hoặc ở team QA: viết và chạy testcase, báo bug thành task.",
+      "count": 14
+    }
+  ],
+  "groups": [
+    {
+      "name": "Tổng quan",
+      "permissions": [
+        {
+          "key": "overview.view",
+          "label": "Xem Tổng quan dự án",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "tester": "flag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Luồng làm việc",
+      "permissions": [
+        {
+          "key": "insights.view",
+          "label": "Xem Luồng làm việc",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "lead": "flag",
+            "manager": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Thành viên",
+      "permissions": [
+        {
+          "key": "members.view",
+          "label": "Xem trang Thành viên",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "lead": "flag",
+            "manager": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag"
+          }
+        },
+        {
+          "key": "evaluation.view",
+          "label": "Xem đánh giá từng người",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "metrics.person",
+          "label": "Xem điểm tuần lưu sẵn của một người",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own",
+            "lead": "team"
+          }
+        },
+        {
+          "key": "metrics.team",
+          "label": "Xem chỉ số team, hotspot, bảng xếp hạng, báo cáo",
+          "scopes": [
+            "own",
+            "team",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": false,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "manager": "team"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Báo cáo thành viên",
+      "permissions": [
+        {
+          "key": "report.member",
+          "label": "Xem báo cáo thành viên (tổng quan và chi tiết)",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "report.export",
+          "label": "Xuất Excel báo cáo thành viên",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "lead": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tích hợp MCP",
+      "permissions": [
+        {
+          "key": "report.mcp",
+          "label": "Xem báo cáo tích hợp MCP (Claude Code) và xuất Excel",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "mcp.self",
+          "label": "Tạo token MCP (Claude Code) / API của mình",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Review",
+      "permissions": [
+        {
+          "key": "review.view",
+          "label": "Xem kết quả review và finding",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": "team",
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "review.request",
+          "label": "Yêu cầu review commit/MR",
+          "scopes": [
+            "own",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "review.rerun",
+          "label": "Chạy lại review (tốn ngân sách LLM)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "review.author",
+          "label": "Gắn tác giả cho review",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Đóng finding",
+      "permissions": [
+        {
+          "key": "finding.close_request",
+          "label": "Gửi yêu cầu đóng finding của mình",
+          "scopes": [
+            "own"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own"
+          }
+        },
+        {
+          "key": "finding.close_decide",
+          "label": "Chạy review / từ chối / xác nhận yêu cầu đóng",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "lead": "team",
+            "manager": "team"
+          }
+        },
+        {
+          "key": "finding.lower_far",
+          "label": "Hạ critical thẳng xuống low",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "manager": "team"
+          }
+        },
+        {
+          "key": "finding.close_manual",
+          "label": "Đóng / mở lại finding thủ công",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    },
+    {
+      "name": "Khiếu nại",
+      "permissions": [
+        {
+          "key": "dispute.raise",
+          "label": "Khiếu nại finding của mình",
+          "scopes": [
+            "own"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own"
+          }
+        },
+        {
+          "key": "dispute.decide",
+          "label": "Duyệt khiếu nại",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "lead": "team"
+          }
+        },
+        {
+          "key": "dispute.ai_check",
+          "label": "Nhờ AI phân tích khiếu nại",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "lead": "team"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hồ sơ tháng",
+      "permissions": [
+        {
+          "key": "evidence.view",
+          "label": "Xem hồ sơ tháng",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own",
+            "lead": "team"
+          }
+        },
+        {
+          "key": "evidence.edit_self",
+          "label": "Viết phần của mình trong hồ sơ",
+          "scopes": [
+            "own"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own"
+          }
+        },
+        {
+          "key": "evidence.lead",
+          "label": "Nhận xét, chốt, bản nháp AI của hồ sơ",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "lead": "team"
+          }
+        }
+      ]
+    },
+    {
+      "name": "DPI",
+      "permissions": [
+        {
+          "key": "dpi.view",
+          "label": "Xem scorecard DPI",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "dpi.self",
+          "label": "Tự khai, gửi bước tự đánh giá",
+          "scopes": [
+            "own"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own"
+          }
+        },
+        {
+          "key": "dpi.dispute",
+          "label": "Khiếu nại một chỉ số DPI của mình",
+          "scopes": [
+            "own"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "own"
+          }
+        },
+        {
+          "key": "dpi.assess",
+          "label": "Chấm 30 điểm quản lý, duyệt tự khai",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "lead": "team"
+          }
+        },
+        {
+          "key": "dpi.distribution",
+          "label": "Xem phân phối điểm DPI (không theo từng người)",
+          "scopes": [
+            "team",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "manager": "team",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "dpi.calibrate",
+          "label": "Hiệu chỉnh điểm DPI từng người",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "dpi.final_view",
+          "label": "Xem scorecard DPI đã chốt (HR)",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "dpi.defects",
+          "label": "Xác nhận RCA lỗi production",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "dpi.admin",
+          "label": "Cấu hình rubric, profile, level, cờ chạy thử",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    },
+    {
+      "name": "Tích hợp Jira",
+      "permissions": [
+        {
+          "key": "jira.admin",
+          "label": "Cấu hình kết nối Jira (URL, token), dự án Jira, quy đổi trường, nguồn task DPI",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "jira.view",
+          "label": "Xem Task Jira đã đồng bộ của các dự án mình xem được",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag"
+          }
+        },
+        {
+          "key": "jira.sync",
+          "label": "Chuyển trạng thái issue trên Jira, liên kết / gỡ commit của người khác với issue",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tài liệu dự án",
+      "permissions": [
+        {
+          "key": "docs.view",
+          "label": "Xem tài liệu dự án",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
+          "key": "docs.edit",
+          "label": "Thêm, sửa, tải phiên bản mới tài liệu dự án",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docs.archive",
+          "label": "Lưu trữ / khôi phục tài liệu dự án",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Testcase",
+      "permissions": [
+        {
+          "key": "tests.view",
+          "label": "Xem testcase, test run, test plan, milestone",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
+          "key": "tests.edit",
+          "label": "Thiết kế testcase: thêm, sửa, nhập, thư mục, bước dùng chung, AI sinh / rà soát",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.delete",
+          "label": "Xoá testcase, bộ testcase, thư mục",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.approve",
+          "label": "Duyệt / từ chối testcase khi dự án bật quy trình duyệt",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.run",
+          "label": "Ghi kết quả test (Passed / Failed / Blocked / Retest) cho mọi test của dự án (team: test giao cho người trong team mình lead / manage)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.manage",
+          "label": "Tạo, sửa, đóng, xoá test run / test plan, milestone, cấu hình; phân tích MR bằng AI",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.export",
+          "label": "Xuất testcase, test run, báo cáo test, truy vết, nhật ký thay đổi (Excel / CSV)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "permissions": [
+        {
+          "key": "tasks.view",
+          "label": "Xem task (Browse): menu Task, bảng, backlog, báo cáo, theo dõi",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
+          "key": "tasks.create",
+          "label": "Tạo task (Create issues)",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
+          "key": "tasks.edit",
+          "label": "Sửa task (Edit issues): tiêu đề, mô tả, trường, sprint, AI soạn",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "own"
+          }
+        },
+        {
+          "key": "tasks.assign",
+          "label": "Giao task / đổi người làm (Assign issues)",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "own"
+          }
+        },
+        {
+          "key": "tasks.transition",
+          "label": "Chuyển trạng thái, kéo thả trên bảng (Transition issues)",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "own"
+          }
+        },
+        {
+          "key": "tasks.delete",
+          "label": "Xoá task (Delete issues; own: task mình tạo)",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.comment",
+          "label": "Bình luận (Add comments)",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
+          "key": "tasks.attach",
+          "label": "Đính kèm file, ảnh, dán ảnh chụp màn hình (Create attachments)",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
+          "key": "tasks.worklog",
+          "label": "Ghi giờ làm (Work on issues)",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": "team",
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "own"
+          }
+        },
+        {
+          "key": "tasks.link",
+          "label": "Liên kết task, commit, MR, tạo branch (Link issues)",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "own"
+          }
+        },
+        {
+          "key": "tasks.moderate",
+          "label": "Sửa / xoá bình luận, file, giờ làm của người khác (Edit / delete all …)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.sprint",
+          "label": "Lập, bắt đầu, đóng sprint (Manage sprints)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.manage",
+          "label": "Quản trị Task của dự án (Administer projects): bật Task, trạng thái, luật git, phiên bản, trường tuỳ biến; giữ mọi quyền Task ở dự án đó",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.export",
+          "label": "Xuất danh sách task ra CSV",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "member": "all"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tiền đề review",
+      "permissions": [
+        {
+          "key": "knowledge.view",
+          "label": "Xem Tiền đề review của repo",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag"
+          }
+        },
+        {
+          "key": "knowledge.edit",
+          "label": "Làm mới, duyệt, sửa Tiền đề review và hồ sơ dự án",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "knowledge.shared",
+          "label": "Repo .claude dùng chung và làm mới hồ sơ dự án",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    },
+    {
+      "name": "Bộ tiêu chí",
+      "permissions": [
+        {
+          "key": "criteria.manage",
+          "label": "Tạo, sửa, nhân bản, lưu trữ bộ tiêu chí",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "criteria.assign",
+          "label": "Gán bộ tiêu chí cho dự án, tính lại điểm",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "project.criteria",
+          "label": "Tạo, sửa, nhân bản, lưu trữ bộ tiêu chí riêng của dự án",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_admin": "project"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Người & Team",
+      "permissions": [
+        {
+          "key": "gitlab_members.import",
+          "label": "Tra cứu, nhập người từ GitLab",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    },
+    {
+      "name": "Telegram",
+      "permissions": [
+        {
+          "key": "telegram.self",
+          "label": "Liên kết Telegram của mình",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Trợ lý",
+      "permissions": [
+        {
+          "key": "assistant.use",
+          "label": "Dùng trợ lý Stetho",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "manager": "flag"
+          }
+        },
+        {
+          "key": "assistant.train",
+          "label": "Dạy Stetho: nhập tài liệu (file, link), lưu câu trả lời làm tri thức, bật tra web",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    },
+    {
+      "name": "Quản trị dự án",
+      "permissions": [
+        {
+          "key": "project.setup",
+          "label": "Thêm repo, cấu hình repo, repo .claude, file quy tắc, quy tắc review của dự án",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "project_admin": "project"
+          }
+        },
+        {
+          "key": "project.permissions",
+          "label": "Phân quyền trong dự án: bộ quyền riêng của dự án, đặt quyền cho người trong dự án",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "project_admin": "project"
+          }
+        },
+        {
+          "key": "project.members",
+          "label": "Thêm, bớt người xem dự án và Lead dự án (không tạo tài khoản, không cấp quyền manage)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "project_admin": "project"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Phản ánh & Đề xuất",
+      "permissions": [
+        {
+          "key": "feedback.submit",
+          "label": "Gửi phản ánh, đề xuất; xem phản ánh của mình",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag"
+          }
+        },
+        {
+          "key": "feedback.manage",
+          "label": "Xem mọi phản ánh, phân loại, đổi trạng thái, export cho agent code",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    },
+    {
+      "name": "Trạng thái online",
+      "permissions": [
+        {
+          "key": "presence.view",
+          "label": "Xem trạng thái online / vắng / offline và thời lượng từng người",
+          "scopes": [
+            "own",
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": false,
+          "defaults": {
+            "member": "own",
+            "lead": "team",
+            "manager": "team"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Quản trị",
+      "permissions": [
+        {
+          "key": "audit.view",
+          "label": "Xem audit log: thay đổi cấu hình, phân quyền, lượt xem dữ liệu cá nhân",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.connections",
+          "label": "Kết nối GitLab",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.projects",
+          "label": "Dự án và repo: tạo, gom, theo dõi, sync, webhook, cấp quyền dự án",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.people",
+          "label": "Người, team, tài khoản Git",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.llm",
+          "label": "LLM, token, chi phí",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.review_settings",
+          "label": "Cấu hình review",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.insights",
+          "label": "Đồng bộ Insights, cấu trúc repo bằng AI",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.notifications",
+          "label": "Webhook, bot Telegram",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.commands",
+          "label": "Chạy command .claude",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.purge",
+          "label": "Xoá dữ liệu",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.permissions",
+          "label": "Tạo, sửa, gán bộ quyền",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        }
+      ]
+    }
+  ]
+}
