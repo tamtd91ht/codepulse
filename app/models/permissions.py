@@ -1,21 +1,29 @@
 """Permission sets (docs/specs/21): named bundles of catalog permissions (app/permissions/
-catalog.py), each at a scope, given to people. Built-in sets follow a role (`auto_role`)
-instead of being given by hand."""
+catalog.py), each at a scope, given to people or teams. Built-in sets are the templates the app
+ships, one per role (`auto_role`); since docs/specs/21 §16 they too are held only when given:
+a role shapes what a scope reaches, never which permissions."""
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
+    Connection,
     DateTime,
     ForeignKey,
     Index,
     UniqueConstraint,
+    event,
     func,
+    insert,
+    literal,
+    select,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
+from app.models.identity import User
 
 
 class PermissionSet(TimestampMixin, Base):
@@ -52,7 +60,8 @@ class PermissionSet(TimestampMixin, Base):
     name: Mapped[str]
     description: Mapped[str | None]
     builtin: Mapped[bool] = mapped_column(default=False)
-    # Who holds it without being given it: everyone of that role (built-in sets only).
+    # The role a built-in set is made for (built-in sets only): a suggestion shown next to the
+    # people of that role, never a grant (docs/specs/21 §16).
     auto_role: Mapped[str | None]
     # A person's own set (the permissions ticked on their profile, docs/specs/21 §9): hidden
     # from the list of sets, given to that person only.
@@ -102,3 +111,15 @@ class TeamPermissionSet(TimestampMixin, Base):
         ForeignKey("permission_sets.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     granted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+@event.listens_for(User, "after_insert")
+def _give_member_set(_mapper: Any, connection: Connection, target: User) -> None:
+    """docs/specs/21 §16: a new account starts with the "Thành viên" set, given like any set
+    (so it can be taken away); whichever code path makes the account."""
+    connection.execute(
+        insert(UserPermissionSet).from_select(
+            ["user_id", "set_id"],
+            select(literal(target.id), PermissionSet.id).where(PermissionSet.auto_role == "member"),
+        )
+    )

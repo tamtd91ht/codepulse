@@ -236,8 +236,8 @@ export function UsersAdmin() {
                             const name = u.full_name ?? u.primary_email ?? `#${u.id}`;
                             const ok = window.confirm(
                               on
-                                ? `Cho "${name}" quyền Quản lý tổng? Họ sẽ xem và quản lý MỌI dự án (yêu cầu, chạy lại review, sửa Tiền đề, gắn tác giả) mà không cần cấp quyền từng dự án.`
-                                : `Bỏ quyền Quản lý tổng của "${name}"? Họ chỉ còn các quyền dự án được cấp riêng.`,
+                                ? `Cho "${name}" vai trò Quản lý tổng? Họ vào được MỌI dự án như người quản lý mà không cần cấp từng dự án. Quyền cụ thể đến từ bộ "Quản lý tổng": gán ở hồ sơ › Phân quyền nếu họ chưa có.`
+                                : `Bỏ vai trò Quản lý tổng của "${name}"? Họ chỉ còn vào các dự án được cấp riêng. Bộ "Quản lý tổng" vẫn giữ nếu đã gán: gỡ ở hồ sơ › Phân quyền nếu không cần.`,
                             );
                             if (!ok) return;
                             void run(async () => {
@@ -638,7 +638,7 @@ export function TeamsAdmin() {
                                 onClick={() => {
                                   if (
                                     !window.confirm(
-                                      `Cho ${m.full_name ?? m.primary_email} rời ${teamName(teamId)} từ hôm nay? Họ mất các quyền theo vai trò trong team; dữ liệu cũ vẫn giữ.`,
+                                      `Cho ${m.full_name ?? m.primary_email} rời ${teamName(teamId)} từ hôm nay? Họ mất các bộ quyền gán cho team; bộ gán thẳng cho họ (kể cả bộ Lead / Manager) vẫn giữ, gỡ ở hồ sơ › Phân quyền nếu cần. Dữ liệu cũ vẫn giữ.`,
                                     )
                                   )
                                     return;

@@ -36,7 +36,8 @@ class User(TimestampMixin, Base):
     active: Mapped[bool | None] = mapped_column(server_default="true")
     # Manages every dự án without a grant (below admin, 2026-11-02; app/api/security.py).
     manage_all: Mapped[bool] = mapped_column(server_default=false(), default=False)
-    # docs/specs/31 §21.0 (R2): holds the "tester" built-in set (as do members of a QA team).
+    # docs/specs/31 §21.0 (R2): a tester (as are members of a QA team). A role: since 21 §16 it
+    # gives no permission set, the "Tester" set is given to the person or the team.
     is_tester: Mapped[bool] = mapped_column(server_default=false(), default=False)
     # docs/specs/33 §14: the session tokens that count carry this number; an admin's
     # "sign out" adds one, and every token issued before it stops working.

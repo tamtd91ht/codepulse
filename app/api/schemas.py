@@ -376,7 +376,7 @@ class UserPatch(BaseModel):
     primary_email: str | None = Field(default=None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     active: bool | None = None
     manage_all: bool | None = None  # manages every dự án without a grant (below admin)
-    is_tester: bool | None = None  # holds the "tester" built-in set (docs/specs/31 §21.0)
+    is_tester: bool | None = None  # a role (docs/specs/31 §21.0); gives no set since 21 §16
 
 
 class AdminUserOut(UserOut):

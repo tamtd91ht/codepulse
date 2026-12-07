@@ -8,6 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_queue, get_secret_box, get_session
@@ -75,6 +76,69 @@ def settings() -> Settings:
         app_base_url="https://codepulse.example.com",
         dashboard_url="https://dash.example.com",
     )
+
+
+# docs/specs/21 §16: a role gives no set. The cutover (migration b4e6a8c0d2f3) gave each person
+# the built-in sets of their roles; tests set roles up then call this to stand in for it.
+# The SQL below is built from these constants only (S608 does not apply).
+_ROLE_HOLDERS = {
+    "member": "SELECT u.id FROM users u",
+    "lead": "SELECT tm.user_id FROM team_members tm WHERE lower(tm.role) = 'lead'"
+    " AND (tm.left_at IS NULL OR tm.left_at > CURRENT_DATE)",
+    "manager": "SELECT tm.user_id FROM team_members tm WHERE lower(tm.role) = 'manager'"
+    " AND (tm.left_at IS NULL OR tm.left_at > CURRENT_DATE)",
+    "project_manager": "SELECT g.user_id FROM project_grants g JOIN users u ON u.id = g.user_id"
+    " WHERE g.role = 'manage' AND NOT coalesce(u.manage_all, false)",
+    "manage_all": "SELECT u.id FROM users u WHERE coalesce(u.manage_all, false)",
+    "project_admin": "SELECT g.user_id FROM project_grants g WHERE g.admin_role IS NOT NULL",
+    "tester": "SELECT u.id FROM users u WHERE u.is_tester",
+}
+
+
+def give_role_sets(session: Session) -> None:
+    """Give everyone the built-in sets of the roles they have now (idempotent), and the Tester
+    set to each QA team, as the §16 cutover did."""
+    session.flush()
+    for role, holders in _ROLE_HOLDERS.items():
+        session.execute(
+            text(
+                "INSERT INTO user_permission_sets (user_id, set_id) SELECT DISTINCT h.id, s.id "  # noqa: S608
+                f"FROM ({holders}) AS h(id) JOIN permission_sets s ON s.auto_role = :role "
+                "ON CONFLICT DO NOTHING"
+            ),
+            {"role": role},
+        )
+    session.execute(
+        text(
+            "INSERT INTO team_permission_sets (team_id, set_id) SELECT t.id, s.id FROM teams t "
+            "JOIN permission_sets s ON s.auto_role = 'tester' WHERE t.is_qa ON CONFLICT DO NOTHING"
+        )
+    )
+    session.flush()
+
+
+@pytest.fixture(autouse=True)
+def _roles_come_with_their_sets(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Most tests here are about other features and set a role up mid-test (a manage grant, the
+    tester flag, a lead membership) expecting that role's rights, as before §16. For them, each
+    permission load first gives the sets of the roles held then, which is what an admin does
+    now. It only adds: a test about losing a role takes the set itself. A module testing §16
+    sets `ROLES_GIVE_SETS = False`."""
+    if getattr(request.module, "ROLES_GIVE_SETS", True) is False:
+        return
+    from app.api import security
+
+    original = security._permission_items
+
+    def with_role_sets(
+        session: Session, user_id: int, team_ids: set[int] | None = None
+    ) -> list[tuple[str, str]]:
+        give_role_sets(session)
+        return original(session, user_id, team_ids)
+
+    monkeypatch.setattr(security, "_permission_items", with_role_sets)
 
 
 @pytest.fixture
@@ -185,6 +249,7 @@ def world(db_session: Session) -> World:
         )
     )
     s.flush()
+    give_role_sets(s)
     return World(
         **users,
         backend=backend,

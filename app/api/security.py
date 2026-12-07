@@ -115,7 +115,7 @@ class Principal:
     # People in the teams this person manages (sub-teams included): the "team" scope with
     # lead_members.
     managed_members: set[int] = field(default_factory=set)
-    # docs/specs/30 §15 (G11): set when the caller is a personal access token (cpat_), not a
+    # docs/specs/30 §16 (G11): set when the caller is a personal access token (cpat_), not a
     # dashboard session: its id, scopes and the one dự án it is bound to (None: every dự án of
     # its owner). A bound token sees no other dự án, whatever its owner may.
     token_id: int | None = None
@@ -468,18 +468,8 @@ def load_principal(
         if not is_admin
         else (set(), set())
     )
-    auto_roles = ["member"]
-    if lead:
-        auto_roles.append("lead")
-    if managed_roots:
-        auto_roles.append("manager")
-    if any(role == "manage" for role in roles.values()) and not manages_all:
-        auto_roles.append("project_manager")
-    if manages_all:
-        auto_roles.append("manage_all")
-    if project_admin:
-        auto_roles.append("project_admin")
-    # docs/specs/31 §21.0 (R2): flagged a tester, or a current member of a QA team.
+    # docs/specs/31 §21.0 (R2): flagged a tester, or a current member of a QA team. A role, like
+    # lead or manager: it shapes what a scope reaches, never which permissions (21 §16).
     is_tester = bool(user.is_tester) or (
         bool(memberships)
         and session.scalar(
@@ -489,12 +479,8 @@ def load_principal(
         )
         is not None
     )
-    if is_tester:
-        auto_roles.append("tester")
     items = (
-        []
-        if is_admin
-        else _permission_items(session, user.id, auto_roles, {m.team_id for m in memberships})
+        [] if is_admin else _permission_items(session, user.id, {m.team_id for m in memberships})
     )
     project_perms = {} if is_admin else project_items(session, user.id, set(roles))
     return Principal(
@@ -542,10 +528,11 @@ def _member_projects(
 
 
 def _permission_items(
-    session: Session, user_id: int, auto_roles: list[str], team_ids: set[int] | None = None
+    session: Session, user_id: int, team_ids: set[int] | None = None
 ) -> list[tuple[str, str]]:
-    """The items of the sets of these roles, the sets given to the person and the sets given to
-    the teams they are in now (docs/specs/21, §11); `merge` makes their union."""
+    """The items of the sets given to the person and of the sets given to the teams they are in
+    now (docs/specs/21 §11); `merge` makes their union. A role gives no set (§16): a built-in
+    set counts only when it is given, like any other."""
     given = select(UserPermissionSet.set_id).where(UserPermissionSet.user_id == user_id)
     by_team = select(TeamPermissionSet.set_id).where(
         TeamPermissionSet.team_id.in_(sorted(team_ids or set()))
@@ -555,11 +542,7 @@ def _permission_items(
         .join(PermissionSet, PermissionSet.id == PermissionSetItem.set_id)
         .where(
             PermissionSet.business_project_id.is_(None),
-            or_(
-                PermissionSet.auto_role.in_(auto_roles),
-                PermissionSet.id.in_(given),
-                PermissionSet.id.in_(by_team),
-            ),
+            or_(PermissionSet.id.in_(given), PermissionSet.id.in_(by_team)),
         )
     ).tuples()
     return [(str(k), str(v)) for k, v in rows]
@@ -657,7 +640,7 @@ TESTCASE_API = "/api/v1/testcases"
 TOKEN_RATE_PER_MINUTE = 600
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Recording results (POST only): a CI token holding results:write only may call these (uploading
-# a result's attachments included, docs/specs/30 §15 G6), and read its CI imports
+# a result's attachments included, docs/specs/30 §16 G6), and read its CI imports
 # (CI_IMPORT_PATHS, the CLI's --wait), and nothing else.
 RESULT_PATHS = re.compile(
     r"^/api/v1/testcases/"

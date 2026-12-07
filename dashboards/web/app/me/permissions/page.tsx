@@ -14,7 +14,6 @@ const SCOPE_LABEL: Record<string, string> = {
   all: "Tất cả",
 };
 const VIA_LABEL: Record<string, string> = {
-  role: "Theo vai trò",
   given: "Được gán",
   personal: "Quyền riêng",
   team: "Qua team",
@@ -169,7 +168,7 @@ export default function MyPermissionsPage() {
             </p>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {data.sets.map((s) => (
-                <Pill key={s.id} tone={s.via === "role" ? undefined : "info"} title={VIA_LABEL[s.via] ?? s.via}>
+                <Pill key={s.id} tone={s.via === "team" ? undefined : "info"} title={VIA_LABEL[s.via] ?? s.via}>
                   {s.name} · {VIA_LABEL[s.via] ?? s.via}
                 </Pill>
               ))}

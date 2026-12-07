@@ -65,7 +65,7 @@ def test_catalog_groups_every_permission(client: TestClient, world: World, as_us
     assert [s["label"] for s in body["scopes"]] == ["Của mình", "Team", "Dự án", "Tất cả"]
 
 
-def test_builtin_sets_count_the_people_of_their_role(
+def test_builtin_sets_count_the_people_given_them(
     client: TestClient, world: World, as_user: Any
 ) -> None:
     rows = sets(client, as_user(world.admin))
@@ -78,7 +78,9 @@ def test_builtin_sets_count_the_people_of_their_role(
         b.items for b in BUILTIN_SETS if b.auto_role == "lead"
     )
     assert by_role(rows, "manager")["member_count"] == 1
-    assert by_role(rows, "member")["member_count"] == 5  # everyone but the admin
+    # docs/specs/21 §16: everyone given "Thành viên" (the admin too: harmless, they hold all).
+    assert by_role(rows, "member")["member_count"] == 6
+    assert {m["id"] for m in lead["members"]} == {world.lead.id}
     assert by_role(rows, "project_manager")["member_count"] == 0
 
 
@@ -117,7 +119,7 @@ def test_create_assign_preview_and_delete(
     assert held["review.view"]["scope"] == "all"
     assert [s["name"] for s in held["review.view"]["sources"]] == ["Kiểm toán review", "Thành viên"]
     assert held["dispute.raise"]["sources"][0]["name"] == "Thành viên"
-    assert {s["via"] for s in preview["sets"]} == {"role", "given"}
+    assert {s["via"] for s in preview["sets"]} == {"given"}  # docs/specs/21 §16: no "role"
     me = client.get("/api/v1/auth/me", headers=as_user(world.an)).json()["permissions"]
     assert me["review.view"] == "all"
 
@@ -201,24 +203,25 @@ def test_sensitive_permissions_need_confirmation(
     assert same.status_code == 200
 
 
-def test_builtin_sets_follow_their_role(
+def test_builtin_sets_keep_their_name_and_are_given_like_any_set(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
     admin = as_user(world.admin)
     lead = by_role(sets(client, admin), "lead")
     url = f"{BASE}/{lead['id']}"
     assert client.delete(url, headers=admin).status_code == 409
-    assert (
-        client.put(f"{url}/users", json={"user_ids": [world.an.id]}, headers=admin).status_code
-        == 409
+    # §16: given by hand like any set (here: an instead of the lead).
+    given = client.put(
+        f"{url}/users", json={"user_ids": [world.an.id], "confirm_sensitive": True}, headers=admin
     )
+    assert given.status_code == 200, given.text
     assert client.patch(url, json={"name": "Trưởng nhóm"}, headers=admin).status_code == 409
     assert client.patch(url, json={"auto_role": "member"}, headers=admin).status_code == 422
     items = [*lead["items"], {"permission": "knowledge.edit", "scope": "all"}]
     edited = client.patch(url, json={"items": items, "description": "Mới"}, headers=admin)
     assert edited.status_code == 200, edited.text
     assert edited.json()["description"] == "Mới" and edited.json()["auto_role"] == "lead"
-    me = client.get("/api/v1/auth/me", headers=as_user(world.lead)).json()["permissions"]
+    me = client.get("/api/v1/auth/me", headers=as_user(world.an)).json()["permissions"]
     assert me["knowledge.edit"] == "all"
 
 

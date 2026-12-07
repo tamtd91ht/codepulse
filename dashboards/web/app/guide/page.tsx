@@ -1063,15 +1063,15 @@ export default function GuidePage() {
             <tbody>
               <tr>
                 <td>Dev</td>
-                <td>Bộ <strong>Thành viên</strong>, tự có</td>
+                <td>Bộ <strong>Thành viên</strong> (tài khoản mới tự được gán)</td>
               </tr>
               <tr>
                 <td>Tester</td>
-                <td>Cờ Tester hoặc thuộc team QA: bộ <strong>Tester</strong>, tự có</td>
+                <td>Bộ <strong>Tester</strong>, gán cho người hoặc team QA</td>
               </tr>
               <tr>
                 <td>Leader, sublead</td>
-                <td>Vai trò lead của team (sublead: lead của team con): bộ <strong>Lead</strong>, tự có</td>
+                <td>Bộ <strong>Lead</strong>, admin gán (vai trò lead / lead team con quyết định phạm vi Team)</td>
               </tr>
               <tr>
                 <td>PM</td>

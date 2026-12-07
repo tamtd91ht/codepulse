@@ -35,9 +35,9 @@ Trước spec này, quyền được **ngầm suy** từ dữ liệu: admin, vai
 
 - **Bộ quyền** gồm bảng `permission_sets` (tên, mô tả, `builtin`, `auto_role`) và bảng `permission_set_items` (`set_id`, `permission`, `scope`).
 - **Gán bộ quyền:** bảng `user_permission_sets` (`user_id`, `set_id`). Quyền hiệu lực của một người là **hợp** các bộ của họ; mỗi quyền lấy phạm vi rộng nhất. Không có quyền "cấm".
-- **Bộ có sẵn tự gán theo vai trò** (`auto_role`): người có vai trò tương ứng tự động có bộ đó, không cần gán tay. Admin có thể sửa nội dung bộ có sẵn: sửa bộ "Lead" thì mọi lead đổi theo. Bộ tự tạo thì gán tay.
+- **Bộ có sẵn** (`auto_role`): mỗi bộ làm sẵn cho một vai trò. ~~Người có vai trò tương ứng tự động có bộ đó~~ — **từ 2026-12-07 (§16) vai trò không tự cấp bộ nào**: bộ có sẵn cũng phải gán (cho người hoặc team) như bộ tự tạo, gỡ được; cột `auto_role` chỉ còn là gợi ý "bộ dành cho vai trò X". Admin có thể sửa nội dung bộ có sẵn: sửa bộ "Lead" thì mọi người đang được gán bộ đó đổi theo.
 
-| Bộ có sẵn | Tự gán cho |
+| Bộ có sẵn | Làm sẵn cho (gợi ý; từ §16 không tự gán) |
 |---|---|
 | Thành viên | mọi người đang hoạt động |
 | Lead | người có vai trò `lead` trong một team |
@@ -532,3 +532,38 @@ Quyền theo repo; tri thức Stetho theo dự án; tách `tasks.worklog` thành
   Phân quyền và "Quyền của tôi" để xem số liệu thật. Không gọi API danh mục (cần `admin.permissions`).
 - Phần chữ (vai, tình huống) viết tay: đổi mặc định của bộ có sẵn trong danh mục thì soát lại mục 5 và 7.
 
+## 16. Quyền tách khỏi vai trò (người dùng 2026-12-07)
+
+> Yêu cầu: "bộ quyền trong thành viên không gỡ được" → "theo tôi phân quyền nên tách riêng ra khỏi vai
+> trò".
+
+- **Vai trò** (Thành viên, Lead / Manager của team, Quản lý dự án, Quản lý tổng, Quản trị dự án, Tester)
+  chỉ còn quyết định **phạm vi dữ liệu**: bậc "Team" tới những ai, bậc "Dự án" tới dự án nào. Vai trò
+  **không cấp quyền**. Quyền chỉ đến từ bộ được gán cho người, bộ gán cho team người đó đang ở, quyền tick
+  riêng, và bộ của dự án (§13).
+- **Bộ có sẵn** vẫn còn bảy bộ, giữ tên (không đổi tên, không xoá, không lưu trữ), sửa được nội dung. Gán /
+  gỡ cho người (`PUT /admin/permission-sets/{id}/users`, `PUT /admin/users/{id}/permission-sets`) và cho
+  team (`PUT /admin/permission-sets/{id}/teams`) như bộ tự tạo, cùng luật §7 (không tự gán, trong phạm
+  vi quyền mình có, xác nhận quyền nhạy cảm). `auto_role` chỉ dùng để gợi ý.
+- **Chuyển đổi không ai đổi quyền** (migration `b4e6a8c0d2f3`): mỗi người được gán sẵn đúng các bộ có sẵn
+  mà vai trò cho họ hôm chuyển; mỗi team QA được gán bộ Tester (người vào team QA sau vẫn có).
+  [DECISION — tự chốt] Người có vai trò mới **sau** ngày chuyển không tự có bộ: admin gán, màn hồ sơ hiện
+  gợi ý "có vai trò Lead nhưng chưa được gán bộ Lead". Lý do: người dùng muốn quyền đi riêng, đổi vai trò
+  ở team không được âm thầm đổi quyền.
+- [DECISION — tự chốt] **Tài khoản mới tự được gán bộ "Thành viên"** (một dòng `user_permission_sets`, sự
+  kiện `after_insert` của `User`, mọi đường tạo tài khoản), gỡ được như mọi bộ. Lý do: không có bộ nào thì
+  người mới không xem được cả việc của chính mình; vẫn là gán, không phải vai trò.
+- [DECISION — tự chốt] **Mất vai trò không mất bộ** (đổi khỏi trước §16): rời vai trò lead, bỏ cờ
+  Quản lý tổng / Tester thì bộ đã gán vẫn giữ, chỉ phạm vi dữ liệu đổi theo. Lý do: đúng ý "tách riêng";
+  bù lại màn hồ sơ nhắc "vẫn giữ bộ Lead dù không còn vai trò Lead", hộp xác nhận rời team / bỏ Quản lý
+  tổng nói rõ. Bộ gán cho team vẫn mất khi rời team (§11).
+- Luật §8 áp cả cho bộ có sẵn: người được uỷ quyền `admin.permissions` không gán / gỡ bộ (có sẵn hay tự
+  tạo) của admin, Quản lý tổng, người giữ quyền `admin.*` (403), trên cả hai đường gán.
+- Chuyển đổi tính cả membership lead / manager bắt đầu sau ngày chuyển (vai trò cũ sẽ cho bộ vào ngày
+  đó). Triển khai: chạy migration và bật code mới cùng lúc, không chạy song song bản cũ.
+- **Màn hồ sơ › Phân quyền › Bộ quyền**: một danh sách ô tick gồm cả bộ có sẵn và bộ tự tạo; nhãn "Gợi ý
+  cho Lead" khi người đó có vai trò tương ứng; bộ chỉ có qua team hiện riêng ở "Có qua nơi khác" kèm tên
+  team và chỗ gỡ; bộ vừa gán tay vừa có qua team ghi rõ bỏ tick vẫn còn qua team.
+- API `GET /admin/users/{id}/permissions`: `sets[].via` chỉ còn `given | team | personal`, thêm
+  `sets[].teams` (các team của người đó đang được gán bộ). `roles` vẫn trả để hiện gợi ý.
+- Hạ phiên bản: bỏ mọi dòng gán bộ có sẵn (cho người và team), vai trò cấp lại như trước.

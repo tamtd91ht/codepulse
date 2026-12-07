@@ -130,12 +130,21 @@ def test_custom_sets_given_from_the_profile(
     db_session.flush()
     admin = as_user(world.admin)
     url = f"/api/v1/admin/users/{world.an.id}/permission-sets"
-    res = client.put(url, json={"set_ids": [custom.id]}, headers=admin)
+    member_set, lead_set = (
+        db_session.scalars(select(PermissionSet).where(PermissionSet.auto_role == r)).one()
+        for r in ("member", "lead")
+    )
+    res = client.put(url, json={"set_ids": [member_set.id, custom.id]}, headers=admin)
     assert res.status_code == 200, res.text
     assert me(client, as_user, world.an)["insights.view"] == "flag"
-    lead_set = db_session.scalars(
-        select(PermissionSet).where(PermissionSet.auto_role == "lead")
-    ).one()
-    assert client.put(url, json={"set_ids": [lead_set.id]}, headers=admin).status_code == 409
-    assert client.put(url, json={"set_ids": []}, headers=admin).status_code == 200
+    # docs/specs/21 §16: a built-in set is given here too (an is no lead).
+    res = client.put(
+        url,
+        json={"set_ids": [member_set.id, lead_set.id], "confirm_sensitive": True},
+        headers=admin,
+    )
+    assert res.status_code == 200, res.text
+    assert me(client, as_user, world.an)["dispute.decide"] == "team"
+    assert client.put(url, json={"set_ids": [member_set.id]}, headers=admin).status_code == 200
     assert "insights.view" not in me(client, as_user, world.an)
+    assert "dispute.decide" not in me(client, as_user, world.an)

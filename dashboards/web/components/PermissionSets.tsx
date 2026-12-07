@@ -164,9 +164,9 @@ function SetsView() {
                       </span>
                     </span>
                     {s.auto_role ? (
-                      <span className="small muted">Tự gán theo vai trò: {ROLE_LABEL[s.auto_role] ?? s.auto_role}</span>
+                      <span className="small muted">Bộ có sẵn · gợi ý cho {ROLE_LABEL[s.auto_role] ?? s.auto_role}</span>
                     ) : (
-                      <span className="small muted">{s.archived ? "Gán tay · Đã lưu trữ" : "Gán tay"}</span>
+                      <span className="small muted">{s.archived ? "Tự tạo · Đã lưu trữ" : "Tự tạo"}</span>
                     )}
                   </button>
                 );
@@ -352,9 +352,7 @@ function SetEditor({
       <Card
         title={set.name}
         subtitle={
-          set.auto_role
-            ? `Tự gán theo vai trò: ${ROLE_LABEL[set.auto_role] ?? set.auto_role} · ${set.member_count.toLocaleString("vi-VN")} người. Sửa bộ này thì mọi người có vai trò đó đổi theo.`
-            : `Gán tay · ${set.member_count.toLocaleString("vi-VN")} người${set.teams?.length ? ` · ${set.teams.length} team` : ""}`
+          `${set.auto_role ? `Bộ có sẵn, gợi ý cho ${ROLE_LABEL[set.auto_role] ?? set.auto_role} (vai trò không tự cấp bộ này)` : "Tự tạo"} · ${set.member_count.toLocaleString("vi-VN")} người${set.teams?.length ? ` · ${set.teams.length} team` : ""}`
         }
         collapsible={false}
         flush
@@ -364,9 +362,7 @@ function SetEditor({
               <Icon name="copy" size={14} />
               Nhân bản
             </button>
-            {!set.builtin && (
-              <>
-                <button
+            <button
                   type="button"
                   className="sm ghost"
                   onClick={() => setAssigning(true)}
@@ -386,6 +382,8 @@ function SetEditor({
                   <Icon name="members" size={14} />
                   Gán cho team
                 </button>
+            {!set.builtin && (
+              <>
                 <IconButton
                   icon={set.archived ? "history" : "folder"}
                   label={
@@ -434,7 +432,7 @@ function SetEditor({
               <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} />
             </label>
           </div>
-          {!set.builtin && (set.teams?.length ?? 0) > 0 && (
+          {(set.teams?.length ?? 0) > 0 && (
             <div className="chips" style={{ marginBottom: 0 }}>
               {(set.teams ?? []).map((t) => (
                 <span key={t.id} className="pill" title="Mọi người đang ở team này có bộ quyền">
@@ -443,7 +441,7 @@ function SetEditor({
               ))}
             </div>
           )}
-          {!set.builtin && set.members.length > 0 && (
+          {set.members.length > 0 && (
             <div className="chips" style={{ marginBottom: 0 }}>
               {set.members.slice(0, 12).map((m) => (
                 <span key={m.id} className="pill">
@@ -843,7 +841,7 @@ function EffectiveView() {
   return (
     <Card
       title="Quyền của một người"
-      subtitle="Chọn người, chọn nhóm chức năng rồi tick quyền; quyền theo vai trò hiện kèm nguồn."
+      subtitle="Chọn người, chọn nhóm chức năng rồi tick quyền; quyền từ bộ đã gán hiện kèm nguồn."
       collapsible={false}
       flush
     >
@@ -870,7 +868,7 @@ function EffectiveView() {
               <Pill tone="primary">Admin: mọi quyền</Pill>
             ) : (
               data.sets.map((s) => (
-                <Pill key={s.id} tone={s.via === "given" ? "info" : undefined} title={s.via === "role" ? "Theo vai trò" : "Được gán"}>
+                <Pill key={s.id} tone={s.via === "given" ? "info" : undefined} title={s.via === "team" ? `Qua team ${s.teams?.join(", ") ?? ""}` : s.via === "personal" ? "Quyền tick riêng" : "Được gán"}>
                   {s.name}
                 </Pill>
               ))

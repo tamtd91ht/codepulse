@@ -14,8 +14,9 @@ type Own = Record<string, string>;
 /**
  * One person's permissions (docs/specs/21 §9), on their profile and on Admin › Phân quyền:
  * a menu of features on the left; the feature picked shows its permissions to tick (a flag) or
- * to set at a scope. What their roles give stays shown ("đã có từ Lead"), ticks go to their own
- * set; a second tab gives custom sets. Not a long page: one feature at a time.
+ * to set at a scope. What their sets give stays shown ("đã có từ Lead"), ticks go to their own
+ * set; a second tab gives and takes sets, built-in ones included: a role gives no set
+ * (docs/specs/21 §16), it only suggests one. Not a long page: one feature at a time.
  */
 export function ProfilePermissions({ userId, onChanged }: { userId: number; onChanged?: () => void }) {
   const held = useApi<UserPermissions>(`/admin/users/${userId}/permissions`);
@@ -39,8 +40,9 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
     scope === "flag" ? "Có" : (catalog.data?.scopes.find((s) => s.key === scope)?.label ?? scope);
   const given = useMemo(() => new Set((held.data?.sets ?? []).filter((s) => s.via === "given").map((s) => s.id)), [held.data]);
   // docs/specs/21 §14: an archived set is given to nobody new; one already held stays listed.
+  // §16: built-in sets are given and taken here like the others.
   const custom = useMemo(
-    () => (sets.data ?? []).filter((s) => !s.builtin && s.auto_role == null && (!s.archived || given.has(s.id))),
+    () => (sets.data ?? []).filter((s) => !s.archived || given.has(s.id)),
     [sets.data, given],
   );
   useEffect(() => {
@@ -127,9 +129,19 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
   };
   const reset = () => (tab === "perms" ? setDraft({ ...ownBefore }) : setChosen(new Set(given)));
 
+  const roleLabel = (role: string) => catalog.data?.roles.find((r) => r.key === role)?.label ?? role;
+  const roles = new Set(h.roles);
+  const viaTeam = new Map(h.sets.filter((s) => s.teams?.length).map((s) => [s.id, s.teams ?? []]));
+  const teamOnly = h.sets.filter((s) => s.via === "team");
+  const personal = h.sets.find((s) => s.via === "personal");
+  // A set made for a role the person has, not given: worth a look, never given by itself.
+  const missing = custom.filter((s) => s.auto_role && roles.has(s.auto_role) && !chosen.has(s.id));
+  // And the other way: a role's set still held after the role went (taking it is a choice).
+  const stale = custom.filter((s) => s.auto_role && s.auto_role !== "member" && !roles.has(s.auto_role) && given.has(s.id));
+
   const tabs: SubTab<"perms" | "sets">[] = [
     { key: "perms", label: "Quyền theo chức năng", count: h.permissions.length, hint: "Tick quyền cho riêng người này" },
-    { key: "sets", label: "Bộ quyền", count: h.sets.length, hint: "Bộ theo vai trò và bộ gán thêm" },
+    { key: "sets", label: "Bộ quyền", count: h.sets.length, hint: "Bộ gán cho người này và bộ có qua team" },
   ];
 
   return (
@@ -161,7 +173,7 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
             <div className="perm-panel" role="group" aria-label={`Quyền: ${current.name}`}>
               <div className="perm-panel-head small">
                 <strong>{current.name}</strong>
-                <span className="muted">Tick để cấp riêng cho người này; quyền đã có theo vai trò hiện kèm nguồn.</span>
+                <span className="muted">Tick để cấp riêng cho người này; quyền đã có từ bộ được gán hiện kèm nguồn.</span>
               </div>
               <ul className="perm-rows">
                 {current.permissions.map((p) => {
@@ -213,32 +225,30 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
           </div>
         ) : (
           <div style={{ display: "grid", gap: 10 }}>
-            <div style={{ display: "grid", gap: 6 }}>
-              <span className="small" style={{ fontWeight: 600 }}>
-                Tự có theo vai trò
-              </span>
-              <div className="chips" style={{ margin: 0 }}>
-                {h.sets.filter((s) => s.via !== "given").map((s) => (
-                  <Pill key={s.id} tone={s.via === "personal" ? "info" : undefined}>
-                    {s.name}
-                  </Pill>
-                ))}
-              </div>
-            </div>
+            <p className="small muted" style={{ margin: 0 }}>
+              Vai trò ({h.roles.map(roleLabel).join(", ")}) chỉ quyết định phạm vi dữ liệu, không tự cấp bộ quyền nào: quyền
+              chỉ đến từ các bộ gán dưới đây.
+            </p>
+            {missing.length > 0 && (
+              <p className="small" role="note" style={{ margin: 0 }}>
+                <Pill tone="warn">Gợi ý</Pill> Người này có vai trò{" "}
+                {[...new Set(missing.map((s) => roleLabel(s.auto_role ?? "")))].join(", ")} nhưng chưa được gán bộ{" "}
+                {missing.map((s) => s.name).join(", ")}.
+              </p>
+            )}
+            {stale.length > 0 && (
+              <p className="small" role="note" style={{ margin: 0 }}>
+                <Pill tone="warn">Lưu ý</Pill> Người này vẫn giữ bộ {stale.map((s) => s.name).join(", ")} dù không còn vai trò{" "}
+                {[...new Set(stale.map((s) => roleLabel(s.auto_role ?? "")))].join(", ")}. Bỏ tick nếu không cần nữa.
+              </p>
+            )}
             <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 6 }}>
               <legend className="small" style={{ fontWeight: 600 }}>
-                Bộ quyền gán thêm
+                Bộ quyền gán cho người này
               </legend>
-              {custom.length === 0 ? (
-                <p className="small muted" style={{ margin: 0 }}>
-                  Chưa có bộ quyền tự tạo. Tạo ở{" "}
-                  <Link href="/admin#permissions" className="small">
-                    Admin › Phân quyền
-                  </Link>
-                  , hoặc tick quyền riêng ở tab "Quyền theo chức năng".
-                </p>
-              ) : (
-                custom.map((s) => (
+              {custom.map((s) => {
+                const teams = viaTeam.get(s.id);
+                return (
                   <label key={s.id} className="small" style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
                     <input
                       type="checkbox"
@@ -255,6 +265,18 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
                     />
                     <span>
                       <strong>{s.name}</strong> <span className="muted">· {s.items.length} quyền</span>
+                      {s.builtin && (
+                        <>
+                          {" "}
+                          <Pill>Có sẵn</Pill>
+                        </>
+                      )}
+                      {s.auto_role && roles.has(s.auto_role) && (
+                        <>
+                          {" "}
+                          <Pill tone="info">Gợi ý cho {roleLabel(s.auto_role)}</Pill>
+                        </>
+                      )}
                       {s.items.some((i) => sensitiveAt(byKey[i.permission], i.scope)) && (
                         <>
                           {" "}
@@ -266,11 +288,41 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
                           {s.description}
                         </span>
                       )}
+                      {teams && (
+                        <span className="muted" style={{ display: "block" }}>
+                          Cũng có qua team {teams.join(", ")}: bỏ tick ở đây người này vẫn giữ bộ khi còn ở team.
+                        </span>
+                      )}
                     </span>
                   </label>
-                ))
-              )}
+                );
+              })}
             </fieldset>
+            {(teamOnly.length > 0 || personal) && (
+              <div style={{ display: "grid", gap: 6 }}>
+                <span className="small" style={{ fontWeight: 600 }}>
+                  Có qua nơi khác
+                </span>
+                <ul className="small" style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 4 }}>
+                  {teamOnly.map((s) => (
+                    <li key={s.id}>
+                      <strong>{s.name}</strong>{" "}
+                      <span className="muted">
+                        · qua team {(s.teams ?? []).join(", ")}. Gỡ ở{" "}
+                        <Link href="/admin#permissions">Admin › Phân quyền</Link> (mục Gán cho team), hoặc đưa người này ra
+                        khỏi team.
+                      </span>
+                    </li>
+                  ))}
+                  {personal && (
+                    <li>
+                      <strong>Quyền riêng</strong>{" "}
+                      <span className="muted">· bỏ tick các quyền ở tab &quot;Quyền theo chức năng&quot;.</span>
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </SubPanel>

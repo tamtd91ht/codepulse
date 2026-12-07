@@ -1366,7 +1366,7 @@ def update_user(
     moves_manage_all = "manage_all" in changes and changes["manage_all"] != bool(user.manage_all)
     if moves_manage_all and not principal.is_admin:
         raise HTTPException(403, "chỉ admin cấp hoặc thu Quản lý tổng")
-    # The tester flag grants the "tester" built-in set (docs/specs/31 §21.0): never one's own.
+    # The tester flag (docs/specs/31 §21.0): a role, never one's own (it gives no set, 21 §16).
     if "is_tester" in changes and changes["is_tester"] != bool(user.is_tester):
         _guard_self(principal, user.id, "tester flag")
     if "full_name" in changes:

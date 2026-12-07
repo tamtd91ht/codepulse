@@ -12,7 +12,7 @@ const SECTIONS = [
   { id: "layers", label: "Ba câu hỏi quyết định bạn làm được gì" },
   { id: "scope", label: "Phạm vi của một quyền" },
   { id: "sources", label: "Quyền đến từ đâu" },
-  { id: "builtin", label: "Bộ quyền có sẵn theo vai trò" },
+  { id: "builtin", label: "Bộ quyền có sẵn" },
   { id: "project-roles", label: "Vai trò ở một dự án" },
   { id: "team", label: "Theo vai trong team product" },
   { id: "howto", label: "Việc admin hay làm" },
@@ -107,9 +107,9 @@ const SCOPES: ReactNode[][] = [
 
 const SOURCES: ReactNode[][] = [
   [
-    <B key="s">Bộ có sẵn theo vai trò</B>,
-    "Hệ thống tự gán khi bạn có vai trò đó (là lead của team, có quyền Quản lý ở dự án…). Mất vai trò thì mất bộ.",
-    "Admin sửa nội dung bộ: mọi người có vai trò đó đổi theo",
+    <B key="s">Bộ có sẵn, gán cho người hoặc team</B>,
+    "Bảy bộ làm sẵn cho từng vai trò (Lead, Manager, Tester…). Vai trò không tự cấp bộ: admin gán, và gỡ được như mọi bộ.",
+    "Admin › Phân quyền, hoặc hồ sơ người đó › Phân quyền › Bộ quyền",
   ],
   [
     <B key="s">Bộ tự tạo, gán cho người</B>,
@@ -153,35 +153,35 @@ const PROJECT_ROLES: ReactNode[][] = [
 const ROLES: { who: string; via: ReactNode; can: ReactNode; cannot: ReactNode; more: ReactNode }[] = [
   {
     who: "Dev",
-    via: <>Bộ <B>Thành viên</B>, tự có</>,
+    via: <>Bộ <B>Thành viên</B> (tài khoản mới tự được gán)</>,
     can: "Xem review, finding, điểm, hồ sơ tháng, DPI của mình; yêu cầu review commit của mình; khiếu nại và gửi yêu cầu đóng finding của mình; tạo task, sửa và chuyển trạng thái task của mình; xem Testcase, Tài liệu, Task Jira; xuất danh sách task và testcase; tạo token MCP",
     cannot: "Xem dữ liệu của người khác; xoá task; sửa task của người khác; viết testcase; sửa tài liệu",
     more: "Dev cần viết testcase: tick “Thiết kế testcase” cho người đó trong dự án (tab Phân quyền của dự án)",
   },
   {
     who: "Tester",
-    via: <>Bộ <B>Thành viên</B> + bộ <B>Tester</B> (cờ Tester hoặc team QA), tự có</>,
+    via: <>Bộ <B>Thành viên</B> + bộ <B>Tester</B>, gán cho người hoặc cho team QA</>,
     can: "Mọi việc của Dev, thêm: thiết kế testcase và ghi kết quả test ở mọi dự án mình vào được",
     cannot: "Xoá hoặc duyệt testcase; tạo và đóng test run, test plan, milestone (đó là việc của người dẫn dắt test)",
     more: "Test lead: gán thêm bộ mẫu “Testcase - Lead”, hoặc tick “Tạo, sửa, đóng test run…” và “Duyệt testcase” ở dự án",
   },
   {
     who: "Leader",
-    via: <>Vai trò lead của team: bộ <B>Lead</B>, tự có</>,
+    via: <>Bộ <B>Lead</B>, admin gán (vai trò lead quyết định “team” là những ai)</>,
     can: "Xem review, đánh giá, báo cáo, hồ sơ tháng, DPI, trạng thái online của từng người trong team; duyệt khiếu nại và yêu cầu đóng finding; chấm DPI; sửa, giao, chuyển trạng thái task của người trong team; ghi kết quả test giao cho người trong team",
     cannot: "Xem người ngoài team; chạy lại review; lập sprint; xoá task; quản trị dự án",
     more: "Leader kiêm điều phối dự án: admin cấp thêm quyền Quản lý ở dự án đó",
   },
   {
     who: "Sublead",
-    via: <>Lead của <B>team con</B>: bộ <B>Lead</B>, tự có</>,
+    via: <>Bộ <B>Lead</B>, admin gán; là lead của <B>team con</B></>,
     can: "Như Leader, nhưng chỉ với người trong team con của mình",
     cannot: "Xem người của team cha hoặc team con khác",
     more: "Tạo team con ở Admin › Người & Team rồi đặt sublead làm lead của team con",
   },
   {
     who: "PM",
-    via: <>Quyền <B>Quản lý</B> ở dự án: bộ <B>Quản lý dự án</B>. Thêm vai trò <B>Manager dự án</B>: bộ <B>Quản trị dự án</B></>,
+    via: <>Bộ <B>Quản lý dự án</B>, admin gán; vai trò <B>Quản lý</B> ở dự án quyết định dự án nào. Thêm bộ <B>Quản trị dự án</B> nếu là Manager dự án</>,
     can: "Trong dự án mình quản lý: xem review, đánh giá, báo cáo, DPI của mọi người; yêu cầu và chạy lại review; quản trị Task (sprint, trạng thái, xoá task); quản trị Testcase; sửa, lưu trữ tài liệu; gán bộ tiêu chí; chuyển trạng thái issue Jira. Là Manager dự án: thêm repo, thêm người vào dự án, phân quyền trong dự án",
     cannot: "Duyệt khiếu nại và yêu cầu đóng finding (việc của lead); xem hồ sơ tháng, điểm tuần lưu sẵn, trạng thái online của từng người; xem audit log; chấm DPI",
     more: "Admin thêm “Xem hồ sơ tháng”, “Xem điểm tuần lưu sẵn”, “Xem trạng thái online”, “Xem audit log” ở bậc Dự án khi công ty muốn PM xem",
@@ -195,7 +195,7 @@ const ROLES: { who: string; via: ReactNode; can: ReactNode; cannot: ReactNode; m
   },
   {
     who: "Manager của team",
-    via: <>Vai trò manager của team: bộ <B>Manager</B>, tự có</>,
+    via: <>Bộ <B>Manager</B>, admin gán (vai trò manager quyết định team nào)</>,
     can: "Chỉ số tổng hợp, bảng xếp hạng, báo cáo của team; duyệt yêu cầu đóng finding; hạ critical xuống low; phân phối điểm DPI; trạng thái online; trợ lý Stetho",
     cannot: "Xem điểm, review, hồ sơ của từng người (chủ đích: manager xem số tổng hợp, lead xem từng người)",
     more: "Cần duyệt khiếu nại: admin cấp “Duyệt khiếu nại” ở bậc Tất cả",
@@ -246,7 +246,7 @@ const FAQ: [q: string, a: ReactNode][] = [
   ],
   [
     "Một người chuyển team thì quyền thế nào",
-    "Bộ theo vai trò và bộ gán cho team đi theo team: rời team thì mất, vào team mới thì có bộ của team mới. Bộ gán thẳng cho người và quyền tick riêng thì giữ nguyên.",
+    "Bộ gán cho team đi theo team: rời team thì mất, vào team mới thì có bộ của team mới. Bộ gán thẳng cho người (cả bộ Lead, Manager) và quyền tick riêng thì giữ nguyên; phạm vi “Team” tự đổi theo team mới.",
   ],
   [
     "Muốn thu một quyền mà mọi người đang có",
@@ -358,14 +358,14 @@ export default function PermissionsGuidePage() {
           </section>
 
           <section id="builtin" className="card">
-            <h2>5. Bộ quyền có sẵn theo vai trò</h2>
+            <h2>5. Bộ quyền có sẵn</h2>
             <p>
-              Bảy bộ này hệ thống tự gán, không gán tay và không xoá được. Admin sửa được nội dung từng bộ. Chi tiết từng quyền ở{" "}
+              Bảy bộ này làm sẵn cho từng vai trò nhưng <strong>không tự gán</strong>: vai trò chỉ quyết định phạm vi dữ liệu, còn quyền đến từ bộ được gán. Admin gán, gỡ cho người hoặc team, sửa được nội dung; không đổi tên, không xoá được. Tài khoản mới tự được gán bộ Thành viên. Chi tiết từng quyền ở{" "}
               <a href="#reference">bảng tra</a>.
             </p>
-            <Table head={["Bộ", "Tự gán cho", "Cho phép (tóm tắt)"]} rows={BUILTIN} />
+            <Table head={["Bộ", "Làm sẵn cho", "Cho phép (tóm tắt)"]} rows={BUILTIN} />
             <p className="muted">
-              Ngoài ra có năm bộ mẫu “Testcase - Admin dự án / Lead / Tester / Developer / Guest”. Chúng không tự gán: admin gán cho người
+              Ngoài ra có năm bộ mẫu “Testcase - Admin dự án / Lead / Tester / Developer / Guest”. Admin gán cho người
               hoặc team khi cần, hoặc lưu trữ bộ không dùng.
             </p>
           </section>
@@ -428,9 +428,15 @@ export default function PermissionsGuidePage() {
                 <>Lưu, rồi gán: chọn từng người, hoặc <B>Gán cho team</B> để cả team có bộ đó.</>,
               ]}
             />
-            <h3>Đổi quyền mặc định của một vai trò</h3>
+            <h3>Có người mới lên Lead, Manager, Tester…</h3>
             <p>
-              Sửa thẳng bộ có sẵn (ví dụ bộ Lead). Thay đổi áp dụng ngay cho mọi người có vai trò đó, nên cân nhắc trước khi bỏ một quyền.
+              Vai trò không tự cấp quyền. Mở hồ sơ người đó › <B>Phân quyền</B> › <B>Bộ quyền</B>: màn hình gợi ý bộ hợp với vai trò
+              (“Gợi ý cho Lead”), tick rồi Lưu. Muốn gỡ thì bỏ tick, kể cả bộ có sẵn.
+            </p>
+            <h3>Đổi quyền mặc định của một bộ có sẵn</h3>
+            <p>
+              Sửa thẳng bộ có sẵn (ví dụ bộ Lead). Thay đổi áp dụng ngay cho mọi người đang được gán bộ đó, nên cân nhắc trước khi bỏ một
+              quyền.
             </p>
             <h3>Bỏ một bộ không dùng</h3>
             <p>

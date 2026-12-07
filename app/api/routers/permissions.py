@@ -2,16 +2,18 @@
 holds them, and one person's effective permissions with the set each comes from.
 
 Every endpoint needs `admin.permissions` (by default: admins only). Rules (docs/specs/21 §7):
-- a built-in set follows its role: its items and description may change, never its role, its
-  name or its existence, and nobody is given it by hand;
+- a built-in set is the template made for a role: its items and description may change, never
+  its role, its name or its existence; since §16 it is given and taken like any set (a role
+  gives no set);
 - granting a sensitive permission needs `confirm_sensitive`;
 - a holder of `admin.permissions` who is not an admin grants nothing they do not hold
-  themselves, never `admin.permissions`, and never anything to themselves;
+  themselves, never `admin.permissions`, never anything to themselves, and touches the sets of
+  no admin, Quản lý tổng or admin.* holder (§8);
 - no request makes anyone an admin: that stays ADMIN_EMAILS, and the bodies take no `builtin`
   or `auto_role`.
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -21,13 +23,13 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
+from app.api.routers.admin import _privileged
 from app.api.security import CurrentPrincipal, Principal, load_principal, require
 from app.config import Settings, get_settings
 from app.models import (
     BusinessProject,
     PermissionSet,
     PermissionSetItem,
-    ProjectGrant,
     Team,
     TeamMember,
     TeamPermissionSet,
@@ -197,7 +199,9 @@ class HeldSetOut(BaseModel):
     id: int
     name: str
     auto_role: str | None
-    via: str  # "role" | "given" | "personal" | "team"
+    via: str  # "given" | "personal" | "team" (21 §16: a role gives none)
+    # The teams of the person that are given this set (it may be given by hand as well).
+    teams: list[str] = []
 
 
 class ProjectPermsOut(BaseModel):
@@ -257,54 +261,9 @@ def _person(user: User) -> PersonOut:
     return PersonOut(id=user.id, full_name=user.full_name, email=user.primary_email)
 
 
-def _role_holders(session: Session, settings: Settings, today: date) -> dict[str, set[int]]:
-    """Who holds each built-in set through their role (as load_principal decides it), admins
-    left out: they hold everything without any set."""
-    admins = _admin_emails(settings)
-    users = session.execute(
-        select(User.id, User.primary_email, User.active, User.manage_all, User.is_tester)
-    )
-    active: set[int] = set()
-    manage_all: set[int] = set()
-    tester: set[int] = set()
-    for uid, email, is_active, all_projects, flagged_tester in users:
-        if is_active is False or (email and email.lower() in admins):
-            continue
-        active.add(uid)
-        if all_projects:
-            manage_all.add(uid)
-        if flagged_tester:
-            tester.add(uid)
-    qa_teams = set(session.scalars(select(Team.id).where(Team.is_qa.is_(True))))
-    lead: set[int] = set()
-    manager: set[int] = set()
-    for m in session.scalars(select(TeamMember).where(TeamMember.joined_at <= today)):
-        if m.left_at is not None and m.left_at <= today:
-            continue
-        if m.team_id in qa_teams:
-            tester.add(m.user_id)
-        role = (m.role or "").lower()
-        if role == "lead":
-            lead.add(m.user_id)
-        elif role == "manager":
-            manager.add(m.user_id)
-    pm = set(session.scalars(select(ProjectGrant.user_id).where(ProjectGrant.role == "manage")))
-    project_admin = set(
-        session.scalars(select(ProjectGrant.user_id).where(ProjectGrant.admin_role.is_not(None)))
-    )
-    return {
-        "member": active,
-        "lead": lead & active,
-        "manager": manager & active,
-        "project_manager": (pm & active) - manage_all,
-        "manage_all": manage_all,
-        "project_admin": project_admin & active,
-        "tester": tester & active,
-    }
-
-
 def _auto_roles(principal: Principal) -> list[str]:
-    """The built-in sets a person holds through their role (mirrors load_principal)."""
+    """A person's roles (as load_principal reads them): what each built-in set is made for. They
+    shape what a scope reaches; since docs/specs/21 §16 they give no set."""
     roles = ["member"]
     if principal.lead_teams:
         roles.append("lead")
@@ -408,8 +367,6 @@ def _within_own(principal: Principal, granted: dict[str, str]) -> None:
 
 
 def _holds(principal: Principal, row: PermissionSet, session: Session) -> bool:
-    if row.auto_role is not None:
-        return row.auto_role in _auto_roles(principal)
     if principal.user_id in _given(session, row.id):
         return True
     # Through a team they are in (§11).
@@ -423,16 +380,11 @@ def _holds(principal: Principal, row: PermissionSet, session: Session) -> bool:
     )
 
 
-def _set_out(
-    session: Session, row: PermissionSet, holders: dict[str, set[int]], people: dict[int, User]
-) -> SetOut:
+def _set_out(session: Session, row: PermissionSet, people: dict[int, User]) -> SetOut:
     items = _items(session, row.id)
-    if row.auto_role is not None:
-        count, members = len(holders.get(row.auto_role, set())), []
-    else:
-        given = sorted(uid for uid in _given(session, row.id) if uid in people)
-        members = [_person(people[uid]) for uid in given]
-        count = sum(1 for uid in given if people[uid].active is not False)
+    given = sorted(uid for uid in _given(session, row.id) if uid in people)
+    members = [_person(people[uid]) for uid in given]
+    count = sum(1 for uid in given if people[uid].active is not False)
     return SetOut(
         id=row.id,
         name=row.name,
@@ -442,15 +394,14 @@ def _set_out(
         items=[ItemIO(permission=k, scope=v) for k, v in items.items()],
         member_count=count,
         members=members,
-        teams=_teams_of(session, row.id) if row.auto_role is None else [],
+        teams=_teams_of(session, row.id),
         archived=row.archived_at is not None,
     )
 
 
-def _one_out(session: Session, settings: Settings, row: PermissionSet) -> SetOut:
+def _one_out(session: Session, row: PermissionSet) -> SetOut:
     people = {u.id: u for u in session.scalars(select(User))}
-    holders = _role_holders(session, settings, datetime.now(UTC).date())
-    return _set_out(session, row, holders, people)
+    return _set_out(session, row, people)
 
 
 def _write_items(session: Session, set_id: int, items: dict[str, str]) -> None:
@@ -502,7 +453,6 @@ def list_permission_sets(
 ) -> list[SetOut]:
     """Built-in sets first (in role order), then the custom ones by name."""
     people = {u.id: u for u in session.scalars(select(User))}
-    holders = _role_holders(session, settings, datetime.now(UTC).date())
     order: dict[str, int] = {r: i for i, r in enumerate(AUTO_ROLES)}
     rows = sorted(
         # A person's own set is edited on their profile, not listed here (§9).
@@ -514,7 +464,7 @@ def list_permission_sets(
         ),
         key=lambda s: (not s.builtin, order.get(s.auto_role or "", 99), s.name.lower()),
     )
-    return [_set_out(session, row, holders, people) for row in rows]
+    return [_set_out(session, row, people) for row in rows]
 
 
 @router.post("/admin/permission-sets", status_code=201)
@@ -557,7 +507,7 @@ def create_permission_set(
         from_set_id=body.from_set_id,
     )
     session.commit()
-    return _one_out(session, settings, row)
+    return _one_out(session, row)
 
 
 @router.patch("/admin/permission-sets/{set_id}")
@@ -608,7 +558,7 @@ def update_permission_set(
             **changes,
         )
     session.commit()
-    return _one_out(session, settings, row)
+    return _one_out(session, row)
 
 
 @router.delete("/admin/permission-sets/{set_id}", status_code=204)
@@ -667,7 +617,7 @@ def archive_permission_set(
             name=row.name,
         )
         session.commit()
-    return _one_out(session, settings, row)
+    return _one_out(session, row)
 
 
 def _not_archived(row: PermissionSet) -> None:
@@ -683,10 +633,8 @@ def set_permission_set_users(
     session: SessionDep,
     settings: SettingsDep,
 ) -> SetOut:
-    """Replace who is given a custom set. A built-in set follows its role instead."""
+    """Replace who is given a set, built-in ones included (docs/specs/21 §16)."""
     row = _get_set(session, set_id)
-    if row.builtin or row.auto_role is not None:
-        raise HTTPException(409, "bộ có sẵn tự gán theo vai trò, không gán tay")
     wanted = set(body.user_ids)
     known = set(session.scalars(select(User.id).where(User.id.in_(wanted)))) if wanted else set()
     if missing := sorted(wanted - known):
@@ -694,6 +642,11 @@ def set_permission_set_users(
     current = _given(session, row.id)
     added, removed = wanted - current, current - wanted
     items = _items(session, row.id)
+    if (added or removed) and not principal.is_admin:
+        # docs/specs/21 §8: never on an admin, a Quản lý tổng or an admin.* holder.
+        for user in session.scalars(select(User).where(User.id.in_(sorted(added | removed)))):
+            if _privileged(session, settings, user):
+                raise HTTPException(403, "chỉ admin gán / gỡ bộ quyền của người này")
     if added:
         _not_archived(row)
         if not principal.is_admin:
@@ -725,7 +678,7 @@ def set_permission_set_users(
             removed=sorted(removed),
         )
     session.commit()
-    return _one_out(session, settings, row)
+    return _one_out(session, row)
 
 
 @router.put("/admin/permission-sets/{set_id}/teams")
@@ -736,11 +689,9 @@ def set_permission_set_teams(
     session: SessionDep,
     settings: SettingsDep,
 ) -> SetOut:
-    """Replace the teams given a custom set (docs/specs/21 §11): whoever is in such a team now
+    """Replace the teams given a set (docs/specs/21 §11, built-in sets too since §16): whoever is in such a team now
     holds it, joiners get it, leavers lose it. Same rules as giving it to people."""
     row = _get_set(session, set_id)
-    if row.builtin or row.auto_role is not None:
-        raise HTTPException(409, "bộ có sẵn tự gán theo vai trò, không gán cho team")
     wanted = set(body.team_ids)
     known = set(session.scalars(select(Team.id).where(Team.id.in_(wanted)))) if wanted else set()
     if missing := sorted(wanted - known):
@@ -783,7 +734,7 @@ def set_permission_set_teams(
             removed=sorted(removed),
         )
     session.commit()
-    return _one_out(session, settings, row)
+    return _one_out(session, row)
 
 
 @router.get("/admin/users/{user_id}/permissions")
@@ -868,22 +819,22 @@ def _effective(session: Session, settings: Settings, user: User) -> UserPermissi
     held = load_principal(session, user.id, settings)
     roles = _auto_roles(held)
     given = select(UserPermissionSet.set_id).where(UserPermissionSet.user_id == user.id)
-    via_team = set(
-        session.scalars(
-            select(TeamPermissionSet.set_id).where(
-                TeamPermissionSet.team_id.in_(sorted(held.own_teams))
-            )
-        )
-    )
+    team_names: dict[int, list[str]] = {}
+    for set_id, team_name in session.execute(
+        select(TeamPermissionSet.set_id, Team.name)
+        .join(Team, Team.id == TeamPermissionSet.team_id)
+        .where(TeamPermissionSet.team_id.in_(sorted(held.own_teams)))
+        .order_by(Team.name)
+    ).tuples():
+        team_names.setdefault(set_id, []).append(team_name)
+    via_team = set(team_names)
     given_ids = set(session.scalars(given))
     by_role: dict[str, int] = {r: i for i, r in enumerate(AUTO_ROLES)}
     sets = sorted(
         session.scalars(
             select(PermissionSet).where(
                 PermissionSet.business_project_id.is_(None),
-                PermissionSet.auto_role.in_(roles)
-                | PermissionSet.id.in_(given)
-                | PermissionSet.id.in_(sorted(via_team)),
+                PermissionSet.id.in_(given) | PermissionSet.id.in_(sorted(via_team)),
             )
         ),
         key=lambda s: (s.auto_role is None, by_role.get(s.auto_role or "", 99), s.name.lower()),
@@ -904,13 +855,12 @@ def _effective(session: Session, settings: Settings, user: User) -> UserPermissi
                 id=s.id,
                 name="Quyền riêng" if s.personal_user_id is not None else s.name,
                 auto_role=s.auto_role,
-                via="role"
-                if s.auto_role is not None
-                else "personal"
+                via="personal"
                 if s.personal_user_id is not None
                 else "team"
                 if s.id in via_team and s.id not in given_ids
                 else "given",
+                teams=team_names.get(s.id, []),
             )
             for s in sets
         ],
@@ -977,9 +927,9 @@ def set_user_permission_sets(
     session: SessionDep,
     settings: SettingsDep,
 ) -> UserPermissionsOut:
-    """Replace the custom sets given to one person, from their profile; the same rules as
-    giving a set to people (docs/specs/21 §7): never to oneself, only within what one holds,
-    sensitive permissions confirmed. Built-in sets follow roles and are not given by hand."""
+    """Replace the sets given to one person, from their profile; the same rules as giving a
+    set to people (docs/specs/21 §7): never to oneself, only within what one holds, sensitive
+    permissions confirmed. Built-in sets are given and taken here like any other (§16)."""
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(404, "user not found")
@@ -987,14 +937,16 @@ def set_user_permission_sets(
         raise HTTPException(409, "admin đã có mọi quyền")
     if not principal.is_admin and user.id == principal.user_id:
         raise HTTPException(403, "không tự gán bộ quyền cho mình")
+    if not principal.is_admin and _privileged(session, settings, user):
+        # docs/specs/21 §8: a delegated right touches no admin, Quản lý tổng or admin.* holder;
+        # since §16 built-in sets can be taken away too, so this matters more.
+        raise HTTPException(403, "chỉ admin gán / gỡ bộ quyền của người này")
     wanted = set(body.set_ids)
     rows = {
         r.id: r for r in session.scalars(select(PermissionSet).where(PermissionSet.id.in_(wanted)))
     }
     if missing := sorted(wanted - set(rows)):
         raise HTTPException(422, f"không có bộ quyền: {', '.join(map(str, missing))}")
-    if auto := sorted(r.name for r in rows.values() if r.builtin or r.auto_role is not None):
-        raise HTTPException(409, f"bộ có sẵn tự gán theo vai trò, không gán tay: {', '.join(auto)}")
     if local := sorted(r.name for r in rows.values() if r.business_project_id is not None):
         raise HTTPException(409, f"bộ quyền của dự án gán trong dự án đó: {', '.join(local)}")
     current = set(

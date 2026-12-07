@@ -90,7 +90,8 @@ export interface UserPermissions {
   is_admin: boolean;
   active: boolean;
   roles: string[];
-  sets: { id: number; name: string; auto_role: string | null; via: "role" | "given" | "personal" | "team" }[];
+  /** docs/specs/21 §16: a role gives no set; `teams`: the person's teams given this set. */
+  sets: { id: number; name: string; auto_role: string | null; via: "given" | "personal" | "team"; teams?: string[] }[];
   permissions: {
     key: string;
     scope: string;
@@ -816,7 +817,7 @@ export type ApiTokenScope =
   | "tasks:write"
   // docs/specs/29 §20: add and update Tài liệu dự án over MCP.
   | "docs:write"
-  // docs/specs/30 §15 (G11): the public testcase API.
+  // docs/specs/30 §16 (G11): the public testcase API.
   | "testcases:read"
   | "testcases:write"
   | "results:write";
@@ -926,7 +927,7 @@ export type WebhookEvent =
   | "review.done"
   | "review.failed"
   | "review.severe"
-  // docs/specs/30 §15 (G11): testcase events.
+  // docs/specs/30 §16 (G11): testcase events.
   | "run.closed"
   | "result.failed"
   | "case.status_changed"
