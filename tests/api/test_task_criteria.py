@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 
 def _done(space: dict[str, Any]) -> int:
-    return next(s["id"] for s in space["statuses"] if s["category"] == "done")
+    return int(next(s["id"] for s in space["statuses"] if s["category"] == "done"))
 
 
 def _fail_again(client: TestClient, h: dict[str, str], test_id: int) -> None:

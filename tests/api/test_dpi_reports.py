@@ -159,7 +159,7 @@ def test_contribution_kinds_tell_new_work_from_help_and_refactor(
 
 
 def test_growth_readiness() -> None:
-    trend = [
+    trend: list[dict[str, Any]] = [
         {
             "month": f"2026-{m:02d}-01",
             "total": 88.0,

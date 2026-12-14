@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -55,14 +55,12 @@ def create(client: TestClient, headers: dict[str, str], world: World, **fields: 
 
 def ungrant(session: Session, world: World) -> None:
     """The world grants every person the Demo dự án; the outsider loses it here."""
-    session.execute(
-        ProjectGrant.__table__.delete().where(ProjectGrant.user_id == world.outsider.id)
-    )
+    session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.outsider.id))
     session.flush()
 
 
 def status_id(space: dict[str, Any], name: str) -> int:
-    return next(s["id"] for s in space["statuses"] if s["name"] == name)
+    return int(next(s["id"] for s in space["statuses"] if s["name"] == name))
 
 
 def test_enable_a_space_and_number_tasks(client: TestClient, world: World, as_user: Any) -> None:

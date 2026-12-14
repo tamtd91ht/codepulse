@@ -268,7 +268,10 @@ def test_full_text_without_accents(
     db_session.refresh(row)
     assert "ma het han qua nhanh" in row.search_text
     assert before is not None
-    text = lambda q: find(client, an, {"all": [leaf("text", "is", q)]})  # noqa: E731
+
+    def text(q: str) -> list[str]:
+        return find(client, an, {"all": [leaf("text", "is", q)]})
+
     assert text("dang nhap") == ["CRM-1"]
     assert text("SMS otp") == ["CRM-1"]
     assert text("hết hạn") == ["CRM-2"]

@@ -298,7 +298,7 @@ def test_requests_log(client: TestClient, world: World, as_user: Any, facts: Fac
     page2 = client.get(f"{API}/requests", params={**OCT, "page": 2}, headers=as_user(world.an))
     assert page2.json()["items"] == [] and page2.json()["total"] == 4
     # page_size (user 2026-11-06): 3 a page, the 4th row on page 2; bounds 1-100.
-    small = {**OCT, "page_size": 3}
+    small: dict[str, Any] = {**OCT, "page_size": 3}
     first3 = client.get(f"{API}/requests", params=small, headers=as_user(world.an)).json()
     assert len(first3["items"]) == 3 and first3["page_size"] == 3 and first3["total"] == 4
     rest = client.get(f"{API}/requests", params={**small, "page": 2}, headers=as_user(world.an))

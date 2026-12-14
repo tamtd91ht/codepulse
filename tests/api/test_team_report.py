@@ -92,7 +92,7 @@ def test_criteria_matrix_and_workbook(
     db_session.flush()
     assert recompute_criteria(db_session, bp(world), made["id"]) >= 1
     lead = as_user(world.lead)
-    params = {**OCT, "team_id": world.backend.id}
+    params: dict[str, Any] = {**OCT, "team_id": world.backend.id}
     body = client.get(f"{API}/members/team-report", params=params, headers=lead).json()
     crit = body["criteria"]
     assert crit["name"] == "Chuẩn OmiCRM"
@@ -161,7 +161,7 @@ def test_awkward_names_never_break_or_inject_the_workbook(
     assert recompute_criteria(db_session, bp(world), made["id"]) >= 1
     assert db_session.scalars(select(CriteriaSetVersion)).first() is not None
     lead = as_user(world.lead)
-    params = {**OCT, "team_id": world.backend.id}
+    params: dict[str, Any] = {**OCT, "team_id": world.backend.id}
     res = client.get(f"{API}/members/team-report.xlsx", params=params, headers=lead)
     assert res.status_code == 200, res.text
     wb = load_workbook(io.BytesIO(res.content))

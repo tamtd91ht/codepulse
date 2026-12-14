@@ -160,10 +160,9 @@ def test_a_pasted_claude_folder_link_sets_the_branch(
         )
         router.get(url__regex=r".*/repository/branches/.*").respond(404)
 
-        def put(link: str) -> httpx.Response:
+        def put(link: str) -> Any:
             body = {"connection_id": world.project.connection_id, "path": link}
-            response: httpx.Response = client.put(path, headers=admin, json=body)
-            return response
+            return client.put(path, headers=admin, json=body)
 
         assert put(f"{web}/dev/.claude?ref_type=heads").status_code == 204
         db_session.refresh(business)

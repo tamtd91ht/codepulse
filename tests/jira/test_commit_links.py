@@ -1,7 +1,7 @@
 """Jira issue <-> commit links (docs/specs/27 §19, user 2026-11-09)."""
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -97,7 +97,7 @@ def test_commits_link_both_ways_and_merges_never(
     assert other.jira_keys == ["UTF-8", "SHA-256", "ZZZ-1"]  # stored, linked only if registered
 
     # From the other side: an issue synced after its commits finds them by their stored keys.
-    db_session.execute(IssueCommitLink.__table__.delete())
+    db_session.execute(delete(IssueCommitLink))
     assert link_issue_commits(db_session, [issue.id]) == 2
     assert links(db_session, issue) == {fix.sha: "fixes", ref.sha: "refs"}
 

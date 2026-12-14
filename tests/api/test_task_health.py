@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 
 def status_of(space: dict[str, Any], category: str) -> int:
-    return next(s["id"] for s in space["statuses"] if s["category"] == category)
+    return int(next(s["id"] for s in space["statuses"] if s["category"] == category))
 
 
 def test_no_active_sprint_and_access(

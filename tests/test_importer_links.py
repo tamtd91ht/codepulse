@@ -81,10 +81,6 @@ def test_html_links_and_google_export() -> None:
         "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUv/export?format=xlsx",
         ".xlsx",
     )
-    assert (
-        importers.google_export("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit")[
-            1
-        ]
-        == ".docx"
-    )  # type: ignore[index]
+    doc = importers.google_export("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit")
+    assert doc is not None and doc[1] == ".docx"
     assert importers.google_export("https://example.com/document/d/x") is None

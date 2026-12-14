@@ -115,7 +115,7 @@ def test_a_failing_log_never_fails_the_call(
     env: Env, world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     lead = caller_for(env.session, env.settings, world.lead)  # audited: another's finding
-    real = mcp_server.McpCall
+    real = McpCall
 
     def broken(**values: Any) -> McpCall:
         return real(**{**values, "tool": None})  # NOT NULL: the insert fails at commit

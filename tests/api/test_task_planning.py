@@ -19,7 +19,7 @@ TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 
 def status_of(space: dict[str, Any], category: str) -> int:
-    return next(s["id"] for s in space["statuses"] if s["category"] == category)
+    return int(next(s["id"] for s in space["statuses"] if s["category"] == category))
 
 
 def iso(d: date) -> str:

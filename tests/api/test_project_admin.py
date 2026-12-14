@@ -299,7 +299,8 @@ def test_the_manager_staffs_the_du_an_the_lead_does_not(
         .where(AuditLog.action == "business_project.grants")
         .order_by(AuditLog.id.desc())
     ).first()
-    assert audit is not None and audit.details["lead"] == sorted([world.lead.id, world.binh.id])
+    assert audit is not None and audit.details is not None
+    assert audit.details["lead"] == sorted([world.lead.id, world.binh.id])
 
     # Not another Manager, not a plain manage grant, not their own row.
     for extra in (

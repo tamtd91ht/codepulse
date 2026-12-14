@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.security import Principal
@@ -127,9 +127,7 @@ def test_timeline_needs_the_task(
     create(client, as_user(world.admin), world)
     from app.models import ProjectGrant
 
-    db_session.execute(
-        ProjectGrant.__table__.delete().where(ProjectGrant.user_id == world.outsider.id)
-    )
+    db_session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.outsider.id))
     db_session.flush()
     res = client.get(f"{API}/tasks/CRM-1/timeline", headers=as_user(world.outsider))
     assert res.status_code in (403, 404)

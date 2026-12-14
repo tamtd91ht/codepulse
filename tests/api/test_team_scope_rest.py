@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.api.security import Principal, load_principal
@@ -91,7 +92,7 @@ def test_team_needs_the_dru_an_visible_and_an_active_person(
     other = places["other"]
     # The lead loses the view grant on Other: the team's grant does not open it.
     db_session.execute(
-        ProjectGrant.__table__.delete().where(
+        delete(ProjectGrant).where(
             ProjectGrant.user_id == world.lead.id, ProjectGrant.business_project_id == other
         )
     )

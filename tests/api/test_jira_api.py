@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.main import app
@@ -910,9 +910,7 @@ def test_a_component_rule_on_issues_stored_without_components_refetches(
     from app.models import Issue
 
     shop, fe, _be = _shop(db_session)
-    db_session.execute(
-        Issue.__table__.update().where(Issue.key == "SHOP-3").values(components=None)
-    )
+    db_session.execute(update(Issue).where(Issue.key == "SHOP-3").values(components=None))
     item = {
         "key": "SHOP",
         "enabled": True,

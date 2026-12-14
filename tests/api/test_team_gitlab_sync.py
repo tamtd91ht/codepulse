@@ -3,7 +3,6 @@
 from datetime import UTC, date, datetime
 from typing import Any
 
-import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
@@ -71,7 +70,7 @@ def rows(db: Session, team: Team) -> dict[int, TeamMember]:
     return {r.user_id: r for r in found if r.left_at is None or r.left_at > today()}
 
 
-def sync(client: TestClient, team: Team, headers: dict[str, str]) -> httpx.Response:
+def sync(client: TestClient, team: Team, headers: dict[str, str]) -> Any:
     return client.post(f"{API}/teams/{team.id}/gitlab/sync", headers=headers)
 
 

@@ -1287,7 +1287,7 @@ def test_static_analysis_hints_are_kept_apart_and_never_scored(
             static_tools=lambda: {"gitleaks": "/bin/gitleaks", "semgrep": "/bin/semgrep"},
         ).review_mr(project, merge_request, HEAD)
 
-    assert review.status == "done"
+    assert review is not None and review.status == "done"
     assert "app/review/parser.py" in seen["files"] and "yarn.lock" not in seen["files"]
     assert seen["added"]["app/review/parser.py"]  # only the added lines are checked
     assert seen["kw"]["semgrep_config"] == "p/default"
@@ -1299,7 +1299,7 @@ def test_static_analysis_hints_are_kept_apart_and_never_scored(
         .order_by(ReviewStaticFinding.line_start)
     ).all()
     assert [(r.line_start, r.confirmed_by_ai) for r in rows] == [(5, True), (30, False)]
-    assert float(review.score) == 50.0  # as without them: hints are not scored
+    assert review.score is not None and float(review.score) == 50.0  # hints are not scored
     ai = db_session.scalars(select(ReviewFinding).where(ReviewFinding.review_id == review.id)).all()
     assert all(f.source == "ai" for f in ai)
     assert review.basis is not None and review.basis["static"]["found"] == 2

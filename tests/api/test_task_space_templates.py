@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.models import Account, BusinessProject, Commit, ProjectGrant
@@ -196,9 +197,7 @@ def test_members_and_suggestions(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
     bp = bp_of(world)
-    db_session.execute(
-        ProjectGrant.__table__.delete().where(ProjectGrant.user_id == world.outsider.id)
-    )
+    db_session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.outsider.id))
     acc = Account(kind="git_email", external_key="outsider@x.vn", user_id=world.outsider.id)
     db_session.add(acc)
     db_session.flush()

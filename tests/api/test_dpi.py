@@ -61,7 +61,7 @@ def card(client: TestClient, as_user: Any, viewer: Any, user_id: int) -> Any:
 
 
 def assessment(**overrides: Any) -> dict[str, Any]:
-    items = [
+    items: list[dict[str, Any]] = [
         {"metric": k, "score": v, "comment": "Làm tốt phần này", "evidence": ["!7"]}
         for k, v in MANAGER.items()
     ]

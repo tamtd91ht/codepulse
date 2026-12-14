@@ -569,7 +569,7 @@ def test_leaving_reviewed_commits_out_reads_on_until_the_unreviewed_ones_are_rea
     db_session.flush()
     path = f"/api/v1/repos/{world.project.id}/commits"
     admin = as_user(world.admin)
-    params = {"ref": "main", "exclude_reviewed": "true", "limit": 20}
+    params: dict[str, Any] = {"ref": "main", "exclude_reviewed": "true", "limit": 20}
     with respx.mock(assert_all_called=False) as router:
         gitlab(router)
         _paged_commits(router, shas)  # replaces the shared fake's list

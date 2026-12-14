@@ -345,6 +345,7 @@ def test_a_shared_jira_project_splits_between_fe_and_be(
 
     use_jira(db_session)
     fe_id = world.project.business_project_id
+    assert fe_id is not None
     be = BusinessProject(name="BE")
     db_session.add(be)
     db_session.flush()
@@ -388,6 +389,7 @@ def test_readiness_counts_only_the_issues_of_the_dự_án_one_sees(
 
     use_jira(db_session)
     fe_id = world.project.business_project_id
+    assert fe_id is not None
     be = BusinessProject(name="BE")
     db_session.add(be)
     db_session.flush()

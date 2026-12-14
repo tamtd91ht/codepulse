@@ -12,7 +12,7 @@ pytestmark = pytest.mark.integration
 
 
 def _status(space: dict[str, Any], category: str) -> int:
-    return next(s["id"] for s in space["statuses"] if s["category"] == category)
+    return int(next(s["id"] for s in space["statuses"] if s["category"] == category))
 
 
 def test_dod_gaps_only_when_enforced(client: TestClient, world: World, as_user: Any) -> None:

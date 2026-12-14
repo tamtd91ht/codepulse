@@ -19,7 +19,7 @@ pytestmark = pytest.mark.integration
 
 
 def status_of(space: dict[str, Any], category: str) -> int:
-    return next(s["id"] for s in space["statuses"] if s["category"] == category)
+    return int(next(s["id"] for s in space["statuses"] if s["category"] == category))
 
 
 def sprint(client: TestClient, headers: dict[str, str], world: World, name: str) -> int:
@@ -296,7 +296,8 @@ def test_completing_a_sprint_keeps_sub_tasks_with_their_parent(
     assert res.json()["moved"] == 1
 
     def sprint_of(key: str) -> int | None:
-        return client.get(f"{API}/tasks/{key}", headers=admin).json()["sprint_id"]
+        sprint: int | None = client.get(f"{API}/tasks/{key}", headers=admin).json()["sprint_id"]
+        return sprint
 
     assert sprint_of(open_parent["key"]) == s2 and sprint_of(done_child["key"]) == s2
     assert sprint_of(done_parent["key"]) == s1 and sprint_of(open_child["key"]) == s1

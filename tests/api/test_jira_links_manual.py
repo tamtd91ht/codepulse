@@ -68,6 +68,7 @@ def test_a_reviewed_commit_is_linked_by_hand_and_survives_rereading(
     by_binh = client.get(cand, params={"user_id": world.binh.id}, headers=an).json()["items"]
     assert [c["sha"] for c in by_binh] == [theirs.sha]
     bp = world.project.business_project_id
+    assert bp is not None
     in_bp = client.get(cand, params={"business_project_id": bp}, headers=an).json()["items"]
     assert len(in_bp) == 2
     other_bp = client.get(cand, params={"business_project_id": bp + 999}, headers=an).json()

@@ -219,4 +219,6 @@ def test_a_chat_turn_is_kept_without_the_question_in_the_audit(
     ).one()
     assert kept.question == "commit sửa bug?" and kept.answer_points == "Kết luận\nGhi Fixes: KEY."
     audits = db_session.scalars(select(AuditLog).where(AuditLog.action == "assistant.chat")).all()
-    assert "question" not in audits[-1].details and audits[-1].details["conversation"] == cid
+    details = audits[-1].details
+    assert details is not None
+    assert "question" not in details and details["conversation"] == cid

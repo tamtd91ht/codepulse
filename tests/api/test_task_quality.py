@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 
 def _done(space: dict[str, Any]) -> int:
-    return next(s["id"] for s in space["statuses"] if s["category"] == "done")
+    return int(next(s["id"] for s in space["statuses"] if s["category"] == "done"))
 
 
 def test_cases_cover_a_task(
@@ -112,7 +112,7 @@ def test_release_readiness(
     logged = db_session.scalars(
         select(AuditLog).where(AuditLog.action == "task.version.release")
     ).all()
-    assert logged[-1].details["reason"] == "hotfix gấp"
+    assert logged[-1].details is not None and logged[-1].details["reason"] == "hotfix gấp"
     # A version with everything done ships without a reason.
     v2 = client.post(
         f"{API}/tasks/spaces/{bp_of(world)}/versions", headers=admin, json={"name": "v1.1"}

@@ -25,7 +25,7 @@ TWO = [
 
 
 def comps(raw: list[dict[str, object]] = TWO) -> list[Component]:
-    return Components(components=raw).components  # type: ignore[arg-type]
+    return Components(components=raw).components
 
 
 def finding(i: int, category: str, severity: str, placed: str | None = None) -> CriteriaFinding:
@@ -60,7 +60,7 @@ def test_components_are_checked_as_a_whole(change: object, message: str) -> None
     if len(raw) == 1:
         raw[0]["weight"] = 100
     with pytest.raises(ValidationError, match=message):
-        Components(components=raw)  # type: ignore[arg-type]
+        Components(components=raw)
 
 
 def test_the_templates_are_valid_sets() -> None:

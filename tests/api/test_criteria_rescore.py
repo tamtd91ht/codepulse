@@ -28,7 +28,7 @@ def setup(client: TestClient, world: World, as_user: Any, db_session: Session) -
     """A set on the dự án; An's MR review (one unplaced security finding); a thin commit review
     of Binh (120 lines, no finding, no summary)."""
     admin = as_user(world.admin)
-    made = make(client, admin, name="Chuẩn OmiCRM", apply_caps=False)
+    made: dict[str, Any] = make(client, admin, name="Chuẩn OmiCRM", apply_caps=False)
     assign(client, admin, bp(world), [{"set_id": made["id"], "is_primary": True}])
     world.an_review.loc_reviewed = 100
     db_session.add(Commit(sha="f" * 40, project_id=world.project.id, message="feat: big\n"))
@@ -126,16 +126,22 @@ def test_run_places_findings_rescores_and_rereviews_the_thin(
     provider = FakeLLMProvider(responder=placer, cost_usd=0.02)
     thin: list[int] = []
     batches: list[tuple[float, int]] = []
+
+    def rereview(review: Any) -> bool:
+        thin.append(review.id)
+        return True
+
     outcome = run(
         db_session,
         Scope(bp(world)),
         versions,
         provider=provider,
         over_budget=lambda spent: False,
-        rereview=lambda review: thin.append(review.id) or True,
+        rereview=rereview,
         on_batch=lambda cost, calls: batches.append((cost, calls)),
     )
-    assert batches == [(pytest.approx(0.02), 1)]  # recorded with the batch, not at the end
+    # Recorded with the batch, not at the end.
+    assert len(batches) == 1 and batches[0][0] == pytest.approx(0.02) and batches[0][1] == 1
     assert outcome.scored == 2 and outcome.classified_findings == 1 and outcome.calls == 1
     assert outcome.cost_usd == pytest.approx(0.02) and outcome.rereview_queued == 1
     db_session.refresh(world.an_finding)

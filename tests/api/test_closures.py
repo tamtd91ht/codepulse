@@ -692,7 +692,11 @@ def test_evidence_must_be_lines_of_a_file_that_was_shown(
         argument = ARGUMENT + " Thêm nữa .env-staging cũng vậy."
         closure_id = ask_with(client, world, as_user, {"argument": argument}).json()["id"]
         run(client, as_user, world.manager, closure_id)
-        provider = FakeLLMProvider(lambda p, e=evidence: {"answers": [{**ACCEPTED, **e}]})
+
+        def answer(p: Any, e: dict[str, str] = evidence) -> dict[str, Any]:
+            return {"answers": [{**ACCEPTED, **e}]}
+
+        provider = FakeLLMProvider(answer)
         token = token_of(db_session, closure_id)
         assert work(db_session, settings, closure_id, token, None, provider=provider) == "unmet"
         withdraw(client, as_user, world.an, closure_id)
@@ -1371,9 +1375,12 @@ def test_a_non_admin_with_the_right_never_sets_their_own_or_an_admins_limit(
     )
     assert granted.status_code == 200, granted.text
     manager = as_user(world.manager)
-    put = lambda who: client.put(  # noqa: E731
-        f"/api/v1/admin/users/{who.id}/close-quota", json={"own": 500}, headers=manager
-    )
+
+    def put(who: Any) -> Any:
+        return client.put(
+            f"/api/v1/admin/users/{who.id}/close-quota", json={"own": 500}, headers=manager
+        )
+
     assert put(world.an).status_code == 200
     assert put(world.manager).status_code == 403  # not their own
     assert put(world.admin).status_code == 403  # an admin's is an admin's to set
@@ -1425,7 +1432,7 @@ def test_one_commit_keeps_the_plain_diff() -> None:
     from app.review.prepare import parse_diff
     from app.review.resolve import diff_text
 
-    text = diff_text([parse_diff("app/a.py", DIFF["diff"])], ["app/a.py"])
+    text = diff_text([parse_diff("app/a.py", str(DIFF["diff"]))], ["app/a.py"])
     assert text.startswith("### File: app/a.py") and "## Commit" not in text
 
 

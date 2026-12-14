@@ -124,4 +124,4 @@ def test_a_failed_review_run_again_waits_with_no_end_time(
     sent = client.post(f"/api/v1/reviews/{world.binh_review.id}/rerun", headers=lead)
     assert sent.status_code == 202
     db_session.refresh(world.binh_review)
-    assert (world.binh_review.status, world.binh_review.finished_at) == ("queued", None)
+    assert world.binh_review.status == "queued" and world.binh_review.finished_at is None

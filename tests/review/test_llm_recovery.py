@@ -233,7 +233,8 @@ def run_as(
         )
         settings = ReviewSettings(**{**SETTINGS.__dict__, "llm_auto_resume": True})
         service = ReviewService(session, client, provider, settings)
-        result: Review = service.review_mr(project, merge_request, HEAD, trigger=trigger)
+        result = service.review_mr(project, merge_request, HEAD, trigger=trigger)
+        assert result is not None
         return result
 
 
