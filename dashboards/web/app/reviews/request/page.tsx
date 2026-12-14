@@ -46,7 +46,20 @@ function sinceOf(range: DayRange): { since?: string; until?: string } {
 }
 
 /** One labelled field of the scope form. */
-function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: string; hint?: string; children: ReactNode }) {
+function Field({
+  label,
+  htmlFor,
+  hint,
+  hintError,
+  children,
+}: {
+  label: string;
+  htmlFor?: string;
+  hint?: string;
+  /** The hint says what is wrong with the value. */
+  hintError?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="rq-field">
       {htmlFor ? (
@@ -57,7 +70,11 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
         <span className="rq-label">{label}</span>
       )}
       {children}
-      {hint && <span className="muted small">{hint}</span>}
+      {hint && (
+        <span className={hintError ? "error small" : "muted small"} id={htmlFor ? `${htmlFor}-hint` : undefined}>
+          {hint}
+        </span>
+      )}
     </div>
   );
 }
@@ -111,18 +128,25 @@ const fresh = (c: CommitRow) => c.reviewable && !c.again;
 interface Scope {
   seq: number; // every new scope remounts the tabs, so each primes and reports again
   ref: string;
+  /** Looking up one commit by its id instead of listing a branch (spec 17 §Tìm commit theo id). */
+  sha: string | null;
   params: string;
   repos: number[];
   /** The window asked for, to say how far through it the search is (no start: not known). */
   sinceMs: number | null;
   untilMs: number;
 }
-const commitsPath = (repoId: number, params: string) => `/repos/${repoId}/commits?${params}`;
+const commitsPath = (repoId: number, scope: Scope) =>
+  scope.sha ? `/repos/${repoId}/commits/${scope.sha}` : `/repos/${repoId}/commits?${scope.params}`;
+/** A commit id as GitLab takes it: the full sha or its first 7+ characters. */
+const SHA_RE = /^[0-9a-f]{7,40}$/;
 
 /** What one repo's search has come to, as its tab reports it. */
 interface RepoState {
   phase: SearchPhase;
   list: CommitList | undefined;
+  /** Looked up by commit id and GitLab has no such commit there (a 404): an answer, not a failure. */
+  notFound?: boolean;
 }
 const through = (phase: SearchPhase | undefined) => phase === "done" || phase === "error";
 
@@ -145,6 +169,12 @@ export default function RequestReviewPage() {
   const [repoIds, setRepoIds] = useState<number[]>([]);
   const [branch, setBranch] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
+  // A commit id typed: that commit is looked up in each picked repo; branch, people and days are not used.
+  const [commitId, setCommitId] = useState("");
+  const sha = commitId.trim().toLowerCase();
+  const bySha = sha !== "";
+  const shaOk = SHA_RE.test(sha);
+  const shaBad = /[^0-9a-f]/.test(sha); // said at once; too short only once it is sent
   const [who, setWho] = useState<number[]>([]); // empty = everyone I may review
   const [range, setRange] = useState<DayRange>(() => ({ from: shiftDays(localDay(), -6), to: localDay() }));
   const [excludeReviewed, setExcludeReviewed] = useState(false);
@@ -205,12 +235,22 @@ export default function RequestReviewPage() {
     const t = setTimeout(() => setDebounced(branchSearch.trim()), 300);
     return () => clearTimeout(t);
   }, [branchSearch]);
-  const branches = useApi<Branch[]>(first ? `/repos/${first.id}/branches${qs({ search: debounced || null })}` : null);
+  const branches = useApi<Branch[]>(first && !bySha ? `/repos/${first.id}/branches${qs({ search: debounced || null })}` : null);
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (picked.length === 0 || !branch.trim()) return;
+    if (picked.length === 0 || (bySha ? !shaOk : !branch.trim())) return;
     setOutcomes(null);
+    if (bySha) {
+      const next: Scope = { seq: (scope?.seq ?? 0) + 1, ref: sha, sha, params: "", repos: picked.map((r) => r.id), sinceMs: null, untilMs: Date.now() };
+      setSelected({});
+      setStates({});
+      setHalted(false);
+      setNotice(null);
+      setScope(next);
+      setTab(next.repos[0]);
+      return;
+    }
     const params = new URLSearchParams();
     params.set("ref", branch.trim());
     const { since, until } = sinceOf(range);
@@ -222,6 +262,7 @@ export default function RequestReviewPage() {
     const next: Scope = {
       seq: (scope?.seq ?? 0) + 1,
       ref: branch.trim(),
+      sha: null,
       params: params.toString(),
       repos: picked.map((r) => r.id),
       sinceMs: since ? Date.parse(since) : null,
@@ -261,7 +302,8 @@ export default function RequestReviewPage() {
   const searching = pending > 0 && !halted;
   const found = (scope?.repos ?? []).reduce((n, id) => n + (lists[id]?.commits.length ?? 0), 0);
   const scanned = (scope?.repos ?? []).reduce((n, id) => n + (lists[id]?.scanned ?? 0), 0);
-  const failedRepos = (scope?.repos ?? []).filter((id) => states[id]?.phase === "error").length;
+  const notFoundRepos = (scope?.repos ?? []).filter((id) => states[id]?.notFound).length;
+  const failedRepos = (scope?.repos ?? []).filter((id) => states[id]?.phase === "error").length - notFoundRepos;
   const parts = scope ? scope.repos.map((id) => progressOf(states[id], scope)) : [];
   const progress =
     parts.length && parts.every((p) => p !== null) ? parts.reduce<number>((n, p) => n + (p ?? 0), 0) / parts.length : null;
@@ -314,7 +356,12 @@ export default function RequestReviewPage() {
       // finished reviewing after the list was drawn, which the page never warned about.
       const post = (id: number, rows: CommitRow[], again: boolean) =>
         rows.length
-          ? api.post<ReviewCommitsResult>(`/repos/${id}/review-commits`, { ref: scope.ref, shas: rows.map((r) => r.sha), again })
+          ? api.post<ReviewCommitsResult>(`/repos/${id}/review-commits`, {
+              // By id: the full sha GitLab answered, for the audit record.
+              ref: scope.sha ? (lists[id]?.ref ?? scope.ref) : scope.ref,
+              shas: rows.map((r) => r.sha),
+              again,
+            })
           : Promise.resolve<ReviewCommitsResult>({ queued: [], skipped: [] });
       const settled = await Promise.allSettled(
         sent.map(async (c) => {
@@ -434,6 +481,33 @@ export default function RequestReviewPage() {
                   }))}
                 />
               </Field>
+              <Field
+                label="Commit id"
+                htmlFor="rq-sha"
+                hintError={shaBad}
+                hint={
+                  shaBad
+                    ? "Chỉ gồm 0-9 và a-f (sha đầy đủ hoặc phần đầu)."
+                    : bySha && !shaOk
+                      ? "Nhập ít nhất 7 ký tự đầu của sha."
+                      : bySha
+                        ? "Tìm đúng commit này trong repo đã chọn; branch, thành viên và ngày không dùng."
+                        : "Bỏ trống để xem commit theo branch."
+                }
+              >
+                <input
+                  id="rq-sha"
+                  value={commitId}
+                  onChange={(e) => setCommitId(e.target.value)}
+                  placeholder={first ? "Sha của commit, vd. 3f2a9c1" : "Chọn repo trước"}
+                  disabled={!first && !bySha}
+                  aria-invalid={shaBad || undefined}
+                  aria-describedby="rq-sha-hint"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={40}
+                />
+              </Field>
               <Field label="Branch" htmlFor="rq-branch">
                 <input
                   id="rq-branch"
@@ -444,8 +518,8 @@ export default function RequestReviewPage() {
                     setBranchSearch(e.target.value === "*" ? "" : e.target.value);
                   }}
                   placeholder={first ? "Tên branch, * = mọi nhánh" : "Chọn repo trước"}
-                  disabled={!first}
-                  required
+                  disabled={!first || bySha}
+                  required={!bySha}
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -465,6 +539,7 @@ export default function RequestReviewPage() {
                   placeholder="Tìm tên hoặc email…"
                   value={who}
                   onChange={setWho}
+                  disabled={bySha}
                   options={people.data.map((p) => ({
                     value: p.id,
                     label: p.full_name ?? p.primary_email ?? `#${p.id}`,
@@ -488,7 +563,7 @@ export default function RequestReviewPage() {
                   className="rq-check"
                   title="Bỏ commit đã có review xong hoặc đang chờ / đang review; đọc tiếp GitLab cho tới khi đủ commit chưa review hoặc hết khoảng thời gian"
                 >
-                  <input type="checkbox" checked={excludeReviewed} onChange={(e) => setExcludeReviewed(e.target.checked)} />
+                  <input type="checkbox" checked={excludeReviewed} disabled={bySha} onChange={(e) => setExcludeReviewed(e.target.checked)} />
                   Ẩn commit đã review
                 </label>
               </Field>
@@ -499,7 +574,7 @@ export default function RequestReviewPage() {
                 Không lấy được danh sách branch: {branches.error.message}
               </span>
             )}
-            {picked.length > 1 && branch.trim() && (
+            {picked.length > 1 && branch.trim() && !bySha && (
               <Alert tone="warning">
                 Cả {picked.length} repo sẽ lấy commit trên cùng branch <code>{branch.trim()}</code>
                 {branch.trim() === "*" ? " (mọi nhánh)" : ""}. Repo không có branch này sẽ báo lỗi trong tab của nó.
@@ -509,13 +584,14 @@ export default function RequestReviewPage() {
 
             <div className="rq-foot">
               <span className="muted small">
-                Tìm hết commit khớp bộ lọc trong khoảng ngày đã chọn, đọc thẳng từ GitLab. Khoảng ngày dài hoặc repo lớn sẽ mất một
-                lúc; dừng lúc nào cũng được.
+                {bySha
+                  ? "Tìm commit có id này trong từng repo đã chọn, đọc thẳng từ GitLab."
+                  : "Tìm hết commit khớp bộ lọc trong khoảng ngày đã chọn, đọc thẳng từ GitLab. Khoảng ngày dài hoặc repo lớn sẽ mất một lúc; dừng lúc nào cũng được."}
               </span>
               <button
                 className={scope ? undefined : "primary ink"}
                 type="submit"
-                disabled={busy || searching || picked.length === 0 || !branch.trim()}
+                disabled={busy || searching || picked.length === 0 || (bySha ? !shaOk : !branch.trim())}
                 aria-busy={searching}
                 title={searching ? "Đang tìm, chờ tìm xong hoặc bấm Dừng tìm" : undefined}
               >
@@ -525,7 +601,7 @@ export default function RequestReviewPage() {
                   </>
                 ) : (
                   <>
-                    <Icon name="search" size={14} /> Xem commit
+                    <Icon name="search" size={14} /> {bySha ? "Tìm commit" : "Xem commit"}
                   </>
                 )}
               </button>
@@ -536,7 +612,7 @@ export default function RequestReviewPage() {
 
       {scope && (
         <Card
-          title={`Commit trên ${scope.ref}`}
+          title={scope.sha ? `Commit ${scope.sha}` : `Commit trên ${scope.ref}`}
           // Never folds: a fold remembered in this browser (keyed by the title) would hide the
           // answer to "Xem commit" and unmount the lists, which reads as the page hanging.
           collapsible={false}
@@ -564,6 +640,8 @@ export default function RequestReviewPage() {
                   picked={total}
                   repos={scope.repos.length}
                   failed={failedRepos}
+                  notFound={notFoundRepos}
+                  bySha={scope.sha !== null}
                   onClose={() => setNotice(null)}
                 />
               )}
@@ -579,7 +657,7 @@ export default function RequestReviewPage() {
             >
               <div className="rq-search-line">
                 {halted ? <Icon name="stop" size={14} /> : <span className="spinner" aria-hidden="true" />}
-                <strong>{halted ? "Đã dừng tìm" : "Đang tìm commit khớp bộ lọc…"}</strong>
+                <strong>{halted ? "Đã dừng tìm" : scope.sha ? "Đang tìm commit theo id…" : "Đang tìm commit khớp bộ lọc…"}</strong>
                 <span className="muted small">
                   {scope.repos.length > 1 ? `${settled}/${scope.repos.length} repo xong · ` : ""}
                   đã đọc {count(scanned)} commit
@@ -675,7 +753,9 @@ export default function RequestReviewPage() {
                   title={byId.get(id)?.path_with_namespace}
                 >
                   {byId.get(id)?.path_with_namespace ?? `#${id}`}
-                  {phase === "error" ? (
+                  {states[id]?.notFound ? (
+                    <span className="muted small"> không có</span>
+                  ) : phase === "error" ? (
                     <span className="error small"> lỗi</span>
                   ) : phase === "searching" && !halted ? (
                     <span className="muted small" title="Đang tìm">
@@ -703,7 +783,8 @@ export default function RequestReviewPage() {
             <RepoCommits
               key={`${scope.seq}:${id}`}
               repoId={id}
-              path={commitsPath(id, scope.params)}
+              path={commitsPath(id, scope)}
+              bySha={scope.sha !== null}
               statesPath={`/repos/${id}/commit-states`}
               enabled={turn.has(id)}
               halted={halted}
@@ -730,12 +811,18 @@ function FoundNotice({
   picked,
   repos,
   failed,
+  notFound,
+  bySha,
   onClose,
 }: {
   found: number;
   picked: number;
   repos: number;
   failed: number;
+  /** Repos without the commit looked up by id. */
+  notFound: number;
+  /** Looked up by commit id. */
+  bySha: boolean;
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -773,16 +860,24 @@ function FoundNotice({
     >
       <Icon name={none ? "info" : "checkCircle"} size={18} />
       <div className="rq-notice-body">
-        <strong>{allFailed ? "Tìm không thành công" : none ? "Không có commit nào khớp bộ lọc" : "Đã tìm xong"}</strong>
+        <strong>{allFailed ? "Tìm không thành công" : none ? (bySha ? "Không thấy commit này" : "Không có commit nào khớp bộ lọc") : "Đã tìm xong"}</strong>
         <span>
           {allFailed
             ? ""
             : none
-            ? "Thử khoảng ngày rộng hơn, branch khác hoặc bỏ lọc thành viên."
+            ? bySha
+              ? notFound
+                ? ""
+                : "Commit không thuộc phạm vi review của bạn."
+              : "Thử khoảng ngày rộng hơn, branch khác hoặc bỏ lọc thành viên."
             : `Tìm thấy ${count(found)} commit${repos > 1 ? ` ở ${repos} repo` : ""}. ` +
               (picked
                 ? `Đã chọn sẵn ${count(picked)} commit chưa review: xem lại danh sách rồi bấm Review ${count(picked)} commit.`
                 : "Chưa chọn commit nào: tick commit cần review rồi bấm Review.")}
+          {notFound > 0 &&
+            (notFound >= repos
+              ? "Không repo nào có commit này. Kiểm tra lại id, hoặc nhập dài hơn nếu id ngắn trùng nhiều commit."
+              : ` ${notFound} repo không có commit này.`)}
           {failed > 0 && ` ${failed} repo tìm bị lỗi, mở tab của repo đó để thử lại.`}
         </span>
         {floating && !none && (
@@ -810,6 +905,7 @@ function FoundNotice({
 function RepoCommits({
   repoId,
   path,
+  bySha,
   statesPath,
   enabled,
   halted,
@@ -822,6 +918,8 @@ function RepoCommits({
 }: {
   repoId: number;
   path: string;
+  /** One commit looked up by id: a 404 means GitLab has no such commit in this repo. */
+  bySha: boolean;
   statesPath: string;
   /** false: waiting for its turn to search. */
   enabled: boolean;
@@ -840,10 +938,11 @@ function RepoCommits({
   const [shown, setShown] = useState(ROWS_AT_ONCE);
   const search = useCommitSearch(path, statesPath, enabled && !halted);
   const { phase, list, stop, resume, check, reload, refreshing, unanswered } = search;
+  const notFound = bySha && phase === "error" && search.error instanceof ApiError && search.error.status === 404;
   useEffect(() => {
-    onState(repoId, { phase, list });
+    onState(repoId, { phase, list, notFound });
     // onState is a fresh closure each render; only a new list or phase is news.
-  }, [phase, list, repoId]);
+  }, [phase, list, repoId, notFound]);
 
   useEffect(() => {
     if (halted) stop();
@@ -927,7 +1026,11 @@ function RepoCommits({
     <div role="tabpanel" id={`repo-panel-${repoId}`} aria-labelledby={`repo-tab-${repoId}`} hidden={!active}>
       {!active ? null : !list ? (
         <div className="rq-panel-state">
-          {phase === "error" ? (
+          {notFound ? (
+            <EmptyState icon="search" title="Repo này không có commit này">
+              Kiểm tra lại id, hoặc nhập dài hơn nếu id ngắn trùng nhiều commit.
+            </EmptyState>
+          ) : phase === "error" ? (
             <>
               <Loading error={search.error ?? undefined} />
               <div>
@@ -1005,6 +1108,10 @@ function RepoCommits({
               <div className="rq-panel-state">
                 <Loading>Chưa thấy commit nào khớp, đang đọc tiếp…</Loading>
               </div>
+            ) : phase === "done" && bySha ? (
+              <EmptyState icon="inbox" title="Commit này không thuộc phạm vi review của bạn">
+                Bạn review được việc của mình; người quản lý dự án và admin review được mọi người.
+              </EmptyState>
             ) : phase === "done" ? (
               <EmptyState icon="inbox" title="Không có commit nào khớp bộ lọc">
                 Thử branch khác, khoảng thời gian rộng hơn, hoặc bỏ lọc người.

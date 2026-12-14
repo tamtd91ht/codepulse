@@ -53,14 +53,16 @@ def gitlab(router: respx.MockRouter) -> None:
     by_sha = {c["id"]: c for c in fixture("commits.json")}
     router.get(
         url__regex=rf"{API}/projects/1001/repository/commits/(?P<sha>[0-9a-f]+)(\?.*)?$"
-    ).mock(
-        side_effect=lambda r, sha: (
-            httpx.Response(200, json=by_sha[sha])
-            if sha in by_sha
-            else httpx.Response(404, json={"message": "404 Commit Not Found"})
-        )
-    )
+    ).mock(side_effect=lambda r, sha: _by_prefix(by_sha, sha))
     mount(router)
+
+
+def _by_prefix(by_sha: dict[str, Any], sha: str) -> httpx.Response:
+    """GitLab answers a full sha or a unique prefix of one; none or several is a 404."""
+    found = [c for key, c in by_sha.items() if key.startswith(sha)]
+    if len(found) != 1:
+        return httpx.Response(404, json={"message": "404 Commit Not Found"})
+    return httpx.Response(200, json=found[0])
 
 
 def test_repos_people_and_branches_follow_the_callers_scope(
@@ -145,6 +147,55 @@ def test_recent_commits_show_review_state_and_hide_strangers(
     assert [c["sha"] for c in only_binh["commits"]] == [B]
     assert len(as_admin["commits"]) == 4
     assert forbidden["commits"] == []  # the filter cannot widen a member's scope
+
+
+def test_a_commit_is_found_by_its_full_or_short_id_within_the_callers_scope(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    link_accounts(db_session, world)
+    base = f"/api/v1/repos/{world.project.id}/commits"
+    with respx.mock(assert_all_called=False) as router:
+        gitlab(router)
+        full = client.get(f"{base}/{A}", headers=as_user(world.an))
+        short = client.get(f"{base}/{A[:7]}?skip=0", headers=as_user(world.an))
+        upper = client.get(f"{base}/{B.upper()}", headers=as_user(world.admin))
+        merge = client.get(f"{base}/{C[:10]}", headers=as_user(world.admin))
+        stranger = client.get(f"{base}/{B[:8]}", headers=as_user(world.an))
+        missing = client.get(f"{base}/{'e' * 40}", headers=as_user(world.admin))
+    with respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        # A branch named like a sha: GitLab answers its head, which is not the commit asked for.
+        router.get(url__regex=rf"{API}/projects/1001/repository/commits/deadbeef").mock(
+            return_value=httpx.Response(200, json={"id": A, "parent_ids": []})
+        )
+        router.get(url__regex=rf"{API}/projects/1001/repository/commits/{'f' * 7}").mock(
+            return_value=httpx.Response(500, text="boom https://gitlab.example.com/secret")
+        )
+        branch = client.get(f"{base}/deadbeef", headers=as_user(world.admin))
+        down = client.get(f"{base}/{'f' * 7}", headers=as_user(world.admin))
+    bad = client.get(f"{base}/xyz", headers=as_user(world.admin))
+    too_short = client.get(f"{base}/abc12", headers=as_user(world.admin))
+
+    assert full.status_code == 200
+    body = full.json()
+    assert [c["sha"] for c in body["commits"]] == [A] and body["hidden"] == 0
+    assert body["truncated"] is False and body["next_skip"] is None and body["ref"] == A
+    assert body["commits"][0]["reviewable"] is True and body["commits"][0]["user_name"] == "An"
+    assert [c["sha"] for c in short.json()["commits"]] == [A] and short.json()["ref"] == A
+    # Upper case is read as lower; binh's commit carries its failed review.
+    b = upper.json()["commits"][0]
+    assert (b["sha"], b["review_status"], b["reviewable"]) == (B, "failed", True)
+    m = merge.json()["commits"][0]
+    assert (m["sha"], m["reviewable"], m["reason"]) == (C, False, "merge commit")
+    # Someone else's commit is not shown to a member, only counted: not even its sha or date.
+    hidden = stranger.json()
+    assert hidden["commits"] == [] and hidden["hidden"] == 1
+    assert hidden["ref"] == B[:8] and hidden["read_to"] is None
+    assert branch.status_code == 404
+    assert down.status_code == 502 and "gitlab.example.com" not in down.text
+    assert missing.status_code == 404 and missing.json()["detail"] == "commit not found on GitLab"
+    later = client.get(f"{base}/{A}?skip=1", headers=as_user(world.admin))
+    assert bad.status_code == 422 and too_short.status_code == 422 and later.status_code == 422
 
 
 def test_review_commits_queues_dashboard_reviews_and_explains_skips(

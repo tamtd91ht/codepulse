@@ -494,6 +494,55 @@ def list_commits(
     )
 
 
+@router.get("/repos/{project_id}/commits/{sha}", response_model=CommitListOut)
+def find_commit(
+    project_id: int,
+    sha: str,
+    principal: RequestPrincipal,
+    session: SessionDep,
+    box: BoxDep,
+    settings: SettingsDep,
+    # The request page's reader adds `skip`; the answer is never truncated, so it is always 0.
+    skip: Annotated[int, Query(ge=0, le=0)] = 0,
+) -> CommitListOut:
+    """One commit of the repo by its id (docs/specs/17 §Tìm commit theo id): the full sha or
+    its first 7+ characters, any branch. The answer has the shape of the branch list, with the
+    commit as its one row, so the page picks and queues it the same way. A commit by someone
+    outside the caller's scope is not shown (`hidden` = 1), as in the list. 404 when GitLab
+    knows no such commit, or a short id matches more than one."""
+    wanted = sha.strip().lower()
+    if not SHA.fullmatch(wanted):
+        raise HTTPException(422, "commit id: 7 to 40 hex characters")
+    project = visible_repo(session, principal, project_id)
+    connection = _connection(session, project)
+    try:
+        with _client(box, connection) as client:
+            raw = client.commit(project.external_id, wanted)
+    except GitLabError as exc:
+        raise _gitlab_error(exc, "commit") from None
+    full = str(raw.get("id") or "") if isinstance(raw, dict) else ""
+    # GitLab also resolves a branch or tag name here; a hex-looking one (`deadbeef`) would
+    # answer that ref's head, a commit the reader did not ask for.
+    if not full.startswith(wanted):
+        raise HTTPException(404, "commit not found on GitLab")
+    review = _latest_reviews(session, [full]).get(full)
+    author = _authors(session, {str(raw.get("author_email") or "").lower()}).get(
+        str(raw.get("author_email") or "").lower(), (None, None)
+    )
+    shown = may_request_review(principal, author[0], project.business_project_id)
+    # A hidden commit gives away no more than the list does: neither its full sha nor its date.
+    return CommitListOut(
+        ref=full if shown else wanted,
+        commits=[_row(raw, author, review, principal, project)] if shown else [],
+        hidden=0 if shown else 1,
+        truncated=False,
+        batch_max=settings.review_batch_max,
+        limit=1,
+        scanned=1,
+        read_to=(raw.get("committed_date") or raw.get("created_at")) if shown else None,
+    )
+
+
 @router.post("/repos/{project_id}/commit-states", response_model=list[CommitStateOut])
 def commit_states(
     project_id: int,
