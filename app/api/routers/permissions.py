@@ -689,8 +689,9 @@ def set_permission_set_teams(
     session: SessionDep,
     settings: SettingsDep,
 ) -> SetOut:
-    """Replace the teams given a set (docs/specs/21 §11, built-in sets too since §16): whoever is in such a team now
-    holds it, joiners get it, leavers lose it. Same rules as giving it to people."""
+    """Replace the teams given a set (docs/specs/21 §11, built-in sets too since §16): whoever
+    is in such a team now holds it, joiners get it, leavers lose it. Same rules as giving it
+    to people."""
     row = _get_set(session, set_id)
     wanted = set(body.team_ids)
     known = set(session.scalars(select(Team.id).where(Team.id.in_(wanted)))) if wanted else set()
