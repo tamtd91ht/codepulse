@@ -16,12 +16,8 @@ export interface Me {
   teams: number[];
   /** dự án id -> role (docs/specs/09 "Phân quyền theo dự án"); empty for admins, who have every dự án. */
   projects: Record<string, ProjectRole>;
-  /** Admin > Chạy command is on (COMMAND_RUNS_ENABLED) and this is an admin. */
+  /** Admin > Chạy command is on (COMMAND_RUNS_ENABLED) and this person holds admin.commands. */
   command_runs: boolean;
-  /** Luồng làm việc: lead and above (admin, lead/manager of a team, manager of a dự án). */
-  insights?: boolean;
-  /** Thành viên (per-person evaluation of a team): lead and above too. */
-  members_page?: boolean;
   /** Task Jira (docs/specs/27 §18): Jira is connected. */
   jira_tasks?: boolean;
   /** docs/specs/21: permission key -> scope ("own" | "team" | "project" | "all") or "flag"; read with can(). */

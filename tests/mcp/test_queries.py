@@ -160,6 +160,11 @@ def test_user_scope(env: Env, world: Any) -> None:
         queries.list_findings(s, outsider.principal, user="an@x.vn")
     with pytest.raises(McpError) as err:
         queries.list_findings(s, lead.principal, user="ghost@x.vn")
+    # Not "not_found": a non-admin is not told who exists (docs/specs/21 §17).
+    assert err.value.code == "forbidden"
+    admin = caller_for(s, env.settings, world.admin)
+    with pytest.raises(McpError) as err:
+        queries.list_findings(s, admin.principal, user="ghost@x.vn")
     assert err.value.code == "not_found"
 
 

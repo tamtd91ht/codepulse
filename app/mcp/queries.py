@@ -236,17 +236,20 @@ def resolve_user(session: Session, principal: Principal, user: str | None) -> in
             f"không có quyền xem finding của {text}: quyền xem review của bạn chỉ phủ việc của "
             "chính bạn (bỏ tham số user)",
         )
-    if found is None:
+    if found is None and principal.is_admin:
         raise McpError("not_found", f"không tìm thấy người dùng {text!r} (email hoặc id)")
-    reach = (
+    reach = found is not None and (
         principal.is_admin
         or found in team_reach(principal, "review.view")
         or bool(whole_projects(principal, "review.view"))
     )
-    if not reach:
+    if not reach or found is None:
+        # One answer for "no such person" and "not yours to see" (docs/specs/21 §17): the
+        # tool does not tell a non-admin who exists.
         raise McpError(
             "forbidden",
-            f"không có quyền xem finding của {text}: quyền xem review của bạn không phủ người này",
+            f"không tìm thấy hoặc không có quyền xem finding của {text}: quyền xem review của "
+            "bạn không phủ người này",
         )
     return found
 

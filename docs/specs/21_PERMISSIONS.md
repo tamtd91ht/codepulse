@@ -621,3 +621,10 @@ của dự án họ xem được.
 Duyệt testcase của bộ dùng chung: người giữ `tests.approve` ở **bất kỳ** dự án nào chứa bộ đều duyệt / từ chối được,
 qua nút Duyệt hay qua sửa trạng thái (một luật, `approval.may_approve_suite`; người dùng chốt 2026-12-18). Xoá thì vẫn
 chỉ dự án gốc (spec 30 §3).
+Bổ sung cùng ngày: người được uỷ quyền `admin.people` không đổi / xoá ảnh đại diện của admin, Quản lý tổng, người
+giữ `admin.*` (ảnh của mình và người thường vẫn được). Bot Telegram, khi một tên khớp nhiều người, chỉ nêu tên
+người trong phạm vi xem của người hỏi và người của dự án gắn bot — không bao giờ cả hệ thống. Công cụ MCP trả
+cùng một lỗi `forbidden` cho "không có người này" và "không có quyền xem người này" với người không phải admin.
+`/auth/me` bỏ hai cờ cũ `insights`, `members_page` (frontend đọc `can("insights.view")`, `can("members.view")`);
+giữ `command_runs`, `jira_tasks` (trạng thái máy chủ: bật chạy command, đã kết nối Jira) và `is_admin` (luật
+chỉ-admin).

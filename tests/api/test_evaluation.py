@@ -269,9 +269,19 @@ def test_out_of_range_dates_are_rejected(client: TestClient, world: World, as_us
 
 def test_thanh_vien_is_for_lead_and_above(client: TestClient, world: World, as_user: Any) -> None:
     for who in (world.an, world.binh, world.outsider):
-        assert client.get("/api/v1/auth/me", headers=as_user(who)).json()["members_page"] is False
+        assert (
+            client.get("/api/v1/auth/me", headers=as_user(who))
+            .json()["permissions"]
+            .get("members.view")
+            is None
+        )
     for who in (world.lead, world.manager, world.admin):
-        assert client.get("/api/v1/auth/me", headers=as_user(who)).json()["members_page"] is True
+        assert (
+            client.get("/api/v1/auth/me", headers=as_user(who))
+            .json()["permissions"]
+            .get("members.view")
+            == "flag"
+        )
         res = client.get(f"/api/v1/members/evaluation?{RANGE}", headers=as_user(who))
         assert res.status_code == 200
     # A member's own page stays theirs.

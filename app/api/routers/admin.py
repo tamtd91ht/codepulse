@@ -230,6 +230,16 @@ def _guard_delegated(
         raise HTTPException(403, f"chỉ admin đổi được {what} của người này")
 
 
+def _guard_avatar(session: Session, principal: Principal, settings: Settings, user: User) -> None:
+    """docs/specs/21 §17: a delegated admin.people changes their own avatar and a plain
+    person's, never that of an admin, a Quản lý tổng or another holder of admin.*."""
+    _guard_admin_target(principal, user, settings)
+    if principal.is_admin or user.id == principal.user_id:
+        return
+    if _privileged(session, settings, user):
+        raise HTTPException(403, "chỉ admin đổi được ảnh đại diện của người này")
+
+
 def _keeps_an_admin(session: Session, settings: Settings, leaving: int) -> bool:
     """docs/specs/21 §3 rule 5: at least one active admin must remain once `leaving` is no
     longer one (deactivated, re-emailed or removed)."""
@@ -1504,7 +1514,7 @@ def _store_avatar(
     session: Session, principal: Principal, user_id: int, data: bytes, settings: Settings
 ) -> AdminUserOut:
     user = _get(session, User, user_id, "user")
-    _guard_admin_target(principal, user, settings)
+    _guard_avatar(session, principal, settings, user)
     actor = principal.user_id
     try:
         name = avatars.save(settings.avatar_dir, user.id, data, settings.avatar_max_kb)
@@ -1537,7 +1547,7 @@ def delete_avatar(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AdminUserOut:
     user = _get(session, User, user_id, "user")
-    _guard_admin_target(principal, user, settings)
+    _guard_avatar(session, principal, settings, user)
     if user.avatar_file is not None:
         user.avatar_file = None
         audit(session, principal.user_id, "user.avatar_remove", f"user:{user.id}")

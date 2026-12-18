@@ -261,10 +261,6 @@ def me(
         # Admin > Chạy command (COMMAND_RUNS_ENABLED): whoever holds admin.commands, as the
         # endpoints (app/api/routers/commands.py) require.
         "command_runs": principal.can("admin.commands") and settings.command_runs_enabled,
-        # Luồng làm việc: lead and above (app/api/security.require_insights).
-        "insights": principal.can("insights.view"),
-        # Thành viên: lead and above too (app/api/security.require_members_page).
-        "members_page": principal.can("members.view"),
         # Task Jira (docs/specs/27 §18): shown once Jira is connected.
         "jira_tasks": (principal.can("jira.view") or principal.can("jira.admin"))
         and _jira_connected(session, settings),

@@ -268,10 +268,20 @@ def test_luong_lam_viec_is_for_lead_and_above(
     for who in (world.an, world.binh, world.outsider):  # members, a dự án viewer
         for path in paths:
             assert client.get(path, headers=as_user(who)).status_code == 403, (who.id, path)
-        assert client.get("/api/v1/auth/me", headers=as_user(who)).json()["insights"] is False
+        assert (
+            client.get("/api/v1/auth/me", headers=as_user(who))
+            .json()["permissions"]
+            .get("insights.view")
+            is None
+        )
     for who in (world.lead, world.manager, world.admin):
         assert client.get(paths[0], headers=as_user(who)).status_code == 200
-        assert client.get("/api/v1/auth/me", headers=as_user(who)).json()["insights"] is True
+        assert (
+            client.get("/api/v1/auth/me", headers=as_user(who))
+            .json()["permissions"]
+            .get("insights.view")
+            == "flag"
+        )
     # A manager of a dự án is above a member too.
     db_session.execute(
         update(ProjectGrant).where(ProjectGrant.user_id == world.binh.id).values(role="manage")

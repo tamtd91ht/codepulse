@@ -275,7 +275,12 @@ def test_an_archived_set_is_kept_but_given_to_nobody_new(
     put_away = client.post(f"{SETS}/{sid}/archive", json={"archived": True}, headers=admin)
     assert put_away.status_code == 200 and put_away.json()["archived"] is True
     # Its holder keeps it; nobody new gets it, by any of the three ways.
-    assert client.get(f"{API}/auth/me", headers=as_user(world.an)).json()["insights"] is True
+    assert (
+        client.get(f"{API}/auth/me", headers=as_user(world.an))
+        .json()["permissions"]
+        .get("insights.view")
+        == "flag"
+    )
     more = {"user_ids": [world.an.id, world.binh.id]}
     assert client.put(users, json=more, headers=admin).status_code == 409
     teams = client.put(f"{SETS}/{sid}/teams", json={"team_ids": [world.mobile.id]}, headers=admin)

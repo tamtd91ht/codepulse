@@ -200,6 +200,38 @@ def test_a_delegated_people_admin_removes_no_one_holding_power(
     assert res.status_code == 403
 
 
+def test_a_delegated_people_admin_keeps_off_the_avatar_of_someone_with_power(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    give(db_session, world.binh, {"admin.people": "flag"})
+    binh = as_user(world.binh)
+    privileged(db_session, world.outsider)
+    assert client.delete(f"{API}/users/{world.outsider.id}/avatar", headers=binh).status_code == 403
+    # A plain person's avatar, and one's own, stay theirs to change.
+    assert client.delete(f"{API}/users/{world.lead.id}/avatar", headers=binh).status_code == 200
+    assert client.delete(f"{API}/users/{world.binh.id}/avatar", headers=binh).status_code == 200
+
+
+def test_only_an_admin_links_a_telegram_account(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """The bot knows its sender by the Telegram account: linking one to someone else would let
+    its owner act as them (docs/specs/21 §17)."""
+    from app.models import Account
+
+    give(db_session, world.binh, {"admin.people": "flag"})
+    tg = Account(kind="telegram", external_key="424242", user_id=None)
+    db_session.add(tg)
+    db_session.flush()
+    url = f"{API}/accounts/{tg.id}/user"
+    binh = as_user(world.binh)
+    assert client.put(url, json={"user_id": world.lead.id}, headers=binh).status_code == 403
+    res = client.put(url, json={"user_id": world.lead.id}, headers=as_user(world.admin))
+    assert res.status_code == 200, res.text
+    # Unlinking stays open to the delegate.
+    assert client.put(url, json={"user_id": None}, headers=binh).status_code == 200
+
+
 # -- the keys that replaced admin-by-role ----------------------------------------------------------
 
 

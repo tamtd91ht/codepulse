@@ -29,7 +29,13 @@ from redis import Redis
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.access import may_request_review, may_rerun, reviewable_people, work_scope
+from app.api.access import (
+    may_request_review,
+    may_rerun,
+    project_people,
+    reviewable_people,
+    work_scope,
+)
 from app.api.audit import audit
 from app.api.personal import at_least, covers_person, person_scope
 from app.api.routers.evaluation import load_review_facts
@@ -751,7 +757,12 @@ class BotService:
             return matches[0]
         if len(matches) > 1:
             # Only names the sender may see or review are spelled out (or sent to the resolver).
-            visible = None if self._manages(me) else person_scope(self._s, me, key)
+            visible = person_scope(self._s, me, key)
+            if visible is not None and self._manages(me):
+                # Reviews of anyone's work in the bot's dự án: its people, never the whole
+                # system's names (docs/specs/21 §17).
+                bp = self._bot.business_project_id
+                visible = visible | (project_people(self._s, {bp}) if bp is not None else set())
             shown = [u for u in matches if visible is None or u.id in visible]
             picked = self._resolver.pick(
                 "user", hint, [f"{u.full_name or ''} · {u.primary_email or ''}" for u in shown]
