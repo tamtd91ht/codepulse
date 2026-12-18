@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.api.routers import docstudio as router_module
@@ -20,6 +20,7 @@ from app.models import (
     BizImport,
     PermissionSet,
     PermissionSetItem,
+    ProjectGrant,
     TestCase,
     UserPermissionSet,
 )
@@ -403,6 +404,13 @@ def test_outsider_sees_nothing(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
     bp = world.project.business_project_id
+    # The world gives everyone a view grant: take the outsider's away first.
+    db_session.execute(
+        delete(ProjectGrant).where(
+            ProjectGrant.business_project_id == bp, ProjectGrant.user_id == world.outsider.id
+        )
+    )
+    db_session.commit()
     out = as_user(world.outsider)
     assert client.get(f"{API}/{bp}/kb", headers=out).status_code == 404
     assert (
