@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    LargeBinary,
     Numeric,
     String,
     UniqueConstraint,
@@ -215,3 +216,29 @@ class BizAutomationTarget(TimestampMixin, Base):
     target_branch: Mapped[str]  # the MR goes to it; never written directly
     folder: Mapped[str]  # where the scripts go; only files under it are kept
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class BizImportImage(Base):
+    """A screenshot as an import's source (docs/specs/35 §4): uploaded first (`import_id`
+    empty), attached when the import is asked for, read by the model through its Read tool;
+    removed when the import is applied or dropped. One person's images never attached are
+    removed after a day."""
+
+    __tablename__ = "biz_import_images"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE"), index=True
+    )
+    import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_imports.id", ondelete="CASCADE"), index=True
+    )
+    uploaded_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    name: Mapped[str]
+    mime: Mapped[str]  # image/png, image/jpeg, image/webp, image/gif (checked from the bytes)
+    size: Mapped[int]
+    position: Mapped[int] = mapped_column(server_default="0", default=0)
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

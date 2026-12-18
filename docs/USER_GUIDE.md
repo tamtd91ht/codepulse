@@ -170,6 +170,10 @@ lịch sử.
 
 **1. Import nghiệp vụ** (tab *Import*)
 1. Thêm tối đa 5 nguồn: file (docx, pdf, xlsx, md, txt), link (wiki, GitLab, trang công khai), văn bản dán.
+   Thêm được tối đa 5 **ảnh chụp màn hình** (PNG, JPEG, WebP, GIF, mỗi ảnh ≤ 5 MB): chọn ở ô file, kéo thả vào
+   form, hoặc chụp rồi dán thẳng (Ctrl+V) vào form. Ảnh hiện thu nhỏ kèm nút bỏ. AI đọc nội dung ảnh (màn hình,
+   sơ đồ, bảng) như một nguồn. Ảnh chưa gửi tự xoá sau một ngày; ảnh đã gửi bị xoá khi import được duyệt hoặc
+   bị bỏ, danh sách nguồn chỉ giữ tên ảnh.
    Có thể ghi chú cho AI, ví dụ "chỉ lấy module Thanh toán".
 2. AI tách nguồn thành mục và so với kho hiện có. Mỗi mục có một nhãn: **Mới**, **Thay đổi**, **Trùng**,
    **Mâu thuẫn**. Mục đã có trong kho hiện kèm nội dung cũ để so sánh. AI có thể gắn nhãn sai: bạn đổi nhãn

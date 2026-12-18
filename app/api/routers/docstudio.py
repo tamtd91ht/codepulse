@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rq import Queue
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 from starlette.concurrency import run_in_threadpool
@@ -36,7 +36,6 @@ from app.commands import catalog as command_catalog
 from app.commands.jobs import job_id, job_timeout_s
 from app.config import Settings, get_settings
 from app.crypto import SecretBox
-from app.docs import service as docs_service
 from app.docs import synthesis
 from app.docstudio import ai, automation, exports, jobs, kb, templates, trace
 from app.docstudio import service as ds
@@ -46,6 +45,7 @@ from app.models import (
     BizDoc,
     BizDocComment,
     BizImport,
+    BizImportImage,
     BizTemplate,
     BizVersion,
     BusinessProject,
@@ -131,6 +131,7 @@ class RollbackIn(BaseModel):
 class ImportIn(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
     files: list[FileIn] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
+    # Screenshots uploaded with POST /docstudio/{bp}/images, in the order given.
     image_ids: list[int] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
     instruction: str | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
 
@@ -852,8 +853,6 @@ def create_import(
     for url in urls:
         if not url.startswith(("http://", "https://")):
             raise HTTPException(422, f"link không hợp lệ: {url[:80]}")
-    if body.image_ids and not docs_service.may_edit(principal, bp_id):
-        raise HTTPException(403, "ảnh chụp làm nguồn cần quyền sửa tài liệu dự án (docs.edit)")
     _llm_allowed(session, bp_id)
     ds.check_quota(session, principal.user_id)
     _budget(session, settings)
@@ -864,7 +863,7 @@ def create_import(
         input={
             "urls": urls,
             "files": [f.model_dump() for f in body.files],
-            "images": list(dict.fromkeys(body.image_ids)),
+            "images": len(set(body.image_ids)),
             "instruction": (body.instruction or "").strip() or None,
         },
         requested_by=principal.user_id,
@@ -872,17 +871,168 @@ def create_import(
     )
     session.add(row)
     session.flush()
+    _attach_images(session, principal, row, list(dict.fromkeys(body.image_ids)))
     audit(
         session,
         principal.user_id,
         "docstudio.run",
         f"biz_import:{row.id}",
         business_project_id=bp_id,
-        sources=len(urls) + len(body.files) + len(body.image_ids),
+        sources=len(urls) + len(body.files) + len(set(body.image_ids)),
     )
     session.commit()
     _enqueue(session, queue, row, "app.docstudio.jobs.import_job", "biz-import")
     return _import_out(session, principal, row)
+
+
+class ImageOut(BaseModel):
+    id: int
+    name: str
+    mime: str
+    size: int
+
+
+def _attach_images(session: Session, principal: Principal, row: BizImport, ids: list[int]) -> None:
+    """One's own screenshots, uploaded for this dự án and not yet used, join the import."""
+    if not ids:
+        return
+    found = {
+        r.id: r
+        for r in session.scalars(
+            select(BizImportImage).where(BizImportImage.id.in_(ids)).with_for_update()
+        )
+    }
+    for position, image_id in enumerate(ids):
+        image = found.get(image_id)
+        if (
+            image is None
+            or image.import_id is not None
+            or image.uploaded_by != principal.user_id
+            or image.business_project_id != row.business_project_id
+        ):
+            raise HTTPException(422, "ảnh không còn: tải lại ảnh")
+        image.import_id, image.position = row.id, position
+
+
+def _drop_images(session: Session, import_id: int) -> None:
+    """An import that ended keeps its sources' names (`sources`); the bytes go."""
+    session.execute(delete(BizImportImage).where(BizImportImage.import_id == import_id))
+
+
+def _staged_image(session: Session, principal: Principal, image_id: int) -> BizImportImage:
+    """Only one's own screenshot, still waiting to be sent (the form's preview)."""
+    row = session.get(BizImportImage, image_id)
+    if (
+        row is None
+        or row.import_id is not None
+        or row.uploaded_by != principal.user_id
+        or not ds.may_use(principal, row.business_project_id)
+    ):
+        raise HTTPException(404, "image not found")
+    return row
+
+
+def _staged_count(session: Session, user_id: int) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(BizImportImage)
+            .where(BizImportImage.uploaded_by == user_id, BizImportImage.import_id.is_(None))
+        )
+        or 0
+    )
+
+
+@router.post("/docstudio/{bp_id}/images", response_model=ImageOut, status_code=201)
+async def upload_image(
+    bp_id: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    filename: Annotated[str, Query(max_length=255)] = "",
+) -> ImageOut:
+    """A screenshot as an import source (raw bytes: PNG, JPEG, WebP, GIF ≤ 5 MB), kept until
+    it is sent with an import (a day at most) and then until that import ends."""
+
+    def allowed() -> None:
+        ds.project_for(session, principal, bp_id, use=True)
+        if _staged_count(session, principal.user_id) >= synthesis.STAGED_PER_USER:
+            raise HTTPException(429, "quá nhiều ảnh chưa gửi: bắt đầu import hoặc bỏ bớt ảnh")
+        session.commit()  # no transaction held while the body streams in
+
+    await run_in_threadpool(allowed)
+    limit = synthesis.IMAGE_MAX_BYTES
+    too_big = f"ảnh lớn hơn {limit // (1024 * 1024)} MB"
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(413, too_big)
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > limit:
+            raise HTTPException(413, too_big)
+    mime = synthesis.image_mime(bytes(data[:16]))
+    if mime is None:
+        raise HTTPException(422, "chỉ nhận ảnh PNG, JPEG, WebP, GIF")
+    image = bytes(data)
+    del data
+
+    def store() -> ImageOut:
+        ds.project_for(session, principal, bp_id, use=True)
+        now = datetime.now(UTC)
+        session.get(User, principal.user_id, with_for_update=True)  # one count at a time
+        # One's own images never sent with an import go after a day.
+        session.execute(
+            delete(BizImportImage).where(
+                BizImportImage.uploaded_by == principal.user_id,
+                BizImportImage.import_id.is_(None),
+                BizImportImage.created_at < now - synthesis.STAGED_KEEP,
+            )
+        )
+        staged = _staged_count(session, principal.user_id)
+        if staged >= synthesis.STAGED_PER_USER:
+            raise HTTPException(429, "quá nhiều ảnh chưa gửi: bắt đầu import hoặc bỏ bớt ảnh")
+        raw = filename.replace("\\", "/").rsplit("/", 1)[-1]
+        name = " ".join("".join(ch for ch in raw if ch.isprintable()).split())[:120]
+        row = BizImportImage(
+            business_project_id=bp_id,
+            uploaded_by=principal.user_id,
+            name=name or f"Ảnh chụp {now:%H%M%S}-{staged + 1}",
+            mime=mime,
+            size=len(image),
+            data=image,
+            created_at=now,
+        )
+        session.add(row)
+        session.commit()
+        return ImageOut(id=row.id, name=row.name, mime=row.mime, size=row.size)
+
+    return await run_in_threadpool(store)
+
+
+@router.get("/docstudio/images/{image_id}")
+def get_image(image_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
+    """One's own screenshot not yet sent (its type checked when uploaded); once sent, the
+    import keeps only its name."""
+    row = _staged_image(session, principal, image_id)
+    data = session.scalar(select(BizImportImage.data).where(BizImportImage.id == row.id))
+    return Response(
+        content=data or b"",
+        media_type=row.mime,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, max-age=600",
+        },
+    )
+
+
+@router.delete("/docstudio/images/{image_id}", status_code=204)
+def delete_image(image_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
+    """Take back a screenshot not yet sent with an import."""
+    row = _staged_image(session, principal, image_id)
+    session.delete(row)
+    session.commit()
 
 
 @router.get("/docstudio/imports/{import_id}", response_model=ImportOut)
@@ -1011,6 +1161,7 @@ def approve_import(
     )
     row.items = items
     row.status = "applied"
+    _drop_images(session, row.id)
     row.applied_version = version.number
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
     row.decision_note = (body.note or "").strip() or None
@@ -1061,6 +1212,7 @@ def discard_import(import_id: int, principal: CurrentPrincipal, session: Session
         raise HTTPException(409, "import đã kết thúc")
     row.status = "discarded"
     row.finished_at = row.finished_at or datetime.now(UTC)
+    _drop_images(session, row.id)
     audit(
         session,
         principal.user_id,

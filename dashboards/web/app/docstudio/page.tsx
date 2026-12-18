@@ -61,6 +61,13 @@ const pollDoc = (latest?: DocDetail) => (latest?.running ? 4000 : 0);
 const refreshProjects = () => mutateGlobal("/docstudio/projects");
 const SOURCE_CHARS = 60_000; // one source, as the server takes it (synthesis.SOURCE_CHARS)
 const MAX_SOURCES = 5;
+const MAX_IMAGES = 5; // screenshots, counted apart from the other sources (as the server does)
+const IMAGE_MAX_MB = 5;
+const isImage = (f: File) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(f.name);
+const sizeText = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+/** A screenshot uploaded for the next import, with a local preview. */
+type Shot = { id: number; name: string; size: number; preview: string };
 
 export default function DocStudioPage() {
   // useSearchParams needs a Suspense boundary in Next 16.
@@ -324,6 +331,7 @@ interface Source {
 
 function NewImport({ project, onMade }: { project: StudioProject; onMade: (id: number) => void }) {
   const [files, setFiles] = useState<Source[]>([]);
+  const [shots, setShots] = useState<Shot[]>([]);
   const [urls, setUrls] = useState("");
   const [paste, setPaste] = useState("");
   const [instruction, setInstruction] = useState("");
@@ -336,21 +344,87 @@ function NewImport({ project, onMade }: { project: StudioProject; onMade: (id: n
     .filter(Boolean);
   const count = files.length + urlList.length + (paste.trim() ? 1 : 0);
 
-  async function add(input: HTMLInputElement) {
-    const list = input.files;
-    if (!list) return;
+  // Previews are local blob URLs: freed when the form goes away.
+  const previews = useRef<string[]>([]);
+  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
+  const free = (url: string) => {
+    URL.revokeObjectURL(url);
+    previews.current = previews.current.filter((u) => u !== url);
+  };
+  // The latest count, for uploads started before the previous ones are listed.
+  const shotCount = useRef(0);
+  shotCount.current = shots.length;
+
+  /** Screenshots go to the image store, other files are read to text on the server. */
+  async function addFiles(picked: File[]) {
+    if (!picked.length) return;
     setBusy(true);
-    try {
-      for (const f of Array.from(list).slice(0, Math.max(0, MAX_SOURCES - count))) {
+    setMessage(null);
+    const notes: string[] = [];
+    const images = picked.filter(isImage);
+    const room = Math.max(0, MAX_IMAGES - shotCount.current);
+    if (images.length > room) notes.push(`Tối đa ${MAX_IMAGES} ảnh mỗi lần: bỏ qua ${images.length - room} ảnh.`);
+    for (const f of images.slice(0, room)) {
+      if (f.size > IMAGE_MAX_MB * 1024 * 1024) {
+        notes.push(`${f.name}: ảnh lớn hơn ${IMAGE_MAX_MB} MB.`);
+        continue;
+      }
+      try {
+        // A pasted screenshot has no useful name ("image.png"): the server names it.
+        const name = /^image\.\w+$/i.test(f.name) ? "" : f.name;
+        const out = await api.postRaw<{ id: number; name: string; size: number }>(
+          `/docstudio/${project.id}/images?filename=${encodeURIComponent(name)}`,
+          f,
+        );
+        const preview = URL.createObjectURL(f);
+        previews.current.push(preview);
+        shotCount.current += 1;
+        setShots((prev) => [...prev, { id: out.id, name: out.name, size: out.size, preview }]);
+      } catch (e) {
+        notes.push(`${f.name}: ${errorText(e)}`);
+      }
+    }
+    const others = picked.filter((f) => !isImage(f));
+    const left = Math.max(0, MAX_SOURCES - count);
+    if (others.length > left) notes.push(`Tối đa ${MAX_SOURCES} nguồn mỗi lần: bỏ qua ${others.length - left} file.`);
+    for (const f of others.slice(0, left)) {
+      try {
         const out = await api.postRaw<Source>(`/docstudio/${project.id}/extract?filename=${encodeURIComponent(f.name)}`, f);
         setFiles((prev) => [...prev, { ...out, name: out.name.slice(0, 200) }]);
+      } catch (e) {
+        notes.push(`${f.name}: ${errorText(e)}`);
       }
-    } catch (e) {
-      setMessage(errorText(e));
-    } finally {
-      input.value = ""; // the same file can be chosen again after removing it
-      setBusy(false);
     }
+    setBusy(false);
+    if (notes.length) setMessage(notes.join(" "));
+  }
+
+  async function dropShot(id: number) {
+    const gone = shots.find((x) => x.id === id);
+    if (gone) free(gone.preview);
+    setShots((prev) => prev.filter((x) => x.id !== id));
+    try {
+      await api.delete(`/docstudio/images/${id}`);
+    } catch {
+      /* already gone: unsent screenshots are cleaned up after a day anyway */
+    }
+  }
+
+  function onPaste(e: React.ClipboardEvent) {
+    const images = Array.from(e.clipboardData.files).filter(isImage);
+    if (!images.length) return; // text goes where it was typed
+    e.preventDefault();
+    if (busy) {
+      setMessage("Đợi ảnh trước tải xong rồi dán tiếp.");
+      return;
+    }
+    void addFiles(images);
+  }
+
+  function onDrop(e: React.DragEvent) {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    if (!busy) void addFiles(Array.from(e.dataTransfer.files));
   }
 
   async function start() {
@@ -362,9 +436,12 @@ function NewImport({ project, onMade }: { project: StudioProject; onMade: (id: n
       const out = await api.post<ImportDetail>(`/docstudio/${project.id}/imports`, {
         files: sources,
         urls: urlList,
+        image_ids: shots.map((x) => x.id),
         instruction: instruction.trim() || null,
       });
       setFiles([]);
+      shots.forEach((x) => free(x.preview));
+      setShots([]);
       setUrls("");
       setPaste("");
       setInstruction("");
@@ -376,16 +453,45 @@ function NewImport({ project, onMade }: { project: StudioProject; onMade: (id: n
     }
   }
 
-  const empty = count === 0;
+  const empty = count === 0 && shots.length === 0;
   const tooMany = count > MAX_SOURCES;
   return (
-    <Card title="Import nghiệp vụ mới" subtitle="Tối đa 5 nguồn: file (docx, pdf, xlsx, md, txt), link, văn bản dán." id="studio-new-import">
-      <div className="stack">
+    <Card
+      title="Import nghiệp vụ mới"
+      subtitle="Tối đa 5 nguồn (file docx, pdf, xlsx, md, txt; link; văn bản dán) và 5 ảnh chụp màn hình."
+      id="studio-new-import"
+    >
+      <div className="stack" onPaste={onPaste} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         <Message text={message} onClose={() => setMessage(null)} />
         <label className="adm-field">
-          <span className="small muted">File</span>
-          <input type="file" multiple disabled={busy || count >= MAX_SOURCES} onChange={(e) => add(e.target)} />
+          <span className="small muted">File hoặc ảnh chụp (có thể kéo thả, hoặc dán ảnh bằng Ctrl+V vào khung này)</span>
+          <input
+            type="file"
+            multiple
+            disabled={busy || (count >= MAX_SOURCES && shots.length >= MAX_IMAGES)}
+            onChange={(e) => {
+              const input = e.target;
+              void addFiles(Array.from(input.files ?? [])).finally(() => {
+                input.value = ""; // the same file can be chosen again after removing it
+              });
+            }}
+          />
         </label>
+        {shots.length > 0 && (
+          <ul className="docs-src-shots" aria-label="Ảnh chụp màn hình nguồn">
+            {shots.map((x) => (
+              <li key={x.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element -- a local preview (blob URL) */}
+                <img src={x.preview} alt={x.name} />
+                <span className="small docs-src-shot-name" title={x.name}>
+                  {x.name}
+                </span>
+                <span className="small muted">{sizeText(x.size)}</span>
+                <IconButton icon="close" label={`Bỏ ${x.name}`} size={14} onClick={() => void dropShot(x.id)} disabled={busy} />
+              </li>
+            ))}
+          </ul>
+        )}
         {files.length > 0 && (
           <ul className="small">
             {files.map((f, i) => (

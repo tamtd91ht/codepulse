@@ -10,13 +10,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session, undefer
 
 from app.config import Settings
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, Shot, WebFetch, fetch_all
 from app.docstudio import ai, kb, templates, trace
-from app.models import BizDoc, BizImport, BusinessProject, ProjectDocumentDraftImage
+from app.models import BizDoc, BizImport, BizImportImage, BusinessProject
 from app.review.providers.base import LLMProvider, ReviewPrompt
 
 log = logging.getLogger(__name__)
@@ -77,27 +77,23 @@ def _ask(model: LLMProvider, prompt: ReviewPrompt, shots: list[Shot]) -> Any:
         )
 
 
-def _shots(session: Session, bp_id: int, ids: list[int]) -> list[Shot]:
-    if not ids:
-        return []
-    rows = {
-        r.id: r
-        for r in session.scalars(
-            select(ProjectDocumentDraftImage).where(
-                ProjectDocumentDraftImage.id.in_(ids),
-                ProjectDocumentDraftImage.business_project_id == bp_id,
-            )
-        )
-    }
+def _shots(session: Session, import_id: int) -> list[Shot]:
+    """The import's screenshots, in the order they were given."""
+    rows = session.scalars(
+        select(BizImportImage)
+        .options(undefer(BizImportImage.data))
+        .where(BizImportImage.import_id == import_id)
+        .order_by(BizImportImage.position, BizImportImage.id)
+    )
     return [
         Shot(
-            file=f"img-{n}{IMAGE_EXT.get(rows[i].mime, '.png')}",
-            name=rows[i].name,
-            mime=rows[i].mime,
-            size=rows[i].size,
-            data=rows[i].data,
+            file=f"img-{n}{IMAGE_EXT.get(r.mime, '.png')}",
+            name=r.name,
+            mime=r.mime,
+            size=r.size,
+            data=r.data,
         )
-        for n, i in enumerate((i for i in ids if i in rows), start=1)
+        for n, r in enumerate(rows, start=1)
     ]
 
 
@@ -117,7 +113,7 @@ def run_import(
         return "superseded"
     bp_id = row.business_project_id
     given = dict(row.input or {})
-    shots = _shots(session, bp_id, [int(i) for i in given.get("images") or []])
+    shots = _shots(session, row.id)
     bp = session.get(BusinessProject, bp_id)
     project = bp.name if bp else ""
 
@@ -439,3 +435,24 @@ def doc_job(doc_id: int, requested_at: str) -> str:
                 finished_at=datetime.now(UTC),
             )
             raise
+
+
+FAILED_IMAGES_KEEP = timedelta(days=7)
+
+
+def drop_images(session: Session, now: datetime | None = None) -> int:
+    """Daily (app.retention): screenshots never sent with an import after a day, whoever
+    uploaded them, and those of an import that failed a week ago and was not retried."""
+    now = now or datetime.now(UTC)
+    from app.docs.synthesis import STAGED_KEEP
+
+    failed = select(BizImport.id).where(
+        BizImport.status == "failed", BizImport.finished_at < now - FAILED_IMAGES_KEEP
+    )
+    gone = session.execute(
+        delete(BizImportImage).where(
+            (BizImportImage.import_id.is_(None) & (BizImportImage.created_at < now - STAGED_KEEP))
+            | BizImportImage.import_id.in_(failed)
+        )
+    )
+    return int(getattr(gone, "rowcount", 0) or 0)

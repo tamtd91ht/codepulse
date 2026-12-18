@@ -113,6 +113,8 @@ cờ không phủ hết mọi thứ. Danh sách tài liệu và ma trận hiện
 | GET | `/docstudio/{bp}/kb/versions` · `/kb/compare?a=&b=` | lịch sử, so sánh | view |
 | POST | `/docstudio/{bp}/kb/rollback` `{version}` | rollback | approve |
 | POST | `/docstudio/{bp}/extract?filename=` | chữ của một file tải lên (không lưu) | use |
+| POST | `/docstudio/{bp}/images?filename=` | tải một ảnh chụp làm nguồn import | use |
+| GET/DELETE | `/docstudio/images/{id}` | xem / bỏ ảnh chưa gửi (của mình) | use |
 | GET/POST | `/docstudio/{bp}/imports` | danh sách / tạo import (`urls`, `files`, `images`, `instruction`) | view / use |
 | GET | `/docstudio/imports/{id}` | chi tiết | view |
 | PATCH | `/docstudio/imports/{id}/items` `{items: [{id, decision, label?, resolution?, body?}]}` | chọn từng mục | use (approve khi đang chờ duyệt) |
@@ -127,8 +129,13 @@ cờ không phủ hết mọi thứ. Danh sách tài liệu và ma trận hiện
 | GET/POST/PATCH/DELETE | `/docstudio/targets` | repo automation | view / config |
 | GET | `/docstudio/{bp}/repos` | repo của dự án chọn làm repo automation | view |
 
-Ảnh chụp màn hình làm nguồn import: API nhận `image_ids` (ảnh đã tải qua `/docs/drafts/images`, cần
-`docs.edit`); màn DocStudio hiện nhận file, link, văn bản dán.
+Ảnh chụp màn hình làm nguồn import (bảng `biz_import_images`, migration `f8a0c2e4b6d9`): tải trước qua
+`POST /docstudio/{bp}/images` (body là byte ảnh PNG / JPEG / WebP / GIF ≤ 5 MB, quyền `docstudio.use`), rồi gửi
+`image_ids` khi tạo import (≤ 5, tính riêng với 5 nguồn kia). Ảnh chưa gửi chỉ người tải thấy
+(`GET` / `DELETE /docstudio/images/{id}`), tự xoá sau một ngày (job retention hằng ngày); ảnh đã gửi gắn với
+import, không ai tải lại được, AI đọc qua công cụ Read, và bị xoá khi import được duyệt vào kho, bị bỏ, hoặc lỗi
+quá 7 ngày không chạy lại (import chỉ giữ tên ảnh trong danh sách nguồn). Màn DocStudio
+nhận ảnh qua ô chọn file, kéo thả, hoặc dán (Ctrl+V) vào form import.
 
 ## 8. Kiểm thử
 

@@ -4,7 +4,7 @@ the merge request of automation scripts, traceability flagging what needs writin
 
 import io
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -18,6 +18,7 @@ from app.docstudio import jobs
 from app.models import (
     BizDoc,
     BizImport,
+    BizImportImage,
     PermissionSet,
     PermissionSetItem,
     ProjectGrant,
@@ -193,6 +194,62 @@ def test_import_review_approve_versions_and_rollback(
     assert "15 phút" in next(i for i in now["items"] if i["kind"] == "rule")["body"]
     versions = client.get(f"{API}/{bp}/kb/versions", headers=an).json()
     assert [v["number"] for v in versions] == [3, 2, 1]
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def test_screenshots_as_import_sources(
+    client: TestClient, world: World, as_user: Any, db_session: Session, qa: Any
+) -> None:
+    """docstudio.use is enough (no docs.edit); the model reads them; they go with the import."""
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, binh = as_user(qa), as_user(world.binh)
+    url = f"{API}/{bp}/images"
+    assert client.post(url, content=b"not an image", headers=an).status_code == 422
+    assert client.post(url, content=PNG, headers=binh).status_code == 403
+    first = client.post(url, params={"filename": "man-hinh.png"}, content=PNG, headers=an)
+    assert first.status_code == 201, first.text
+    shot = first.json()
+    assert shot["name"] == "man-hinh.png" and shot["mime"] == "image/png"
+    second = client.post(url, content=PNG, headers=an).json()
+    assert second["name"].startswith("Ảnh chụp")
+    # Someone else's screenshot cannot be attached, nor one uploaded for another dự án.
+    other = client.post(url, content=PNG, headers=as_user(world.admin)).json()
+    stolen = client.post(f"{API}/{bp}/imports", json={"image_ids": [other["id"]]}, headers=an)
+    assert stolen.status_code == 422
+    # Not sent yet: only its uploader sees it; taken back, it is gone.
+    assert client.get(f"{API}/images/{shot['id']}", headers=an).content == PNG
+    assert client.get(f"{API}/images/{shot['id']}", headers=binh).status_code == 404
+    assert client.delete(f"{API}/images/{second['id']}", headers=an).status_code == 204
+
+    made = client.post(f"{API}/{bp}/imports", json={"image_ids": [shot["id"]]}, headers=an)
+    assert made.status_code == 201, made.text
+    again = client.post(f"{API}/{bp}/imports", json={"image_ids": [shot["id"]]}, headers=an)
+    assert again.status_code == 422  # one import per screenshot
+    row = db_session.get(BizImport, made.json()["id"])
+    assert row is not None
+    model = FakeLLMProvider(responder=lambda p: items_answer(), cost_usd=0.01)
+    status = jobs.run_import(
+        db_session,
+        row.id,
+        row.requested_at,
+        web=lambda u: ("", ""),
+        gitlab=lambda conn: None,  # type: ignore[arg-type,return-value]
+        provider=lambda: model,
+        over_budget=lambda: False,
+        audit_cost=lambda cost, name: None,
+    )
+    db_session.expire_all()
+    assert status == "ready"
+    assert model.repo_calls and model.repo_calls[0]["tools"] == ["Read"]
+    out = client.get(f"{API}/imports/{row.id}", headers=an).json()
+    assert [s["name"] for s in out["sources"]] == ["man-hinh.png"]
+    # Sent: the import keeps only the name, nobody fetches the bytes any more.
+    assert client.get(f"{API}/images/{shot['id']}", headers=an).status_code == 404
+    assert client.post(f"{API}/imports/{row.id}/discard", headers=an).status_code == 200
+    assert db_session.scalar(select(BizImportImage).where(BizImportImage.id == shot["id"])) is None
 
 
 def test_conflict_needs_a_resolution(
@@ -420,3 +477,41 @@ def test_outsider_sees_nothing(
     listed = client.get(f"{API}/projects", headers=out).json()
     assert all(p["id"] != bp for p in listed["projects"])
     assert db_session.scalars(select(BizImport)).first() is None
+
+
+def test_old_screenshots_are_purged(db_session: Session, world: World) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    now = datetime(2026, 12, 18, 9, tzinfo=UTC)
+
+    def image(created: datetime, import_id: int | None = None) -> BizImportImage:
+        row = BizImportImage(
+            business_project_id=bp,
+            uploaded_by=None,
+            import_id=import_id,
+            name="x.png",
+            mime="image/png",
+            size=len(PNG),
+            data=PNG,
+            created_at=created,
+        )
+        db_session.add(row)
+        return row
+
+    failed = BizImport(
+        business_project_id=bp,
+        status="failed",
+        input={},
+        requested_at=now - timedelta(days=9),
+        finished_at=now - timedelta(days=8),
+    )
+    db_session.add(failed)
+    db_session.flush()
+    old = image(now - timedelta(days=2))
+    fresh = image(now - timedelta(hours=2))
+    of_failed = image(now - timedelta(days=9), failed.id)
+    db_session.flush()
+    ids = (old.id, fresh.id, of_failed.id)
+    assert jobs.drop_images(db_session, now) == 2
+    left = db_session.scalars(select(BizImportImage.id).where(BizImportImage.id.in_(ids)))
+    assert list(left) == [fresh.id]

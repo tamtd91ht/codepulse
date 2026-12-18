@@ -18,6 +18,7 @@ from app.models.docstudio import (
     BizDoc,
     BizDocComment,
     BizImport,
+    BizImportImage,
     BizTemplate,
     BizVersion,
 )
@@ -148,6 +149,7 @@ __all__ = [
     "BizDoc",
     "BizDocComment",
     "BizImport",
+    "BizImportImage",
     "BizTemplate",
     "BizVersion",
     "BusinessProject",
