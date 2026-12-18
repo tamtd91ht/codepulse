@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.collector.gitlab.client import GitLabClient
 from app.config import Settings
 from app.models import AuditLog, BusinessProject, ReviewKnowledge, ReviewKnowledgeEdit
 from app.review.knowledge import load_for_review
@@ -408,6 +409,8 @@ class FakeGitLab:
 
     def __exit__(self, *exc: object) -> None:
         return None
+
+    root_tree_id = GitLabClient.root_tree_id
 
     def commit(self, project_id: int, sha: str) -> dict[str, Any]:
         return {"id": HEAD}

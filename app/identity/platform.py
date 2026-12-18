@@ -17,9 +17,9 @@ def platform_kind(connection_kind: str | None) -> str:
     return GITHUB_USER if connection_kind == "github" else GITLAB_USER
 
 
-def project_platform_kind(session: Session, project: Project) -> str:
-    """The account kind of the users of the project's source."""
-    if project.connection_id is None:
+def project_platform_kind(session: Session, project: Project | None) -> str:
+    """The account kind of the users of the project's source (GitLab when not known)."""
+    if project is None or project.connection_id is None:
         return GITLAB_USER
     kind = session.scalar(select(Connection.kind).where(Connection.id == project.connection_id))
     return platform_kind(kind)
