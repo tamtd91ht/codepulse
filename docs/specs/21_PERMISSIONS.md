@@ -618,3 +618,6 @@ không gán tài khoản Telegram cho ai (bot nhận người theo tài khoản 
 người giữ là admin, Quản lý tổng hay người giữ `admin.*` — gồm cả bộ Thành viên (mọi người đều giữ): bộ đó
 chỉ admin sửa. Nhật ký gọi MCP (`report.mcp_calls`) của người không phải admin vẫn chỉ gồm lượt gọi về repo
 của dự án họ xem được.
+Duyệt testcase của bộ dùng chung: người giữ `tests.approve` ở **bất kỳ** dự án nào chứa bộ đều duyệt / từ chối được,
+qua nút Duyệt hay qua sửa trạng thái (một luật, `approval.may_approve_suite`; người dùng chốt 2026-12-18). Xoá thì vẫn
+chỉ dự án gốc (spec 30 §3).
