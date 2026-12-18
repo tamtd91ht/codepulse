@@ -1476,3 +1476,103 @@ def test_several_requests_run_at_once(
     again = client.post(url, json={"ids": [closure_id]}, headers=as_user(world.lead)).json()
     assert again["started"] == [] and again["failed"][0]["id"] == closure_id
     assert len(queue.jobs) == 1
+
+
+def test_the_code_is_read_at_the_newest_commit_named_on_any_branch(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    settings: Settings,
+) -> None:
+    """User 2026-12-18 (feedback #4): a fix on a branch that is not the default one is checked on
+    that commit's code, not on the default branch where its files may not exist yet."""
+    reads: list[str] = []
+
+    class BranchOnly(FakeClient):
+        def tree_paths(self, project_id: int, ref: str, limit: int = 5000) -> list[str]:
+            return list(FILES) if ref == FIX else []
+
+        def file_raw(self, project_id: int, path: str, ref: str) -> str:
+            reads.append(ref)
+            if ref != FIX:
+                raise GitLabError("404", status_code=404)
+            return super().file_raw(project_id, path, ref)
+
+    closure_id = ask(client, world, as_user, world.an, [FIX]).json()["id"]
+    run(client, as_user, world.admin, closure_id)
+    token = token_of(db_session, closure_id)
+    at_commit = {**FIXED, "evidence_file": "app/a.py", "evidence_lines": "1"}
+    provider = FakeLLMProvider(lambda p: {"answers": [at_commit]})
+    status = work(db_session, settings, closure_id, token, None, BranchOnly(), provider)
+    assert status == "closed"
+    assert reads and set(reads) == {FIX}
+    prompt = provider.prompts[0].user
+    assert f"CURRENT CODE (commit {FIX[:12]}" in prompt and "key = load_key()" in prompt
+    closure = db_session.get(FindingClosure, closure_id)
+    reason = closure.reason if closure else ""
+    assert f"Code đối chiếu: commit {FIX[:12]} (không rõ đã vào nhánh HEAD chưa)." in (reason or "")
+    assert "CONTAINS THIS CHANGE" in prompt
+
+
+OTHER = "d" * 40
+
+
+class OnTwoBranches(FakeClient):
+    """FIX (older) and OTHER (newer); `contains` says whether OTHER has FIX in its history, and
+    `merged` whether the chosen commit is on the default branch."""
+
+    def __init__(self, contains: bool, merged: bool) -> None:
+        super().__init__()
+        self.contains, self.merged = contains, merged
+        self.reads: list[str] = []
+
+    def commit(self, project_id: int, sha: str) -> dict[str, Any]:
+        if sha == OTHER:
+            return {"id": OTHER, "committed_date": "2026-10-21T10:00:00+00:00"}
+        return super().commit(project_id, sha)
+
+    def merge_base(self, project_id: int, refs: list[str]) -> dict[str, Any]:
+        older, newer = refs
+        if newer == OTHER and older == FIX:
+            return {"id": FIX if self.contains else "e" * 40}
+        if newer == "HEAD":  # the default branch: holds the commit when merged
+            return {"id": older if self.merged else "e" * 40}
+        return {"id": "e" * 40}
+
+    def file_raw(self, project_id: int, path: str, ref: str) -> str:
+        self.reads.append(ref)
+        return super().file_raw(project_id, path, ref)
+
+
+@pytest.mark.parametrize(
+    ("contains", "merged", "read_at", "header", "note"),
+    [
+        (True, True, OTHER, "CONTAINS THIS CHANGE", "đã vào nhánh HEAD"),
+        (False, False, OTHER, "MAY NOT BE IN IT", "không chứa hết các commit đã gửi"),
+    ],
+)
+def test_the_newest_commit_holding_the_others_is_read(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    settings: Settings,
+    contains: bool,
+    merged: bool,
+    read_at: str,
+    header: str,
+    note: str,
+) -> None:
+    # Named newest first: the commit dates decide, not the order typed.
+    closure_id = ask(client, world, as_user, world.an, [OTHER, FIX]).json()["id"]
+    run(client, as_user, world.admin, closure_id)
+    token = token_of(db_session, closure_id)
+    gitlab = OnTwoBranches(contains, merged)
+    provider = FakeLLMProvider(lambda p: {"answers": [GONE]})
+    work(db_session, settings, closure_id, token, None, gitlab, provider)
+    assert gitlab.reads and set(gitlab.reads) == {read_at}
+    prompt = provider.prompts[0].user
+    assert header in prompt and note in prompt
+    closure = db_session.get(FindingClosure, closure_id)
+    assert closure is not None and note in (closure.reason or "")

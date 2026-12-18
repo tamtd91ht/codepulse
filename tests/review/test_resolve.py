@@ -102,9 +102,12 @@ def review_head(
     session.add(commit)
     session.flush()
     with respx.mock(assert_all_called=False) as router, GitLabClient(BASE, "t") as client:
-        router.get(url__regex=r".*/repository/files/.*").mock(
+        # The files exist at the reviewed commit only (a branch's code, user 2026-12-18): read
+        # anywhere else (the default branch), they are not there.
+        router.get(url__regex=rf".*/repository/files/.*ref={HEAD}.*").mock(
             return_value=httpx.Response(200, text="def parse():\n    pass\n")
         )
+        router.get(url__regex=r".*/repository/files/.*").mock(return_value=httpx.Response(404))
         if diff is not None:  # before mount: the first matching route answers
             router.get(url__regex=rf".*/repository/commits/{HEAD}/diff.*").mock(
                 return_value=httpx.Response(200, json=diff)
@@ -250,8 +253,10 @@ def test_current_code_alone_can_prove_a_fix() -> None:
             "confidence": 0.9,
         }
         provider = FakeLLMProvider(lambda p: {"answers": [answer]})
-        result = check(provider, "demo/p", "commit abc", [], [finding], sources=sources)
-        assert "CURRENT CODE" in provider.prompts[0].user
+        result = check(
+            provider, "demo/p", "commit abc", [], [finding], sources=sources, code_at="commit abc"
+        )
+        assert "CURRENT CODE (commit abc; THIS change MAY NOT BE IN IT" in provider.prompts[0].user
         assert "AUTHOR'S ARGUMENT" not in provider.prompts[0].user
         return result.outcomes[0].closes_as
 
@@ -272,8 +277,9 @@ def test_after_a_review_the_current_code_closes_a_fix_no_diff_shows(db_session: 
     review = review_head(db_session, project, provider, auto_close_days=2)
 
     asked = provider.prompts[-1].user
-    assert "CURRENT CODE" in asked and "### File: app/db/query.py" in asked
-    assert "def parse():" in asked  # what the mocked default branch holds
+    assert f"CURRENT CODE (commit {HEAD[:12]}; it CONTAINS THIS CHANGE" in asked
+    assert "### File: app/db/query.py" in asked
+    assert "def parse():" in asked  # what the reviewed commit holds
     assert review.basis is not None and review.basis["auto_close"]["closed"] == [elsewhere.id]
     assert elsewhere.status == "fixed"
     closure = db_session.scalars(select(FindingClosure)).one()

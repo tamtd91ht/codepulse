@@ -88,6 +88,50 @@ def _chronological(fetched: list[Fetched]) -> list[Fetched]:
     )
 
 
+def _is_ancestor(client: Any, project_id: int, older: str, newer: str) -> bool | None:
+    """`older` is in `newer`'s history (merge base of the two is `older`); None: unknown."""
+    ask = getattr(client, "merge_base", None)
+    if ask is None:
+        return None
+    try:
+        base = ask(project_id, [older, newer])
+    except GitLabError:  # NotSupported included; 404: no common history
+        return None
+    found = str((base or {}).get("id") or "") if isinstance(base, dict) else ""
+    return bool(found) and found == older
+
+
+def _code_commit(client: Any, target: "_Target", fetched: "list[Fetched]") -> tuple[str, bool, str]:
+    """(ref, holds every commit named, label) of the code a request is checked on: the newest
+    dated commit named that has all the others in its history (user 2026-12-18: a fix on any
+    branch closes); else the newest dated one, said not to hold them all. The label says whether
+    that commit is on the default branch yet (an `accepted` proposal's reader needs to know)."""
+    order = _chronological(fetched)
+    dated = [c for c in order if c[0] is not None] or order
+    shas = [c[2] for c in dated]
+    holding = None
+    for sha in reversed(shas):  # newest first
+        if all(
+            other == sha or _is_ancestor(client, target.external_id, other, sha)
+            for other in (c[2] for c in fetched)
+        ):
+            holding = sha
+            break
+    ref = holding or shas[-1]
+    merged = _is_ancestor(client, target.external_id, ref, target.ref)
+    where = (
+        f"đã vào nhánh {target.ref}"
+        if merged
+        else f"chưa vào nhánh {target.ref}"
+        if merged is False
+        else f"không rõ đã vào nhánh {target.ref} chưa"
+    )
+    label = f"commit {ref[:12]} ({where})"
+    if holding is None and len(fetched) > 1:
+        label += "; commit này không chứa hết các commit đã gửi"
+    return ref, holding is not None, label
+
+
 def _prepare_commits(fetched: list[Fetched], settings: Settings) -> PreparedDiff:
     """Each commit's diff prepared on its own, its files labelled with the commit (several of
     them: `resolve.diff_text` shows them commit by commit), oldest first."""
@@ -119,7 +163,7 @@ class _Target:
     argument: str | None
     external_id: int
     path: str
-    ref: str  # the default branch: where the argument's claims are checked
+    ref: str  # the default branch: the code checked when no commit is named
     finding_path: str | None
     since: datetime | None
     connection: Connection
@@ -142,9 +186,9 @@ class Sources:
 
     shown: dict[str, str]
     not_shown: dict[str, str]
-    # The finding's file is not on the default branch and no file of its name is left anywhere
-    # in the repo. Information only, never proof: the file may never have been on the default
-    # branch (a branch's new file) or moved under another name.
+    # The finding's file is not at the code's ref (a commit, or the default branch) and no file
+    # of its name is left anywhere in the repo. Information only, never proof: the file may have
+    # been moved under another name.
     gone: list[str] = field(default_factory=list)
 
 
@@ -190,11 +234,14 @@ def gather_sources(
     finding_path: str | None,
     argument: str,
     sensitive_paths: list[str],
+    where: str | None = None,
 ) -> Sources:
-    """The current files a close request is checked on, at `ref` (the default branch): the
+    """The current files a close request is checked on, at `ref` (the newest commit named, or
+    the default branch with none; `where` names it in the notes): the
     finding's own file (always), then with an argument the paths it names and the files whose
     name it names (the tree is walked only for those). Configuration files are shown with
     `mask_config`, source with `mask_code`: never a value."""
+    where = where or f"nhánh {ref}"
     paths, names = _named(argument)
     wanted: list[str] = [finding_path] if finding_path else []
     wanted += [p for p in map(repo_path, paths) if p not in wanted]
@@ -224,7 +271,7 @@ def gather_sources(
             wanted += found[:MAX_PER_NAME]
             if not found:
                 not_shown[name] = (
-                    f"không thấy file nào tên như vậy trên nhánh {ref} (xét tối đa 5000 file)"
+                    f"không thấy file nào tên như vậy tại {where} (xét tối đa 5000 file)"
                 )
     shown: dict[str, str] = {}
     gone: list[str] = []
@@ -236,9 +283,7 @@ def gather_sources(
             raw = client.file_raw(project_id, path, ref)
         except GitLabError as exc:
             missing = getattr(exc, "status_code", None) == 404
-            not_shown[path] = (
-                f"không có trên nhánh {ref}" if missing else "không lấy được từ GitLab"
-            )
+            not_shown[path] = f"không có tại {where}" if missing else "không lấy được từ GitLab"
             if missing and path == finding_path:
                 # Moved (a file of the same name elsewhere: shown) or deleted (none left).
                 file = path.rsplit("/", 1)[-1]
@@ -298,11 +343,19 @@ def run_close_request(
         return "not mine"
     session.refresh(closure)
 
+    checked_at: list[str] = []  # where the code was read, once it was (shown with the verdict)
+
     def decide(status: str, reason: str, *, commit: bool = True, **extra: Any) -> str:
+        tail = f"\nCode đối chiếu: {checked_at[0]}." if checked_at else ""
         done = session.execute(
             update(FindingClosure)
             .where(*_still_mine(closure_id, token))
-            .values(status=status, reason=reason[:1000], decided_at=clock(), **extra)
+            .values(
+                status=status,
+                reason=reason[: 1000 - len(tail)] + tail,
+                decided_at=clock(),
+                **extra,
+            )
             .execution_options(synchronize_session=False)
         )
         if not getattr(done, "rowcount", 0):
@@ -378,15 +431,25 @@ def run_close_request(
                     break
                 title = str(info.get("title") or "") if isinstance(info, dict) else ""
                 diff = list(client.commit_diff(target.external_id, sha))
-                fetched.append((when, position, sha, title, diff))
+                full = (
+                    str(info.get("id") or info.get("sha") or sha) if isinstance(info, dict) else sha
+                )
+                fetched.append((when, position, full, title, diff))
+            # The code where the fix is: the newest commit named, on whatever branch it lives
+            # (user 2026-12-18: a fix on any branch closes); the default branch with no commit.
+            if fetched:
+                code_ref, code_has_change, code_at = _code_commit(client, target, fetched)
+            else:
+                code_ref, code_has_change, code_at = target.ref, False, f"nhánh {target.ref}"
             sources = (
                 gather_sources(
                     client,
                     target.external_id,
-                    target.ref,
+                    code_ref,
                     target.finding_path,
                     target.argument or "",
                     settings.sensitive_paths,
+                    where=code_at,
                 )
                 if refused is None and (target.argument or target.finding_path)
                 else Sources({}, {})
@@ -395,6 +458,7 @@ def run_close_request(
         return decide("failed", f"GitLab: {str(exc)[:200]}")
     if refused is not None:
         return decide("unmet", refused)
+    checked_at.append(code_at)
     prepared = _prepare_commits(fetched, settings)
     ordered_shas = [sha for _, _, sha, _, _ in _chronological(fetched)] or target.shas
     if (
@@ -435,6 +499,8 @@ def run_close_request(
         not_shown=sources.not_shown,
         claims=target.claims,
         deleted=prepared.deleted,
+        code_at=code_at,
+        code_has_change=code_has_change,
     )
     if checked.call is not None:
         # Paid whatever comes next: recorded and committed before anything else can fail. The
@@ -503,9 +569,9 @@ def run_close_request(
         ),
         "partial": "Mới xử lý được một phần",
         "not_fixed": (
-            f"Phản biện chưa được code trên nhánh {target.ref} chứng minh"
+            "Phản biện chưa được code chứng minh"
             if target.argument and not target.shas
-            else f"Các commit này chưa sửa lỗi và code hiện tại trên nhánh {target.ref} vẫn còn lỗi"
+            else "Các commit này chưa sửa lỗi và code đối chiếu vẫn còn lỗi"
         ),
     }[outcome.verdict]
     return decide(

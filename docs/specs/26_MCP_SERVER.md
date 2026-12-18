@@ -210,6 +210,15 @@ Mỗi dòng một thành viên (trong phạm vi + bộ lọc), có dòng tổng:
     **không** phải bằng chứng: file có thể chưa từng lên nhánh mặc định (file mới của nhánh/MR
     chưa merge) hoặc đã dời và đổi tên. Muốn đóng vì file bị xoá ở commit khác thì gửi kèm chính
     commit xoá file đó.
+
+> **[Quyết định]** (user 2026-12-18, phản ánh #4) Sửa ở nhánh nào cũng được đóng. Code hiện tại
+> (CURRENT CODE) của một yêu cầu đóng được đọc **tại commit mới nhất được gửi** (theo ngày commit),
+> nằm trên nhánh nào cũng vậy, không đọc ở nhánh mặc định nữa: file chỉ có trên nhánh phụ (chưa merge)
+> vẫn được xem. Không gửi commit (chỉ phản biện) thì đọc ở nhánh mặc định như trước. Tự đóng sau review
+> đọc code tại commit vừa review. Lý do kết quả kiểm (đóng, đề xuất, chưa đủ điều kiện) luôn kết thúc
+> bằng dòng `Code đối chiếu: commit <sha12>.` (hoặc `nhánh <tên>.`); ghi chú FILES NOT SHOWN nói "không
+> có tại commit …" thay cho "không có trên nhánh mặc định". Yêu cầu đã bị đánh giá theo cách cũ: bấm
+> **Chạy review** để kiểm lại.
 - Finding có **file của chính nó** bị các commit của yêu cầu xoá (FILES DELETED) là `fixed`,
   bằng chứng là đường dẫn file (không cần dòng). Model chỉ được trả khác khi code hiện tại cho
   thấy đoạn lỗi còn ở file khác. Hệ thống chỉ nhận bằng chứng này khi đường dẫn bằng chứng

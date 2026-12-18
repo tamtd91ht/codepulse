@@ -5,11 +5,12 @@ One no-tool call: the change's diff and the findings as they were stored (title,
 file:lines, the 40-line excerpt). The old code is never reviewed again: the question is only
 whether each finding is fixed, by THIS diff or in the current code. Used two ways:
 - after a review (AUTO_CLOSE_FINDINGS on): the repo's open critical/high findings from the last
-  AUTO_CLOSE_DAYS days, those in the files the change touched first, with the current code of
-  their files on the default branch (AUTO_SOURCE_FILES of them, user 2026-11-06: a finding
-  fixed by another commit, its lines no longer in any diff, closes too);
+  AUTO_CLOSE_DAYS days, those in the files the change touched first, with the code of their
+  files at the reviewed commit (AUTO_SOURCE_FILES of them, user 2026-11-06: a finding fixed by
+  another commit, its lines no longer in any diff, closes too);
 - on request (POST /findings/{id}/close-requests): one finding against the commits named and/or
-  the author's argument, with the repository's current code (the finding's file, always, and
+  the author's argument, with the code at the newest commit named, or on the default branch
+  with no commit (user 2026-12-18: a fix on any branch closes; the finding's file, always, and
   the files the argument names; no value ever shown: app/review/masking.py). The current file
   settles a fix the commits' diff cannot show (user 2026-11-06): the flagged lines deleted by
   another commit, or the code rewritten since; nobody traces the commits one by one.
@@ -80,7 +81,9 @@ file after that commit: judge the file as the LAST commit touching it leaves it 
 may finish, or undo, an earlier one's fix), and give `evidence_lines` from the block of that
 commit.
 
-CURRENT CODE, when given, holds files of the default branch as they are now: the findings' own
+CURRENT CODE, when given, holds files as they are where its header says (the newest commit of
+THIS change, whatever branch it is on, or the default branch when there is no commit): the
+findings' own
 files (after a review, those of the first findings; for a request to close one finding, its
 file and, with an argument, the files the argument names). The
 flagged lines may have left the diff: deleted by another commit, or the code rewritten since the
@@ -93,12 +96,15 @@ lines move):
   other place in the code shown still does what the finding describes. Give `evidence_file` and
   `evidence_lines` in CURRENT CODE (the lines that are now correct, or around where the flagged
   code was) and say in `reason` that the current code proves it;
-- a fix shown in THIS diff counts even when CURRENT CODE still has the old code (the change
-  may not be merged yet); answer "not_fixed" only when neither THIS diff nor the CURRENT CODE
-  shows it fixed;
+- when the CURRENT CODE header says it CONTAINS THIS CHANGE, it is the final state of the fix:
+  flagged code still there (the same place or another the finding describes) means "partial" or
+  "not_fixed", whatever THIS diff shows;
+- when the header says THIS change MAY NOT BE IN IT, a fix shown in THIS diff counts even when
+  CURRENT CODE still has the old code (the change may not be there yet); answer "not_fixed"
+  only when neither THIS diff nor the CURRENT CODE shows it fixed;
 - a finding whose file is not in CURRENT CODE is judged on THIS diff alone;
-- the finding's file listed in FILES NOT SHOWN as not on the default branch, but not in FILES
-  DELETED, may have been moved or renamed, or never merged: that alone proves nothing (the code
+- the finding's file listed in FILES NOT SHOWN as not found there, but not in FILES
+  DELETED, may have been moved or renamed: that alone proves nothing (the code
   may live on elsewhere); judge the files of the same name shown in CURRENT CODE, or the diff.
 
 FILES DELETED lists files THIS change removes whole (their content is not shown: an empty diff
@@ -328,6 +334,8 @@ def build_prompt(
     not_shown: dict[str, str] | None = None,
     claims: str | None = None,
     deleted: Sequence[str] = (),
+    code_at: str = "default branch",
+    code_has_change: bool = False,
 ) -> ReviewPrompt:
     paths = {f.file_path for f in findings if f.file_path}
     tag = secrets.token_hex(6)
@@ -351,14 +359,16 @@ def build_prompt(
             f"END-ARGUMENT-{tag}"
         )
     if argument or sources is not None:
-        # A close request: the default branch as it is now (the finding's file at least).
+        # The finding's file at least, where `code_at` says (a commit, or the default branch).
         shown = "\n\n".join(
             f"### File: {p}\n"
             + "\n".join(f"{n:>5} {line}" for n, line in enumerate(text.splitlines(), 1))
             for p, text in (sources or {}).items()
         )
         parts.append(
-            f"CURRENT CODE (default branch, line numbers as shown):\nBEGIN-CODE-{tag}\n"
+            f"CURRENT CODE ({redact(code_at)}; "
+            + ("it CONTAINS THIS CHANGE" if code_has_change else "THIS change MAY NOT BE IN IT")
+            + f"; line numbers as shown):\nBEGIN-CODE-{tag}\n"
             f"{shown or '(không có file nào)'}\nEND-CODE-{tag}"
         )
         if not_shown:
@@ -389,9 +399,9 @@ def current_files(
     max_chars: int = AUTO_SOURCE_CHARS,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """(shown, not_shown): the files at `paths` (in that order, each once) as `fetch` reads them
-    from the default branch, masked like the files of a close request (no value ever sent:
+    (at the reviewed commit), masked like the files of a close request (no value ever sent:
     app/review/masking.py), at most `max_files` and `max_chars` together. `fetch` raises
-    GitLabError (404: not on the branch)."""
+    GitLabError (404: not at that commit)."""
     from app.collector.gitlab.client import GitLabError
     from app.review.masking import is_config, mask_code, mask_config
 
@@ -405,7 +415,7 @@ def current_files(
             raw = fetch(path)
         except GitLabError as exc:
             not_shown[path] = (
-                "không có trên nhánh mặc định"
+                "không có tại commit này"
                 if getattr(exc, "status_code", None) == 404
                 else "không lấy được từ GitLab"
             )
@@ -468,18 +478,33 @@ def check(
     not_shown: dict[str, str] | None = None,
     claims: str | None = None,
     deleted: Sequence[str] = (),
+    code_at: str = "default branch",
+    code_has_change: bool = False,
 ) -> CheckResult:
     """Ask once; never raises for the model's failures (the findings simply stay open).
     `argument` / `sources`: a close request's case and the current files it is checked on
     (the finding's file even without an argument: a fix the diff cannot show is proven there);
-    `claims`: what an MCP request says it changed and tested (author_claims), never trusted."""
+    `claims`: what an MCP request says it changed and tested (author_claims), never trusted;
+    `code_at`: where `sources` were read ("commit abc123456789", "default branch prod");
+    `code_has_change`: that code holds every commit of THIS change (it is the fix's final state,
+    so old code still in it is no fix)."""
     # `deleted`: files the change deletes whole: a finding in one of them is fixed.
     if not findings or not (files or argument or sources or deleted):
         return CheckResult([], None)
     try:
         call = provider.review(
             build_prompt(
-                project, change, files, findings, argument, sources, not_shown, claims, deleted
+                project,
+                change,
+                files,
+                findings,
+                argument,
+                sources,
+                not_shown,
+                claims,
+                deleted,
+                code_at,
+                code_has_change,
             )
         )
     except LLMError as exc:

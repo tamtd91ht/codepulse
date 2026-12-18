@@ -475,7 +475,7 @@ class ReviewService:
     ) -> None:
         """AUTO_CLOSE_FINDINGS: are open critical/high findings the repo got in the last
         AUTO_CLOSE_DAYS days fixed? Their stored text is checked against this diff and the
-        current code of their files on the default branch (user 2026-11-06: one fixed by another
+        code of their files at the reviewed commit (user 2026-11-06: one fixed by another
         commit closes too, its lines in no diff any more) in one no-tool call
         (app/review/resolve.py); nothing is reviewed again. A re-judgment of the same change
         (round > 1) fixes nothing. Never fails the review: it is already saved."""
@@ -510,7 +510,9 @@ class ReviewService:
                 return
             self._step(review.id, "close", f"{len(candidates)} finding")
             self._commit_step("close-prepare")  # no transaction open while GitLab / the model work
-            ref = project.default_branch or "HEAD"
+            # The code as the reviewed commit leaves it, on whatever branch (user 2026-12-18):
+            # a branch's files may not exist on the default branch yet.
+            ref = review.reviewed_sha or project.default_branch or "HEAD"
             sources, not_shown = current_files(
                 lambda path: self._client.file_raw(project.external_id, path, ref),
                 [f.file_path or "" for f in candidates],  # the touched files' findings first
@@ -525,6 +527,8 @@ class ReviewService:
                 sources=sources,
                 not_shown=not_shown,
                 deleted=deleted,
+                code_at=f"commit {ref[:12]}" if ref == review.reviewed_sha else f"nhánh {ref}",
+                code_has_change=ref == review.reviewed_sha,  # the reviewed commit holds its diff
             )
         except Exception:
             log.exception("auto-close check failed", extra={"review_id": review.id})
