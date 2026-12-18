@@ -1034,6 +1034,8 @@ export interface Project {
   review_branch: string | null;
   review_enabled: boolean | null;
   post_mr_comment: boolean | null;
+  /** Inline discussions for critical/high findings (docs/specs/06, task 6.2). */
+  post_mr_inline?: boolean;
   allow_external_llm: boolean | null;
   last_synced_at: string | null;
   business_project_id: number | null;

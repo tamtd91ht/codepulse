@@ -1,4 +1,5 @@
 import io
+import json
 import tarfile
 import time
 from datetime import UTC, datetime, timedelta
@@ -125,6 +126,48 @@ def test_reviews_scores_and_stores_findings(
     assert "Adds the parser" in provider.prompts[0].user
     db_session.refresh(older)
     assert older.status == "superseded"
+
+
+def test_inline_discussion_for_critical_when_the_repo_opts_in(
+    db_session: Session, mr: tuple[Project, MergeRequest]
+) -> None:
+    """docs/specs/06, task 6.2: one discussion on the finding's diff line, none for low ones."""
+    project, merge_request = mr
+    project.post_mr_inline = True
+    db_session.flush()
+    refs = {"base_sha": "b" * 40, "start_sha": "c" * 40, "head_sha": HEAD}
+    discussions = f"{API}/projects/1001/merge_requests/1/discussions"
+    with respx.mock(assert_all_called=False) as router, GitLabClient(BASE, "t") as client:
+        mount(router)
+        router.get(f"{API}/projects/1001/merge_requests/1").respond(
+            json={**fixture("merge_requests.json")[0], "diff_refs": refs}
+        )
+        router.get(discussions).respond(json=[])
+        opened = router.post(discussions).respond(201, json={"id": "d1"})
+        service = ReviewService(db_session, client, FakeLLMProvider(sqli), SETTINGS)
+        review = service.review_mr(project, merge_request, HEAD)
+    assert review is not None and review.status == "done"
+    assert opened.call_count == 1
+    sent = json.loads(opened.calls.last.request.content)
+    assert sent["position"]["new_path"] == "app/review/parser.py"
+    assert sent["position"]["new_line"] == 5
+    assert sent["position"]["head_sha"] == HEAD
+    assert "SQL injection" in sent["body"]
+
+
+def test_an_inline_failure_after_the_save_keeps_the_review_done(
+    db_session: Session, mr: tuple[Project, MergeRequest], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, merge_request = mr
+    project.post_mr_inline = True
+    db_session.flush()
+
+    def boom(*args: Any, **kwargs: Any) -> int:
+        raise AttributeError("odd discussion payload")
+
+    monkeypatch.setattr("app.review.service.inline.post", boom)
+    review = run(db_session, FakeLLMProvider(sqli), project, merge_request)
+    assert review is not None and review.status == "done"
 
 
 def test_same_sha_is_reviewed_once(db_session: Session, mr: tuple[Project, MergeRequest]) -> None:

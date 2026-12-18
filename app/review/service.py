@@ -43,7 +43,7 @@ from app.models import (
 )
 from app.models.review import CHANGE_TIME_UNKNOWN
 from app.notifications import inbox
-from app.review import claude_kit, comment, knowledge, llm_accounts, llm_recovery
+from app.review import claude_kit, comment, inline, knowledge, llm_accounts, llm_recovery
 from app.review.agent import (
     agent_findings,
     build_agent_prompt,
@@ -103,6 +103,8 @@ from app.static_analysis.runner import available as static_available
 from app.static_analysis.slots import static_slot
 
 NOTHING_TO_REVIEW = "no reviewable files"
+# Inline MR discussions (docs/specs/06, task 6.2) run after the save: at most this long.
+INLINE_DEADLINE_S = 60
 # The basis note of a review whose static step found every STATIC_MAX_PARALLEL slot taken.
 STATIC_BUSY = "máy đang chạy đủ số lượt kiểm tra tĩnh, bỏ qua"
 # Given the time.monotonic() to wait until, yields whether the static tools may run now.
@@ -335,6 +337,7 @@ class ReviewService:
     ) -> Review:
         self._step(review.id, "diff")
         description = ""
+        info: dict[str, Any] = {}
         try:
             info = self._client.merge_request(project.external_id, mr.iid)
             description = info.get("description") or ""
@@ -351,6 +354,7 @@ class ReviewService:
         )
         result = self._run(review, project, target, entries, head_sha)
         post = result.status == "done" and bool(project.post_mr_comment)
+        post_inline = result.status == "done" and bool(project.post_mr_inline)
         findings: list[ReviewFinding] = []
         if result.status == "done":
             supersede_mr_reviews(self._session, project, mr.iid, head_sha)
@@ -358,7 +362,7 @@ class ReviewService:
             if review.round == 1:
                 fixed = mark_fixed_findings(self._session, mr.id, result.id)
                 inbox.findings_closed_by_review(self._session, result, fixed)
-            if post:
+            if post or post_inline:
                 findings = list(
                     self._session.scalars(
                         select(ReviewFinding).where(ReviewFinding.review_id == result.id)
@@ -369,6 +373,25 @@ class ReviewService:
             # After the save: the comment points at a review that is already there.
             body = comment.render(result, findings)
             comment.post_or_update(self._client, project.external_id, mr.iid, body)
+        if post_inline:
+            # Optional and after the save: bounded in time, and nothing it raises may turn the
+            # saved review into a failed one.
+            refs = info.get("diff_refs") if isinstance(info, dict) else None
+            try:
+                with self._client.deadline(INLINE_DEADLINE_S), self._client.retries(1):
+                    inline.post(
+                        self._client,
+                        project.external_id,
+                        mr.iid,
+                        result,
+                        findings,
+                        entries,
+                        refs if isinstance(refs, dict) else None,
+                        head_sha,
+                        self._settings.verify_min_confidence_unverified,
+                    )
+            except Exception:
+                log.exception("inline MR discussions failed", extra={"review_id": result.id})
         if self._closes_after(result) and review.round == 1:
             self._auto_close(result, project, f"MR !{mr.iid} (head {head_sha[:12]})", mr.id)
         self._reviewed_files.pop(review.id, None)

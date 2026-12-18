@@ -8,7 +8,7 @@ Dành cho người vận hành (admin/DevOps). Mọi lệnh `codepulse …` ch�
 1. **Tài khoản bot GitLab** (docs/specs/11): tạo user riêng, ví dụ `codepulse-bot`, thêm vào các project cần đo với quyền *Reporter*.
    Tạo Personal Access Token với scope tối thiểu:
    - `read_api` – đủ để thu thập và review;
-   - thêm `api` **chỉ khi** bật comment lên MR (`post_mr_comment`).
+   - thêm `api` **chỉ khi** bật comment lên MR (`post_mr_comment`) hoặc discussion inline (`post_mr_inline`).
 2. **OAuth app cho đăng nhập dashboard**: GitLab → Admin → Applications (hoặc Group → Applications),
    scopes `openid email profile read_user`, redirect URI `https://<dashboard>/api/v1/auth/callback`.
 3. **Cấu hình**: `cp .env.example .env`, điền ít nhất:

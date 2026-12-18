@@ -11,7 +11,7 @@ CREATE TABLE connections (
 CREATE TABLE projects (
   id SERIAL PRIMARY KEY, connection_id INT REFERENCES connections(id),
   external_id BIGINT NOT NULL, path_with_namespace TEXT NOT NULL, default_branch TEXT,
-  review_enabled BOOLEAN DEFAULT true, post_mr_comment BOOLEAN DEFAULT false,
+  review_enabled BOOLEAN DEFAULT true, post_mr_comment BOOLEAN DEFAULT false, post_mr_inline BOOLEAN DEFAULT false,
   allow_external_llm BOOLEAN DEFAULT true, last_synced_at TIMESTAMPTZ,
   UNIQUE (connection_id, external_id)
 );

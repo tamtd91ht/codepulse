@@ -7,7 +7,7 @@ import { IconButton } from "@/components/icons";
 import { date, localDay } from "@/lib/format";
 import type { Project } from "@/lib/types";
 
-export type Flag = "review_enabled" | "deep_review" | "static_analysis" | "knowledge_auto_refresh" | "post_mr_comment" | "allow_external_llm";
+export type Flag = "review_enabled" | "deep_review" | "static_analysis" | "knowledge_auto_refresh" | "post_mr_comment" | "post_mr_inline" | "allow_external_llm";
 export const FLAGS: { key: Flag; label: string; hint: string }[] = [
   { key: "review_enabled", label: "Review", hint: "AI review MR/commit mới" },
   { key: "deep_review", label: "Sâu", hint: "Lượt hai: mở mã nguồn để đối chứng từng finding và tìm lỗi xuyên file (tốn thêm LLM; chỉ có tác dụng khi cờ Review bật)" },
@@ -18,6 +18,7 @@ export const FLAGS: { key: Flag; label: string; hint: string }[] = [
   },
   { key: "knowledge_auto_refresh", label: "Tự rà soát", hint: "Push lên nhánh mặc định chạm .claude/ hoặc CLAUDE.md thì tự biên dịch lại tiền đề review (tối đa 1 lần/giờ; tốn LLM)" },
   { key: "post_mr_comment", label: "Comment", hint: "Đăng comment tổng hợp lên MR" },
+  { key: "post_mr_inline", label: "Inline", hint: "Mở discussion ngay trên dòng code của MR cho lỗi critical/high (chỉ finding được tính điểm, tối đa 10 mỗi lần, không đăng lại lỗi đã có)" },
   { key: "allow_external_llm", label: "LLM", hint: "Cho gửi code ra LLM bên ngoài (thiếu thì không review)" },
 ];
 

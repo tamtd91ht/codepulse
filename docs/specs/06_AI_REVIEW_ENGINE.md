@@ -83,7 +83,7 @@ class LLMProvider(Protocol):
 
 ## Đăng comment lên MR (nếu `post_mr_comment=true`)
 - [ ] 1 comment tổng: điểm, đếm theo severity, top 5 finding.
-- [ ] (Tuỳ chọn) discussion inline cho critical/high qua `POST /merge_requests/:iid/discussions` với `position`.
+- [x] (Tuỳ chọn) discussion inline cho critical/high qua `POST /merge_requests/:iid/discussions` với `position` (task 6.2, 2026-12-18). Cờ riêng theo repo `projects.post_mr_inline` (cột **Inline** ở Admin › Dự án & Repo, mặc định tắt, độc lập với comment tổng). Chỉ đăng finding critical/high **được tính điểm** (`counts_for_score`: không đăng finding bị bác, bị khiếu nại thành công hay chưa kiểm chứng mà confidence < 0.7), tối đa 10 mỗi lần review, nặng và chắc nhất trước. Mỗi discussion mang marker ẩn `<!-- codepulse-finding:<fingerprint> -->`: finding đã có discussion trên MR (vòng trước, push trước) không đăng lại. Neo vào dòng đầu của finding, không có trong diff thì dòng thêm mới đầu tiên trong khoảng `line_start..line_end`, vẫn không có thì bỏ (comment tổng đã nêu). Dòng ngữ cảnh gửi cả `old_line`. Không có `diff_refs` hoặc MR đã có push mới sau khi đọc diff → không đăng gì. Lỗi GitLab không làm hỏng review; 401/403/404 dừng các discussion còn lại. Code: `app/review/inline.py`.
 - [ ] Cập nhật comment cũ thay vì tạo mới khi review lại (lưu `note_id`).
 
 ## Đánh giá chất lượng reviewer (eval)

@@ -41,6 +41,7 @@ tính vào điểm và mọi chỉ số liên quan được tính lại ngay.
 - Đăng nhập dashboard bằng tài khoản GitLab → trang **Của tôi**: điểm và Quality Index 12 tuần, loại lỗi theo
   tuần, MR/commit gần đây, finding đang mở.
 - Trên MR (nếu project bật): một comment tổng hợp của CodePulse, được cập nhật mỗi lần bạn push.
+- Trên MR (nếu project bật cờ **Inline**): một discussion ngay tại dòng code cho mỗi lỗi critical/high được tính điểm (tối đa 10 mỗi lần review). Lỗi đã có discussion thì lần review sau không đăng lại.
 - **Khiếu nại**: mở review → finding → *Khiếu nại* → ghi lý do. Theo dõi ở trang *Khiếu nại*; trang thành viên (thẻ *Khiếu nại*) lưu lại mọi khiếu nại bạn đã gửi, lý do và kết quả duyệt.
 - Mỗi thứ Hai bạn nhận email báo cáo cá nhân (chỉ dữ liệu của bạn).
 

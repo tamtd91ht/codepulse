@@ -496,6 +496,16 @@ class GitLabClient:
         path = f"/projects/{project_id}/merge_requests/{iid}/notes/{note_id}"
         return self.request("PUT", path, json={"body": body}).json()
 
+    def mr_discussions(self, project_id: int, iid: int) -> Iterator[Any]:
+        return self.paginate(f"/projects/{project_id}/merge_requests/{iid}/discussions")
+
+    def create_mr_discussion(
+        self, project_id: int, iid: int, body: str, position: dict[str, Any]
+    ) -> Any:
+        """A discussion on a diff line (docs/specs/06, task 6.2)."""
+        path = f"/projects/{project_id}/merge_requests/{iid}/discussions"
+        return self.post(path, {"body": body, "position": position})
+
     def group_projects(self, group: str) -> Iterator[Any]:
         """Active projects of a group (numeric id or full path), subgroups included."""
         params = {"include_subgroups": "true", "archived": "false", "with_shared": "false"}

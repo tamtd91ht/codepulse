@@ -58,7 +58,7 @@
 
 ## Phase 6 – Mở rộng (tuỳ chọn)
 - [x] 6.1 Semgrep / Gitleaks (07, phương án C, user 2026-11-12: gợi ý cho AI, chưa tính điểm); SonarQube để sau khi có
-- [ ] 6.2 Inline discussion trên MR cho critical/high
+- [x] 6.2 Inline discussion trên MR cho critical/high (06; cờ `post_mr_inline` theo repo, mặc định tắt)
 - [ ] 6.3 AI tóm tắt "điểm mạnh / cần cải thiện" mỗi tháng cho từng dev
 - [ ] 6.4 Collector GitHub (implement interface `Collector`)
 - [ ] 6.5 Chỉ số DORA (deploy frequency, lead time, CFR, MTTR) như DevLake

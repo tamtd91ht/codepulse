@@ -91,6 +91,8 @@ class Project(TimestampMixin, Base):
     review_branch: Mapped[str | None] = mapped_column(String(255))
     review_enabled: Mapped[bool | None] = mapped_column(server_default="true")
     post_mr_comment: Mapped[bool | None] = mapped_column(server_default="false")
+    # docs/specs/06 (task 6.2): inline discussions for critical/high findings on the MR.
+    post_mr_inline: Mapped[bool] = mapped_column(server_default="false", default=False)
     allow_external_llm: Mapped[bool | None] = mapped_column(server_default="true")
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     business_project_id: Mapped[int | None] = mapped_column(

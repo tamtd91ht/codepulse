@@ -115,6 +115,7 @@ class ProjectOut(ORM):
     default_branch: str | None
     review_enabled: bool | None
     post_mr_comment: bool | None
+    post_mr_inline: bool = False
     allow_external_llm: bool | None
     last_synced_at: datetime | None
     business_project_id: int | None
@@ -239,6 +240,7 @@ class ProjectPatch(BaseModel):
 
     review_enabled: bool | None = None
     post_mr_comment: bool | None = None
+    post_mr_inline: bool | None = None  # docs/specs/06: inline discussions for critical/high
     allow_external_llm: bool | None = None
     review_rules: str | None = Field(default=None, max_length=RULES_MAX)
     # Comma/newline separated paths inside the repo, read on the default branch (max 10).
