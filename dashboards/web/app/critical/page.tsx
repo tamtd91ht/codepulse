@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { type DayRange, DateRangePicker } from "@/components/DateRangePicker";
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { Card, EmptyState, ExternalLink, IdChip, Loading, PageHeader, Pill, SeverityBadge } from "@/components/ui";
-import { api, qs, useApi } from "@/lib/api";
+import { api, qs, scopeOf, useApi } from "@/lib/api";
 import { date, localDay, shiftDays } from "@/lib/format";
 import type { BoardFinding, Me, Page, Team } from "@/lib/types";
 
@@ -261,7 +261,7 @@ export default function CriticalBoard() {
         )}
       </div>
 
-      {scoped && me && !me.is_admin && (
+      {scoped && me && scopeOf(me, "review.view") !== "all" && (
         <p className="muted small">
           Danh sách chỉ gồm finding bạn được quyền xem; số trên dashboard tính cho mọi người nên có thể lớn hơn.
         </p>

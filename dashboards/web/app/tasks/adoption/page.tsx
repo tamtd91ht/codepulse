@@ -114,7 +114,7 @@ export default function TaskAdoptionPage() {
           </div>
         )}
       </Card>
-      {me?.is_admin && <UsageSection />}
+      {can(me, "usage.view") && <UsageSection />}
     </TaskFrame>
   );
 }

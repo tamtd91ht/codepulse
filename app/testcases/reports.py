@@ -27,7 +27,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
@@ -71,6 +71,9 @@ from app.models.testcases import TEST_STATUSES
 from app.testcases import content
 from app.testcases import service as tc
 from app.testcases import statuses as tst
+
+if TYPE_CHECKING:
+    from app.config import Settings
 
 log = logging.getLogger(__name__)
 
@@ -1867,7 +1870,31 @@ def send_schedule(
     return row
 
 
-def send_due(session: Session, now: datetime | None = None, tz: str = "UTC") -> int:
+def owner_may_export(
+    session: Session, sched: TestReportSchedule, settings: "Settings | None" = None
+) -> bool:
+    """A scheduled send ships the report out of CodePulse: its creator must still hold
+    tests.export over the dự án (as "Gửi ngay" and the report export, docs/specs/21 §14)."""
+    from fastapi import HTTPException
+
+    from app.api.security import load_principal
+    from app.config import get_settings
+
+    if sched.created_by is None:
+        return False
+    try:
+        owner = load_principal(session, sched.created_by, settings or get_settings())
+    except HTTPException:  # the creator is no longer active
+        return False
+    return tc.may_export(owner, sched.business_project_id)
+
+
+def send_due(
+    session: Session,
+    now: datetime | None = None,
+    tz: str = "UTC",
+    settings: "Settings | None" = None,
+) -> int:
     """The scheduler's tick: send every due schedule once (rows locked, so two schedulers do
     not both send). Each schedule in its own savepoint: one that fails is logged and marked
     sent for the day (no retry every tick), the others still go. Commits once at the end."""
@@ -1886,6 +1913,13 @@ def send_due(session: Session, now: datetime | None = None, tz: str = "UTC") -> 
         if not due(sched, local):
             continue
         sched_id = sched.id
+        if not owner_may_export(session, sched, settings):
+            log.warning(
+                "report schedule skipped: its creator may not export the project's tests",
+                extra={"schedule_id": sched_id},
+            )
+            sched.last_sent_at = at  # not every tick: once a day, as a send that found no hook
+            continue
         queued = len(session.info.get(events.PENDING, []))
         try:
             with session.begin_nested():

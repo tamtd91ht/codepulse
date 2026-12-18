@@ -143,6 +143,58 @@ def test_shared_claude_repo_is_admin_only(
     assert client.delete(path, headers=as_user(world.lead)).status_code == 403
 
 
+def _give(session: Session, user: Any, key: str, scope: str = "flag") -> None:
+    from app.models import PermissionSet, PermissionSetItem, UserPermissionSet
+
+    row = PermissionSet(name=f"{key} {user.id}", builtin=False)
+    session.add(row)
+    session.flush()
+    session.add_all(
+        [
+            PermissionSetItem(set_id=row.id, permission=key, scope=scope),
+            UserPermissionSet(user_id=user.id, set_id=row.id),
+        ]
+    )
+    session.flush()
+
+
+def test_knowledge_shared_reaches_only_the_du_an_one_sees(
+    client: TestClient, world: World, as_user: Any, business: BusinessProject, db_session: Session
+) -> None:
+    """2026-12-18 audit: knowledge.shared is no way into a dự án one has no grant on."""
+    _give(db_session, world.an, "knowledge.shared")
+    an = as_user(world.an)
+    hidden = f"/api/v1/business-projects/{business.id}/claude-repo"
+    assert client.delete(hidden, headers=an).status_code == 404
+    seen = f"/api/v1/business-projects/{world.project.business_project_id}/claude-repo"
+    assert client.delete(seen, headers=an).status_code == 204
+
+
+def test_project_setup_picks_only_a_connection_the_du_an_uses(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18 audit: through project.setup alone, the shared .claude repo is read with a
+    GitLab connection (and token) a repo of the dự án already uses, never another one."""
+    from app.models import Connection
+    from tests.api.conftest import BOX
+
+    other = Connection(
+        name="khác", base_url="https://other.example.com", token_encrypted=BOX.encrypt("t")
+    )
+    db_session.add(other)
+    db_session.flush()
+    _give(db_session, world.an, "project.setup", "all")
+    an = as_user(world.an)
+    path = f"/api/v1/business-projects/{world.project.business_project_id}/claude-repo"
+    foreign = {"connection_id": other.id, "path": "demo/claude-config"}
+    assert client.put(path, headers=an, json=foreign).status_code == 403
+    own = {"connection_id": world.project.connection_id, "path": "demo/nope"}
+    with respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        router.get(f"{API}/projects/demo%2Fnope").respond(404)
+        assert client.put(path, headers=an, json=own).status_code == 422  # past the guard
+
+
 def test_a_pasted_claude_folder_link_sets_the_branch(
     client: TestClient, world: World, as_user: Any, business: BusinessProject, db_session: Session
 ) -> None:

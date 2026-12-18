@@ -10,12 +10,12 @@ Included before the tasks router (its /tasks/spaces/{bp} paths)."""
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
-from app.api.security import CurrentPrincipal, Principal
+from app.api.routers.tasks import Viewer
 from app.models import Task
 from app.models.tasks import TaskStatus
 from app.tasks import quality
@@ -25,15 +25,6 @@ router = APIRouter(tags=["tasks"])
 SessionDep = Annotated[Session, Depends(get_session)]
 
 GAPS_MAX = 300
-
-
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
 
 
 @router.get("/tasks/spaces/{bp}/dod-gaps")

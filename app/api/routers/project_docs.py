@@ -1062,6 +1062,8 @@ def delete_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) ->
     its home only; another dự án drops the link instead (§17)."""
     doc = docs.document_for(session, principal, doc_id, edit=True)
     if not docs.may_delete_doc(principal, doc):
+        if docs.may_edit(principal, doc.business_project_id):
+            raise HTTPException(403, "xoá tài liệu cần cả quyền lưu trữ tài liệu (docs.archive)")
         raise HTTPException(
             403, "tài liệu thuộc dự án khác: bỏ liên kết với dự án của bạn thay vì xoá"
         )

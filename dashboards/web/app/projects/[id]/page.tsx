@@ -21,7 +21,7 @@ import { ProjectRepos } from "@/components/ProjectRepos";
 import { ReviewResults } from "@/components/ReviewResults";
 import { Card, ChartTip, Drawer, EmptyState, Loading, PageHeader, SplitBar, StatStrip, StripStat } from "@/components/ui";
 import { scoreTone } from "@/components/Evaluation";
-import { type BoardScope, boardLink, can, canSetupProject, qs, useApi } from "@/lib/api";
+import { type BoardScope, boardLink, canIn, canSetupProject, qs, useApi } from "@/lib/api";
 import { CATEGORY_LABEL, periodLabel, rangeLabel, shiftDays, weekLabel } from "@/lib/format";
 import { scopeNote, useCycleScope } from "@/lib/timeScope";
 import type { Me, ProjectDetail } from "@/lib/types";
@@ -176,7 +176,7 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
       <CriteriaSummaryBlock
         scope={{ business_project_id: data.project.id }}
         to={days.to}
-        onConfigure={can(me, "criteria.assign") ? () => setCriteriaOpen(true) : undefined}
+        onConfigure={canIn(me, "criteria.assign", data.project.id) ? () => setCriteriaOpen(true) : undefined}
       />
       {criteriaOpen && (
         <Drawer title={`Bộ tiêu chí · ${data.project.name}`} width={640} onClose={() => setCriteriaOpen(false)}>

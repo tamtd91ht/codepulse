@@ -148,15 +148,28 @@ def _out(session: Session, run: TestAiRun, now: datetime) -> RunOut:
     )
 
 
+def _may_use(principal: Principal, kind: str, bp_id: int) -> bool:
+    """AI on testcases is tests.edit; the impact analysis of a merge request (§15.3) is
+    tests.manage on its own (it picks the tests to run, it designs no case)."""
+    return tc.may_edit(principal, bp_id) or (kind == "impact" and tc.may_manage(principal, bp_id))
+
+
 def _run(session: Session, principal: Principal, run_id: int, *, lock: bool = False) -> TestAiRun:
-    query = select(TestAiRun).where(TestAiRun.id == run_id)
-    if lock:
-        query = query.with_for_update()
-    run = session.scalars(query).first()
+    run = session.get(TestAiRun, run_id)
     if run is None or not tc.may_view(principal, run.business_project_id):
         raise HTTPException(404, "không tìm thấy lượt AI")
-    if not tc.may_edit(principal, run.business_project_id):
+    if not _may_use(principal, run.kind, run.business_project_id):
         raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này")
+    if lock:  # only once the caller may use it: a refused caller takes no row lock
+        locked = session.scalars(
+            select(TestAiRun)
+            .where(TestAiRun.id == run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+        if locked is None:
+            raise HTTPException(404, "không tìm thấy lượt AI")
+        run = locked
     return run
 
 
@@ -220,7 +233,10 @@ def list_runs(
     kind: AiKind | None = None,
     suite_id: int | None = None,
 ) -> RunList:
-    bp = tc.project_for(session, principal, business_project_id, edit=True)
+    bp = tc.project_for(session, principal, business_project_id)
+    editor = tc.may_edit(principal, bp.id)
+    if not editor and not (kind in (None, "impact") and tc.may_manage(principal, bp.id)):
+        raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này")
     now = datetime.now(UTC)
     query = (
         select(TestAiRun)
@@ -237,6 +253,8 @@ def list_runs(
     )
     if kind:
         query = query.where(TestAiRun.kind == kind)
+    if not editor:  # tests.manage alone: the impact analyses only
+        query = query.where(TestAiRun.kind == "impact")
     if suite_id is not None:
         query = query.where(TestAiRun.suite_id == suite_id)
     return RunList(
@@ -256,7 +274,8 @@ def create_run(
     settings: SettingsDep,
     queue: QueueDep,
 ) -> RunOut:
-    bp = tc.project_for(session, principal, body.business_project_id, edit=True)
+    # Impact (§15.3) is tests.manage on its own (checked below); every other kind is tests.edit.
+    bp = tc.project_for(session, principal, body.business_project_id, edit=body.kind != "impact")
     data: dict[str, Any] = {"instruction": (body.instruction or "").strip() or None}
     suite_id = mr_id = None
     if body.kind in ("generate", "audit", "links", "duplicates", "convert"):
@@ -441,6 +460,7 @@ def apply_run(
             before=None,
             wanted=body.status,
             content_changed=False,
+            suite=suite,
         )
         or "draft"
     )

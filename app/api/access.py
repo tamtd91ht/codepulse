@@ -35,22 +35,6 @@ def reviews_in_projects(bp_ids: Iterable[int]) -> ColumnElement[bool]:
     return or_(by_mr, by_commit)
 
 
-def review_scope(principal: Principal) -> ColumnElement[bool] | None:
-    """`Principal.can_see_work` as a filter on `reviews`; None when nothing is hidden."""
-    if principal.is_admin:
-        return None
-    allowed: list[ColumnElement[bool]] = [Review.author_user_id == principal.user_id]
-    # docs/specs/21 §13: and the dự án whose own sets let one see everyone's work there.
-    managed = (principal.managed_projects() or set()) | principal.local_projects("evaluation.view")
-    if managed:
-        allowed.append(reviews_in_projects(managed))
-    viewed = (principal.visible_projects() or set()) - managed
-    led = principal.lead_members - {principal.user_id}
-    if viewed and led:
-        allowed.append(and_(Review.author_user_id.in_(led), reviews_in_projects(viewed)))
-    return or_(*allowed)
-
-
 # -- docs/specs/21 phase B1: reviews, findings, closings and disputes on permissions ---------------
 
 
@@ -137,6 +121,22 @@ def work_scope(principal: Principal, key: str = "review.view") -> ColumnElement[
     return or_(*allowed)
 
 
+def review_scope(principal: Principal) -> ColumnElement[bool] | None:
+    """The reviews a person's numbers may count (evaluation, member / team report, a person's
+    categories, the Telegram /score and /report): `work_scope(review.view)`, and every review
+    of the dự án whose own sets give `evaluation.view` (docs/specs/21 §13: evaluating a person
+    there counts their work there). Read from the permission sets only, never from roles
+    (§17); None when nothing is hidden."""
+    if principal.is_admin:
+        return None
+    seen = work_scope(principal, "review.view")
+    local = principal.local_projects("evaluation.view")
+    if not local:
+        return seen
+    extra = reviews_in_projects(local)
+    return extra if seen is None else or_(seen, extra)
+
+
 def review_repo(session: Session, review: Review) -> Project | None:
     """The repo of a review's MR or commit."""
     if review.mr_id is not None:
@@ -192,41 +192,6 @@ def project_people(session: Session, bp_ids: Iterable[int]) -> set[int]:
         for user_id in session.scalars(granted.union(committed, opened))
         if user_id is not None
     }
-
-
-def seen_people(session: Session, principal: Principal) -> set[int] | None:
-    """Whose individual pages and evaluations `principal` may open: themselves, the people they
-    lead, and everyone in a dự án they manage (2026-11-02: a manager of dự án A sees all of
-    A). None: everyone (admin). Their numbers then only count work the viewer may see
-    (`review_scope`)."""
-    visible = principal.visible_users()
-    if visible is None or principal.manages_all:
-        return None  # admin, or "Quản lý tổng": everyone (numbers still by `review_scope`)
-    managed = (principal.managed_projects() or set()) | principal.local_projects("evaluation.view")
-    return visible | project_people(session, managed) if managed else visible
-
-
-def may_see_person(session: Session, principal: Principal, user_id: int) -> bool:
-    if principal.can_see_user(user_id) or principal.manages_all:
-        return True
-    managed = list(
-        (principal.managed_projects() or set()) | principal.local_projects("evaluation.view")
-    )
-    if not managed:
-        return False
-    granted, committed, opened = _people_of(managed)
-    # One person: three EXISTS, each stops at the first row.
-    return bool(
-        session.scalar(
-            select(
-                or_(
-                    exists(granted.where(ProjectGrant.user_id == user_id)),
-                    exists(committed.where(Account.user_id == user_id)),
-                    exists(opened.where(Account.user_id == user_id)),
-                )
-            )
-        )
-    )
 
 
 def reviewable_people(

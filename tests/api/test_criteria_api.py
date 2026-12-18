@@ -294,3 +294,23 @@ def test_recompute_job_then_review_detail_summary_and_dispute_rescore(
     assert row is not None
     db_session.refresh(row)
     assert row.score == Decimal("100.00")
+
+
+def test_summary_of_a_set_one_cannot_see_is_not_found(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: GET /criteria/summary?set_id= follows the sets' visibility (§11): another
+    dự án's own set does not exist for who does not see that dự án."""
+    from app.models import BusinessProject, CriteriaSet
+
+    other = BusinessProject(name="Khác")
+    db_session.add(other)
+    db_session.flush()
+    hidden = CriteriaSet(name="Riêng", business_project_id=other.id)
+    db_session.add(hidden)
+    db_session.flush()
+    got = client.get(f"{API}/criteria/summary?set_id={hidden.id}", headers=as_user(world.binh))
+    assert got.status_code == 404, got.text
+    grant(db_session, world.binh, other.id)
+    got = client.get(f"{API}/criteria/summary?set_id={hidden.id}", headers=as_user(world.binh))
+    assert got.status_code == 200 and got.json()["set_id"] == hidden.id

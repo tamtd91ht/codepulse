@@ -18,6 +18,7 @@ from sqlalchemy import ColumnElement, String, and_, case, cast, exists, func, or
 from sqlalchemy.orm import Session, aliased
 
 from app.api.access import team_reach, whole_projects, work_scope
+from app.api.personal import covers_team
 from app.api.routers.closures import parse_commit, quota
 from app.api.routers.reviews import _visible_review
 from app.api.security import Principal
@@ -433,14 +434,14 @@ def resolve_business_project(session: Session, principal: Principal, raw: str) -
 
 def resolve_team(session: Session, principal: Principal, raw: str) -> Team:
     """A team by id or name (case-insensitive) that this person may filter by (as on the
-    dashboard: own teams, teams led or managed, admin)."""
+    dashboard: the teams `metrics.team` covers, docs/specs/21 §17)."""
     text = raw.strip()
     found: Team | None = None
     if text.isdigit():
         found = session.get(Team, int(text))
     if found is None:
         found = session.scalars(select(Team).where(func.lower(Team.name) == text.lower())).first()
-    if found is None or not principal.can_see_team(found.id):
+    if found is None or not covers_team(principal, "metrics.team", found.id):
         raise McpError(
             "not_found", f"không tìm thấy team {raw!r} (tên hoặc id) trong phạm vi của bạn"
         )

@@ -705,8 +705,16 @@ def _test_for(
         test = session.get(TestRunTest, test_id)
         run = session.get(TestRun, test.run_id) if test is not None else None
     else:
-        run_id = session.scalar(select(TestRunTest.run_id).where(TestRunTest.id == test_id))
-        run = _lock(session, TestRun, run_id, read=True) if run_id is not None else None
+        # Who may see it is checked before any lock: an unseen test takes no row lock.
+        found = session.execute(
+            select(TestRunTest.run_id, TestRun.business_project_id)
+            .join(TestRun, TestRun.id == TestRunTest.run_id)
+            .where(TestRunTest.id == test_id)
+        ).first()
+        if found is None or not tc.may_view(principal, found[1]):
+            raise HTTPException(404, "test không tồn tại")
+        run_id = found[0]
+        run = _lock(session, TestRun, run_id, read=True)
         test = _lock(session, TestRunTest, test_id) if run is not None else None
         if test is not None and test.run_id != run_id:  # a test never changes run; be safe
             test = None

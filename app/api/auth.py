@@ -258,8 +258,9 @@ def me(
         "staff_projects": None
         if mine is None
         else sorted(bp for bp in mine if principal.can_staff_project(bp)),
-        # Admin > Chạy command (COMMAND_RUNS_ENABLED); always false for everyone else.
-        "command_runs": principal.is_admin and settings.command_runs_enabled,
+        # Admin > Chạy command (COMMAND_RUNS_ENABLED): whoever holds admin.commands, as the
+        # endpoints (app/api/routers/commands.py) require.
+        "command_runs": principal.can("admin.commands") and settings.command_runs_enabled,
         # Luồng làm việc: lead and above (app/api/security.require_insights).
         "insights": principal.can("insights.view"),
         # Thành viên: lead and above too (app/api/security.require_members_page).

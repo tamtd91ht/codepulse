@@ -323,3 +323,19 @@ def test_rule_undone_within_a_day_and_retention(
         .where(UsageEvent.at < now - timedelta(days=180))
     )
     assert left == 0
+
+
+def test_org_defaults_are_admin_notifications(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: the organisation's task notification defaults are `admin.notifications`
+    (Webhook, bot Telegram), not admins only by role."""
+    from tests.api.test_permission_sets_api import give
+
+    binh = as_user(world.binh)
+    body = {"channels": {"task.commented": "off"}}
+    assert client.put(f"{API}/task-notify/defaults", headers=binh, json=body).status_code == 403
+    give(db_session, world, world.binh, {"admin.notifications": "flag"})
+    res = client.put(f"{API}/task-notify/defaults", headers=binh, json=body)
+    assert res.status_code == 200, res.text
+    assert res.json()["set"] is True

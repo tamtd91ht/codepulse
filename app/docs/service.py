@@ -84,12 +84,9 @@ def may_view(principal: Principal, bp_id: int | None) -> bool:
 
 
 def may_edit(principal: Principal, bp_id: int | None) -> bool:
-    if principal.holds_in("docs.edit", bp_id):  # a dự án's own set (docs/specs/21 §13)
-        return True
-    scope = principal.scope("docs.edit")
-    if scope is None or not principal.can_view_project(bp_id):
-        return False
-    return scope == "all" or principal.can_manage_project(bp_id)
+    """docs.edit over the whole dự án: "project" a dự án one manages, "all" every one one sees,
+    or a set of that dự án (docs/specs/21 §13)."""
+    return principal.covers_project("docs.edit", bp_id)
 
 
 def may_archive(principal: Principal, bp_id: int | None) -> bool:
@@ -174,8 +171,10 @@ def may_archive_doc(session: Session, principal: Principal, doc: ProjectDocument
 
 
 def may_delete_doc(principal: Principal, doc: ProjectDocument) -> bool:
-    """Only its home deletes it; a dự án it is shared with drops the link instead."""
-    return may_edit(principal, doc.business_project_id)
+    """Only its home deletes it; a dự án it is shared with drops the link instead. Deleting is
+    more than archiving (it cannot be undone): docs.edit and docs.archive there, both."""
+    bp_id = doc.business_project_id
+    return may_edit(principal, bp_id) and may_archive(principal, bp_id)
 
 
 def document_for(

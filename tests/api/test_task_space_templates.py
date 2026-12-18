@@ -130,7 +130,7 @@ def test_save_and_apply_to_a_new_space(
     assert auto.status_code == 200, auto.text
     assert "overdue_remind" in auto.text
 
-    # Deleting: only its creator or an admin.
+    # Deleting: its creator (holding tasks.manage) or tasks.templates (admins).
     tid = tpl["id"]
     assert client.delete(f"{API}/tasks/templates/{tid}", headers=as_user(world.an)).status_code == (
         403
@@ -248,3 +248,42 @@ def test_adoption_table(
     assert on["viewers"] >= 1
     assert rows[off]["enabled"] is False and rows[off]["tasks"] == 0
     assert client.get(f"{API}/tasks/adoption", headers=as_user(world.an)).status_code == 403
+
+
+def test_deleting_a_saved_template(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: someone else's saved template needs tasks.templates (no built-in set: admins
+    by default); one's own needs tasks.manage still (saving needs it)."""
+    from app.models.tasks import TaskSpaceTemplate
+    from app.tasks import templates as tpl
+    from tests.api.conftest import grant
+    from tests.api.test_permission_sets_api import give
+
+    payload = tpl.builtin_payload(tpl.TEMPLATES["scrum"])
+
+    def saved(key: str) -> int:
+        row = TaskSpaceTemplate(key=key, name=key, payload=payload, created_by=world.an.id)
+        db_session.add(row)
+        db_session.flush()
+        return row.id
+
+    mine, other = saved("cua-an"), saved("cua-an-2")
+    an, binh = as_user(world.an), as_user(world.binh)
+
+    def can_delete(h: dict[str, str]) -> dict[str, bool]:
+        rows = client.get(f"{API}/tasks/templates", headers=h).json()
+        return {t["key"]: t["can_delete"] for t in rows if t["key"].startswith("cua-an")}
+
+    # An no longer manages Task anywhere: not even their own.
+    assert can_delete(an) == {"cua-an": False, "cua-an-2": False}
+    assert client.delete(f"{API}/tasks/templates/{mine}", headers=an).status_code == 403
+    # Someone else's: tasks.templates.
+    assert client.delete(f"{API}/tasks/templates/{other}", headers=binh).status_code == 403
+    give(db_session, world, world.binh, {"tasks.templates": "flag"})
+    assert can_delete(binh) == {"cua-an": True, "cua-an-2": True}
+    assert client.delete(f"{API}/tasks/templates/{other}", headers=binh).status_code == 204
+    # Managing a dự án (the built-in Quản lý dự án set: tasks.manage) gives one's own back.
+    grant(db_session, world.an, bp_of(world), "manage")
+    assert can_delete(an) == {"cua-an": True}
+    assert client.delete(f"{API}/tasks/templates/{mine}", headers=an).status_code == 204

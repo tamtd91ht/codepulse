@@ -403,3 +403,26 @@ def test_unused_attachments_are_dropped_after_a_day(
     )
     assert used in left and fresh in left and unused not in left
     assert tst.gc_attachments(db_session) == 0
+
+
+def test_a_lead_with_team_run_uploads_for_their_people(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: tests.run at "team" records the results of tests assigned to the people one
+    leads (content.may_record), so it uploads the files of those results too."""
+    from app.models import TestRunTest
+
+    bp = _bp(world)
+    c = _cases(db_session, bp)
+    _give(db_session, world.lead.id, {"tests.run": "team"})
+    lead = as_user(world.lead)
+    run = _run(client, as_user(world.admin), bp, [c["short"].id])
+    assert _upload(client, lead, bp, PNG + b"t", "a.png").status_code == 403
+    test = db_session.get(
+        TestRunTest, _tests(client, as_user(world.admin), run["id"])["Ngắn"]["id"]
+    )
+    assert test is not None
+    test.assigned_to = world.an.id  # someone the lead leads
+    db_session.flush()
+    got = _upload(client, lead, bp, PNG + b"t", "a.png")
+    assert got.status_code == 201, got.text

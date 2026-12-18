@@ -104,6 +104,18 @@ DeciderPrincipal = Annotated[Principal, require("finding.close_decide")]
 ManualPrincipal = Annotated[Principal, require("finding.close_manual")]
 
 
+def _lists_closings(principal: CurrentPrincipal) -> Principal:
+    """The closings page (list, facets): who sees reviews, or who decides close requests (the
+    built-in Manager set decides without `review.view`, docs/specs/21 §17); `_visible` then
+    picks the rows."""
+    if not (principal.can("review.view") or principal.can("finding.close_decide")):
+        raise HTTPException(403, "thiếu quyền review.view hoặc finding.close_decide")
+    return principal
+
+
+ClosingsPrincipal = Annotated[Principal, Depends(_lists_closings)]
+
+
 def parse_commit(raw: str) -> str:
     """A hash, or the hash out of a GitLab commit link; ValueError otherwise."""
     text = raw.strip()
@@ -982,16 +994,23 @@ def close_decided(
     không phải lỗi thì cho phép đóng thủ công"): its waiting request is closed with that
     decision, or, when only an old refused request is left, a closing is recorded. The score
     does not change (the finding is already out of it). An admin, or who decides the author's
-    close requests."""
-    finding, review = _finding(session, principal, finding_id)
+    close requests: a decider needs no `review.view` (the built-in Manager set decides without
+    seeing the review); a dự án one cannot view is still "not found"."""
+    finding = session.get(ReviewFinding, finding_id)
+    review = session.get(Review, finding.review_id) if finding and finding.review_id else None
+    if finding is None or review is None:
+        raise HTTPException(404, "finding not found")
+    repo = review_repo(session, review)
+    author, bp_id = review.author_user_id, (repo.business_project_id if repo else None)
+    allowed = _closes_by_hand(session, principal, review) or _may_decide(principal, author, bp_id)
+    if not allowed:
+        if not sees_work(principal, author, bp_id) and not principal.can_view_project(bp_id):
+            raise HTTPException(404, "finding not found")
+        raise HTTPException(403, "chỉ admin hoặc người duyệt yêu cầu đóng của tác giả")
     if finding.status != "false_positive":
         raise HTTPException(
             409, f"chỉ dùng cho finding đã duyệt là không phải lỗi (đang {finding.status})"
         )
-    repo = review_repo(session, review)
-    author, bp_id = review.author_user_id, (repo.business_project_id if repo else None)
-    if not (_closes_by_hand(session, principal, review) or _may_decide(principal, author, bp_id)):
-        raise HTTPException(403, "chỉ admin hoặc người duyệt yêu cầu đóng của tác giả")
     note = body.note.strip()
     reason = "Finding được duyệt là không phải lỗi: đóng thủ công." + (f" {note}" if note else "")
     settled = settle_open_requests(
@@ -1180,13 +1199,17 @@ def _visible(principal: Principal, repo: Any) -> ColumnElement[bool]:
     if principal.is_admin:
         return true()
     seen: list[ColumnElement[bool]] = [Review.author_user_id == principal.user_id]
-    if managed_bps := whole_projects(principal, "review.view") or set():
+    # Every closing in a dự án where review.view or finding.close_decide covers everyone's
+    # work (a "project" / "all" scope, or a set of that dự án), from the sets (§17).
+    whole = (whole_projects(principal, "review.view") or set()) | (
+        whole_projects(principal, "finding.close_decide") or set()
+    )
+    if whole:
         seen.append(
-            repo.c.project_id.in_(
-                select(Project.id).where(Project.business_project_id.in_(managed_bps))
-            )
+            repo.c.project_id.in_(select(Project.id).where(Project.business_project_id.in_(whole)))
         )
-    managed = _managed_members(principal)
+    # And the people whose work one sees or whose requests one decides, in a dự án one views.
+    managed = _managed_members(principal) | team_reach(principal, "review.view")
     granted = principal.visible_projects() or set()
     if managed and granted:
         in_granted = repo.c.project_id.in_(
@@ -1224,7 +1247,7 @@ def _shown_status() -> ColumnElement[str]:
 
 @router.get("/close-requests")
 def list_closures(
-    principal: ViewPrincipal,
+    principal: ClosingsPrincipal,
     session: SessionDep,
     view: Literal["todo", "history"] = "history",
     status: Annotated[list[str] | None, Query()] = None,
@@ -1382,7 +1405,7 @@ def _repo_web_urls(session: Session, projects: list[Project | None]) -> dict[int
 
 
 @router.get("/close-requests/facets")
-def closure_facets(principal: ViewPrincipal, session: SessionDep) -> dict[str, Any]:
+def closure_facets(principal: ClosingsPrincipal, session: SessionDep) -> dict[str, Any]:
     """The filter choices of the page (only what this person may see) and the to-do count."""
     _sweep(session)
     session.commit()

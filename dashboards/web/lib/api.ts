@@ -113,14 +113,6 @@ export const knowledgeApi = {
 
 export const knowledgeStatsPath = (projectId: number | string, days: 30 | 90 = 30) => `${knowledgePath(projectId)}/stats?days=${days}`;
 
-/** Admin, or the "manage" grant on dự án `bpId` (docs/specs/09 "Phân quyền theo dự án"): who may
- * request and re-run reviews, rebuild, approve and hand-edit knowledge there. */
-export function canManageProject(me: Me | undefined, bpId: number | null | undefined): boolean {
-  if (!me) return false;
-  if (me.is_admin) return true;
-  return bpId != null && me.projects?.[String(bpId)] === "manage";
-}
-
 /** Holds permission `key` at any scope (docs/specs/21); an admin holds every one. Buttons on a
  * specific person's work still need the server's answer: the scope decides there. */
 export function can(me: Me | undefined, key: string): boolean {
@@ -177,9 +169,69 @@ export function managesAnyProject(me: Me | undefined): boolean {
   return !!me && (me.is_admin || Object.values(me.projects ?? {}).includes("manage"));
 }
 
-/** Who may rebuild, approve and hand-edit a repo's knowledge: a manager of its dự án or an admin. */
+/** Who may rebuild, approve and hand-edit a repo's knowledge (docs/specs/21: knowledge.edit,
+ * across the system or through dự án `bpId`'s own sets). */
 export function canEditKnowledge(me: Me | undefined, bpId: number | null | undefined): boolean {
-  return canManageProject(me, bpId);
+  if (!me) return false;
+  // A repo outside any dự án: only a system-wide holder (no dự án's sets reach it).
+  if (bpId == null) return me.is_admin || Boolean(me.permissions && "knowledge.edit" in me.permissions);
+  return canIn(me, "knowledge.edit", bpId);
+}
+
+/** The scope `key` is held at across the system: "flag", "all", "project", "team", "own"; "all"
+ * for an admin; "project" when only held through some dự án's own sets (docs/specs/21 §13);
+ * null when not held at all. */
+export function scopeOf(me: Me | undefined, key: string): string | null {
+  if (!me) return null;
+  if (me.is_admin) return "all";
+  const scope = me.permissions?.[key];
+  if (scope) return scope;
+  return Object.values(me.project_permissions ?? {}).some((keys) => keys.includes(key)) ? "project" : null;
+}
+
+/** Holds `key` over other people's data (a scope wider than "own", or through a dự án's sets). */
+export function canBeyondOwn(me: Me | undefined, key: string): boolean {
+  const scope = scopeOf(me, key);
+  return scope !== null && scope !== "own";
+}
+
+/** The Admin page's tabs, in display order (app/admin/page.tsx). */
+export type AdminTab =
+  | "gitlab"
+  | "repos"
+  | "criteria"
+  | "people"
+  | "permissions"
+  | "jira"
+  | "telegram"
+  | "webhooks"
+  | "llm"
+  | "commands"
+  | "system"
+  | "data";
+
+/** Which Admin tab each catalog right opens (docs/specs/21 §5); an admin sees every tab. */
+export function adminTabs(me: Me | undefined): AdminTab[] {
+  if (!me) return [];
+  const has = (key: string) => can(me, key);
+  const allowed: Record<AdminTab, boolean> = {
+    gitlab: has("admin.connections"),
+    repos: has("admin.projects"),
+    // Bộ tiêu chí (docs/specs/22 §5): who manages sets, or assigns them to a dự án.
+    criteria: has("criteria.manage") || has("criteria.assign"),
+    people: has("admin.people"),
+    permissions: has("admin.permissions"),
+    // Jira (docs/specs/27 §12): the same screen as DPI › Jira.
+    jira: has("jira.admin"),
+    telegram: has("admin.notifications"),
+    webhooks: has("admin.notifications"),
+    llm: has("admin.llm") || has("admin.review_settings"),
+    // Only while COMMAND_RUNS_ENABLED is on (/auth/me command_runs).
+    commands: has("admin.commands") && !!me.command_runs,
+    system: has("admin.system"),
+    data: has("admin.purge"),
+  };
+  return (Object.keys(allowed) as AdminTab[]).filter((k) => allowed[k]);
 }
 
 /** Poll every 5 s while the worker is building, otherwise not at all. */

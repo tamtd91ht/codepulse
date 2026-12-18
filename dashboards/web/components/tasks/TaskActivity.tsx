@@ -455,7 +455,9 @@ function Worklogs({ task, path }: { task: TaskDetail; path: string }) {
                   </td>
                   {(task.can.worklog || task.can.moderate) && (
                     <td className="tk-actions-col">
-                      <IconButton icon="remove" tone="danger" label="Xoá" disabled={busy} onClick={() => void run(() => api.delete(`${path}/worklogs/${w.id}`))} />
+                      {w.can_delete && (
+                        <IconButton icon="remove" tone="danger" label="Xoá" disabled={busy} onClick={() => void run(() => api.delete(`${path}/worklogs/${w.id}`))} />
+                      )}
                     </td>
                   )}
                 </tr>

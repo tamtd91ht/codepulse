@@ -14,7 +14,7 @@ import { REVIEW_MENU, underReviewMenu } from "@/components/ReviewTabs";
 import { RAIL_KEY, ThemeToggle } from "@/components/theme";
 import { UserMenu } from "@/components/UserMenu";
 import { openPalette, toggleShortcutHelp } from "@/components/tasks/shortcutEvents";
-import { can, managesAnyProject, setupProjects, useApi } from "@/lib/api";
+import { adminTabs, can, managesAnyProject, setupProjects, useApi } from "@/lib/api";
 import { PresenceBeacon } from "@/lib/presence";
 import type { Me } from "@/lib/types";
 import { UsageTracker } from "@/lib/usage";
@@ -73,8 +73,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (onLogin) return <>{children}</>;
 
   const isAdmin = !!me?.is_admin;
-  // Stetho, the AI assistant: admins and managers only (app/api/routers/assistant.py).
-  const assistant = !!me && (isAdmin || me.managed_teams.length > 0);
+  // Stetho, the AI assistant: whoever holds assistant.use (docs/specs/28; an admin included).
+  const assistant = can(me, "assistant.use");
   const managesProject = managesAnyProject(me);
   const role = !me
     ? ""
@@ -90,13 +90,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const primary: Item[] = me
     ? [
-        { href: "/overview", label: "Tổng quan", icon: "activity" },
-        // Luồng làm việc: lead and above only (app/api/security.require_insights).
-        ...(me.insights ? [{ href: "/insights", label: "Luồng làm việc", icon: "trendUp" } as Item] : []),
+        // docs/specs/21 §16: menus follow catalog rights, never roles.
+        ...(can(me, "overview.view") ? [{ href: "/overview", label: "Tổng quan", icon: "activity" } as Item] : []),
+        // Luồng làm việc: whoever holds insights.view.
+        ...(can(me, "insights.view") ? [{ href: "/insights", label: "Luồng làm việc", icon: "trendUp" } as Item] : []),
         { href: "/teams", label: "Team", icon: "members" },
-        // Per-person evaluation: lead and above (app/api/security.require_members_page); a member
-        // sees only themselves, on "Của tôi".
-        ...(me.members_page ? [{ href: "/members", label: "Thành viên", icon: "pulse" } as Item] : []),
+        // Per-person evaluation: whoever holds members.view; a member without it sees only
+        // themselves, on "Của tôi".
+        ...(can(me, "members.view") ? [{ href: "/members", label: "Thành viên", icon: "pulse" } as Item] : []),
         // Báo cáo thành viên (docs/specs/23 §9): whoever holds report.member (a member: their own).
         ...(can(me, "report.member") ? [{ href: "/members/report", label: "Báo cáo thành viên", icon: "book" } as Item] : []),
         // Tích hợp MCP (docs/specs/26 §13.2): whoever holds report.mcp (a member: their own).
@@ -106,7 +107,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         { href: `/members/${me.id}`, label: "Của tôi", icon: "user" },
         // One menu, tabs Kết quả review | Yêu cầu review | Critical Board | Đóng finding | Khiếu nại
         // (components/ReviewTabs); the link opens the first tab.
-        { href: "/reviews", label: REVIEW_MENU, icon: "review" },
+        ...(can(me, "review.view") ? [{ href: "/reviews", label: REVIEW_MENU, icon: "review" } as Item] : []),
         // Task Jira (docs/specs/27 §18): once Jira is connected.
         ...(me.jira_tasks ? [{ href: "/jira", label: "Task Jira", icon: "flag" } as Item] : []),
         // Tài liệu dự án (docs/specs/29): everyone holding docs.view (every member by default).
@@ -128,8 +129,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   // docs/specs/21 §10: null = every dự án (a delegated admin.projects), else the ones set up.
   const setup = setupProjects(me);
   const secondary: Item[] = [
-    ...(isAdmin ? [{ href: "/admin", label: "Admin", icon: "settings" } as Item]
-      : []),
+    // docs/specs/21 §5: whoever holds the right behind at least one Admin tab (lib/api adminTabs).
+    ...(adminTabs(me).length > 0 ? [{ href: "/admin", label: "Admin", icon: "settings" } as Item] : []),
     // docs/specs/21 §10: the Lead / Manager of a dự án sets it up here (admins use Admin).
     // Holding project.setup is enough to see the menu: with no dự án covered yet, the page
     // says which grant is missing instead of the menu silently not being there.

@@ -841,20 +841,21 @@ function CloseForm({ finding, mode, onDone }: { finding: Finding; mode: Mode; on
   );
 }
 
-/** The buttons a finding offers: the author asks to close it (critical/high, open); an admin
- * closes or reopens it by hand. */
+/** The buttons a finding offers: the author asks to close it (critical/high, open); whoever
+ * holds finding.close_manual over its dự án (not on their own work) closes or reopens it by hand. */
 export function CloseActions({
   finding,
   closure,
   isAuthor,
-  isAdmin,
+  canCloseManual,
   canSettle = false,
   onDone,
 }: {
   finding: Finding;
   closure: FindingClosure | undefined;
   isAuthor: boolean;
-  isAdmin: boolean;
+  /** finding.close_manual over the finding's dự án, and not the viewer's own finding. */
+  canCloseManual: boolean;
   /** May close by hand a finding already judged not an error (admin, or who decides requests). */
   canSettle?: boolean;
   onDone: () => Promise<unknown>;
@@ -869,8 +870,8 @@ export function CloseActions({
   const inFlight = ["pending", "checking", "proposed", "unmet"].includes(closure?.status ?? "");
   const actions: Mode[] = [];
   if (isAuthor && status === "open" && !inFlight && SEVERE.has(finding.severity)) actions.push("request");
-  if (isAdmin && status === "open" && closure?.status !== "checking") actions.push("close");
-  if (isAdmin && (status === "fixed" || status === "accepted_risk")) actions.push("reopen");
+  if (canCloseManual && status === "open" && closure?.status !== "checking") actions.push("close");
+  if (canCloseManual && (status === "fixed" || status === "accepted_risk")) actions.push("reopen");
   if (!actions.length) return null;
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>

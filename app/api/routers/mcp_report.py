@@ -37,7 +37,7 @@ from app.api.deps import get_session
 from app.api.personal import person_scope, sees_team
 from app.api.routers.evaluation import _team_members
 from app.api.routers.member_report import ScopeFilters, sheet_title, xlsx_row
-from app.api.security import AdminPrincipal, Principal, require
+from app.api.security import Principal, require
 from app.config import Settings, get_settings
 from app.models import (
     ApiToken,
@@ -100,6 +100,8 @@ class McpFilters(ScopeFilters):
         team_id: int | None,
         user_id: int | None,
         severity: str | None,
+        *,
+        everyone: bool = False,
     ) -> None:
         super().__init__(
             session, principal, settings, date_from, date_to, business_project_id, project_id
@@ -108,11 +110,13 @@ class McpFilters(ScopeFilters):
         if wrong := sorted(set(wanted) - set(SEVERE)):
             raise HTTPException(422, f"severity chỉ nhận critical/high (không có {wrong})")
         self.severities = tuple(s for s in SEVERE if s in wanted) or SEVERE
-        scope = person_scope(session, principal, "report.mcp")
+        # everyone: the call log of a holder of report.mcp_calls (2026-12-18 audit), every
+        # person's calls whatever their report.mcp reaches.
+        scope = None if everyone else person_scope(session, principal, "report.mcp")
         people: set[int] | None = scope
         self.team: Team | None = None
         if team_id is not None:
-            if not sees_team(principal, team_id):
+            if not everyone and not sees_team(principal, team_id):
                 raise HTTPException(403, "not allowed to see this team")
             self.team = session.get(Team, team_id)
             if self.team is None:
@@ -129,6 +133,14 @@ class McpFilters(ScopeFilters):
         self.people = people  # None: everyone (admin / "Quản lý tổng")
         self.work = work_scope(principal, "report.mcp")
         self.calls = call_scope(principal)
+        if everyone and not principal.is_admin:
+            # Everyone's calls, but a dự án one holds no grant on still does not exist for one
+            # (docs/specs/09): only calls about no repo or a repo of a dự án one sees.
+            self.calls = or_(
+                McpCall.project_id.is_(None), _repos_of(principal.visible_projects() or set())
+            )
+        elif everyone:
+            self.calls = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -159,6 +171,8 @@ def _filters(
     team_id: int | None,
     user_id: int | None,
     severity: str | None,
+    *,
+    everyone: bool = False,
 ) -> McpFilters:
     return McpFilters(
         session,
@@ -171,6 +185,7 @@ def _filters(
         team_id,
         user_id,
         severity,
+        everyone=everyone,
     )
 
 
@@ -784,7 +799,7 @@ def requests_log(
 
 @router.get("/mcp-report/calls")
 def calls_log(
-    principal: AdminPrincipal,
+    principal: Annotated[Principal, require("report.mcp_calls")],
     session: SessionDep,
     settings: SettingsDep,
     date_from: From = None,
@@ -799,7 +814,8 @@ def calls_log(
     page: Page = 1,
     page_size: PageSize = PAGE_SIZE,
 ) -> dict[str, Any]:
-    """The tool-call log (docs/specs/26 §13.1): admins only."""
+    """The tool-call log (docs/specs/26 §13.1): `report.mcp_calls` (admins by default, 2026-12-18
+    audit), everyone's calls."""
     f = _filters(
         session,
         principal,
@@ -811,6 +827,7 @@ def calls_log(
         team_id,
         user_id,
         severity,
+        everyone=True,
     )
     items, total = call_rows(session, f, tool, ok, (page - 1) * page_size, page_size)
     return {"items": items, "total": total, "page": page, "page_size": page_size}

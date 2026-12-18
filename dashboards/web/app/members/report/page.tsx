@@ -10,7 +10,7 @@ import { Score, SeverityRow, VerdictMix, RangePicker, scoreTone, useUrlRange } f
 import { Icon } from "@/components/icons";
 import { type TeamReport, TeamReportView } from "@/components/TeamReport";
 import { Alert, Card, ChartTip, EmptyState, Loading, PageHeader, Pill, Segmented, StatStrip, StripStat } from "@/components/ui";
-import { can, qs, useApi } from "@/lib/api";
+import { can, qs, scopeOf, useApi } from "@/lib/api";
 import { toNum } from "@/lib/criteria";
 import { VERDICT_LABEL, dateTime, num, weekLabel } from "@/lib/format";
 import type { CriteriaSummary, EvaluationBucket, Me, Person, Repo, Team, Verdict } from "@/lib/types";
@@ -117,7 +117,8 @@ export default function MemberReportPage() {
   const pickedIds = picked.split(",").filter(Boolean);
 
   const me = useApi<Me>("/auth/me");
-  const scope = me.data?.is_admin ? "all" : me.data?.permissions?.["report.member"];
+  // Held only through some dự án's own sets counts as "project" (docs/specs/21 §13).
+  const scope = scopeOf(me.data, "report.member");
   // Only one's own numbers: Tổng quan would be a single bar, so the page is Chi tiết about oneself.
   const ownOnly = scope === "own";
   const canExport = can(me.data, "report.export");

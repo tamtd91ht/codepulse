@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.audit import audit
 from app.api.deps import get_queue, get_session
 from app.api.personal import covers_person, person_scope, team_scope
-from app.api.security import CurrentPrincipal, Principal
+from app.api.security import CurrentPrincipal, Principal, require
 from app.collector.sync import Enqueuer
 from app.config import Settings, get_settings
 from app.dpi import service
@@ -49,11 +49,14 @@ from app.models import (
     TeamMember,
     User,
 )
+from app.permissions.catalog import FLAG
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/dpi", tags=["dpi"])
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+# 2026-12-18 audit (docs/specs/21 §17): peer feedback is a right of its own (built-in Thành viên).
+PeerPrincipal = Annotated[Principal, require("dpi.peer")]
 MIN_GROUP = 5  # a distribution of fewer people would point at someone
 MIN_PEER = 3  # fewer peer feedbacks than this: the person sees only that some exist
 
@@ -752,7 +755,7 @@ def _teammates(session: Session, user_id: int, month: date) -> set[int]:
 
 @router.get("/peer-feedback")
 def peer_targets(
-    principal: CurrentPrincipal, session: SessionDep, month: str | None = None
+    principal: PeerPrincipal, session: SessionDep, month: str | None = None
 ) -> dict[str, Any]:
     """D3: teammates one may give feedback to this month, and what one already gave."""
     m = parse_month(month)
@@ -777,7 +780,7 @@ def peer_targets(
 
 @router.post("/peer-feedback")
 def give_peer_feedback(
-    body: PeerIn, principal: CurrentPrincipal, session: SessionDep
+    body: PeerIn, principal: PeerPrincipal, session: SessionDep
 ) -> dict[str, Any]:
     if body.to_user_id == principal.user_id:
         raise HTTPException(422, "không tự đánh giá mình ở đây")
@@ -1164,10 +1167,33 @@ def rebuild(
 # -- R3 / R4 -----------------------------------------------------------------------------------
 
 
+def _report_projects(principal: Principal) -> set[int] | None:
+    """The dự án a team-level DPI report covers, by scope (as `Principal.covers_project`):
+    "team" the dự án the people one leads (or manages) work in, "project" also those one
+    manages, "all" / HR's `dpi.final_view` every dự án one sees, plus the dự án whose own sets
+    give `dpi.view` (§13). None: every dự án (admin)."""
+    visible = principal.visible_projects()
+    if visible is None:
+        return None
+    if principal.can("dpi.final_view") or any(
+        principal.scope(key) in ("all", FLAG) for key in ("dpi.view", "dpi.distribution")
+    ):
+        return set(visible)
+    reach = set(principal.local_projects("dpi.view"))
+    for key in ("dpi.view", "dpi.distribution"):
+        held = principal.scope(key)
+        if held in ("team", "project"):
+            reach |= principal.team_projects(key)
+        if held == "project":
+            reach |= principal.managed_projects() or set()
+    return reach & visible
+
+
 def _report_repos(
     session: Session, principal: Principal, business_project_id: int | None
 ) -> list[Any]:
-    """Tracked repos of the dự án one sees (team-level reports: R3, R4)."""
+    """Tracked repos of the dự án the DPI rights reach (team-level reports: R3, R4,
+    `_report_projects`)."""
     from app.models import Project
 
     if not (
@@ -1178,9 +1204,9 @@ def _report_repos(
     ):
         raise HTTPException(403, "cần quyền xem báo cáo DPI cấp team")
     query = select(Project).where(Project.tracked.is_(True))
-    visible = principal.visible_projects()
-    if visible is not None:
-        query = query.where(Project.business_project_id.in_(visible or {0}))
+    reach = _report_projects(principal)
+    if reach is not None:
+        query = query.where(Project.business_project_id.in_(reach or {0}))
     if business_project_id is not None:
         query = query.where(Project.business_project_id == business_project_id)
     return list(session.scalars(query.order_by(Project.path_with_namespace)))
@@ -1195,8 +1221,8 @@ def _report_jira_projects(
     from app.jira.scopes import projects_in
     from app.models import JiraProject
 
-    visible = principal.visible_projects()
-    bps: set[int] | None = set(visible) if visible is not None else None
+    reach = _report_projects(principal)
+    bps: set[int] | None = set(reach) if reach is not None else None
     if business_project_id is not None:
         bps = {business_project_id} if bps is None else bps & {business_project_id}
     query = select(JiraProject)

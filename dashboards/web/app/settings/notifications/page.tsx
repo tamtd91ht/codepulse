@@ -23,14 +23,15 @@ export default function NotificationSettingsPage() {
       />
       {!me ? (
         <Loading error={error} rows={6} />
-      ) : !can(me, "tasks.view") && !me.is_admin ? (
+      ) : !can(me, "tasks.view") && !can(me, "admin.notifications") ? (
         <EmptyState icon="bell" title="Chưa có thông báo Task để chỉnh">
           Cài đặt này dành cho người dùng Task. Thông báo review code luôn vào hộp thư.
         </EmptyState>
       ) : (
         <div className="ns-page">
-          <TaskNotifyPrefs scope="me" />
-          {me.is_admin && <TaskNotifyPrefs scope="org" />}
+          {can(me, "tasks.view") && <TaskNotifyPrefs scope="me" />}
+          {/* The org-wide defaults: whoever holds admin.notifications. */}
+          {can(me, "admin.notifications") && <TaskNotifyPrefs scope="org" />}
         </div>
       )}
     </>

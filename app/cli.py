@@ -268,6 +268,16 @@ def permissions_snapshot_diff(out: TextIO, before: Path, after: Path) -> bool:
     return not found["lost"]
 
 
+def permissions_role_gaps(session: Session, out: TextIO) -> None:
+    """docs/specs/21 §17: who has a role but not the built-in set made for it."""
+    gaps = permission_snapshot.role_gaps(session, get_settings())
+    for row in gaps:
+        out.write(
+            f"{row['user_id']}\t{row['email'] or '-'}\tthiếu bộ: {', '.join(row['missing'])}\n"
+        )
+    out.write(f"{len(gaps)} người có vai trò nhưng chưa được gán bộ quyền tương ứng\n")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="codepulse")
     sub = parser.add_subparsers(dest="group", required=True)
@@ -371,6 +381,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     snap_diff.add_argument("before", type=Path)
     snap_diff.add_argument("after", type=Path)
+    sub.add_parser(
+        "permissions-role-gaps",
+        help="people with a role (lead, manager, ...) but not the built-in set made for it "
+        "(docs/specs/21 §17)",
+    )
     return parser
 
 
@@ -395,6 +410,8 @@ def run(
             permissions_snapshot(session, out, args.out)
         case ("permissions-snapshot-diff", None):
             return permissions_snapshot_diff(out, args.before, args.after)
+        case ("permissions-role-gaps", None):
+            permissions_role_gaps(session, out)
         case ("connections", "add"):
             connections_add(
                 session, box, out, args.name, args.url, args.token, args.webhook_secret, args.kind

@@ -259,18 +259,6 @@ class Principal:
     def is_manager(self) -> bool:
         return bool(self.managed_teams)
 
-    def can_see_user(self, user_id: int) -> bool:
-        """Individual data: yourself, people you lead, or admin."""
-        return self.is_admin or user_id == self.user_id or user_id in self.lead_members
-
-    def can_see_team(self, team_id: int) -> bool:
-        """Team aggregates: your own teams (anonymous), teams you lead or manage, or admin."""
-        return self.is_admin or team_id in self.own_teams | self.lead_teams | self.managed_teams
-
-    def visible_users(self) -> set[int] | None:
-        """None means everyone (admin)."""
-        return None if self.is_admin else {self.user_id} | self.lead_members
-
     # -- dự án grants (docs/specs/09 "Phân quyền theo dự án") -----------------------------------
     # A dự án you hold no grant on does not exist for you; repos outside every dự án are the
     # admins'. Inside a dự án you see, the team rules above still hold ("view"); "manage" covers
@@ -371,35 +359,6 @@ class Principal:
         if self.token_project is not None:
             ids = {self.token_project}
         return {bp for bp in ids if self.can_permit_project(bp)}
-
-    def can_see_work(self, author_user_id: int | None, bp_id: int | None) -> bool:
-        """A review, its findings or a commit, in a repo of dự án `bp_id`."""
-        if self._bound_out(bp_id):
-            return False
-        if self.is_admin or (author_user_id is not None and author_user_id == self.user_id):
-            return True
-        if not self.can_view_project(bp_id):
-            return False
-        if self.can_manage_project(bp_id):
-            return True
-        return author_user_id is not None and author_user_id in self.lead_members
-
-    def may_review_work(self, author_user_id: int | None, bp_id: int | None) -> bool:
-        """Asking for a review of a commit / MR in a repo of dự án `bp_id` (dashboard and
-        Telegram alike, 2026-11-02): your own work in a dự án you see; anyone else's, and work
-        whose author is not mapped to a person, only as a manager of that dự án or admin.
-        Leading a team gives no review right (it still shows the team's results)."""
-        if self.can_manage_project(bp_id):
-            return True
-        return (
-            self.can_view_project(bp_id)
-            and author_user_id is not None
-            and author_user_id == self.user_id
-        )
-
-    def reviews_others(self, bp_id: int | None) -> bool:
-        """May ask for reviews of other people's work in dự án `bp_id`."""
-        return self.can_manage_project(bp_id)
 
 
 def _descendants(teams: Iterable[Team], roots: set[int]) -> set[int]:
@@ -720,18 +679,6 @@ def require_admin(principal: CurrentPrincipal) -> Principal:
     return principal
 
 
-def require_lead(principal: CurrentPrincipal) -> Principal:
-    if not (principal.is_admin or principal.is_lead):
-        raise HTTPException(403, "lead only")
-    return principal
-
-
-def require_lead_or_manager(principal: CurrentPrincipal) -> Principal:
-    if not (principal.is_admin or principal.is_lead or principal.is_manager):
-        raise HTTPException(403, "lead or manager only")
-    return principal
-
-
 def require_insights(principal: CurrentPrincipal) -> Principal:
     """Luồng làm việc (docs/specs/20 §8): lead and above only: an admin, a lead or a manager of
     a team, or a manager of a dự án (granted, or every one with manage_all). A member, or one
@@ -749,26 +696,9 @@ def require_members_page(principal: CurrentPrincipal) -> Principal:
     return principal
 
 
-def lead_and_above(principal: Principal) -> bool:
-    """An admin, manage_all, a lead or a manager of a team, or a manager of a dự án: who sees
-    the team-wide pages (Luồng làm việc, Thành viên), user request 2026-11-03."""
-    return (
-        principal.is_admin
-        or principal.manages_all
-        or principal.is_lead
-        or principal.is_manager
-        or "manage" in principal.project_roles.values()
-    )
-
-
-insights_allowed = lead_and_above
-
-
 AdminPrincipal = Annotated[Principal, Depends(require_admin)]
 InsightsPrincipal = Annotated[Principal, Depends(require_insights)]
 MembersPagePrincipal = Annotated[Principal, Depends(require_members_page)]
-LeadPrincipal = Annotated[Principal, Depends(require_lead)]
-LeadOrManagerPrincipal = Annotated[Principal, Depends(require_lead_or_manager)]
 
 
 def public_user(user: User) -> dict[str, Any]:

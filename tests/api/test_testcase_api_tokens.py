@@ -365,3 +365,35 @@ def test_openapi_docs_need_sign_in_and_document_the_bearer(
     assert client.get(url, headers=_bearer(results_only)).status_code == 403
     # The default FastAPI schema is unchanged.
     assert client.get("/openapi.json").status_code == 200
+
+
+def test_results_write_token_makes_no_run_nor_case(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: results:write records into an existing run only; making a run (no run_id) or
+    cases (auto_create) is testcases:write, as closing the run is."""
+    bp = _bp(world)
+    suite = _suite(db_session, bp)
+    h = as_user(world.admin)
+    report = b'<testsuites><testcase classname="x" name="new one"/></testsuites>'
+
+    def upload(token: dict[str, str], **form: str) -> Any:
+        return client.post(
+            f"{API}/testcases/runs/import-results",
+            headers=token,
+            data={"business_project_id": str(bp), **form},
+            files={"file": ("junit.xml", report, "application/xml")},
+        )
+
+    results_only = _bearer(_token(client, h, ["results:write"], bp))
+    refused = upload(results_only)
+    assert refused.status_code == 403 and "testcases:write" in refused.json()["detail"]
+    run = client.post(
+        f"{API}/testcases/runs",
+        headers=h,
+        json={"business_project_id": bp, "selection": {"suite_id": suite.id}},
+    ).json()
+    refused = upload(results_only, run_id=str(run["id"]), suite_id=str(suite.id), auto_create="1")
+    assert refused.status_code == 403 and "testcases:write" in refused.json()["detail"]
+    writer = _bearer(_token(client, h, ["testcases:write"], bp))
+    assert upload(writer).status_code == 202

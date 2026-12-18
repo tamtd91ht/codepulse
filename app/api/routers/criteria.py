@@ -221,7 +221,7 @@ def _owner(session: Session, principal: Principal, bp_id: int | None) -> int | N
 
 
 def _may_assign(principal: Principal, bp_id: int) -> None:
-    if not principal.covers("criteria.assign", None, bp_id):
+    if not principal.covers_project("criteria.assign", bp_id):
         raise HTTPException(403, "thiếu quyền gán bộ tiêu chí cho dự án này")
 
 
@@ -921,6 +921,8 @@ def summary(
     if set_id is None:
         set_id = next((s["set_id"] for s in sets if s["is_primary"]), None)
     criteria_set = session.get(CriteriaSet, set_id) if set_id is not None else None
+    if criteria_set is not None and not _sees(principal, criteria_set):
+        criteria_set = None  # another dự án's own set: as if it did not exist (404 below)
     if criteria_set is None:
         if set_id is not None:
             raise HTTPException(404, "không có bộ tiêu chí này")

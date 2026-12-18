@@ -2,7 +2,7 @@
 
 Numbers are computed from the domain tables on every request, like /metrics/projects (§3.3).
 They are aggregates of a dự án or repo: anyone granted the dự án reads them. A person's name
-only shows to someone allowed to see that person's work there (`Principal.can_see_work`);
+only shows to someone allowed to see that person's work there (`access.sees_work`);
 everyone else reads "a member" (§8, P1).
 """
 
@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.access import visible_repo
+from app.api.access import sees_work, visible_repo
 from app.api.deps import get_session
 from app.api.routers.overview import RANGE_MIN, OverviewPeriod, Window, _window
 from app.api.security import Principal, require
@@ -64,7 +64,7 @@ router = APIRouter(tags=["insights"])
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 # docs/specs/21: Luồng làm việc by permission (built-in: lead and above). Names inside still
-# follow `can_see_work` and no per-person composite exists, whatever the sets say (§3, P1-P8).
+# follow `access.sees_work` and no per-person composite exists, whatever the sets say (§3, P1-P8).
 InsightsViewer = Annotated[Principal, require("insights.view")]
 OLDEST_WAITING = 10
 HIDDEN_NAME = "Một thành viên"
@@ -120,7 +120,7 @@ class Names:
 
     def visible(self, key: Responder, bp_ids: Iterable[int | None]) -> bool:
         """Every dự án the person's counted work lies in must let the viewer see their work."""
-        return all(self.principal.can_see_work(key.user_id, bp) for bp in bp_ids)
+        return all(sees_work(self.principal, key.user_id, bp) for bp in bp_ids)
 
     def person(self, key: Responder, bp_ids: Iterable[int | None]) -> dict[str, Any]:
         if not self.visible(key, bp_ids):
@@ -683,12 +683,12 @@ def insights_components(
             "built_at": row.built_at.isoformat() if row.built_at else None,
             "requested_at": row.requested_at.isoformat() if row.requested_at else None,
             "confidence": row.confidence,
-            "model": row.model if principal.is_admin else None,
+            "model": row.model if principal.can("admin.insights") else None,
             # Paths new since the grouping: past 20 % it no longer describes the repo well.
             "stale": bool(row.groups and row.paths_seen and paths > 1.2 * row.paths_seen),
         },
         "allow_external_llm": repo.allow_external_llm is not False,
-        "can_rebuild": principal.is_admin and not live,
+        "can_rebuild": principal.can("admin.insights") and not live,
         "components": sorted(
             shown.values(), key=lambda c: (c["kind"] in ("noise", "docs"), -c["files"])
         ),
@@ -884,6 +884,7 @@ def insights_dora(
             {
                 "id": r.id,
                 "path_with_namespace": r.path_with_namespace,
+                "business_project_id": r.business_project_id,
                 "production_environment": r.production_environment,
                 # Every environment the repo deployed to, for the admin's choice (D2).
                 "environments": environments.get(r.id, []),

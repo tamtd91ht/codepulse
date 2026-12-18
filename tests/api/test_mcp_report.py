@@ -332,6 +332,42 @@ def test_calls_log_is_for_admins(
     assert item["user"]["id"] == world.an.id and item["ok"] is True
 
 
+def test_report_mcp_calls_opens_everyones_call_log(
+    client: TestClient, world: World, as_user: Any, facts: Facts, db_session: Session
+) -> None:
+    """2026-12-18 audit: the call log is `report.mcp_calls` (admins by default), and its holder
+    sees every call, as an admin does, whatever their report.mcp reaches."""
+    from app.models import UserPermissionSet
+
+    log = PermissionSet(name="Nhật ký MCP", builtin=False)
+    db_session.add(log)
+    db_session.flush()
+    db_session.add_all(
+        [
+            PermissionSetItem(set_id=log.id, permission="report.mcp_calls", scope="flag"),
+            UserPermissionSet(user_id=world.binh.id, set_id=log.id),
+        ]
+    )
+    db_session.flush()
+    res = client.get(f"{API}/calls", params=OCT, headers=as_user(world.binh))
+    assert res.status_code == 200, res.text
+    every = client.get(f"{API}/calls", params=OCT, headers=as_user(world.admin)).json()["total"]
+    assert res.json()["total"] == every
+    assert client.get(f"{API}/calls", params=OCT, headers=as_user(world.an)).status_code == 403
+    # A dự án one holds no grant on still does not exist for the holder (docs/specs/09): only
+    # the calls about no repo are left.
+    from sqlalchemy import delete
+
+    from app.models import ProjectGrant
+
+    db_session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.binh.id))
+    db_session.flush()
+    res = client.get(f"{API}/calls", params={**OCT, "page_size": 200}, headers=as_user(world.binh))
+    assert res.status_code == 200, res.text
+    assert res.json()["total"] < every
+    assert all(item["project"] is None for item in res.json()["items"])
+
+
 def test_export_has_both_sheets(
     client: TestClient, world: World, as_user: Any, facts: Facts, db_session: Session
 ) -> None:

@@ -13,12 +13,12 @@ Every endpoint needs `admin.permissions` (by default: admins only). Rules (docs/
   or `auto_role`.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.audit import audit
@@ -351,12 +351,18 @@ def _confirm_sensitive(granted: dict[str, str], confirmed: bool) -> None:
 
 
 def _within_own(principal: Principal, granted: dict[str, str]) -> None:
-    """A non-admin hands out only what they hold, at most as wide, and never the right to hand
-    out rights."""
+    """A non-admin hands out only what they hold, at most as wide, and never an admin.* right
+    (docs/specs/21 §17, as `admin._beyond_own`): each would make a new privileged person, out of
+    reach of the one who made them."""
     if principal.is_admin:
         return
     if META in granted:
         raise HTTPException(403, "chỉ admin cấp được quyền phân quyền")
+    admin_keys = sorted(k for k in granted if k.startswith("admin."))
+    if admin_keys:
+        raise HTTPException(
+            403, f"chỉ admin cấp hoặc thu được quyền quản trị: {', '.join(admin_keys)}"
+        )
     beyond = sorted(
         k
         for k, v in granted.items()
@@ -364,6 +370,42 @@ def _within_own(principal: Principal, granted: dict[str, str]) -> None:
     )
     if beyond:
         raise HTTPException(403, f"không cấp được quyền mình không có: {', '.join(beyond)}")
+
+
+def _team_members(session: Session, team_ids: set[int]) -> set[int]:
+    """Who is in these teams now or is scheduled to be (left_at unset or still ahead): those
+    holding, or about to hold, the sets given to them (§11)."""
+    if not team_ids:
+        return set()
+    return set(
+        session.scalars(
+            select(TeamMember.user_id).where(
+                TeamMember.team_id.in_(sorted(team_ids)),
+                or_(TeamMember.left_at.is_(None), TeamMember.left_at > date.today()),
+            )
+        )
+    )
+
+
+def _holders(session: Session, set_id: int) -> set[int]:
+    """Everyone holding a set: given to them, or through a team they are in (§11)."""
+    teams = set(
+        session.scalars(select(TeamPermissionSet.team_id).where(TeamPermissionSet.set_id == set_id))
+    )
+    return _given(session, set_id) | _team_members(session, teams)
+
+
+def _no_privileged(
+    session: Session, settings: Settings, principal: Principal, user_ids: set[int], why: str
+) -> None:
+    """docs/specs/21 §8.8: a non-admin changes the rights of no admin, Quản lý tổng or admin.*
+    holder, not even through a set or a team they hold it by."""
+    if principal.is_admin or not user_ids:
+        return
+    for user in session.scalars(select(User).where(User.id.in_(sorted(user_ids)))):
+        if _privileged(session, settings, user):
+            name = user.full_name or user.primary_email or f"#{user.id}"
+            raise HTTPException(403, f"{why} {name}: chỉ admin làm được")
 
 
 def _holds(principal: Principal, row: PermissionSet, session: Session) -> bool:
@@ -539,6 +581,14 @@ def update_permission_set(
         granted = _widened(old, new)
         if granted and not principal.is_admin and _holds(principal, row, session):
             raise HTTPException(403, "không tự cấp thêm quyền cho mình")
+        if new != old and not principal.is_admin:
+            # §8.8: taking a right away (or narrowing it) is handing it out the other way, and
+            # the set's holders must all be people the caller may change.
+            taken = {k: v for k, v in old.items() if k not in new or RANK[new[k]] < RANK[v]}
+            _within_own(principal, {**taken, **granted})
+            _no_privileged(
+                session, settings, principal, _holders(session, row.id), "bộ quyền đang gán cho"
+            )
         _within_own(principal, granted)
         _confirm_sensitive(granted, body.confirm_sensitive)
         if new != old:
@@ -563,14 +613,16 @@ def update_permission_set(
 
 @router.delete("/admin/permission-sets/{set_id}", status_code=204)
 def delete_permission_set(
-    set_id: int, principal: PermissionsAdmin, session: SessionDep
+    set_id: int, principal: PermissionsAdmin, session: SessionDep, settings: SettingsDep
 ) -> Response:
     """A custom set (its people lose what it gave them). Built-in sets cannot go."""
     row = _get_set(session, set_id)
     if row.builtin or row.auto_role is not None:
         raise HTTPException(409, "bộ có sẵn không xoá được")
-    # Taking rights away is handing them out the other way: only within what one holds.
+    # Taking rights away is handing them out the other way: only within what one holds, and
+    # from nobody holding power (§8.8).
     _within_own(principal, _items(session, row.id))
+    _no_privileged(session, settings, principal, _holders(session, row.id), "bộ quyền đang gán cho")
     given = sorted(_given(session, row.id))
     audit(
         session,
@@ -711,6 +763,14 @@ def set_permission_set_teams(
         if added & mine:
             raise HTTPException(403, "không gán bộ quyền cho team của chính mình")
         _within_own(principal, items)
+        # §8.8: whoever is in an added or removed team gains or loses the set.
+        _no_privileged(
+            session,
+            settings,
+            principal,
+            _team_members(session, added | removed),
+            "team có người giữ quyền quản trị:",
+        )
     if added:
         _not_archived(row)
         _confirm_sensitive(items, body.confirm_sensitive)
@@ -1040,6 +1100,9 @@ def set_own_permissions(
         raise HTTPException(409, "admin đã có mọi quyền")
     if not principal.is_admin and user.id == principal.user_id:
         raise HTTPException(403, "không tự cấp quyền cho mình")
+    if not principal.is_admin and _privileged(session, settings, user):
+        # §8.8: as for the sets given to them (set_user_permission_sets).
+        raise HTTPException(403, "chỉ admin cấp / thu quyền của người này")
     wanted = {k: v for k, v in body.items.items() if v}
     if bad := sorted(k for k, v in wanted.items() if not valid_item(k, v)):
         raise HTTPException(422, f"quyền hoặc phạm vi không hợp lệ: {', '.join(bad)}")

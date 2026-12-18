@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
-from app.api.security import CurrentPrincipal, Principal
+from app.api.routers.tasks import Viewer
+from app.api.security import Principal
 from app.config import Settings, get_settings
 from app.models import Sprint
 from app.tasks import health, sprint_review
@@ -18,15 +19,6 @@ from app.tasks import service as ts
 router = APIRouter(tags=["tasks"])
 SessionDep = Annotated[Session, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
-
-
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
 
 
 @router.get("/tasks/overview")

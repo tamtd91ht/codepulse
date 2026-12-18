@@ -19,24 +19,12 @@ import { TeamsAdmin, UsersAdmin } from "@/components/TeamAdmin";
 import { TelegramAdmin } from "@/components/TelegramAdmin";
 import { Card, Drawer, EmptyState, Loading, Message, PageHeader, Segmented, StatStrip } from "@/components/ui";
 import { WebhookAdmin } from "@/components/WebhookAdmin";
-import { ApiError, api, can, useApi } from "@/lib/api";
+import { type AdminTab, ApiError, adminTabs, api, can, useApi } from "@/lib/api";
 import { confirmLeave } from "@/lib/criteria";
 import { attributedText } from "@/lib/format";
 import type { Account, AccountLinked, Connection, LlmCosts, Me, Person, Team } from "@/lib/types";
 
-type Tab =
-  | "gitlab"
-  | "repos"
-  | "criteria"
-  | "people"
-  | "permissions"
-  | "jira"
-  | "telegram"
-  | "webhooks"
-  | "llm"
-  | "commands"
-  | "system"
-  | "data";
+type Tab = AdminTab;
 const TABS: { key: Tab; label: string; icon: IconName; hint: string }[] = [
   { key: "gitlab", label: "Kết nối GitLab / GitHub", icon: "gitlab", hint: "Token bot và máy chủ GitLab hoặc GitHub" },
   { key: "repos", label: "Dự án & Repo", icon: "folder", hint: "Dự án, group, repo, review theo repo" },
@@ -72,16 +60,11 @@ export default function AdminPage() {
   // shows while COMMAND_RUNS_ENABLED is on (a deep link to it then lands on the first tab).
   const { data: me, error: meError } = useApi<Me>("/auth/me");
   const ready = me !== undefined || meError !== undefined;
-  const commands = !!me?.command_runs;
-  // Bộ tiêu chí (docs/specs/22 §5): who may manage sets, or assign them to a dự án.
-  const criteria = can(me, "criteria.manage") || can(me, "criteria.assign");
-  // Jira (docs/specs/27 §12): the same screen as DPI › Jira, for admins and DPI admins.
-  const jira = can(me, "jira.admin");
-  // Hệ thống (app/dbwatch.py): admins only, as the bell it rings.
-  const system = !!me?.is_admin;
-  const tabs = TABS.filter(
-    (t) => (t.key !== "commands" || commands) && (t.key !== "criteria" || criteria) && (t.key !== "jira" || jira) && (t.key !== "system" || system),
-  );
+  // docs/specs/21 §5: each tab opens with its own catalog right (lib/api adminTabs); the
+  // default is the first one held.
+  const allowed = adminTabs(me);
+  const allowedKey = allowed.join(",");
+  const tabs = TABS.filter((t) => allowed.includes(t.key));
   // The hash last shown, to put back when the user keeps unsaved criteria changes (Back button).
   const shownHash = useRef("");
   const asked = useRef(false);
@@ -97,10 +80,8 @@ export default function AdminPage() {
       asked.current = false;
       shownHash.current = window.location.hash;
       const [key, part] = readHash();
-      const next =
-        isTab(key) && (key !== "commands" || commands) && (key !== "criteria" || criteria) && (key !== "jira" || jira) && (key !== "system" || system)
-          ? key
-          : "gitlab";
+      const next = isTab(key) && allowed.includes(key) ? key : allowed[0];
+      if (!next) return;
       setTab(next);
       // Dự án & Repo links here with ?members=bp:3: that list lives under Người & Team › Từ GitLab.
       const members = next === "people" && !part && new URLSearchParams(window.location.search).has("members");
@@ -109,7 +90,8 @@ export default function AdminPage() {
     fromHash();
     window.addEventListener("hashchange", fromHash);
     return () => window.removeEventListener("hashchange", fromHash);
-  }, [ready, commands, criteria, jira, system]);
+    // `allowedKey` stands for `allowed` (a new array each render).
+  }, [ready, allowedKey]);
 
   // The hash is the source of truth: setting it fires hashchange and keeps Back/Forward working.
   const go = (key: Tab, part?: string) => {
@@ -132,6 +114,18 @@ export default function AdminPage() {
     go(tabs[next].key);
     document.getElementById(`tab-${tabs[next].key}`)?.focus();
   };
+  if (ready && tabs.length === 0) {
+    return (
+      <>
+        <PageHeader eyebrow="Admin" title="Quản trị" />
+        <EmptyState icon="alert" title="Bạn chưa có quyền quản trị nào">
+          {meError
+            ? `Không tải được thông tin tài khoản: ${meError.message}`
+            : "Mỗi tab Quản trị cần một quyền riêng (Kết nối GitLab, Dự án & Repo, Người & Team, Phân quyền…). Nhờ admin cấp bộ quyền phù hợp ở Admin › Phân quyền."}
+        </EmptyState>
+      </>
+    );
+  }
   const current = tabs.find((t) => t.key === tab) ?? tabs[0];
   const nav: SubNav = { sub, onSub: (part) => go(current.key, part) };
 
@@ -167,7 +161,7 @@ export default function AdminPage() {
         {tab === "jira" && <JiraAdmin />}
         {tab === "telegram" && <TelegramAdmin />}
         {tab === "webhooks" && <WebhookAdmin />}
-        {tab === "llm" && <LlmTab nav={nav} />}
+        {tab === "llm" && <LlmTab nav={nav} me={me} />}
         {tab === "commands" && <CommandRunner nav={nav} />}
         {tab === "system" && <DbWatch />}
         {tab === "data" && <PurgeData />}
@@ -580,13 +574,17 @@ const LLM_TABS: SubTab<LlmSub>[] = [
   { key: "claude", label: "Kết nối Claude", hint: "Đăng nhập Claude và kiểm tra kết nối LLM" },
 ];
 
-function LlmTab({ nav }: { nav: SubNav }) {
-  const sub = pickSub(nav, LLM_TABS, "costs");
+function LlmTab({ nav, me }: { nav: SubNav; me: Me | undefined }) {
+  // Chi phí and Kết nối Claude: admin.llm; Cài đặt review: admin.review_settings.
+  const llm = can(me, "admin.llm");
+  const settings = can(me, "admin.review_settings");
+  const tabs = LLM_TABS.filter((t) => (t.key === "settings" ? settings : llm));
+  const sub = pickSub(nav, tabs, tabs[0]?.key ?? "costs");
   return (
     <>
-      <SubTabs id="llm" label="LLM & Chi phí" tabs={LLM_TABS} value={sub} onChange={nav.onSub} />
+      <SubTabs id="llm" label="LLM & Chi phí" tabs={tabs} value={sub} onChange={nav.onSub} />
       <SubPanel id="llm" tab={sub}>
-        {sub === "costs" && <LlmCostsView onSettings={() => nav.onSub("settings")} />}
+        {sub === "costs" && <LlmCostsView onSettings={settings ? () => nav.onSub("settings") : undefined} />}
         {sub === "settings" && <ReviewSettings />}
         {sub === "claude" && (
           <div className="adm-top llm-stack">
@@ -599,7 +597,7 @@ function LlmTab({ nav }: { nav: SubNav }) {
   );
 }
 
-function LlmCostsView({ onSettings }: { onSettings: () => void }) {
+function LlmCostsView({ onSettings }: { onSettings?: () => void }) {
   const costs = useApi<LlmCosts>("/admin/llm-costs");
   const data = costs.data;
   const latest = data?.months[0];
@@ -685,9 +683,13 @@ function LlmCostsView({ onSettings }: { onSettings: () => void }) {
         )}
         <p className="adm-foot muted small">
           Ngân sách tháng: MONTHLY_LLM_BUDGET_USD, sửa được ở{" "}
-          <button type="button" className="link" onClick={onSettings}>
-            Cài đặt review
-          </button>
+          {onSettings ? (
+            <button type="button" className="link" onClick={onSettings}>
+              Cài đặt review
+            </button>
+          ) : (
+            "Cài đặt review"
+          )}
           . Số sau dấu · là số lượt (review, lần dựng knowledge, lần chạy lệnh, lần kiểm yêu cầu đóng, câu hỏi); kiểm tự động sau review nằm trong chi phí review. * Chi phí Stetho ước tính (dư) cho câu hỏi bị dừng trước khi Claude báo giá. Rubric v1; trọng số severity đổi qua SCORING_WEIGHTS rồi chạy{" "}
           <code>codepulse metrics recompute</code>.
         </p>

@@ -11,7 +11,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { type SubNav, SubPanel, type SubTab, SubTabs, pickSub } from "@/components/AdminTabs";
 import { Alert, Card, ChartTip, EmptyState, ExternalLink, Loading, Pill, Segmented, SplitBar, StatStrip, StripStat } from "@/components/ui";
-import { ApiError, api, qs, useApi } from "@/lib/api";
+import { ApiError, api, can, canSetupProject, qs, setupProjects, useApi } from "@/lib/api";
 import { date, dateTime, localDay, num, periodLabel, rangeLabel, weekLabel } from "@/lib/format";
 import { useCycleScope } from "@/lib/timeScope";
 import type {
@@ -92,7 +92,7 @@ const FIXABLE = new Set(["no_file_data", "partial_file_data", "no_deployments", 
 function ConfidenceNote({ c, repoId }: { c: InsightConfidence | undefined; repoId?: string | number | null }) {
   const { data: me } = useApi<Me>("/auth/me");
   if (!c || c.level === "ok") return null;
-  const fixable = !!me?.is_admin && c.reasons.some((r) => FIXABLE.has(r.code));
+  const fixable = can(me, "admin.insights") && c.reasons.some((r) => FIXABLE.has(r.code));
   return (
     <Alert tone={c.level === "insufficient" ? "warning" : "info"}>
       <strong>{c.level === "insufficient" ? "Chưa đủ dữ liệu" : "Độ tin cậy thấp"}:</strong>{" "}
@@ -102,7 +102,7 @@ function ConfidenceNote({ c, repoId }: { c: InsightConfidence | undefined; repoI
   );
 }
 
-/** Admin: fill the Insights data of repos synced before it existed (docs/specs/20, 9.12), and
+/** admin.insights: fill the Insights data of repos synced before it existed (docs/specs/20, 9.12), and
  * follow it repo by repo (polled while any is still running). */
 function BackfillAction({ repoId }: { repoId: number | null }) {
   const path = `/admin/insights/backfill${repoId ? `?project_id=${repoId}` : ""}`;
@@ -227,15 +227,15 @@ function readHash(): [string, string | null] {
  * The page tab and its sub-tab live in the URL hash (`#flow/mrs`), like Admin, so a link opens the
  * exact view and Back/Forward step through them. Filters stay in page state, kept across tabs.
  */
-/** Luồng làm việc is for lead and above (app/api/security.require_insights): a member sees why. */
+/** Luồng làm việc needs insights.view (docs/specs/21): without it, the page says why. */
 export default function InsightsPage() {
   const { data: me, error } = useApi<Me>("/auth/me");
   if (!me) return <Loading error={error} rows={4} />;
-  if (!me.insights)
+  if (!can(me, "insights.view"))
     return (
       <Card>
-        <EmptyState icon="members" title="Luồng làm việc chỉ dành cho lead trở lên">
-          Trang này cho lead, manager, quản lý dự án và admin xem cách công việc chảy qua team. Số liệu của riêng bạn có ở trang
+        <EmptyState icon="members" title="Bạn chưa có quyền xem Luồng làm việc">
+          Cần quyền “Luồng làm việc” (insights.view); nhờ admin cấp ở Admin › Phân quyền. Số liệu của riêng bạn có ở trang
           <a href={`/members/${me.id}`}> Của tôi</a> và Hồ sơ tháng.
         </EmptyState>
       </Card>
@@ -1592,7 +1592,7 @@ function DoraTab({ query, nav }: { query: Query; nav: SubNav }) {
                         <tr key={r.id} className={r.deployments ? undefined : "muted"}>
                           <td>{r.path_with_namespace}</td>
                           <td>
-                            {me?.is_admin ? (
+                            {setupProjects(me) === null || (r.business_project_id != null && canSetupProject(me, r.business_project_id)) ? (
                               <ProductionEnv repo={r} onSaved={() => void mutate()} />
                             ) : (
                               r.production_environment ?? (r.production_detected.length ? r.production_detected.join(", ") : <span className="faint">—</span>)

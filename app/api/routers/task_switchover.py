@@ -5,28 +5,20 @@ Included before the tasks router (its paths all live under /tasks/spaces/{id}/..
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
-from app.api.security import CurrentPrincipal, Principal
+from app.api.routers.tasks import Viewer
+from app.api.security import Principal
 from app.models import TaskSpace, User
 from app.tasks import service as ts
 from app.tasks import switchover as sw
 
 router = APIRouter(tags=["tasks"])
 SessionDep = Annotated[Session, Depends(get_session)]
-
-
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
 
 
 class RetireIn(BaseModel):

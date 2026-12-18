@@ -110,3 +110,18 @@ def test_undo_refused_once_the_task_has_a_life(
     # Still there; an unknown key is a 404.
     assert client.get(f"{API}/tasks/{mine['key']}", headers=an).status_code == 200
     assert undo(client, an, "CRM-999").status_code == 404
+
+
+def test_undo_needs_the_create_right_still(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: taking a task back is the creator's while they still may create tasks."""
+    from tests.api.test_task_permissions import drop
+
+    enable(client, world, as_user)
+    an = as_user(world.an)
+    task = create(client, an, world, title="Nhầm")
+    drop(db_session, "tasks.create")
+    got = undo(client, an, task["key"])
+    assert got.status_code == 403, got.text
+    assert db_session.scalars(select(Task).where(Task.key == task["key"])).first() is not None

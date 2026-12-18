@@ -645,3 +645,40 @@ def test_ai_apply_checks_approval_and_custom_fields(
     assert approved.status_code == 200, approved.text
     [second] = approved.json()["added"]
     assert second["status"] == "approved" and second["custom"] == {"area": "Web"}
+
+
+def test_impact_analysis_is_tests_manage_alone(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: the AI impact analysis of a merge request is tests.manage (it picks what to
+    run); it no longer needs tests.edit first. Every other AI kind still is tests.edit."""
+    from tests.api.test_permission_sets_api import give
+
+    bp = world.project.business_project_id
+    assert bp is not None
+    admin = as_user(world.admin)
+    suite = _suite(client, admin, bp, "Thanh toán")
+    _merged_mr(db_session, world, ["src/payment/refund.ts"])
+    give(db_session, world, world.binh, {"tests.view": "flag", "tests.manage": "all"})
+    binh = as_user(world.binh)
+    made = client.post(
+        f"{API}/testcases/ai",
+        json={"kind": "impact", "business_project_id": bp, "merge_request_id": world.mr.id},
+        headers=binh,
+    )
+    assert made.status_code == 201, made.text
+    assert client.get(f"{API}/testcases/ai/{made.json()['id']}", headers=binh).status_code == 200
+    listed = client.get(f"{API}/testcases/ai", params={"business_project_id": bp}, headers=binh)
+    assert listed.status_code == 200 and {r["kind"] for r in listed.json()["runs"]} == {"impact"}
+    refused = client.post(
+        f"{API}/testcases/ai",
+        json={"kind": "audit", "business_project_id": bp, "suite_id": suite["id"]},
+        headers=binh,
+    )
+    assert refused.status_code == 403
+    assert (
+        client.get(
+            f"{API}/testcases/ai", params={"business_project_id": bp, "kind": "audit"}, headers=binh
+        ).status_code
+        == 403
+    )

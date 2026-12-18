@@ -849,6 +849,20 @@ def _may_drop_file(principal: Principal, task: Task, row: TaskAttachment) -> boo
     return (own and ts.may(principal, "attach", task)) or ts.may(principal, "moderate", task)
 
 
+def _may_touch_comment(principal: Principal, task: Task, row: TaskComment) -> bool:
+    """Edit / delete a comment: its author while they still may comment on the task, or a
+    holder of tasks.moderate (as attachments: `_may_drop_file`)."""
+    own = row.author_id is not None and row.author_id == principal.user_id
+    return (own and ts.may(principal, "comment", task)) or ts.may(principal, "moderate", task)
+
+
+def _may_drop_worklog(principal: Principal, task: Task, row: TaskWorklog) -> bool:
+    """Delete a worklog: its own author while they still may log time on the task, or a
+    holder of tasks.moderate."""
+    own = row.user_id is not None and row.user_id == principal.user_id
+    return (own and ts.may(principal, "worklog", task)) or ts.may(principal, "moderate", task)
+
+
 @router.delete("/tasks/attachments/{attachment_id}", status_code=204)
 def delete_attachment(attachment_id: int, principal: Viewer, session: SessionDep) -> None:
     row = session.get(TaskAttachment, attachment_id)
@@ -1434,7 +1448,8 @@ def detail(session: Session, principal: Principal, task: Task) -> dict[str, Any]
                 "body": c.body,
                 "created_at": c.created_at.isoformat() if c.created_at else None,
                 "edited_at": c.edited_at.isoformat() if c.edited_at else None,
-                "can_edit": c.author_id == principal.user_id or can["moderate"],
+                "can_edit": (c.author_id == principal.user_id and can["comment"])
+                or can["moderate"],
             }
             for c in comments
         ],
@@ -1471,6 +1486,7 @@ def detail(session: Session, principal: Principal, task: Task) -> dict[str, Any]
                 "day": w.day.isoformat(),
                 "note": w.note,
                 "via": w.via,
+                "can_delete": _may_drop_worklog(principal, task, w),
             }
             for w in worklogs
         ],
@@ -1581,6 +1597,8 @@ def undo_create(key: str, principal: Viewer, session: SessionDep) -> None:
     touched it. Not the delete right: one who may create may undo their own slip. The DPI
     projection drops its row through the same session hook as a delete."""
     task = ts.task_or_404(session, principal, key)
+    if not ts.can_create(principal, task.business_project_id):
+        raise HTTPException(403, "bạn không còn quyền tạo task ở dự án này")
     reason = _undo_create_blocker(session, task, principal.user_id)
     if reason is not None:
         raise HTTPException(409, reason)
@@ -1693,7 +1711,7 @@ def _comment(
     comment = session.get(TaskComment, comment_id)
     if comment is None or comment.task_id != task.id:
         raise HTTPException(404, "không thấy bình luận")
-    if comment.author_id != principal.user_id and not ts.may(principal, "moderate", task):
+    if not _may_touch_comment(principal, task, comment):
         raise HTTPException(403, "chỉ người viết (hoặc người có quyền kiểm duyệt) sửa / xoá được")
     return task, comment
 
@@ -1791,7 +1809,7 @@ def delete_worklog(key: str, worklog_id: int, principal: Viewer, session: Sessio
     row = session.get(TaskWorklog, worklog_id)
     if row is None or row.task_id != task.id:
         raise HTTPException(404, "không thấy giờ làm")
-    if row.user_id != principal.user_id and not ts.may(principal, "moderate", task):
+    if not _may_drop_worklog(principal, task, row):
         raise HTTPException(403, "chỉ người ghi (hoặc người có quyền kiểm duyệt) xoá được")
     task.spent_min = max((task.spent_min or 0) - row.minutes, 0)
     session.delete(row)

@@ -831,3 +831,27 @@ def test_ci_cases_and_results_take_field_defaults(
     results = _results(db_session, out["run_id"])
     assert len(results) == 2
     assert all(r.custom == {"build": "ci"} for r in results)
+
+
+def test_assigned_only_holds_for_an_import_into_a_run(
+    client: TestClient, world: World, as_user: Any, db_session: Session, queue: FakeQueue
+) -> None:
+    """2026-12-18: with "chỉ người được giao" on, a tests.run holder records into a run only
+    when it is assigned to them (as POST /tests/{id}/results); a manager always may."""
+    from app.models import TestProjectSettings
+
+    bp = _bp(world)
+    _give(db_session, world.binh.id, {"tests.run": "all"})
+    _, (case,) = _suite(db_session, bp, 1)
+    report = _junit([("x", f"C{case.id}", "passed")])
+    out = _import(client, db_session, queue, as_user(world.admin), bp, report)
+    db_session.add(TestProjectSettings(business_project_id=bp, assigned_only=True))
+    db_session.flush()
+    runner = as_user(world.binh)
+    refused = _upload(client, runner, bp, report, run_id=out["run_id"])
+    assert refused.status_code == 403, refused.text
+    run = db_session.get(TestRun, out["run_id"])
+    assert run is not None
+    run.assigned_to = world.binh.id
+    db_session.flush()
+    assert _upload(client, runner, bp, report, run_id=out["run_id"]).status_code == 202

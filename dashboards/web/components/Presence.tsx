@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DateRangePicker, type DayRange } from "@/components/DateRangePicker";
 import { Icon, IconButton } from "@/components/icons";
 import { MultiSelect } from "@/components/MultiSelect";
-import { Alert, Avatar, Card, Drawer, EmptyState, Expander, Loading, SortTh, StatStrip, StripStat, useSort } from "@/components/ui";
+import { Alert, Avatar, Card, Drawer, EmptyState, Expander, Loading, NoAccess, SortTh, StatStrip, StripStat, isForbidden, useSort } from "@/components/ui";
 import { api, qs, useApi } from "@/lib/api";
 import { dayLabel, localDay, shiftDays } from "@/lib/format";
 import {
@@ -198,7 +198,12 @@ export function PresenceScreen() {
   }, []);
   const { sorted, sort, toggle } = useSort(shown, { key: "state", dir: "asc" }, sortValue);
 
-  if (board.error && !data) return <Alert tone="error">Không tải được trạng thái online: {board.error.message}</Alert>;
+  if (board.error && !data)
+    return isForbidden(board.error) ? (
+      <NoAccess title="Bạn chưa có quyền xem trạng thái online" permission="“Trạng thái online” (presence.view)" />
+    ) : (
+      <Alert tone="error">Không tải được trạng thái online: {board.error.message}</Alert>
+    );
   if (!data) return <Loading rows={8} />;
 
   const own = data.scope === "own";

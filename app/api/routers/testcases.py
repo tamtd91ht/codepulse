@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.api.access import sees_work
 from app.api.audit import audit
 from app.api.deps import get_session
 from app.api.routers.project_docs import Person, _iso, _people
@@ -496,7 +497,7 @@ def _suite_out(
         review=counts.review,
         can_edit=any(tc.may_edit(principal, p) for p in projects),
         # §15.9: deleting a suite needs tests.delete in its home dự án only (as DELETE does).
-        can_delete=approval.may_delete(principal, suite.business_project_id),
+        can_delete=approval.may_delete_suite(principal, suite),
         updated_at=_iso(suite.updated_at),
         code_paths=list(suite.code_paths or []),
     )
@@ -582,19 +583,15 @@ def _guard(
         content_changed=changed,
         rule=rule,
         approver=approver,
+        suite=suite,
     )
     if status is not None:
         values["status"] = status
 
 
-def _may_delete_suite(session: Session, principal: Principal, suite: TestSuite) -> bool:
-    return any(approval.may_delete(principal, bp) for bp in tc.projects_of(session, suite))
-
-
 def _check_delete(session: Session, principal: Principal, suite: TestSuite) -> None:
-    """tests.delete in one of the dự án of the suite (cases, sections)."""
-    if not _may_delete_suite(session, principal, suite):
-        approval.check_delete(principal, suite.business_project_id)
+    """tests.delete in the suite's home dự án (cases, sections; as the suite itself)."""
+    approval.check_delete_suite(session, principal, suite)
 
 
 def _project_suites(session: Session, bp_id: int, *, archived: bool = False) -> list[TestSuite]:
@@ -715,10 +712,7 @@ def update_suite(
 def delete_suite(suite_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     """The suite and its cases, from its home dự án only (shared ones just stop the share)."""
     suite = tc.suite_for(session, principal, suite_id)
-    if not approval.may_delete(principal, suite.business_project_id):
-        if _may_delete_suite(session, principal, suite):
-            raise HTTPException(403, "chỉ dự án gốc của bộ testcase mới xoá được bộ này")
-        approval.check_delete(principal, suite.business_project_id)  # §15.9: tests.delete
+    approval.check_delete_suite(session, principal, suite)  # §3.1, §15.9: tests.delete
     total = tc.counts(session, [suite.id])[suite.id].total
     audit(
         session,
@@ -912,7 +906,7 @@ def _detail(session: Session, principal: Principal, case: TestCase, suite: TestS
     return CaseDetail(
         **case_outs(session, [case])[0].model_dump(),
         can_edit=tc.may_edit_suite(session, principal, suite),
-        can_delete=_may_delete_suite(session, principal, suite),
+        can_delete=approval.may_delete_suite(principal, suite),
         can_approve=approval.may_approve_suite(session, principal, suite),
         approval_on=approval.approval_on(session, suite.business_project_id),
         created_by=people.get(case.created_by or 0),
@@ -1344,7 +1338,7 @@ def import_sheets(body: ImportIn, principal: CurrentPrincipal, session: SessionD
         case_fields = tf.rows(session, suite.business_project_id, "case")
         field_by_key = {f.key: f for f in case_fields}
         approval_rule = approval.approval_on(session, suite.business_project_id)
-        approver = approval.may_approve(principal, suite.business_project_id)
+        approver = approval.may_approve_suite(session, principal, suite)
         for values in mapped.cases:
             case_id = values.pop("case_id", None)
             path = values.pop("section", None)
@@ -1563,7 +1557,7 @@ def _review_ids(
         .order_by(Review.id.desc())
     ):
         if mr_id is not None and mr_id not in out:
-            out[mr_id] = review_id if principal.can_see_work(author, bp_id) else 0
+            out[mr_id] = review_id if sees_work(principal, author, bp_id) else 0
     return {k: v for k, v in out.items() if v}
 
 

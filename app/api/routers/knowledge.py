@@ -69,8 +69,13 @@ class KnowledgeEditIn(BaseModel):
 
 def _may_edit(principal: Principal, bp_id: int | None) -> None:
     """`knowledge.edit` over dự án `bp_id`: at scope "project" a dự án one manages, at "all"
-    any one sees (docs/specs/21 §2)."""
-    if not principal.covers("knowledge.edit", None, bp_id):
+    any one sees (docs/specs/21 §2). A repo outside every dự án is the admins'."""
+    allowed = (
+        principal.covers_project("knowledge.edit", bp_id)
+        if bp_id is not None
+        else principal.is_admin and principal.token_project is None
+    )
+    if not allowed:
         raise HTTPException(403, "only a manager of this dự án or an admin can do this")
 
 

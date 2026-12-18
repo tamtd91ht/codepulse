@@ -34,6 +34,7 @@ from app import presence
 from app.api.access import project_people
 from app.api.audit import audit
 from app.api.deps import get_session
+from app.api.routers.admin import _privileged
 from app.api.security import (
     SESSION_COOKIE,
     AdminPrincipal,
@@ -259,13 +260,25 @@ def post_leave(body: LeaveIn, principal: CurrentPrincipal) -> Response:
 
 
 @router.post("/presence/users/{user_id}/sign-out", status_code=204)
-def sign_out_user(user_id: int, principal: AdminPrincipal, session: SessionDep) -> Response:
+def sign_out_user(
+    user_id: int,
+    principal: Annotated[Principal, require("admin.access")],
+    session: SessionDep,
+    settings: SettingsDep,
+) -> Response:
     """Every session of this person ends now, on every tab and device: their tokens stop
     working (`session_user`), so they sign in again through GitLab. Not a lock-out: they may
-    sign in at once. Personal access tokens (cpat_, MCP) are another credential, untouched."""
+    sign in at once. Personal access tokens (cpat_, MCP) are another credential, untouched.
+    2026-12-18 audit: admin.access (admins by default); a non-admin holding it signs out
+    neither themselves nor an admin, a Quản lý tổng or an admin.* holder (docs/specs/21 §8.8)."""
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(404, "user not found")
+    if not principal.is_admin:
+        if user.id == principal.user_id:
+            raise HTTPException(403, "không tự buộc đăng xuất mình ở đây")
+        if _privileged(session, settings, user):
+            raise HTTPException(403, "chỉ admin buộc đăng xuất được người này")
     user.session_epoch = (user.session_epoch or 0) + 1
     audit(session, principal.user_id, "auth.force_logout", f"user:{user_id}")
     session.commit()
@@ -449,8 +462,8 @@ def get_presence(
         "rows": rows,
         "idle_minutes": presence.IDLE_S // 60,
         "keep_days": presence.KEEP_DAYS,
-        # §14: an admin may sign anyone out.
-        "can_sign_out": principal.is_admin,
+        # §14: an admin (or a holder of admin.access, 2026-12-18) may sign people out.
+        "can_sign_out": principal.can("admin.access"),
     }
 
 

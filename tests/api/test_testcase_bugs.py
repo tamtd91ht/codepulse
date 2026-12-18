@@ -542,3 +542,24 @@ def test_description_escapes_wiki_markup() -> None:
     # A CodePulse upload links to the API; a URL that would break the link is plain text.
     assert r"* [shot\_1.png|https://dash.example.com/api/v1/testcases/attachments/5]" in text
     assert "[ci|" not in text
+
+
+def test_turning_approval_off_needs_an_approver(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: tests.manage turns "bắt buộc duyệt" on; turning it off (anyone who edits may
+    then set Đã duyệt) also needs tests.approve over the dự án."""
+    bp = _bp(world)
+    _give(db_session, world.binh.id, {"tests.view": "flag", "tests.manage": "all"})
+    runner = as_user(world.binh)
+    assert _project(client, runner, bp, require_approval=True)["require_approval"] is True
+    refused = client.put(
+        f"{API}/testcases/project-settings",
+        json={"business_project_id": bp, "require_approval": False},
+        headers=runner,
+    )
+    assert refused.status_code == 403 and "tests.approve" in refused.json()["detail"]
+    # Saving the rest (with it still on) is fine.
+    assert _project(client, runner, bp, require_approval=True, assigned_only=True)
+    _give(db_session, world.binh.id, {"tests.approve": "all"})
+    assert _project(client, runner, bp, require_approval=False)["require_approval"] is False

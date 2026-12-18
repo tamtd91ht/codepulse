@@ -10,22 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
-from app.api.security import AdminPrincipal, CurrentPrincipal, Principal
+from app.api.routers.tasks import Viewer
+from app.api.security import CurrentPrincipal, Principal, require
 from app.models import TaskSpace, TaskStatus
 from app.tasks import automation
 from app.tasks import service as ts
 
 router = APIRouter(tags=["tasks"])
 SessionDep = Annotated[Session, Depends(get_session)]
-
-
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
+NotifyAdmin = Annotated[Principal, require("admin.notifications")]
 
 
 def _answer(principal: Principal, space: TaskSpace) -> dict[str, Any]:
@@ -225,9 +218,10 @@ def get_notify_defaults(principal: Viewer, session: SessionDep) -> dict[str, Any
 
 @router.put("/task-notify/defaults")
 def put_notify_defaults(
-    body: NotifyPrefsIn, principal: AdminPrincipal, session: SessionDep
+    body: NotifyPrefsIn, principal: NotifyAdmin, session: SessionDep
 ) -> dict[str, Any]:
-    """Admins: what everyone who has not saved their own preferences gets."""
+    """admin.notifications (docs/specs/21): what everyone who has not saved their own
+    preferences gets."""
     sent = _sent(body)
     automation.set_org_defaults(session, principal.user_id, sent)
     audit(session, principal.user_id, "task.notify_defaults", "app_settings", keys=sorted(sent))

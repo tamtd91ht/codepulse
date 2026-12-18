@@ -179,6 +179,44 @@ def _privileged(session: Session, settings: Settings, user: User) -> bool:
     )
 
 
+def _beyond_own(principal: Principal, items: dict[str, str]) -> list[str]:
+    """The items of `items` a non-admin may not hand out (nor take away): what they do not
+    hold, or hold narrower, and every admin.* right (docs/specs/21 §8.8)."""
+    from app.permissions.catalog import RANK
+
+    if principal.is_admin:
+        return []
+    return sorted(
+        k
+        for k, v in items.items()
+        if k.startswith("admin.")
+        or (held := principal.perms.get(k)) is None
+        or RANK.get(v, 0) > RANK.get(held, 0)
+    )
+
+
+def _guard_team_sets(session: Session, principal: Principal, team_id: int) -> None:
+    """docs/specs/21 §11: joining a team gives the sets given to it, leaving takes them. A
+    non-admin moves nobody in or out of a team whose sets hold more than they do, or any
+    admin.* right: that would hand those rights out (or take them away) by the back door."""
+    if principal.is_admin:
+        return
+    from app.models import PermissionSetItem, TeamPermissionSet
+
+    rows = session.execute(
+        select(PermissionSetItem.permission, PermissionSetItem.scope).where(
+            PermissionSetItem.set_id.in_(
+                select(TeamPermissionSet.set_id).where(TeamPermissionSet.team_id == team_id)
+            )
+        )
+    )
+    if beyond := sorted({k for key, scope in rows for k in _beyond_own(principal, {key: scope})}):
+        raise HTTPException(
+            403,
+            f"team có bộ quyền vượt quyền của bạn ({', '.join(beyond)}): chỉ admin đổi thành viên",
+        )
+
+
 def _guard_delegated(
     session: Session, principal: Principal, settings: Settings, user: User, what: str
 ) -> None:
@@ -1215,14 +1253,16 @@ def sync_project_now(
     session: SessionDep,
     queue: Annotated[Enqueuer, Depends(get_queue)],
 ) -> dict[str, str]:
-    # admin.projects syncs any repo (as an admin did); a lead, as before spec 21, a repo of a
-    # dự án they are granted: one they cannot see is "not found", one they see but no longer
-    # tracked still says so (409).
+    # admin.projects syncs any repo (as an admin did); one who sets up the repo's dự án
+    # (docs/specs/21 §10) syncs its repos: one they cannot see is "not found", one they see but
+    # no longer tracked still says so (409). Being a team lead alone is no right here (§16).
     projects_admin = principal.can("admin.projects")
     project = _get(session, Project, project_id, "project")
-    setup = principal.can_setup_project(project.business_project_id)  # docs/specs/21 §10
-    if not (projects_admin or principal.is_lead or setup):
-        raise HTTPException(403, "lead only")
+    setup = principal.can_setup_project(project.business_project_id)
+    if not (projects_admin or setup):
+        if not principal.can_view_project(project.business_project_id):
+            raise HTTPException(404, "project not found")
+        raise HTTPException(403, "chỉ người quản trị dự án này (hoặc admin) đồng bộ được repo")
     if not projects_admin and not principal.can_view_project(project.business_project_id):
         raise HTTPException(404, "project not found")
     _tracked(session, project_id)
@@ -1553,6 +1593,9 @@ def delete_user(
         raise HTTPException(409, "you cannot remove yourself")
     user = _get(session, User, user_id, "user")
     _guard_admin_target(principal, user, settings)
+    if not principal.is_admin and _privileged(session, settings, user):
+        # docs/specs/21 §8.8: a delegated admin.people removes no one holding power.
+        raise HTTPException(403, "chỉ admin xoá được người này")
     if (
         _is_admin_email(user.primary_email, settings)
         and user.active is not False
@@ -1701,6 +1744,7 @@ def set_member(
         if team_id in principal.lead_teams | principal.managed_teams | principal.own_teams:
             raise HTTPException(403, "không đổi thành viên team của chính mình")
         _guard_delegated(session, principal, settings, person, "team")
+        _guard_team_sets(session, principal, team_id)
     member = session.get(TeamMember, (team_id, body.user_id, body.joined_at))
     if member is None:
         member = TeamMember(team_id=team_id, user_id=body.user_id, joined_at=body.joined_at)
@@ -1753,12 +1797,12 @@ def sync_team_gitlab(
 ) -> TeamGitlabSyncOut:
     """ "Đồng bộ ngay": the hourly sync of one team, now (app/teams/gitlab_sync.py). Someone
     waits on it, so fewer retries and a shorter timeout than the job; a GitLab failure comes
-    back in `error` (and on the team), members unchanged."""
+    back in `error` (and on the team), members unchanged. Admins only, like linking the group
+    (user 2026-12-18): a sync changes who is in the team, and with it who holds the team's
+    permission sets (docs/specs/21 §11, §17)."""
+    if not principal.is_admin:
+        raise HTTPException(403, "chỉ admin đồng bộ team với nhóm GitLab")
     team = _get(session, Team, team_id, "team")
-    if not principal.is_admin and team_id in (
-        principal.lead_teams | principal.managed_teams | principal.own_teams
-    ):
-        raise HTTPException(403, "không đồng bộ team của chính mình")
     if not team.gitlab_group_path:
         raise HTTPException(409, "team chưa gắn nhóm GitLab")
 
@@ -1815,10 +1859,15 @@ def link_account(
     account = _get(session, Account, account_id, "account")
     # An account acts as its person (sign-in, Telegram): a GitLab sign-in account would log its
     # new owner in as that person, so only admins move one; other accounts never onto or off
-    # oneself or anyone holding power (docs/specs/21 §3).
+    # oneself or anyone holding power (docs/specs/21 §3). A Telegram account is the bot's
+    # identity of its person the same way (the bot makes an unlinked one on a first message):
+    # linking it to someone would let whoever owns that Telegram act as them (§17), so only
+    # admins link one; a delegate may still unlink.
     if not principal.is_admin:
         if account.kind == "gitlab_user":
             raise HTTPException(403, "chỉ admin gắn lại tài khoản đăng nhập GitLab")
+        if account.kind == "telegram" and body.user_id is not None:
+            raise HTTPException(403, "chỉ admin gắn tài khoản Telegram cho một người")
         for owner_id in (account.user_id, body.user_id):
             if owner_id is not None:
                 owner = _get(session, User, owner_id, "user")

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
+from app.api.routers.tasks import Viewer
 from app.api.security import CurrentPrincipal, Principal, load_principal
 from app.config import Settings, get_settings
 from app.models import (
@@ -39,15 +40,6 @@ SUGGEST_DAYS = 90
 MAX_SUGGESTIONS = 50
 
 
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
-
-
 class SaveIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=500)
@@ -72,7 +64,12 @@ def _bp_or_404(session: Session, principal: Principal, bp_id: int) -> BusinessPr
 
 @router.get("/tasks/templates")
 def list_templates(principal: Viewer, session: SessionDep) -> list[dict[str, Any]]:
-    return tpl.listing(session, principal.user_id, principal.is_admin)
+    return tpl.listing(
+        session,
+        principal.user_id,
+        principal.can("tasks.templates"),
+        principal.can("tasks.manage"),
+    )
 
 
 @router.post("/tasks/spaces/{bp_id}/save-template", status_code=201)
@@ -98,8 +95,14 @@ def delete_template(template_id: int, principal: Viewer, session: SessionDep) ->
     row = session.get(TaskSpaceTemplate, template_id)
     if row is None or row.builtin:
         raise HTTPException(404, "không thấy mẫu")
-    if not principal.is_admin and row.created_by != principal.user_id:
-        raise HTTPException(403, "chỉ người tạo mẫu hoặc admin xoá được")
+    if not tpl.may_delete(
+        row, principal.user_id, principal.can("tasks.templates"), principal.can("tasks.manage")
+    ):
+        raise HTTPException(
+            403,
+            "chỉ người tạo mẫu (còn quyền quản lý Task) hoặc người có quyền quản lý thư viện mẫu"
+            " xoá được",
+        )
     audit(
         session, principal.user_id, "task.template.delete", f"task_template:{row.id}", key=row.key
     )
@@ -197,7 +200,7 @@ def adoption(
     """Tình trạng bật Task (§20.4): one row per dự án the person can see. Admins (and holders of
     admin.projects) see every dự án, Task on or not; others need tasks.manage and see the dự án
     they can view that have Task on."""
-    full = principal.is_admin or principal.can("admin.projects")
+    full = principal.can("admin.projects")
     if not full and not principal.can("tasks.manage"):
         raise HTTPException(403, "cần quyền quản lý Task hoặc quản trị dự án")
     query = select(BusinessProject).order_by(BusinessProject.name)

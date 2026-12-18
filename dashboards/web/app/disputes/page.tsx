@@ -8,7 +8,7 @@ import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
 import { mutate as mutateAll } from "swr";
 
-import { ApiError, api, managesAnyProject, useApi } from "@/lib/api";
+import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
 import { date, dateTime } from "@/lib/format";
 import type { Dispute, DisputeAiVerdict, Me } from "@/lib/types";
 
@@ -25,9 +25,10 @@ const FINDING_NOW: Record<string, string> = {
 
 export default function DisputesPage() {
   const { data: me } = useApi<Me>("/auth/me");
-  const isLead = !!me && (me.is_admin || me.lead_teams.length > 0);
-  // Leads and managers see others' disputes too; a member's list is always their own.
-  const oversees = isLead || managesAnyProject(me);
+  // docs/specs/21: who decides disputes (dispute.decide) gets "Cần duyệt"; who sees others'
+  // reviews (review.view wider than "own") gets "Trong dự án"; otherwise one's own list only.
+  const isLead = can(me, "dispute.decide");
+  const oversees = isLead || canBeyondOwn(me, "review.view");
   const [status, setStatus] = useState<Status>("pending");
   const [scopeChoice, setScope] = useState<Scope>("team");
   const scope: Scope = oversees ? scopeChoice : "mine";

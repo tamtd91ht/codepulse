@@ -6,6 +6,7 @@ commands, CLAUDE.md, pinned files) and which it picks per commit (app/review/cla
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select as sa_select
 from sqlalchemy.orm import Session
 
 from app.admin_settings import effective
@@ -17,7 +18,7 @@ from app.collector.gitlab.client import GitLabClient, GitLabError
 from app.collector.sync import client_factory
 from app.config import Settings, get_settings
 from app.crypto import SecretBox
-from app.models import BusinessProject, Connection
+from app.models import BusinessProject, Connection, Project
 from app.review.claude_kit import MIN_SCORE, KitFile, select
 from app.review.claude_repo import load_shared_config
 from app.review.discover import CLIPPED
@@ -32,6 +33,10 @@ def _editor(bp_id: int, principal: CurrentPrincipal) -> Principal:
     holds it, so as before spec 21 only admins, unless a set gives it. The dự án's Lead /
     Manager sets theirs up too (docs/specs/21 §10)."""
     if principal.can("knowledge.shared"):
+        # The right reaches every dự án one sees, not those one does not (nor, for a token
+        # bound to one dự án, any other): those are "not found".
+        if not principal.can_view_project(bp_id):
+            raise HTTPException(404, "dự án not found")
         return principal
     if not principal.can("project.setup"):
         raise HTTPException(403, "thiếu quyền repo .claude dùng chung")
@@ -77,6 +82,16 @@ def set_claude_repo(
     """Check the repo (and branch) on GitLab, then store it for the dự án."""
     bp = _get(session, BusinessProject, bp_id, "dự án")
     connection = _get(session, Connection, body.connection_id, "connection")
+    if not (principal.can("knowledge.shared") or principal.can("admin.connections")):
+        # Set up through project.setup only: a GitLab connection (and its token) this dự án
+        # already uses, never another dự án's.
+        used = session.scalar(
+            sa_select(Project.id)
+            .where(Project.business_project_id == bp.id, Project.connection_id == connection.id)
+            .limit(1)
+        )
+        if used is None and connection.id != bp.claude_repo_connection_id:
+            raise HTTPException(403, "chỉ chọn được kết nối mà repo của dự án này đang dùng")
     with client_factory(box)(connection) as client:
         try:
             info = client.project_by_path(body.path)

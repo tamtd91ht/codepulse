@@ -17,13 +17,27 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
+from app.api.routers.admin import _privileged
 from app.api.schemas import ORM
-from app.api.security import AdminPrincipal, CurrentPrincipal
+from app.api.security import CurrentPrincipal, Principal, require
+from app.config import Settings, get_settings
 from app.mcp.tokens import DEFAULT_DAYS, MCP_SCOPES, SCOPE_DOCS, create_token, revoke
 from app.models import ApiToken, BusinessProject, User
 
 router = APIRouter(tags=["tokens"])
 SessionDep = Annotated[Session, Depends(get_session)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+# 2026-12-18 audit: others' tokens were admins' only by role; now admin.access (sensitive).
+AccessAdmin = Annotated[Principal, require("admin.access")]
+
+
+def _guard_owner(session: Session, settings: Settings, principal: Principal, user: User) -> None:
+    """docs/specs/21 §8.8: a delegated admin.access reaches no admin, Quản lý tổng or admin.*
+    holder (oneself is fine: one's own tokens are one's own)."""
+    if principal.is_admin or user.id == principal.user_id:
+        return
+    if _privileged(session, settings, user):
+        raise HTTPException(403, "chỉ admin xem / thu hồi token của người này")
 
 
 class TokenOut(ORM):
@@ -131,15 +145,24 @@ def revoke_my_token(token_id: int, principal: CurrentPrincipal, session: Session
 
 
 @router.get("/admin/users/{user_id}/tokens", response_model=list[TokenOut])
-def user_tokens(user_id: int, principal: AdminPrincipal, session: SessionDep) -> list[TokenOut]:
-    if session.get(User, user_id) is None:
+def user_tokens(
+    user_id: int, principal: AccessAdmin, session: SessionDep, settings: SettingsDep
+) -> list[TokenOut]:
+    user = session.get(User, user_id)
+    if user is None:
         raise HTTPException(404, "không tìm thấy người dùng")
+    _guard_owner(session, settings, principal, user)
     return _list(session, user_id)
 
 
 @router.post("/admin/tokens/{token_id}/revoke", response_model=TokenOut)
-def admin_revoke_token(token_id: int, principal: AdminPrincipal, session: SessionDep) -> TokenOut:
+def admin_revoke_token(
+    token_id: int, principal: AccessAdmin, session: SessionDep, settings: SettingsDep
+) -> TokenOut:
     token = session.get(ApiToken, token_id)
     if token is None:
         raise HTTPException(404, "không tìm thấy token")
+    owner = session.get(User, token.user_id)
+    if owner is not None:
+        _guard_owner(session, settings, principal, owner)
     return _revoke(session, token, principal.user_id, by_admin=True)

@@ -7,7 +7,7 @@ import { Bar, BarChart, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YA
 import { AttentionBadge, RangePicker, Score, VerdictMix, rangeLabel, rangeSearch, scoreTone, useUrlRange } from "@/components/Evaluation";
 import { Icon } from "@/components/icons";
 import { Alert, Card, ChartTip, CountLink, EmptyState, Loading, PageHeader, PersonLink, Sparkline, SortTh, StatStrip, StripStat, useSort } from "@/components/ui";
-import { boardLink, managesAnyProject, qs, useApi } from "@/lib/api";
+import { boardLink, can, canBeyondOwn, qs, useApi } from "@/lib/api";
 import { num, relative } from "@/lib/format";
 import type { Me, MemberEvaluationRow, MembersEvaluation, Repo, Team } from "@/lib/types";
 
@@ -180,15 +180,15 @@ function ScoreChart({ rows }: { rows: MemberEvaluationRow[] }) {
   );
 }
 
-/** Thành viên is for lead and above (app/api/security.require_members_page): a member sees why. */
+/** Thành viên needs members.view (docs/specs/21): without it, the page says why. */
 export default function MembersEvaluationPage() {
   const { data: me, error } = useApi<Me>("/auth/me");
   if (!me) return <Loading error={error} rows={4} />;
-  if (!me.members_page)
+  if (!can(me, "members.view"))
     return (
       <Card>
-        <EmptyState icon="members" title="Thành viên chỉ dành cho lead trở lên">
-          Trang này cho lead, manager, quản lý dự án và admin xem đánh giá của các thành viên. Số liệu của bạn có ở trang
+        <EmptyState icon="members" title="Bạn chưa có quyền xem Thành viên">
+          Cần quyền “Thành viên” (members.view); nhờ admin cấp ở Admin › Phân quyền. Số liệu của bạn có ở trang
           <a href={`/members/${me.id}`}> Của tôi</a>.
         </EmptyState>
       </Card>
@@ -232,8 +232,8 @@ function MembersEvaluationBody() {
     );
   }, [data, search, onlyAttention, reviewedOnly]);
 
-  // Sees other people here: admin, a team lead, a dự án manager (everyone in their dự án).
-  const isLead = !!me && (me.lead_teams.length > 0 || managesAnyProject(me));
+  // Sees other people here: evaluation.view wider than "own" (or held through a dự án's sets).
+  const isLead = canBeyondOwn(me, "evaluation.view");
   // Links pair the response's own range with its own label, also while the next one loads.
   const period = data ? { range: data.range, label: rangeLabel(data.from, data.to), counted: false as const } : undefined;
   const link = (severity: "critical" | "high", m: MemberEvaluationRow) =>

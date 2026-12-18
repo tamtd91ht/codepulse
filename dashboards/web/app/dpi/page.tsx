@@ -13,7 +13,7 @@ import { ConfidencePill, MonthPicker, RatingPill, ShadowBanner, useMonth } from 
 import { DpiTaskSource } from "@/components/DpiTaskSource";
 import { JiraAdmin } from "@/components/JiraAdmin";
 import { Alert, Card, ChartTip, EmptyState, Loading, Message, PageHeader, Pill, StatStrip, StripStat } from "@/components/ui";
-import { ApiError, api, can, useApi } from "@/lib/api";
+import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
 import {
   type Aggregates,
   GROUPS,
@@ -1386,15 +1386,24 @@ export default function DpiPage() {
     ...(can(me, "dpi.view") || can(me, "dpi.final_view") ? [{ key: "overview", label: "Tổng quan" } as SubTab<Tab>] : []),
     ...(can(me, "dpi.distribution") ? [{ key: "distribution", label: "Phân phối" } as SubTab<Tab>] : []),
     ...(can(me, "dpi.calibrate") ? [{ key: "calibration", label: "Hiệu chỉnh" } as SubTab<Tab>] : []),
-    ...(can(me, "dpi.distribution") || can(me, "dpi.final_view") || ["team", "project", "all"].includes(me.permissions?.["dpi.view"] ?? "") || me.is_admin
+    ...(can(me, "dpi.distribution") || can(me, "dpi.final_view") || canBeyondOwn(me, "dpi.view")
       ? [{ key: "quality", label: "Chất lượng & nợ" } as SubTab<Tab>, { key: "delivery", label: "Delivery" } as SubTab<Tab>]
       : []),
     ...(can(me, "dpi.defects") ? [{ key: "defects", label: "Lỗi production" } as SubTab<Tab>] : []),
-    { key: "peer", label: "Phản hồi đồng nghiệp" },
+    ...(can(me, "dpi.peer") ? [{ key: "peer", label: "Phản hồi đồng nghiệp" } as SubTab<Tab>] : []),
     ...(can(me, "dpi.admin") || can(me, "dpi.view") ? [{ key: "settings", label: "Cấu hình" } as SubTab<Tab>] : []),
     ...(can(me, "jira.admin") ? [{ key: "jira", label: "Jira" } as SubTab<Tab>] : []),
     ...(can(me, "dpi.admin") || can(me, "admin.projects") || can(me, "jira.admin") ? [{ key: "readiness", label: "Sẵn sàng dữ liệu" } as SubTab<Tab>] : []),
   ];
+  if (tabs.length === 0)
+    return (
+      <>
+        <PageHeader eyebrow="DPI" title="Đánh giá hiệu suất hàng tháng" />
+        <EmptyState icon="alert" title="Bạn chưa có quyền xem DPI">
+          Cần một quyền DPI (dpi.view, dpi.peer…). Nhờ admin cấp ở Admin › Phân quyền.
+        </EmptyState>
+      </>
+    );
   const current = tabs.some((t) => t.key === tab) ? tab : tabs[0].key;
   return (
     <div className="dpi-page stack">

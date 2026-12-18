@@ -13,7 +13,7 @@ import { StaticFindingsCard } from "@/components/StaticFindings";
 import { TaskStrip } from "@/components/tasks/TaskStrip";
 import { MrImpactCard } from "@/components/TestcaseImpact";
 import { Alert, Avatar, Card, EmptyState, ExternalLink, IdChip, Loading, PageHeader, Pill, SeverityBadge } from "@/components/ui";
-import { ApiError, api, can, useApi } from "@/lib/api";
+import { ApiError, api, can, canIn, useApi } from "@/lib/api";
 import { CATEGORY_LABEL, TRIGGER_LABEL, VERDICT_LABEL, date, num } from "@/lib/format";
 import type { Finding, FindingClosure, Me, MrJira, Repo, ReviewDetail, StaticBasis } from "@/lib/types";
 
@@ -432,6 +432,11 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
     }
   }
   const isAuthor = me?.id === review.author_user_id;
+  // docs/specs/21 §13: a right over this review's dự án (system-wide, or through its own sets).
+  const reviewBp = review.business_project_id;
+  const holds = (key: string) => (reviewBp != null ? canIn(me, key, reviewBp) : can(me, key));
+  // finding.close_manual: never on one's own findings (an admin excepted).
+  const closesByHand = holds("finding.close_manual") && (!!me?.is_admin || !isAuthor);
   const st = REVIEW_STATUS[review.status] ?? { label: review.status };
   const newer = review.history.find((h) => h.id === review.superseded_by);
   const bySeverity = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
@@ -736,8 +741,8 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
                 finding={f}
                 closure={closure}
                 isAuthor={isAuthor}
-                isAdmin={!!me?.is_admin}
-                canSettle={!!me && (me.is_admin || can(me, "finding.close_manual") || can(me, "finding.close_decide"))}
+                canCloseManual={closesByHand}
+                canSettle={holds("finding.close_manual") || holds("finding.close_decide")}
                 onDone={() => Promise.all([mutate(), closures.mutate()])}
               />
               {isAuthor && status === "open" && !["pending", "checking", "proposed"].includes(closure?.status ?? "") && (

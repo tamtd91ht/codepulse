@@ -109,6 +109,9 @@ def test_only_admins_link_a_group(
     assert res.json()["gitlab_group_path"] is None
     # A team without a group has nothing to sync.
     assert sync(client, team, admin).status_code == 409
+    # Syncing is the admins' too (docs/specs/21 §17): it changes who holds the team's sets.
+    for who in (world.an, world.lead, world.manager):
+        assert sync(client, team, as_user(who)).status_code == 403
 
 
 def test_sync_adds_mapped_members_and_lists_the_rest(

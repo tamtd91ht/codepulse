@@ -197,7 +197,7 @@ def import_feature(
     section = _section_named(session, suite, section_id, section_title)
     made_sections = 0
     rule = approval.approval_on(session, suite.business_project_id)
-    approver = approval.may_approve(principal, suite.business_project_id)
+    approver = approval.may_approve_suite(session, principal, suite)
     case_fields = tf.rows(session, suite.business_project_id, "case")
     position = tc.next_position(session, suite.id)
     feature_tags = [t for t in feature.tags if content.case_id_of(t) is None]
@@ -426,16 +426,20 @@ def _locked_test(session: Session, principal: Principal, test_id: int) -> TestRu
     takes, so a result and a session wait for each other instead of deadlocking); 404 unseen,
     409 run closed, 403 when the person may not record its result."""
     short_lock_wait(session)
-    run_id = session.scalar(select(TestRunTest.run_id).where(TestRunTest.id == test_id))
-    run = (
-        session.scalar(
-            select(TestRun)
-            .where(TestRun.id == run_id)
-            .with_for_update(read=True)
-            .execution_options(populate_existing=True)
-        )
-        if run_id is not None
-        else None
+    # Who may see it is checked before any lock: an unseen test takes no row lock.
+    found = session.execute(
+        select(TestRunTest.run_id, TestRun.business_project_id)
+        .join(TestRun, TestRun.id == TestRunTest.run_id)
+        .where(TestRunTest.id == test_id)
+    ).first()
+    if found is None or not tc.may_view(principal, found[1]):
+        raise HTTPException(404, "test không tồn tại")
+    run_id = found[0]
+    run = session.scalar(
+        select(TestRun)
+        .where(TestRun.id == run_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
     )
     test = (
         session.scalar(

@@ -31,7 +31,8 @@ const DAYS: { day: number; label: string }[] = [
 export function TaskNotifyPrefs({ scope = "me" }: { scope?: "me" | "org" }) {
   const org = scope === "org";
   const { data: me } = useApi<Me>("/auth/me");
-  const show = org ? !!me?.is_admin : can(me, "tasks.view");
+  // The org-wide defaults: admin.notifications (docs/specs/21); one's own: tasks.view.
+  const show = org ? can(me, "admin.notifications") : can(me, "tasks.view");
   const path = org ? "/task-notify/defaults" : "/me/task-notify";
   const { data, error, mutate } = useApi<Prefs>(show ? path : null);
   const [mode, setMode] = useState<Prefs["mode"]>("immediate");

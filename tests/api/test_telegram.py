@@ -412,10 +412,15 @@ def test_status_critical_score_and_repos(
     assert "1 critical" in critical and "SQL injection" in critical
     score = svc.handle(message("/score an@x.vn", from_id=888)) or ""
     assert "Quality Index <b>75.0</b>" in score
-    assert "chỉ lead" in (svc.handle(message("/score binh")) or "")  # An cannot see Binh
+    # An cannot see Binh (metrics.person "own").
+    assert "chưa có quyền xem chỉ số" in (svc.handle(message("/score binh")) or "")
     assert "demo/p" in (svc.handle(message("/repos")) or "")
-    assert "dành cho lead" in (svc.handle(message("/sync")) or "")
-    assert "1 repo" in (svc.handle(message("/sync", from_id=888)) or "")
+    # /sync as on the dashboard (docs/specs/21 §17): admin.projects or setting the dự án up;
+    # leading a team is no right to it.
+    assert "người quản trị dự án" in (svc.handle(message("/sync")) or "")
+    assert "người quản trị dự án" in (svc.handle(message("/sync", from_id=888)) or "")
+    link(db_session, world.admin, 999)
+    assert "1 repo" in (svc.handle(message("/sync", from_id=999)) or "")
     assert queue.jobs[-1][0] == "app.collector.sync.sync_project_job"
 
 
@@ -429,7 +434,9 @@ def test_again_reviews_a_reviewed_target_as_a_new_round_for_managers_only(
     assert "đã được review" in (svc.handle(message("/review type=mr id=7", from_id=999)) or "")
     assert queue.jobs == []
     # A member may not re-roll a score, not even their own.
-    assert "Chỉ người quản lý dự án" in (svc.handle(message("/review type=mr id=7 again=1")) or "")
+    assert "chưa có quyền chạy lại review" in (
+        svc.handle(message("/review type=mr id=7 again=1")) or ""
+    )
     assert "again chỉ nhận" in (svc.handle(message("/review type=mr id=7 again=maybe")) or "")
     reply = svc.handle(message("/review type=mr id=7 again=1", from_id=999)) or ""
     assert "Đã đưa <b>1</b> review" in reply
@@ -461,7 +468,7 @@ def test_report_of_a_person_over_a_period(
     # A month without reviews, a member asking about someone else, a bad period.
     empty = svc.handle(message("/report time=09-2026")) or ""
     assert "tháng 09/2026" in empty and "Chưa có review" in empty
-    assert "Chỉ số cá nhân chỉ" in (svc.handle(private("/report user=binh")) or "")
+    assert "chưa có quyền xem báo cáo" in (svc.handle(private("/report user=binh")) or "")
     # Bare words: dates are a period, a name stays a person ("tuan" is Tuấn, not "this week").
     assert "Không tìm thấy người 'tuan'" in (svc.handle(message("/report tuan")) or "")
     assert "tháng 09/2026" in (svc.handle(message("/report 09-2026")) or "")
@@ -482,7 +489,7 @@ def test_report_of_everyone_lists_each_person(
     assert "• An: TB <b>50.0</b>" in reply and "⚠️" in reply
     link(db_session, world.an, 777)
     member = service(db_session, bot, settings, queue).handle(private("/report user=all")) or ""
-    assert "dành cho lead" in member
+    assert "báo cáo thành viên của team" in member
 
 
 def private(text: str, from_id: int = 777) -> Incoming:

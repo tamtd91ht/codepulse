@@ -207,3 +207,67 @@ def test_tester_may_edit_but_not_delete(
     )
     assert edited.status_code == 200, edited.text
     assert client.delete(f"{API}/testcases/{case.id}", headers=tester).status_code == 403
+
+
+def _shared_with_managed(db: Session, world: World, user: User) -> tuple[TestCase, int]:
+    """A case of a suite at home in Demo (where `user` only views), shared with another dự án
+    `user` manages (so the built-in Quản lý dự án set gives tests.* there, not in Demo)."""
+    from app.models import ProjectGrant, TestSuiteLink
+
+    bp = _bp(world)
+    other = BusinessProject(name="Dùng chung")
+    db.add(other)
+    db.flush()
+    db.add(ProjectGrant(business_project_id=other.id, user_id=user.id, role="manage"))
+    case = _case(db, bp)
+    db.add(TestSuiteLink(suite_id=case.suite_id, business_project_id=other.id))
+    db.flush()
+    return case, other.id
+
+
+def test_approving_is_one_rule_on_a_shared_suite(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: PATCH status=approved follows POST /approve: tests.approve in any dự án of the
+    suite (it used to need the home dự án only, while /approve took any of them)."""
+    case, _ = _shared_with_managed(db_session, world, world.binh)
+    _approval(db_session, _bp(world))
+    binh = as_user(world.binh)
+    got = client.patch(
+        f"{API}/testcases/{case.id}", json={"revision": 1, "status": "approved"}, headers=binh
+    )
+    assert got.status_code == 200, got.text
+    assert got.json()["status"] == "approved" and got.json()["can_approve"] is True
+    # Someone with no tests.approve anywhere still may not.
+    _sample(db_session, world.an, "Tester")
+    other = _case(db_session, _bp(world))
+    refused = client.patch(
+        f"{API}/testcases/{other.id}",
+        json={"revision": 1, "status": "approved"},
+        headers=as_user(world.an),
+    )
+    assert refused.status_code == 403, refused.text
+
+
+def test_deleting_is_the_home_projects_only(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/30 §3.1 (the suite's home dự án deletes it, as documents in spec 29 §17): a
+    case, a section and the suite alike; a dự án it is shared with stops the share instead."""
+    case, _ = _shared_with_managed(db_session, world, world.binh)
+    binh = as_user(world.binh)
+    detail = client.get(f"{API}/testcases/{case.id}", headers=binh).json()
+    assert detail["can_delete"] is False
+    got = client.delete(f"{API}/testcases/{case.id}", headers=binh)
+    assert got.status_code == 403 and "dự án gốc" in got.json()["detail"]
+    got = client.delete(f"{API}/testcases/suites/{case.suite_id}", headers=binh)
+    assert got.status_code == 403 and "dự án gốc" in got.json()["detail"]
+    bulk = client.post(
+        f"{API}/testcases/bulk", json={"ids": [case.id], "action": "delete"}, headers=binh
+    )
+    assert bulk.status_code == 403, bulk.text
+    # Its home's deleter may.
+    _sample(db_session, world.lead, "Lead")
+    assert (
+        client.delete(f"{API}/testcases/{case.id}", headers=as_user(world.lead)).status_code == 204
+    )

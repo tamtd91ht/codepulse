@@ -9,21 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
-from app.api.security import CurrentPrincipal, Principal
+from app.api.routers.tasks import Viewer
 from app.tasks import service as ts
 from app.tasks import timeline as tl
 
 router = APIRouter(tags=["tasks"])
 SessionDep = Annotated[Session, Depends(get_session)]
-
-
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
 
 
 @router.get("/tasks/{key}/timeline")

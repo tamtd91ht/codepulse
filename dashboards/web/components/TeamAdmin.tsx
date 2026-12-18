@@ -8,9 +8,9 @@ import { Icon, IconButton } from "@/components/icons";
 import { ProfileDrawer } from "@/components/ProfileDrawer";
 import { TeamGitlabGroup } from "@/components/TeamGitlabGroup";
 import { Avatar, Drawer, EmptyState, Loading, Message, Segmented } from "@/components/ui";
-import { ApiError, api, useApi } from "@/lib/api";
+import { ApiError, api, can, useApi } from "@/lib/api";
 import { localDay } from "@/lib/format";
-import type { Member, Person, Team } from "@/lib/types";
+import type { Me, Member, Person, Team } from "@/lib/types";
 
 const ROLES: { value: string; label: string }[] = [
   { value: "member", label: "Thành viên" },
@@ -59,6 +59,10 @@ type UserFilter = "active" | "inactive" | "manage" | "all";
  */
 export function UsersAdmin() {
   const users = useApi<Person[]>("/users");
+  const { data: me } = useApi<Me>("/auth/me");
+  // Quản lý tổng stays an admin's to give (app/api/routers/admin.py); others' tokens: admin.access.
+  const setsManageAll = !!me?.is_admin;
+  const seesTokens = can(me, "admin.access");
   const { mutate } = useSWRConfig();
   const { message, setMessage, busy, run, submit } = useRun();
   const [profileId, setProfileId] = useState<number | null>(null);
@@ -223,6 +227,8 @@ export function UsersAdmin() {
                   <td className="nowrap">
                     {u.is_admin ? (
                       <span className="muted small">Admin</span>
+                    ) : !setsManageAll ? (
+                      u.manage_all ? <span className="muted small">Quản lý tổng</span> : null
                     ) : (
                       <label
                         className="inline-check small"
@@ -256,11 +262,13 @@ export function UsersAdmin() {
                       label={`Xem / sửa hồ sơ ${u.full_name ?? u.primary_email ?? ""}`}
                       onClick={() => setProfileId(u.id)}
                     />
-                    <IconButton
-                      icon="key"
-                      label={`Token Claude Code của ${u.full_name ?? u.primary_email ?? "người này"}`}
-                      onClick={() => setTokensOf(u)}
-                    />
+                    {seesTokens && (
+                      <IconButton
+                        icon="key"
+                        label={`Token Claude Code của ${u.full_name ?? u.primary_email ?? "người này"}`}
+                        onClick={() => setTokensOf(u)}
+                      />
+                    )}
                     <IconButton
                       icon="remove"
                       label={`Xoá ${u.full_name ?? u.primary_email ?? "người này"}`}
@@ -304,6 +312,7 @@ export function UsersAdmin() {
 export function TeamsAdmin() {
   const teams = useApi<Team[]>("/teams");
   const users = useApi<Person[]>("/users");
+  const { data: me } = useApi<Me>("/auth/me");
   const [picked, setPicked] = useState<number | null>(null);
   // The first team is open by default so the right side is never empty when teams exist.
   const teamId = picked !== null && teams.data?.some((t) => t.id === picked) ? picked : (teams.data?.[0]?.id ?? null);
@@ -494,7 +503,9 @@ export function TeamsAdmin() {
                   </button>
                 </div>
               </div>
-              {selectedTeam && (
+              {/* Linking and syncing a GitLab group are the admins' (docs/specs/21 §17): it
+                  changes who holds the team's permission sets. */}
+              {selectedTeam && me?.is_admin && (
                 <TeamGitlabGroup
                   key={selectedTeam.id}
                   team={selectedTeam}

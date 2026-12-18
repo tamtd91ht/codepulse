@@ -148,7 +148,25 @@ def test_members_still_get_403(
     assert res.status_code != 403
 
 
-def test_a_lead_still_syncs_a_repo_they_see(client: TestClient, world: World, as_user: Any) -> None:
+def test_syncing_a_repo_needs_admin_projects_or_setting_up_its_du_an(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """Being a team lead alone gives no right to sync (docs/specs/21 §16): admin.projects, or
+    project.setup on the repo's dự án (§10), does."""
     path = f"{API}/projects/{world.project.id}/sync"
-    assert client.post(path, headers=as_user(world.lead)).status_code == 202
+    assert client.post(path, headers=as_user(world.lead)).status_code == 403
     assert client.post(path, headers=as_user(world.an)).status_code == 403
+    give(db_session, world.an, "admin.projects")
+    assert client.post(path, headers=as_user(world.an)).status_code == 202
+    # project.setup at "all" covers every dự án one sees.
+    custom = PermissionSet(name="Setup all", builtin=False)
+    db_session.add(custom)
+    db_session.flush()
+    db_session.add_all(
+        [
+            PermissionSetItem(set_id=custom.id, permission="project.setup", scope="all"),
+            UserPermissionSet(user_id=world.binh.id, set_id=custom.id),
+        ]
+    )
+    db_session.flush()
+    assert client.post(path, headers=as_user(world.binh)).status_code == 202

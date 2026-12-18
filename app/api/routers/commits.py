@@ -25,12 +25,12 @@ from app.api.access import (
     may_request_review,
     may_rerun,
     reviewable_people,
-    seen_people,
     sees_work,
     visible_repo,
 )
 from app.api.audit import audit
 from app.api.deps import get_queue, get_secret_box, get_session
+from app.api.personal import person_scope
 from app.api.schemas import (
     BranchOut,
     CommitListOut,
@@ -187,6 +187,10 @@ def refresh_profile(
     project = _tracked_project(session, project_id)
     if not principal.can("knowledge.shared"):
         guard_setup(principal, project.business_project_id)
+    elif not principal.can_view_project(project.business_project_id):
+        # knowledge.shared is about the shared .claude repo, not every dự án: a repo of a dự án
+        # one cannot see stays "not found" (admins see every one).
+        raise HTTPException(404, "project not found")
     if project.allow_external_llm is False:
         raise HTTPException(409, "this repo does not allow sending code to an external LLM")
     queue.enqueue(
@@ -206,16 +210,16 @@ def list_people(
     session: SessionDep,
     purpose: Annotated[Literal["view", "review"], Query(alias="for")] = "view",
 ) -> list[User]:
-    """`for=view` (default, filters of review lists): people whose results this person sees:
-    yourself, the people you lead, everyone in a dự án you manage; admin everyone.
+    """`for=view` (default, filters of review lists): people whose results this person sees,
+    `review.view` person by person (`personal.person_scope`): yourself, at "team" the people
+    you lead, at "project" / "all" everyone in the dự án it reaches; nobody without it.
     `for=review` (Yêu cầu review): people whose work you may ask a review for: yourself; a
     manager of a dự án also the people granted it and its recent authors; admin everyone."""
     if purpose == "review":
         since = datetime.now(UTC) - timedelta(days=PEOPLE_ACTIVE_DAYS)
         return reviewable_people(session, principal, None, since)
     query = select(User).where(User.active.is_not(False)).order_by(User.full_name, User.id)
-    # Everyone in a dự án you manage: granted on it or an author in its repos.
-    if (visible := seen_people(session, principal)) is not None:
+    if (visible := person_scope(session, principal, "review.view")) is not None:
         query = query.where(User.id.in_(visible))
     return list(session.scalars(query))
 
@@ -324,7 +328,7 @@ def _row(
         authored_at=raw.get("authored_date") or raw.get("created_at"),
         author_name=raw.get("author_name"),
         # For the admin to link an unrecognised author to a person; nobody else needs it.
-        author_email=(raw.get("author_email") or None) if principal.is_admin else None,
+        author_email=(raw.get("author_email") or None) if principal.can("admin.people") else None,
         user_id=user_id,
         user_name=user_name,
         is_merge=is_merge,

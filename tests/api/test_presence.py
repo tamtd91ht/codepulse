@@ -768,6 +768,35 @@ def test_admin_signs_one_person_out_everywhere(
     )
 
 
+def test_admin_access_signs_out_plain_people_only(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18 audit: admin.access signs people out (admins by default); a non-admin holding
+    it signs out neither themselves nor an admin, a Quản lý tổng or an admin.* holder
+    (docs/specs/21 §8.8), and "everyone" stays the admins'."""
+    from app.models import PermissionSet, PermissionSetItem, UserPermissionSet
+
+    access = PermissionSet(name="Phiên đăng nhập", builtin=False)
+    db_session.add(access)
+    db_session.flush()
+    db_session.add_all(
+        [
+            PermissionSetItem(set_id=access.id, permission="admin.access", scope="flag"),
+            UserPermissionSet(user_id=world.binh.id, set_id=access.id),
+        ]
+    )
+    world.outsider.manage_all = True
+    db_session.flush()
+    binh = as_user(world.binh)
+    assert client.get(f"{API}/presence", headers=binh).json()["can_sign_out"] is True
+    signed_out = client.post(f"{API}/presence/users/{world.an.id}/sign-out", headers=binh)
+    assert signed_out.status_code == 204
+    for target in (world.binh, world.outsider, world.admin):
+        url = f"{API}/presence/users/{target.id}/sign-out"
+        assert client.post(url, headers=binh).status_code == 403, target.full_name
+    assert client.post(f"{API}/presence/sign-out-all", headers=binh).status_code == 403
+
+
 def test_admin_signs_everyone_out_but_themself(
     client: TestClient,
     world: World,

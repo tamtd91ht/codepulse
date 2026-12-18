@@ -35,3 +35,25 @@ def test_wider_scopes_new_people_and_project_rights() -> None:
         "#8 an@x.vn: mới",
     ]
     assert diff(after, after) == {"lost": [], "gained": []}
+
+
+def test_roles_list_what_each_built_in_set_is_made_for() -> None:
+    from app.api.security import Principal
+    from app.permissions.snapshot import _roles
+
+    plain = Principal(user_id=1, email=None, is_admin=False)
+    assert _roles(plain) == ["member"]
+    lead_pm = Principal(
+        user_id=2,
+        email=None,
+        is_admin=False,
+        lead_teams={4},
+        project_roles={9: "manage"},
+        project_admin={9: "manager"},
+        is_tester=True,
+    )
+    assert _roles(lead_pm) == ["member", "lead", "project_manager", "project_admin", "tester"]
+    boss = Principal(
+        user_id=3, email=None, is_admin=False, manages_all=True, project_roles={9: "manage"}
+    )
+    assert _roles(boss) == ["member", "manage_all"]  # not also a project manager

@@ -2,9 +2,11 @@
 parsed in the background into a run's results (app/testcases/ci.py) while the caller polls the
 import's progress.
 
-Who: `tests.run` records results into an existing run (`run_id`); without one a run is made,
-which is `tests.manage`; `auto_create` makes cases, which is also `tests.edit`; `close_run` is
-`tests.manage` (and a token's `testcases:write` scope). One import at a time per run: a second
+Who: `tests.run` records results into an existing run (`run_id`; when the dự án records by
+assignees only, `tests.manage` or the run's assignee); without one a run is made, which is
+`tests.manage`; `auto_create` makes cases, which is also `tests.edit`; `close_run` is
+`tests.manage`. A token needs `testcases:write` to make a run, cases or close the run
+(`results:write` only records into an existing run). One import at a time per run: a second
 upload into a run whose import is still queued or running is refused (409). An import queued or
 running for longer than STALE_AFTER is marked failed when the dự án's imports are read or a new
 one is sent.
@@ -27,6 +29,7 @@ from app.models import TestCiImport, TestMilestone, TestRun, TestSuite
 from app.testcases import ci, content
 from app.testcases import runs as rs
 from app.testcases import service as tc
+from app.testcases import statuses as tst
 
 router = APIRouter(tags=["testcases"])
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -139,18 +142,38 @@ def _expire_stale(session: Session, bp_id: int, now: datetime) -> None:
     )
 
 
+def _may_import_into(session: Session, principal: Principal, run: TestRun) -> bool:
+    """Record a whole report into `run`: whoever records any test of the dự án
+    (`statuses.may_record_any`), or, when the dự án records by assignees only, the person the
+    run is assigned to (as POST /tests/{id}/results with `statuses.may_record`)."""
+    bp_id = run.business_project_id
+    only = tst.assigned_only(session, bp_id)
+    if tst.may_record_any(principal, bp_id, only):
+        return True
+    return only and tst.may_record(session, principal, bp_id, [run.assigned_to], only_assigned=True)
+
+
 def _check_run(
     session: Session, principal: Principal, bp_id: int, run_id: int, now: datetime
 ) -> None:
+    # Who may record is checked before the lock: a refused caller takes no row lock.
+    seen = session.get(TestRun, run_id)
+    if seen is None or seen.business_project_id != bp_id:
+        raise HTTPException(404, "test run không tồn tại")
+    if not _may_import_into(session, principal, seen):
+        raise HTTPException(403, "bạn không có quyền ghi kết quả vào test run này")
     # FOR UPDATE: two uploads into one run at once take turns, the second sees the first's
     # import below and is refused.
-    run = session.scalar(select(TestRun).where(TestRun.id == run_id).with_for_update())
-    if run is None or run.business_project_id != bp_id:
+    run = session.scalar(
+        select(TestRun)
+        .where(TestRun.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if run is None:
         raise HTTPException(404, "test run không tồn tại")
     if run.completed_at is not None:
         raise HTTPException(409, "test run đã đóng: không ghi thêm kết quả được")
-    if not (tc.may_run(principal, bp_id) or tc.may_manage(principal, bp_id)):
-        raise HTTPException(403, "bạn không có quyền ghi kết quả test của dự án này")
     busy = session.scalar(
         select(TestCiImport.id)
         .where(
@@ -167,12 +190,18 @@ def _check_run(
         )
 
 
+def _token_writes(principal: Principal) -> bool:
+    """A dashboard session, or a token holding testcases:write (results:write only records
+    results into an existing run: it neither makes runs nor cases)."""
+    return principal.token_scopes is None or "testcases:write" in principal.token_scopes
+
+
 def _check_close(principal: Principal, bp_id: int) -> None:
     """Closing the run is managing it (as POST /runs/{id}/close): tests.manage, and for a
     token the testcases:write scope (results:write records results only)."""
     if not tc.may_manage(principal, bp_id):
         raise HTTPException(403, "đóng test run cần quyền quản lý test run của dự án này")
-    if principal.token_scopes is not None and "testcases:write" not in principal.token_scopes:
+    if not _token_writes(principal):
         raise HTTPException(403, "đóng test run qua token cần scope testcases:write")
 
 
@@ -199,13 +228,15 @@ def import_results(
     to become the results of a run: `run_id` (an open run of the dự án) or a new run."""
     bp = tc.project_for(session, principal, business_project_id)
     now = datetime.now(UTC)
-    _expire_stale(session, bp.id, now)
-    if run_id is not None:
-        _check_run(session, principal, bp.id, run_id, now)
-    elif not tc.may_manage(principal, bp.id):
-        raise HTTPException(
-            403, "tạo test run cần quyền quản lý test run; gửi kèm run_id của một run đang mở"
-        )
+    if run_id is None:
+        if not tc.may_manage(principal, bp.id):
+            raise HTTPException(
+                403, "tạo test run cần quyền quản lý test run; gửi kèm run_id của một run đang mở"
+            )
+        if not _token_writes(principal):
+            raise HTTPException(
+                403, "tạo test run qua token cần scope testcases:write; gửi kèm run_id"
+            )
     if close_run:
         _check_close(principal, bp.id)
     if suite_id is not None:
@@ -219,10 +250,14 @@ def import_results(
             raise HTTPException(422, "tự tạo testcase cần chọn bộ testcase (suite_id)")
         if not tc.may_edit(principal, bp.id):
             raise HTTPException(403, "tự tạo testcase cần quyền sửa testcase của dự án này")
+        if not _token_writes(principal):
+            raise HTTPException(403, "tự tạo testcase qua token cần scope testcases:write")
     if milestone_id is not None and run_id is None:
         m = session.get(TestMilestone, milestone_id)
         if m is None or m.business_project_id != bp.id:
             raise HTTPException(422, "milestone không tồn tại")
+    if run_id is not None:  # every refusal above is checked before the run is locked
+        _check_run(session, principal, bp.id, run_id, now)
     configs = _ids(config_ids)
     if configs and run_id is None and len(rs.combinations(session, bp.id, configs)) != 1:
         raise HTTPException(422, "mỗi nhóm cấu hình chỉ chọn một cấu hình cho một run CI")
@@ -235,6 +270,7 @@ def import_results(
         fmt = ci.detect(data)
     except ci.ReportError as exc:
         raise HTTPException(422, str(exc)) from None
+    _expire_stale(session, bp.id, now)  # writes: only once every check above passed
     active = session.scalar(
         select(func.count()).where(
             TestCiImport.business_project_id == bp.id,

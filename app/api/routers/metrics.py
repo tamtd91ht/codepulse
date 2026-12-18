@@ -177,7 +177,7 @@ def user_metrics(
 @router.get("/metrics/teams/{team_id}", response_model=MetricsSeries)
 def team_metrics(
     team_id: int,
-    principal: CurrentPrincipal,
+    principal: TeamMetrics,
     session: SessionDep,
     settings: Annotated[Settings, Depends(get_settings)],
     period: TeamPeriod = "month",
@@ -402,7 +402,7 @@ def _team_member_ids(session: Session, team_id: int, start: date, end: date) -> 
 @router.get("/metrics/teams/{team_id}/hotspots", response_model=Hotspots)
 def team_hotspots(
     team_id: int,
-    principal: CurrentPrincipal,
+    principal: TeamMetrics,
     session: SessionDep,
     settings: Annotated[Settings, Depends(get_settings)],
     period: TeamPeriod = "month",
@@ -497,8 +497,11 @@ def user_category_heatmap(
 
 @router.get("/teams/visible", response_model=list[TeamOut])
 def visible_teams(principal: CurrentPrincipal, session: SessionDep) -> list[Team]:
-    """Teams the signed-in person can open in the dashboard (`sees_team`). Everyone has their
-    own teams, so this asks for no permission."""
+    """Teams the signed-in person can open in the dashboard (`sees_team`): `metrics.team`, which
+    the built-in Thành viên set holds at "own" (their own teams). Without it, an empty list, not
+    a 403: seven screens use this list as a team picker, and they work without one."""
+    if not principal.can("metrics.team"):
+        return []
     query = select(Team).order_by(Team.name)
     if (ids := visible_team_ids(principal)) is not None:
         query = query.where(Team.id.in_(ids))

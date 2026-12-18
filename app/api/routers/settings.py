@@ -17,9 +17,10 @@ from app.admin_settings import (
 )
 from app.api.audit import audit
 from app.api.deps import get_session
+from app.api.routers.admin import _privileged
 from app.api.routers.closures import requests_last_day
 from app.api.schemas import CloseQuotaIn, CloseQuotaOut, ReviewSettingOut, ReviewSettingsIn
-from app.api.security import Principal, require, require_admin
+from app.api.security import CurrentPrincipal, Principal, require
 from app.config import Settings, get_settings
 from app.models import User
 
@@ -27,6 +28,18 @@ router = APIRouter(tags=["admin"])
 SessionDep = Annotated[Session, Depends(get_session)]
 ReviewSettingsAdmin = Annotated[Principal, require("admin.review_settings")]  # docs/specs/21 B4
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def _llm_health_admin(principal: CurrentPrincipal) -> Principal:
+    """The LLM health card sits on both Admin > LLM and Admin > Cấu hình review: either right
+    reads it (and asks for a probe)."""
+    if not (principal.can("admin.llm") or principal.can("admin.review_settings")):
+        raise HTTPException(403, "thiếu quyền LLM hoặc cấu hình review")
+    return principal
+
+
+LlmHealthAdmin = Annotated[Principal, Depends(_llm_health_admin)]
+SystemAdmin = Annotated[Principal, require("admin.system")]
 
 
 def _out(session: Session, settings: Settings) -> list[ReviewSettingOut]:
@@ -86,7 +99,7 @@ def update_review_settings(
 
 
 @router.get("/admin/llm-health")
-def llm_health(principal: ReviewSettingsAdmin, session: SessionDep) -> dict[str, object]:
+def llm_health(principal: LlmHealthAdmin, session: SessionDep) -> dict[str, object]:
     """Is the LLM working, since when not, when it is probed next, how many reviews wait."""
     from app.review import llm_recovery
 
@@ -94,7 +107,7 @@ def llm_health(principal: ReviewSettingsAdmin, session: SessionDep) -> dict[str,
 
 
 @router.post("/admin/llm-health/probe")
-def llm_probe_now(principal: ReviewSettingsAdmin, session: SessionDep) -> dict[str, object]:
+def llm_probe_now(principal: LlmHealthAdmin, session: SessionDep) -> dict[str, object]:
     """Probe at the next tick (within a few minutes) instead of at the end of the interval."""
     from app.review import llm_recovery
 
@@ -151,6 +164,9 @@ def set_close_quota(
         admins = {e.lower() for e in settings.admin_emails}
         if (user.primary_email or "").lower() in admins:
             raise HTTPException(403, "chỉ admin đặt giới hạn cho admin")
+        if _privileged(session, settings, user):
+            # docs/specs/21 §8.8: nor a Quản lý tổng or a holder of an admin.* right.
+            raise HTTPException(403, "chỉ admin đặt giới hạn cho người này")
     old = user.close_requests_per_day
     user.close_requests_per_day = body.own
     audit(
@@ -167,7 +183,7 @@ def set_close_quota(
 
 @router.get("/admin/db/transactions")
 def db_transactions(
-    principal: Annotated[Principal, Depends(require_admin)],
+    principal: SystemAdmin,
     session: SessionDep,
     settings: SettingsDep,
     min_s: Annotated[float, Query(ge=0, le=86_400)] = 1.0,
@@ -185,7 +201,7 @@ def db_transactions(
 
 
 @router.get("/admin/db/slow")
-def db_slow(principal: Annotated[Principal, Depends(require_admin)]) -> list[dict[str, Any]]:
+def db_slow(principal: SystemAdmin) -> list[dict[str, Any]]:
     """Admin > Hệ thống: the long transactions rung for in the last 24 hours, newest first: still
     open when the minute watch saw them ("open"), or timed when they ended ("ended", with the
     line of app code and the slowest statement), app/dbwatch.py."""

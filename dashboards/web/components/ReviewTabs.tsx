@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 import { Icon, type IconName } from "@/components/icons";
-import { useApi } from "@/lib/api";
+import { can, useApi } from "@/lib/api";
 import type { Me } from "@/lib/types";
 
 /** The side menu's name for the five pages below (one menu, tabs inside). */
@@ -29,7 +29,8 @@ export function underReviewMenu(pathname: string): boolean {
 /** Page-level tabs of the Review & Finding menu. */
 export function ReviewTabs({ current }: { current: string }) {
   const { data: me } = useApi<Me>("/auth/me");
-  const lead = !!me && (me.is_admin || me.lead_teams.length > 0);
+  // docs/specs/21: "Duyệt khiếu nại" for whoever decides disputes.
+  const lead = can(me, "dispute.decide");
   return (
     <nav className="tabs page-tabs" aria-label={REVIEW_MENU}>
       {REVIEW_TABS.map((t) => (

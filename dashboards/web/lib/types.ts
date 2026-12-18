@@ -538,6 +538,8 @@ export interface ReviewDetail extends Review {
   author_account?: ReviewAuthorAccount | null;
   findings: Finding[];
   project: string | null;
+  /** The repo's dự án, when the server sends it: rights held through its sets apply here. */
+  business_project_id?: number | null;
   web_url: string | null;
   history: ReviewRound[];
   can_rerun: boolean;
@@ -2255,6 +2257,8 @@ export interface InsightsDora {
     environments: string[];
     /** Those counted as production in the window. */
     production_detected: string[];
+    /** The repo's dự án, when the server sends it: its setters-up edit the production env. */
+    business_project_id?: number | null;
   })[];
   failures: {
     id: number;
@@ -2708,6 +2712,8 @@ export interface TaskWorklog {
   day: string | null;
   note: string | null;
   via: TaskVia;
+  /** One's own row while holding tasks.worklog on the task, or tasks.moderate (docs/specs/21 §17). */
+  can_delete?: boolean;
 }
 
 /** The latest review of a linked commit / MR (§7). */

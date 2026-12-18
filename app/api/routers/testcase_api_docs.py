@@ -23,8 +23,9 @@ DESCRIPTION = (
     "API công khai của Testcase. Xác thực bằng token cá nhân (Của tôi > Token): "
     "`Authorization: Bearer cpat_...`. Scope: `testcases:read` (đọc), `testcases:write` (sửa), "
     "`results:write` (chỉ ghi kết quả: POST /testcases/tests/{id}/results, "
-    "/testcases/runs/{id}/results, /testcases/runs/import-results). Token gắn một dự án chỉ "
-    "thấy dự án đó. Giới hạn 600 lần gọi mỗi phút mỗi token (429)."
+    "/testcases/runs/{id}/results, /testcases/runs/import-results vào một run có sẵn qua "
+    "`run_id`; tạo run, tự tạo testcase hay đóng run cần `testcases:write`). Token gắn một "
+    "dự án chỉ thấy dự án đó. Giới hạn 600 lần gọi mỗi phút mỗi token (429)."
 )
 
 

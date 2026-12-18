@@ -206,13 +206,17 @@ class AttachmentOut(BaseModel):
 
 
 def _may_attach(session: Session, principal: Principal, bp_id: int) -> bool:
-    """Whoever may record a result somewhere in the dự án: testers, managers, or a person a
-    test (or a run) of an open run is assigned to."""
-    if tst.may_record_any(principal, bp_id, tst.assigned_only(session, bp_id)):
+    """Whoever may record a result somewhere in the dự án (`statuses.may_record`): testers,
+    managers, a person a test (or a run) of an open run is assigned to, or, with tests.run at
+    "team" / "project" (docs/specs/31 §20.0, as `content.may_record`), the lead of that person."""
+    only = tst.assigned_only(session, bp_id)
+    if tst.may_record_any(principal, bp_id, only):
         return True
     if not tc.may_view(principal, bp_id) or principal.user_id is None:
         return False
-    me = principal.user_id
+    people = {principal.user_id}
+    if not only and principal.scope("tests.run") in ("team", "project"):
+        people |= principal.team_people("tests.run")
     return bool(
         session.scalar(
             select(func.count())
@@ -221,7 +225,7 @@ def _may_attach(session: Session, principal: Principal, bp_id: int) -> bool:
             .where(
                 TestRun.business_project_id == bp_id,
                 TestRun.completed_at.is_(None),
-                or_(TestRunTest.assigned_to == me, TestRun.assigned_to == me),
+                or_(TestRunTest.assigned_to.in_(people), TestRun.assigned_to.in_(people)),
             )
             .limit(1)
         )

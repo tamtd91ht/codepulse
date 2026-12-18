@@ -24,6 +24,7 @@ from app.api.access import (
 from app.api.audit import audit
 from app.api.deps import get_queue, get_session
 from app.api.locks import busy_as_409, short_lock_wait
+from app.api.personal import covers_team
 from app.api.schemas import (
     AccountLinked,
     AccountOut,
@@ -337,9 +338,9 @@ def rerunnable_reviews(
     if user_id is not None and user_id != principal.user_id:
         audit(session, principal.user_id, "reviews.read", f"user:{user_id}")
         session.commit()
-    managed = principal.managed_projects()  # `may_rerun`: within the dự án one manages
-    if managed is not None:  # and those whose own sets give review.rerun (docs/specs/21 §13)
-        managed = managed | principal.local_projects("review.rerun")
+    # `may_rerun`: the dự án where review.rerun covers everyone's work (a "project" scope on
+    # the dự án one manages, "all", or a set of that dự án, docs/specs/21 §13), from the sets.
+    managed = whole_projects(principal, "review.rerun")
     if managed is not None and not managed:
         return {"ids": [], "done": 0, "truncated": False}
     # _can_rerun and the manage check in SQL, so the scan stops after RERUNNABLE_MAX + 1 rows.
@@ -440,6 +441,7 @@ def get_review(
             )
         ),
         "project": project.path_with_namespace if project else None,
+        "business_project_id": bp_id,
         "web_url": url,
         "history": _history(session, review),
         "can_rerun": _can_rerun(session, review, project) and _reruns(principal, review, project),
@@ -751,7 +753,7 @@ def list_findings(
     if user_id is not None:
         query = query.where(Review.author_user_id == user_id)
     if team_id is not None:
-        if not principal.can_see_team(team_id):
+        if not covers_team(principal, "metrics.team", team_id):
             raise HTTPException(403, "not allowed to see this team")
         if status == "counted":
             # Membership on the review's day (REPORT_TZ), as the team's numbers attribute it.
@@ -861,7 +863,7 @@ def _review_author(
 
 
 def _link_candidates(session: Session, principal: Principal, bp_id: int | None) -> list[User]:
-    if principal.is_admin:
+    if principal.can("admin.people"):
         return list(
             session.scalars(
                 select(User).where(User.active.is_not(False)).order_by(User.full_name, User.id)
@@ -894,12 +896,16 @@ def review_author(
     _, bp_id, account = _review_author(session, principal, review_id)
     candidates = _link_candidates(session, principal, bp_id)
     user = session.get(User, account.user_id) if account.user_id else None
-    if user is not None and not principal.is_admin and user.id not in {u.id for u in candidates}:
+    if (
+        user is not None
+        and not principal.can("admin.people")
+        and user.id not in {u.id for u in candidates}
+    ):
         user = None  # someone outside the manager's dự án: not theirs to see (nor to move)
     return ReviewAuthorOut(
         account=_account_out(account, user, True),
         candidates=[UserOut.model_validate(u) for u in candidates],
-        can_create=principal.is_admin and account.kind == "git_email",
+        can_create=principal.can("admin.people") and account.kind == "git_email",
         reviews=_pending_reviews(session, account.id),
     )
 
@@ -927,14 +933,17 @@ def link_review_author(
     previous = account.user_id
     if (
         previous is not None
-        and not principal.is_admin
+        and not principal.can("admin.people")
         and (body.create or body.user_id != previous)
     ):
         # Re-pointing someone's account moves their reviews and scores: the admin's call.
-        raise HTTPException(409, "Tác giả này đã gắn với người khác; chỉ admin đổi được.")
+        raise HTTPException(
+            409,
+            "Tác giả này đã gắn với người khác; chỉ người quản trị người dùng đổi được.",
+        )
     if body.create:
-        if not principal.is_admin:
-            raise HTTPException(403, "Chỉ admin tạo được người mới.")
+        if not principal.can("admin.people"):
+            raise HTTPException(403, "Chỉ người có quyền quản trị người dùng tạo được người mới.")
         if account.kind != "git_email":
             raise HTTPException(422, "Chỉ tạo người mới được từ email git của commit.")
         email = account.external_key.strip().lower()
@@ -951,7 +960,7 @@ def link_review_author(
         if found is None or found.active is False:
             raise HTTPException(404, "person not found")
         allowed = {u.id for u in _link_candidates(session, principal, bp_id)}
-        if not principal.is_admin and found.id not in allowed:
+        if not principal.can("admin.people") and found.id not in allowed:
             raise HTTPException(403, "Người này không thuộc dự án bạn quản lý.")
         user = found
     else:
@@ -972,7 +981,7 @@ def link_review_author(
             session,
             ZoneInfo(settings.report_tz),
             [account.id],
-            unassigned_only=not principal.is_admin,
+            unassigned_only=not principal.can("admin.people"),
         )
         if body.sync
         else Attribution()

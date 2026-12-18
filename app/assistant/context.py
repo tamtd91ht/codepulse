@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.personal import at_least, covers_team, visible_team_ids
 from app.api.routers.disputes import list_disputes
 from app.api.routers.metrics import team_hotspots, user_category_heatmap, user_metrics
 from app.api.routers.overview import project_detail, projects_overview
@@ -111,6 +112,22 @@ def _guarded(title: str, build: Callable[[], list[str]]) -> list[str]:
 
 # -- the asker ---------------------------------------------------------------------------------
 
+# The rights that decide what this snapshot holds, as the asker holds them (catalog scopes).
+_RIGHTS: tuple[tuple[str, str], ...] = (
+    ("overview.view", "Tổng quan dự án"),
+    ("review.view", "kết quả review"),
+    ("evaluation.view", "đánh giá từng người"),
+    ("metrics.person", "điểm lưu sẵn của từng người"),
+    ("metrics.team", "chỉ số team"),
+)
+_SCOPE_LABEL: dict[str, str] = {
+    "flag": "(có)",
+    "own": "(của mình)",
+    "team": "(team mình lead / manage)",
+    "project": "(dự án mình quản lý)",
+    "all": "(mọi dự án mình xem được)",
+}
+
 
 def asker_section(session: Session, principal: Principal, now: datetime, tz: ZoneInfo) -> list[str]:
     user = session.get(User, principal.user_id)
@@ -118,12 +135,21 @@ def asker_section(session: Session, principal: Principal, now: datetime, tz: Zon
     if principal.is_admin:
         role = "admin — xem được mọi dự án, team và số liệu cá nhân"
     else:
+        # docs/specs/21 §17: what the asker may see comes from their permission sets; the
+        # teams they lead / manage only say whom a "team" scope reaches.
+        rights = [
+            f"{label} {_SCOPE_LABEL.get(held, held)}"
+            for key, label in _RIGHTS
+            if (held := principal.scope(key)) is not None
+        ]
+        role = "quyền: " + ("; ".join(rights) if rights else "không có")
         teams = {t.id: t.name for t in session.scalars(select(Team))}
-        managed = ", ".join(sorted(teams.get(t, str(t)) for t in principal.managed_teams))
-        role = f"manager của {managed or '(không team nào)'} — chỉ số liệu tổng hợp của team"
         if principal.lead_teams:
             led = ", ".join(sorted(teams.get(t, str(t)) for t in principal.lead_teams))
-            role += f"; lead của {led} — thấy số liệu cá nhân của thành viên các team này"
+            role += f"; lead của {led}"
+        if principal.managed_teams:
+            managed = ", ".join(sorted(teams.get(t, str(t)) for t in principal.managed_teams))
+            role += f"; manager của {managed}"
         granted = principal.visible_projects() or set()
         names = sorted(
             bp.name
@@ -144,6 +170,9 @@ def asker_section(session: Session, principal: Principal, now: datetime, tz: Zon
 def overview_section(
     session: Session, principal: Principal, settings: Settings, period: Period
 ) -> list[str]:
+    if not principal.can("overview.view"):
+        # The endpoint's own gate (`require("overview.view")`), skipped by a direct call.
+        return ["## Tổng quan dự án", "(không có quyền xem — không đưa dữ liệu vào.)"]
     data = projects_overview(principal, session, settings, period=period)
     t = data["totals"]
     label = "Tuần" if period == "week" else "Tháng"
@@ -171,6 +200,8 @@ def overview_section(
 def project_section(
     session: Session, principal: Principal, settings: Settings, bp_id: int, period: Period
 ) -> list[str]:
+    if not principal.can("overview.view"):
+        raise HTTPException(403, "thiếu quyền xem Tổng quan dự án")
     data = project_detail(bp_id, principal, session, settings, period=period)
     tz = ZoneInfo(settings.report_tz)
     t = data["totals"]
@@ -227,9 +258,9 @@ def _review_line(r: dict[str, Any], tz: ZoneInfo) -> str:
 
 
 def _visible_team_ids(principal: Principal, session: Session) -> list[int] | None:
-    if principal.is_admin:
-        return None
-    return sorted(principal.own_teams | principal.lead_teams | principal.managed_teams)
+    """The teams `metrics.team` covers (`personal.visible_team_ids`); None: every team."""
+    ids = visible_team_ids(principal)
+    return None if ids is None else sorted(ids)
 
 
 def teams_section(session: Session, principal: Principal, tz: ZoneInfo) -> list[str]:
@@ -273,15 +304,21 @@ def team_section(
     team = session.get(Team, team_id)
     if team is None:
         raise HTTPException(404, "team not found")
-    if not (principal.is_admin or team_id in principal.lead_teams | principal.managed_teams):
-        # A member's own team: the anonymous aggregates of the Team page, not the report.
-        if not principal.can_see_team(team_id):
-            raise HTTPException(403, "not allowed to see this team")
-        return [f"## Team {team.name}", "(Chỉ là thành viên: không có báo cáo của team.)"]
+    if not covers_team(principal, "metrics.team", team_id):
+        raise HTTPException(403, "not allowed to see this team")
+    if principal.scope("metrics.team") == "own":
+        # One's own team only: the anonymous aggregates of the Team page, not the report
+        # (GET /reports needs `metrics.team` at "team" or wider).
+        return [f"## Team {team.name}", "(Chỉ xem được số liệu ẩn danh: không có báo cáo team.)"]
     tz = ZoneInfo(settings.report_tz)
     start = period_start_of(datetime.now(UTC).astimezone(tz).date(), period)
+    # The lead's version (per-person rows) as GET /reports gives it: the team's lead holding
+    # `metrics.person` over their team, or admin; otherwise the manager's aggregates.
     audience: Literal["lead", "manager"] = (
-        "lead" if principal.is_admin or team_id in principal.lead_teams else "manager"
+        "lead"
+        if principal.is_admin
+        or (team_id in principal.lead_teams and at_least(principal, "metrics.person", "team"))
+        else "manager"
     )
     report = build_team_report(
         session, team_id, period, start, tz, audience, projects=principal.visible_projects()

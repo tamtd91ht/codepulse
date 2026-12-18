@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app import usage
 from app.api.deps import get_session
-from app.api.security import AdminPrincipal, CurrentPrincipal
+from app.api.security import CurrentPrincipal, Principal, require
 
 router = APIRouter(tags=["usage"])
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -36,7 +36,8 @@ def post_usage(body: UsageIn, principal: CurrentPrincipal, session: SessionDep) 
 
 @router.get("/usage/summary")
 def get_usage_summary(
-    principal: AdminPrincipal,
+    # 2026-12-18 audit: admins' only by role; now usage.view (admins by default).
+    principal: Annotated[Principal, require("usage.view")],
     session: SessionDep,
     weeks: Annotated[int, Query(ge=1, le=26)] = 8,
 ) -> dict[str, Any]:

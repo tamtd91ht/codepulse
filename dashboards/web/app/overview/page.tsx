@@ -18,8 +18,8 @@ import {
 import { PeriodPicker } from "@/components/PeriodPicker";
 import { Score, scoreTone } from "@/components/Evaluation";
 import { Icon } from "@/components/icons";
-import { Card, ChartTip, CountLink, EmptyState, Loading, PageHeader, Segmented, Sparkline, SplitBar, StatStrip, StripStat } from "@/components/ui";
-import { type BoardScope, boardLink, qs, useApi } from "@/lib/api";
+import { Card, ChartTip, CountLink, EmptyState, Loading, NoAccess, PageHeader, Segmented, Sparkline, SplitBar, StatStrip, StripStat, isForbidden } from "@/components/ui";
+import { type BoardScope, boardLink, can, qs, useApi } from "@/lib/api";
 import { delta, localDay, num, periodLabel, rangeLabel, weekLabel, weekOf } from "@/lib/format";
 import { useCycleScope } from "@/lib/timeScope";
 import type { Me, ProjectEntry, ProjectsOverview } from "@/lib/types";
@@ -225,7 +225,11 @@ export default function OverviewPage() {
     return (
       <>
         {header}
-        <Loading error={error} rows={4} />
+        {isForbidden(error) ? (
+          <NoAccess title="Bạn chưa có quyền xem Tổng quan" permission="“Tổng quan” (overview.view)" />
+        ) : (
+          <Loading error={error} rows={4} />
+        )}
       </>
     );
 
@@ -279,7 +283,7 @@ export default function OverviewPage() {
 
       {data.projects.length === 0 ? (
         <Card>
-          {me && !me.is_admin ? (
+          {me && !can(me, "admin.projects") ? (
             <EmptyState icon="members" title="Bạn chưa được cấp quyền vào dự án nào">
               Liên hệ admin để được cấp quyền Xem hoặc Quản lý dự án (Admin → Dự án &amp; Repo → chọn dự án → Quyền truy cập).
             </EmptyState>

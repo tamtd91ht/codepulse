@@ -341,7 +341,15 @@ def summary(
     }
 
 
-def listing(session: Session, user_id: int, is_admin: bool) -> list[dict[str, Any]]:
+def may_delete(row: TaskSpaceTemplate, user_id: int, any_template: bool, own: bool) -> bool:
+    """A saved template: anyone's with tasks.templates (`any_template`); one's own while one
+    still holds tasks.manage (`own`: saving needs it). Built-ins never."""
+    if row.builtin:
+        return False
+    return any_template or (own and row.created_by == user_id)
+
+
+def listing(session: Session, user_id: int, any_template: bool, own: bool) -> list[dict[str, Any]]:
     out = [summary(t.key, t.name, t.description, builtin_payload(t)) for t in TEMPLATES.values()]
     for row in session.scalars(select(TaskSpaceTemplate).order_by(TaskSpaceTemplate.name)):
         out.append(
@@ -351,7 +359,7 @@ def listing(session: Session, user_id: int, is_admin: bool) -> list[dict[str, An
                 row.description,
                 row.payload,
                 row=row,
-                can_delete=not row.builtin and (is_admin or row.created_by == user_id),
+                can_delete=may_delete(row, user_id, any_template, own),
             )
         )
     return out

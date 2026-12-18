@@ -7,7 +7,7 @@ import { SubPanel, type SubTab, SubTabs } from "@/components/AdminTabs";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { Icon } from "@/components/icons";
 import { Alert, Card, EmptyState, Kpi, Loading, PageHeader, Pagination, PersonLink, Pill, Segmented, SeverityBadge, SortTh, useSort } from "@/components/ui";
-import { can, qs, useApi } from "@/lib/api";
+import { can, qs, scopeOf, useApi } from "@/lib/api";
 import { dateTime, localDay, rangeLabel, relative, shiftDays, shiftMonths, thisMonth } from "@/lib/format";
 import { fromPreset, setTimeScope, toPreset, useMounted, useTimeScope } from "@/lib/timeScope";
 import type { Me, Person, Repo, Severity, Team } from "@/lib/types";
@@ -325,9 +325,11 @@ export default function McpReportPage() {
   const [severity, setSeverity] = useUrlParam("severity");
 
   const me = useApi<Me>("/auth/me");
-  const scope = me.data?.is_admin ? "all" : me.data?.permissions?.["report.mcp"];
+  // Held only through some dự án's own sets counts as "project" (docs/specs/21 §13).
+  const scope = scopeOf(me.data, "report.mcp");
   const ownOnly = scope === "own";
-  const isAdmin = !!me.data?.is_admin;
+  // Nhật ký gọi: every tool call, for whoever holds report.mcp_calls.
+  const seesCalls = can(me.data, "report.mcp_calls");
   // Phone: the filters fold behind "Bộ lọc (n)"; wider screens always show them.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const activeFilters = [bp, repo, severity, ...(ownOnly ? [] : [teamId, user])].filter(Boolean).length;
@@ -338,7 +340,7 @@ export default function McpReportPage() {
     setUser("");
     setSeverity("");
   };
-  const tab: Tab = tabParam === "requests" || (tabParam === "calls" && isAdmin) ? tabParam : "members";
+  const tab: Tab = tabParam === "requests" || (tabParam === "calls" && seesCalls) ? tabParam : "members";
 
   const people = useApi<Person[]>(!ownOnly && scope ? "/people" : null);
   const repos = useApi<Repo[]>(scope ? "/repos" : null);
@@ -371,7 +373,7 @@ export default function McpReportPage() {
   const tabs: SubTab<Tab>[] = [
     { key: "members", label: "Theo thành viên", count: summary.data?.members.length, hint: "Sử dụng, hiệu quả sửa, test, backlog của từng người" },
     { key: "requests", label: "Yêu cầu đóng qua MCP", hint: "Từng yêu cầu đóng gửi qua Claude Code" },
-    ...(isAdmin ? [{ key: "calls", label: "Nhật ký gọi", hint: "Mọi lần gọi tool (chỉ admin)" } as SubTab<Tab>] : []),
+    ...(seesCalls ? [{ key: "calls", label: "Nhật ký gọi", hint: "Mọi lần gọi tool (quyền report.mcp_calls)" } as SubTab<Tab>] : []),
   ];
 
   // Của tôi › Tích hợp MCP: where a person makes and revokes their tokens (#claude tab).
@@ -536,7 +538,7 @@ export default function McpReportPage() {
           <RequestsLog filters={filters ?? {}} />
         </SubPanel>
       )}
-      {tab === "calls" && isAdmin && filterKey !== null && (
+      {tab === "calls" && seesCalls && filterKey !== null && (
         <SubPanel id="mcp-tab" tab="calls">
           <CallsLog filters={filters ?? {}} />
         </SubPanel>

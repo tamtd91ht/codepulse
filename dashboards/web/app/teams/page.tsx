@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
 import { Icon } from "@/components/icons";
-import { EmptyState, Loading, PageHeader } from "@/components/ui";
+import { EmptyState, Loading, NoAccess, PageHeader, isForbidden } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import type { Team } from "@/lib/types";
 
@@ -17,6 +17,13 @@ export default function TeamsPage() {
     if (teams?.length === 1) router.replace(`/teams/${teams[0].id}`);
   }, [teams, router]);
 
+  if (!teams && isForbidden(error))
+    return (
+      <>
+        <PageHeader title="Teams" />
+        <NoAccess title="Bạn chưa có quyền xem Team" />
+      </>
+    );
   if (!teams || teams.length === 1) return <Loading error={error} />;
   const byId = new Map(teams.map((t) => [t.id, t]));
   return (

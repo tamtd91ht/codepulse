@@ -727,6 +727,8 @@ class ReviewDetail(ReviewOut):
     findings: list[FindingOut]
     static_findings: list[StaticFindingOut] = []
     project: str | None
+    # The dự án of the review's repo (None: a repo outside every dự án), for canIn(bp).
+    business_project_id: int | None = None
     web_url: str | None
     history: list[ReviewRound] = []  # every review of this MR / commit, oldest first
     can_rerun: bool = False  # a deliberate new round is possible (commit, or MR still open)

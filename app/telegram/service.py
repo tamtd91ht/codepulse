@@ -1,9 +1,14 @@
 """What the bot does with a command: identity, authorization, queueing reviews, answers.
 
-Rules (same as the dashboard, `Principal.may_review_work`, 2026-11-02): a person may ask for
-reviews of their own work only; a manager of the bot's dự án or an admin for anyone's (and for
-work whose author is not mapped to a person). The flow follows the role: a member's lists hold
-only their own commits / MRs and never ask "whose?"; a manager picks a person or everyone.
+Rules (same as the dashboard, docs/specs/21 §17: from the permission sets, never from roles):
+asking for a review is `access.may_request_review` (`review.request`: one's own work; with a
+dự án-wide scope over the bot's dự án, anyone's and work whose author is not mapped to a
+person); a new round of finished work (again=1) is `access.may_rerun` (`review.rerun`). The
+flow follows that right: without it over the whole dự án, lists hold only one's own commits /
+MRs and never ask "whose?"; with it one picks a person or everyone. /score reads
+`metrics.person`, /report `report.member` (user=all: at "team" or wider), /critical the
+findings `review.view` covers, /sync is for who may sync the dự án's repos on the dashboard
+(`admin.projects`, or setting the dự án up).
 Reviews run through the normal worker pipeline, so scores and findings land in the same tables
 and the same weekly/monthly metrics as reviews started by webhooks.
 """
@@ -24,8 +29,9 @@ from redis import Redis
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.access import reviewable_people
+from app.api.access import may_request_review, may_rerun, reviewable_people, work_scope
 from app.api.audit import audit
+from app.api.personal import at_least, covers_person, person_scope
 from app.api.routers.evaluation import load_review_facts
 from app.api.security import Principal, load_principal
 from app.collector.gitlab.client import GitLabError
@@ -569,6 +575,8 @@ class BotService:
             "review được commit / MR của mọi người trong dự án"
             if manages
             else "chỉ review được commit / MR của chính bạn"
+            if may_request_review(me, me.user_id, self._bot.business_project_id)
+            else "chưa được yêu cầu review ở dự án này"
         )
         name = user.full_name if user and user.full_name else (user.primary_email if user else "")
         return (
@@ -658,24 +666,25 @@ class BotService:
         return list(users.values())
 
     def _viewable_person(self, hint: str, me: Principal) -> User:
-        """A person whose individual numbers the sender may read (/score): like the dashboard,
-        themselves, the people they lead, or anyone as a manager of the dự án / admin. Viewing
-        is wider than asking for reviews (`_people`)."""
-        user = self._find_user(hint, me)
+        """A person whose stored weekly / monthly numbers the sender may read (/score): as on
+        the dashboard, `metrics.person` over that person (`covers_person`)."""
+        user = self._find_user(hint, me, "metrics.person")
         if user is None:
             raise Denied(
                 f"Không tìm thấy người '{esc(hint)}'. Dùng @username GitLab, email hoặc tên."
             )
-        if not (me.can_see_user(user.id) or self._manages(me)):
+        if not covers_person(self._s, me, "metrics.person", user.id):
             raise Denied(
-                f"Chỉ số của {esc(user.full_name or hint)}: chỉ lead của người đó,"
-                " người quản lý dự án hoặc admin xem được."
+                f"Bạn chưa có quyền xem chỉ số của {esc(user.full_name or hint)}"
+                " (quyền xem điểm tuần lưu sẵn)."
             )
         return user
 
-    def _find_user(self, hint: str, me: Principal) -> User | None:
+    def _find_user(self, hint: str, me: Principal, key: str = "metrics.person") -> User | None:
         """A person from "me", @gitlab-username, email, an email/username prefix ("tamtd"), or
-        part of the name; several fits -> the resolver picks, else the sender is asked."""
+        part of the name; several fits -> the resolver picks, else the sender is asked. Among
+        several, only the names the sender may ask reviews for, or whose data `key` lets them
+        see, are spelled out."""
         word = hint.strip()
         if word.casefold() == "me":
             return self._s.get(User, me.user_id)
@@ -742,7 +751,7 @@ class BotService:
             return matches[0]
         if len(matches) > 1:
             # Only names the sender may see or review are spelled out (or sent to the resolver).
-            visible = None if self._manages(me) else me.visible_users()
+            visible = None if self._manages(me) else person_scope(self._s, me, key)
             shown = [u for u in matches if visible is None or u.id in visible]
             picked = self._resolver.pick(
                 "user", hint, [f"{u.full_name or ''} · {u.primary_email or ''}" for u in shown]
@@ -798,11 +807,16 @@ class BotService:
         return self._s.scalar(query.order_by(Review.id.desc()).limit(1))
 
     def _manages(self, me: Principal) -> bool:
-        """A manager of the bot's dự án acts on everyone's work there (docs/specs/09)."""
-        return me.can_manage_project(self._bot.business_project_id)
+        """`review.request` over everyone's work in the bot's dự án (a dự án-wide scope, or a
+        set of that dự án): may ask reviews of anyone's work there (docs/specs/21 §17)."""
+        return may_request_review(me, None, self._bot.business_project_id)
+
+    def _reruns(self, me: Principal) -> bool:
+        """`review.rerun` in the bot's dự án: a new round of finished work (again=1)."""
+        return may_rerun(me, None, self._bot.business_project_id)
 
     def _may_review_author(self, author_user_id: int | None, me: Principal, what: str) -> None:
-        if me.may_review_work(author_user_id, self._bot.business_project_id):
+        if may_request_review(me, author_user_id, self._bot.business_project_id):
             return
         if author_user_id is None:
             raise Denied(
@@ -825,9 +839,9 @@ class BotService:
         parsed = parse_review(command.args, self._clock().astimezone(self._tz).date())
         if isinstance(parsed, str):
             return esc(parsed)
-        if parsed.again and not self._manages(me):
-            # A new round re-rolls a score and spends budget: managers of the dự án only.
-            return "Chỉ người quản lý dự án hoặc admin được review lại mục đã review (again=1)."
+        if parsed.again and not self._reruns(me):
+            # A new round re-rolls a score and spends budget: `review.rerun` only.
+            return "Bạn chưa có quyền chạy lại review (again=1) ở dự án này."
         if not self._limiter.allow(f"user:{me.user_id}"):
             return "Bạn gửi quá nhiều lệnh review trong 10 phút; thử lại sau ít phút."
         if parsed.pick:
@@ -1408,9 +1422,9 @@ class BotService:
             until=args.period.end.isoformat() if args.period is not None else "",
             include_reviewed=shown,
             hidden_reviewed=hidden,
-            may_force=manages,
+            may_force=self._reruns(me),
             may_others=manages,
-            again=args.again and manages,
+            again=args.again and self._reruns(me),
         )
 
     def _list_branch(self, project: Project, asked: str | None, me: Principal) -> str:
@@ -1630,8 +1644,8 @@ class BotService:
         me: Principal,
     ) -> Item:
         state, result = self._state_of(kind, project.id, ref, sha) if sha else ("open", "")
-        if state in ("open", "failed") and not me.may_review_work(
-            author_user_id, self._bot.business_project_id
+        if state in ("open", "failed") and not may_request_review(
+            me, author_user_id, self._bot.business_project_id
         ):
             state = "blocked"
         short = ref[:8] if kind == "commit" else f"!{ref}"
@@ -1802,7 +1816,9 @@ class BotService:
         people: list[User] = []
         if user_id:
             person = self._s.get(User, user_id)
-            if person is None or not me.may_review_work(person.id, self._bot.business_project_id):
+            if person is None or not may_request_review(
+                me, person.id, self._bot.business_project_id
+            ):
                 return CallbackOutcome(answer=OWN_ONLY, alert=True)
             people = [person]
         asked: str | None = None
@@ -1929,9 +1945,9 @@ class BotService:
             return CallbackOutcome(text=render_text(state), markup=keyboard(state))
         if op == "again":
             # Deliberate: finished items become tickable (a new round each, old rounds kept).
-            if not state.may_force:
+            if not (state.may_force and self._reruns(me)):
                 return CallbackOutcome(
-                    answer="Chỉ người quản lý dự án hoặc admin được review lại.", alert=True
+                    answer="Bạn chưa có quyền chạy lại review ở dự án này.", alert=True
                 )
             if not state.again and state.hidden_reviewed:
                 # The finished items were left out of the list: list them now, tickable.
@@ -1985,7 +2001,9 @@ class BotService:
         people: list[User] = []
         if state.person_id:
             person = self._s.get(User, state.person_id)
-            if person is None or not me.may_review_work(person.id, self._bot.business_project_id):
+            if person is None or not may_request_review(
+                me, person.id, self._bot.business_project_id
+            ):
                 return CallbackOutcome(answer=OWN_ONLY, alert=True)
             people = [person]
         period = (
@@ -2042,7 +2060,8 @@ class BotService:
 
     def _picker_go(self, state: PickerState, cb: Callback, me: Principal) -> CallbackOutcome:
         chosen = [state.items[i] for i in sorted(set(state.selected)) if 0 <= i < len(state.items)]
-        chosen = [it for it in chosen if it.tickable(state.again and state.may_force)]
+        reruns = state.again and state.may_force and self._reruns(me)
+        chosen = [it for it in chosen if it.tickable(reruns)]
         if not chosen:
             return CallbackOutcome(answer="Chưa chọn mục nào.", alert=True)
         if not self._limiter.allow(f"user:{me.user_id}"):
@@ -2065,7 +2084,8 @@ class BotService:
                 round=self._latest_round(it) if it.state == "done" else None,
             )
             for it in chosen
-            if me.may_review_work(it.author_user_id, self._bot.business_project_id)
+            if may_request_review(me, it.author_user_id, self._bot.business_project_id)
+            and (it.state != "done" or reruns)
         ]
         if not targets:
             return CallbackOutcome(answer=OWN_ONLY, alert=True)
@@ -2147,9 +2167,9 @@ class BotService:
                 Review.mr_id.in_(mr_ids) | Review.commit_sha.in_(shas),
             )
         )
-        visible = None if self._manages(me) else me.visible_users()
-        if visible is not None:
-            query = query.where(Review.author_user_id.in_(visible))
+        # Only the findings `review.view` covers (as the Critical Board), from the sets.
+        if (seen := work_scope(me, "review.view")) is not None:
+            query = query.where(seen)
         counts = dict(
             self._s.execute(
                 select(ReviewFinding.severity, func.count())
@@ -2219,8 +2239,9 @@ class BotService:
         )
 
     def _sync(self, me: Principal, repo_hint: str | None) -> str:
-        if not (me.is_admin or me.is_lead or self._manages(me)):
-            raise Denied("/sync dành cho lead, người quản lý dự án hoặc admin.")
+        # As POST /projects/{id}/sync: admin.projects, or setting this dự án up (§10).
+        if not (me.can("admin.projects") or me.can_setup_project(self._bot.business_project_id)):
+            raise Denied("/sync dành cho người quản trị dự án này hoặc admin.")
         if not self._limiter.allow(f"user:{me.user_id}"):
             return "Bạn gửi quá nhiều lệnh trong 10 phút; thử lại sau ít phút."
         repos = self._pick_repos(repo_hint, one=False)
@@ -2246,21 +2267,26 @@ class BotService:
         parsed = parse_report(args)
         if isinstance(parsed, str):
             return esc(parsed)
-        if parsed.everyone and not (me.is_admin or me.is_lead or self._manages(me)):
-            raise Denied("/report user=all dành cho lead, người quản lý dự án hoặc admin.")
+        if parsed.everyone and not (
+            at_least(me, "report.member", "team")
+            or me.holds_in("report.member", self._bot.business_project_id)
+        ):
+            raise Denied("/report user=all cần quyền xem báo cáo thành viên của team trở lên.")
         user: User | None = None
         if not parsed.everyone:
             user = (
-                self._find_user(parsed.user, me) if parsed.user else self._s.get(User, me.user_id)
+                self._find_user(parsed.user, me, "report.member")
+                if parsed.user
+                else self._s.get(User, me.user_id)
             )
             if user is None:
                 raise Denied(
                     f"Không tìm thấy người '{esc(parsed.user or 'me')}'. Dùng @username GitLab,"
                     " email hoặc tên."
                 )
-            if not me.can_see_user(user.id):
+            if not covers_person(self._s, me, "report.member", user.id):
                 raise Denied(
-                    "Chỉ số cá nhân chỉ người đó, lead của họ và admin xem được"
+                    "Bạn chưa có quyền xem báo cáo của người này"
                     f" ({esc(user.full_name or parsed.user or '')})."
                 )
         if (user is None or user.id != me.user_id) and msg.chat_type != "private":
@@ -2283,7 +2309,7 @@ class BotService:
         lo = datetime.combine(period.start, day_start.min, self._tz)
         hi = datetime.combine(period.end + timedelta(days=1), day_start.min, self._tz)
         if user is None:
-            users = me.visible_users()  # None: everyone (admin)
+            users = person_scope(self._s, me, "report.member")  # None: everyone
             facts = load_review_facts(
                 self._s,
                 users,

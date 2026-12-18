@@ -567,3 +567,54 @@ Quyền theo repo; tri thức Stetho theo dự án; tách `tasks.worklog` thành
 - API `GET /admin/users/{id}/permissions`: `sets[].via` chỉ còn `given | team | personal`, thêm
   `sets[].teams` (các team của người đó đang được gán bộ). `roles` vẫn trả để hiện gợi ý.
 - Hạ phiên bản: bỏ mọi dòng gán bộ có sẵn (cho người và team), vai trò cấp lại như trước.
+
+## 17. Soát và chuẩn hoá phân quyền (người dùng 2026-12-18)
+
+> Yêu cầu: "xem lại phân quyền … có vẻ đang không work đúng, cần chuẩn hoá nó, và bổ sung các chức năng
+> đang còn thiếu quyền" → "sửa toàn bộ đi, các bạn khác đang không dùng được".
+
+**Nguyên nhân gốc.** §16 tách quyền khỏi vai trò, nhưng một số hàm dùng chung vẫn quyết định theo vai trò
+(lead của team, quyền manage dự án, `manage_all`) mà không đọc bộ quyền: `can_see_work`, `review_scope`,
+`seen_people`, `sees_team`, `may_review_work`, `can_see_user`, `visible_users`; bot Telegram và trợ lý
+Stetho dùng chúng. Hệ quả hai chiều: gỡ bộ quyền mà vẫn còn quyền (theo vai trò), cấp bộ tự tạo hoặc bộ
+của dự án mà vẫn bị chặn. Frontend cũng còn ẩn / hiện menu và nút theo `is_admin` / vai trò thay vì
+`can()` / `canIn()` (menu Admin chỉ hiện cho admin dù người được uỷ quyền `admin.*`).
+
+**Chuẩn hoá.**
+- Mọi kiểm tra đi qua danh mục: `require(key)` ở endpoint, `covers` / `covers_project` / `covers_person` /
+  `covers_team` / `work_scope` trên đối tượng. Các hàm theo vai trò ở trên bị bỏ hoặc viết lại trên danh mục.
+  Vai trò chỉ còn quyết định phạm vi chạm tới ai (§16).
+- Frontend: menu và nút dùng `can()` / `canIn(bp)`; từng tab Admin theo đúng key của nó.
+- Chặn leo quyền (§8.8) áp đủ cho: sửa / xoá bộ quyền (kể cả thu hẹp), quyền riêng của một người, gán bộ
+  cho team, thêm người vào team đang mang bộ quyền, xoá người, hạn mức yêu cầu đóng, thu hồi token và buộc
+  đăng xuất: người không phải admin không đụng tới admin, Quản lý tổng, người giữ `admin.*`.
+
+**Quyền mới** (migration `fb2d4f6a8c1e`; nguyên tắc §14: không ai mất quyền đang có):
+
+| key | Việc | Loại | Mặc định |
+|---|---|---|---|
+| `dpi.peer` | Gửi phản hồi đồng nghiệp (DPI) | flag | Thành viên (trước đây ai cũng gửi được) |
+| `report.mcp_calls` (nhạy cảm) | Nhật ký gọi tool MCP của mọi người | flag | — (chỉ admin như trước) |
+| `tasks.templates` | Xoá mẫu Task đã lưu của người khác | flag | — |
+| `admin.access` (nhạy cảm) | Token và phiên đăng nhập của người khác: xem, thu hồi, buộc đăng xuất | flag | — |
+| `admin.system` (nhạy cảm) | Hệ thống: transaction DB đang mở, truy vấn chậm (có nội dung câu truy vấn) | flag | — |
+| `usage.view` | Thống kê sử dụng (ẩn danh) | flag | — |
+
+Dùng lại key có sẵn thay vì thêm key: mặc định thông báo Task của tổ chức → `admin.notifications`; xoá hẳn
+tài liệu dự án → cần thêm `docs.archive`; tắt bước duyệt testcase → cần thêm `tests.approve`.
+
+**Giữ nguyên có chủ đích:** lịch sử Stetho chỉ admin (spec 28 §9); "đăng xuất mọi người" chỉ admin; các
+luật cứng §3, §8.8, §10 (tạo admin, Quản lý tổng, `allow_external_llm`, gắn lại tài khoản đăng nhập GitLab).
+
+**Ảnh hưởng khi triển khai.** Người có vai trò lead / manager / manage dự án nhưng **chưa được gán** bộ
+tương ứng (người nhận vai trò sau ngày chuyển §16) trước đây vẫn dùng được một số màn nhờ vai trò; nay cần
+gán bộ (màn hồ sơ đã gợi ý "có vai trò Lead nhưng chưa được gán bộ Lead"). Chạy migration trước khi bật code.
+Danh sách những người này: `codepulse permissions-role-gaps` (mỗi dòng: id, email, bộ còn thiếu theo vai trò).
+Chạy cùng `permissions-snapshot` trước / sau triển khai để biết ai cần được gán bộ.
+Gắn và **đồng bộ** team với nhóm GitLab chỉ admin (người dùng 2026-12-18): đồng bộ đổi thành viên team, kéo
+theo người giữ bộ quyền của team (§11); người giữ `admin.people` không làm được.
+Người được uỷ quyền `admin.permissions` không cấp / thu quyền `admin.*` nào (không chỉ `admin.permissions`),
+không gán tài khoản Telegram cho ai (bot nhận người theo tài khoản Telegram), và không sửa / xoá bộ quyền có
+người giữ là admin, Quản lý tổng hay người giữ `admin.*` — gồm cả bộ Thành viên (mọi người đều giữ): bộ đó
+chỉ admin sửa. Nhật ký gọi MCP (`report.mcp_calls`) của người không phải admin vẫn chỉ gồm lượt gọi về repo
+của dự án họ xem được.

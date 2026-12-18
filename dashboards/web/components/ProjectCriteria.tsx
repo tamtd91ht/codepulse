@@ -7,7 +7,7 @@ import { ReorderControls, WeightBar, useDragList, useRefreshSets } from "@/compo
 import { CriteriaRescore } from "@/components/CriteriaRescore";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Loading, Pill } from "@/components/ui";
-import { ApiError, api, can, useApi } from "@/lib/api";
+import { ApiError, api, canIn, useApi } from "@/lib/api";
 import { DEFAULT_META, moveItem } from "@/lib/criteria";
 import type { CriteriaMeta, CriteriaSet, Me, ProjectCriteriaSet } from "@/lib/types";
 
@@ -36,8 +36,8 @@ export function ProjectCriteria({ projectId, projectName }: { projectId: number;
         setId={editing.id}
         seed={editing.seed}
         meta={meta.data ?? DEFAULT_META}
-        canManage={can(me, "project.criteria") || can(me, "criteria.manage")}
-        canAssign={can(me, "criteria.assign")}
+        canManage={canIn(me, "project.criteria", projectId) || canIn(me, "criteria.manage", projectId)}
+        canAssign={canIn(me, "criteria.assign", projectId)}
         projectId={projectId}
         onBack={() => setEditing(null)}
         onCreated={(id) => setEditing({ id, seed: null })}
@@ -59,7 +59,7 @@ function ProjectCriteriaList({
 }) {
   const path = `/business-projects/${projectId}/criteria-sets`;
   const saved = useApi<ProjectCriteriaSet[]>(path);
-  const editable = can(me, "criteria.assign");
+  const editable = canIn(me, "criteria.assign", projectId);
   // The sets this dự án may use: the shared ones and its own (never another dự án's).
   const all = useApi<CriteriaSet[]>(editable ? `/criteria-sets?archived=false&business_project_id=${projectId}` : null);
   const refreshSets = useRefreshSets();
@@ -206,7 +206,7 @@ function ProjectCriteriaList({
           </button>
         </div>
       )}
-      {(can(me, "project.criteria") || can(me, "criteria.manage")) && (
+      {(canIn(me, "project.criteria", projectId) || canIn(me, "criteria.manage", projectId)) && (
         <OwnSets projectId={projectId} projectName={projectName} onEdit={onEdit} />
       )}
     </>

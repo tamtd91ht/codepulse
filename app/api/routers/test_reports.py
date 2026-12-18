@@ -431,6 +431,9 @@ def create_schedule(
     body: ScheduleIn, principal: CurrentPrincipal, session: SessionDep
 ) -> ScheduleOut:
     bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    # What it sends is an export of the dự án's tests: its creator's tests.export is checked at
+    # every send (reports.owner_may_export), so a schedule nobody may export is refused here.
+    tc.guard_export(principal, [bp.id])
     _hook_ok(session, bp.id, body.webhook_id)
     s = TestReportSchedule(
         business_project_id=bp.id,
@@ -507,8 +510,10 @@ def delete_schedule(schedule_id: int, principal: CurrentPrincipal, session: Sess
 def send_schedule_now(
     schedule_id: int, principal: CurrentPrincipal, session: SessionDep
 ) -> dict[str, Any]:
-    """Send the report now (a test of the schedule); counts as today's sending."""
+    """Send the report now (a test of the schedule); counts as today's sending. It ships the
+    report out, so it also needs tests.export over the dự án (as the report export)."""
     s = _schedule(session, principal, schedule_id)
+    tc.guard_export(principal, [s.business_project_id])
     row = rp.send_schedule(session, s, datetime.now(UTC), get_settings().report_tz)
     if row is None:
         raise HTTPException(422, "chưa chọn webhook, hoặc webhook đang tắt")

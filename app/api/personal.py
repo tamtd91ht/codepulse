@@ -11,7 +11,7 @@ read the same scopes person by person and team by team:
 - `project`: also everyone in a dự án you manage (granted on it, or an author in its repos);
 - `all`: also everyone in a dự án you can access; "Quản lý tổng" (and admin) everyone.
 
-For teams: `own` is your own teams, `team` the teams you lead or manage, `all` every team.
+For teams: `own` is your own teams, `team` also the teams you lead or manage, `all` every team.
 """
 
 from sqlalchemy import exists, or_, select
@@ -126,7 +126,9 @@ def team_scope(principal: Principal, key: str) -> set[int] | None:
         return None
     if held == "own":
         return set(principal.own_teams)
-    return principal.lead_teams | principal.managed_teams
+    # A wider scope keeps the narrower one's reach: the sets merge to the widest scope, and a
+    # lead must not lose the team they are a plain member of.
+    return principal.own_teams | principal.lead_teams | principal.managed_teams
 
 
 def covers_team(principal: Principal, key: str, team_id: int) -> bool:
@@ -135,12 +137,12 @@ def covers_team(principal: Principal, key: str, team_id: int) -> bool:
 
 
 def sees_team(principal: Principal, team_id: int) -> bool:
-    """Team aggregates: one's own teams, anonymous, for everyone (no catalog permission holds
-    this yet: the member set has no `metrics.team`), and the teams `metrics.team` covers."""
-    return team_id in principal.own_teams or covers_team(principal, "metrics.team", team_id)
+    """Team aggregates of `team_id` (`metrics.team`): "own" one's own teams (the built-in
+    Thành viên set), "team" the teams one leads or manages, "all" every team. Nothing without
+    the permission: being in a team gives no right by itself (docs/specs/21 §16, §17)."""
+    return covers_team(principal, "metrics.team", team_id)
 
 
 def visible_team_ids(principal: Principal) -> set[int] | None:
     """The teams `sees_team` opens; None: every team."""
-    teams = team_scope(principal, "metrics.team")
-    return None if teams is None else principal.own_teams | teams
+    return team_scope(principal, "metrics.team")

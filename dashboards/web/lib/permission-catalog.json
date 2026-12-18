@@ -22,7 +22,7 @@
       "role": "member",
       "name": "Thành viên",
       "description": "Mọi người đang hoạt động: việc của chính mình.",
-      "count": 35
+      "count": 36
     },
     {
       "role": "lead",
@@ -250,6 +250,16 @@
           "defaults": {
             "member": "flag"
           }
+        },
+        {
+          "key": "report.mcp_calls",
+          "label": "Xem nhật ký gọi tool MCP của mọi người",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
         }
       ]
     },
@@ -633,6 +643,18 @@
           "managed_team": false,
           "project_set": false,
           "defaults": {}
+        },
+        {
+          "key": "dpi.peer",
+          "label": "Gửi phản hồi đồng nghiệp (DPI)",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag"
+          }
         }
       ]
     },
@@ -1154,6 +1176,16 @@
           "defaults": {
             "member": "all"
           }
+        },
+        {
+          "key": "tasks.templates",
+          "label": "Quản lý thư viện mẫu Task (xoá mẫu đã lưu của người khác)",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
         }
       ]
     },
@@ -1517,6 +1549,36 @@
           "label": "Tạo, sửa, gán bộ quyền",
           "scopes": [],
           "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.access",
+          "label": "Token và phiên đăng nhập của người khác: xem, thu hồi, buộc đăng xuất",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "admin.system",
+          "label": "Hệ thống: transaction DB đang mở, truy vấn chậm",
+          "scopes": [],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "usage.view",
+          "label": "Thống kê sử dụng (ẩn danh)",
+          "scopes": [],
+          "sensitive": false,
           "sensitive_from": null,
           "managed_team": false,
           "project_set": false,

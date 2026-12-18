@@ -16,7 +16,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_session
-from app.api.security import CurrentPrincipal, Principal
+from app.api.routers.tasks import Viewer
+from app.api.security import Principal
 from app.models import Task
 from app.models.tasks import TaskCriterion
 from app.tasks import quality
@@ -27,15 +28,6 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 CRITERIA_MAX = 50
 TEXT_MAX = 500
-
-
-def viewer(principal: CurrentPrincipal) -> Principal:
-    if not principal.can("tasks.view"):
-        raise HTTPException(403, "thiếu quyền xem task")
-    return principal
-
-
-Viewer = Annotated[Principal, Depends(viewer)]
 
 
 class CriterionIn(BaseModel):

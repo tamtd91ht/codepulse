@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, insert, select, text
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.jira.settings import JIRA_ID_OFFSET
 from app.models import (
     BusinessProject,
@@ -660,7 +660,12 @@ def _hook(db: Session, bp: int, **kw: Any) -> NotificationWebhook:
 
 
 def test_schedules_crud_and_sending_once(
-    client: TestClient, world: World, as_user: Any, db_session: Session, queue: FakeQueue
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    queue: FakeQueue,
+    settings: Settings,
 ) -> None:
     s = _seed(db_session, world)
     hook = _hook(db_session, s.bp)
@@ -718,9 +723,11 @@ def test_schedules_crud_and_sending_once(
     monday = datetime(2026, 11, 9, 8, 5, tzinfo=tz)
     assert monday.weekday() == 0
     before = datetime(2026, 11, 9, 7, 55, tzinfo=tz)
-    assert rp.send_due(db_session, before.astimezone(UTC), _tz()) == 0
-    assert rp.send_due(db_session, monday.astimezone(UTC), _tz()) == 1
-    assert rp.send_due(db_session, (monday + timedelta(hours=3)).astimezone(UTC), _tz()) == 0
+    assert rp.send_due(db_session, before.astimezone(UTC), _tz(), settings) == 0
+    assert rp.send_due(db_session, monday.astimezone(UTC), _tz(), settings) == 1
+    assert (
+        rp.send_due(db_session, (monday + timedelta(hours=3)).astimezone(UTC), _tz(), settings) == 0
+    )
     (delivery,) = db_session.scalars(
         select(WebhookDelivery).where(WebhookDelivery.webhook_id == hook.id)
     ).all()
@@ -731,8 +738,12 @@ def test_schedules_crud_and_sending_once(
     assert delivery.payload["report"]["results"]["total"] == len(s.results)
     assert delivery.id in [args[0] for f, args, _ in queue.jobs if f == events.JOB]
     # Tuesday: not its weekday; next Monday: again.
-    assert rp.send_due(db_session, (monday + timedelta(days=1)).astimezone(UTC), _tz()) == 0
-    assert rp.send_due(db_session, (monday + timedelta(days=7)).astimezone(UTC), _tz()) == 1
+    assert (
+        rp.send_due(db_session, (monday + timedelta(days=1)).astimezone(UTC), _tz(), settings) == 0
+    )
+    assert (
+        rp.send_due(db_session, (monday + timedelta(days=7)).astimezone(UTC), _tz(), settings) == 1
+    )
 
     # Send now, then delete.
     now = client.post(f"{API}/testcases/report-schedules/{sched['id']}/send", headers=admin)
@@ -801,9 +812,12 @@ def test_done_follows_the_not_done_statuses(
     assert rp.counts([("passed", 2), ("retest", 1)], {"untested", "retest"})["done"] == 2
 
 
-def _daily(db: Session, bp: int, hook: NotificationWebhook, name: str) -> TestReportSchedule:
+def _daily(
+    db: Session, bp: int, hook: NotificationWebhook, name: str, owner: int | None = None
+) -> TestReportSchedule:
     row = TestReportSchedule(
         business_project_id=bp,
+        created_by=owner,
         name=name,
         kind="summary",
         cadence="daily",
@@ -817,17 +831,17 @@ def _daily(db: Session, bp: int, hook: NotificationWebhook, name: str) -> TestRe
 
 
 def test_send_skips_a_hook_no_longer_allowed(
-    world: World, db_session: Session, caplog: pytest.LogCaptureFixture
+    world: World, db_session: Session, caplog: pytest.LogCaptureFixture, settings: Settings
 ) -> None:
     s = _seed(db_session, world)
     hook = _hook(db_session, s.bp)
-    sched = _daily(db_session, s.bp, hook, "Ngày QA")
+    sched = _daily(db_session, s.bp, hook, "Ngày QA", world.admin.id)
     # Since the schedule picked it, the hook was pinned to a repo: not a schedule hook any more.
     hook.project_id = world.project.id
     db_session.flush()
     at = datetime(2026, 11, 9, 8, 5, tzinfo=ZoneInfo(_tz())).astimezone(UTC)
     with caplog.at_level("WARNING", logger="app.testcases.reports"):
-        assert rp.send_due(db_session, at, _tz()) == 0
+        assert rp.send_due(db_session, at, _tz(), settings) == 0
     assert "not allowed" in caplog.text
     assert (
         db_session.scalars(
@@ -851,11 +865,12 @@ def test_one_broken_schedule_does_not_stop_the_others(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    settings: Settings,
 ) -> None:
     s = _seed(db_session, world)
     hook = _hook(db_session, s.bp)
-    broken = _daily(db_session, s.bp, hook, "Hỏng")
-    fine = _daily(db_session, s.bp, hook, "Tốt")
+    broken = _daily(db_session, s.bp, hook, "Hỏng", world.admin.id)
+    fine = _daily(db_session, s.bp, hook, "Tốt", world.admin.id)
     real = rp.build_report
 
     def build(session: Session, sched: TestReportSchedule, today: date, tz: str) -> Any:
@@ -866,7 +881,7 @@ def test_one_broken_schedule_does_not_stop_the_others(
     monkeypatch.setattr(rp, "build_report", build)
     at = datetime(2026, 11, 9, 8, 5, tzinfo=ZoneInfo(_tz())).astimezone(UTC)
     with caplog.at_level("ERROR", logger="app.testcases.reports"):
-        assert rp.send_due(db_session, at, _tz()) == 1
+        assert rp.send_due(db_session, at, _tz(), settings) == 1
     assert "report schedule failed" in caplog.text
     (delivery,) = db_session.scalars(
         select(WebhookDelivery).where(WebhookDelivery.webhook_id == hook.id)
@@ -874,4 +889,49 @@ def test_one_broken_schedule_does_not_stop_the_others(
     assert delivery.payload["schedule"]["id"] == fine.id
     db_session.refresh(broken)
     assert broken.last_sent_at == at  # marked for the day: not retried every 5 minutes
-    assert rp.send_due(db_session, at + timedelta(minutes=5), _tz()) == 0
+    assert rp.send_due(db_session, at + timedelta(minutes=5), _tz(), settings) == 0
+
+
+def test_sending_a_report_needs_tests_export(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """2026-12-18: a schedule ships the report out of CodePulse, an export: creating one and
+    "Gửi ngay" need tests.export over the dự án, and the tick sends only while its creator
+    still holds it."""
+    from tests.api.test_permission_sets_api import give
+    from tests.api.test_task_permissions import drop
+
+    drop(db_session, "tests.export")  # the built-in member set gives it to everyone
+    s = _seed(db_session, world)
+    hook = _hook(db_session, s.bp)
+    give(db_session, world, world.binh, {"tests.view": "flag", "tests.manage": "all"})
+    binh = as_user(world.binh)
+    body = {
+        "business_project_id": s.bp,
+        "name": "Ngày QA",
+        "kind": "summary",
+        "cadence": "daily",
+        "hour": 8,
+        "webhook_id": hook.id,
+    }
+    refused = client.post(f"{API}/testcases/report-schedules", headers=binh, json=body)
+    assert refused.status_code == 403 and "tests.export" in refused.json()["detail"]
+    sched = _daily(db_session, s.bp, hook, "Ngày QA", world.binh.id)
+    got = client.post(f"{API}/testcases/report-schedules/{sched.id}/send", headers=binh)
+    assert got.status_code == 403 and "tests.export" in got.json()["detail"]
+    at = datetime(2026, 11, 9, 8, 5, tzinfo=ZoneInfo(_tz())).astimezone(UTC)
+    with caplog.at_level("WARNING", logger="app.testcases.reports"):
+        assert rp.send_due(db_session, at, _tz(), settings) == 0
+    assert "may not export" in caplog.text
+    assert sched.last_sent_at == at  # not retried every tick
+    give(db_session, world, world.binh, {"tests.export": "all"})
+    sched.last_sent_at = None
+    db_session.flush()
+    assert rp.send_due(db_session, at, _tz(), settings) == 1
+    got = client.post(f"{API}/testcases/report-schedules/{sched.id}/send", headers=binh)
+    assert got.status_code == 200, got.text

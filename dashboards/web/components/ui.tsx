@@ -504,6 +504,25 @@ export function Loading({ error, children, rows = 3 }: { error?: Error; children
   );
 }
 
+/** The server answered 403: the viewer lacks the right (docs/specs/21), not a failure to retry. */
+export function isForbidden(error: unknown): boolean {
+  return !!error && typeof error === "object" && (error as { status?: unknown }).status === 403;
+}
+
+/** A missing right as an empty state, not raw error text: what is missing and who grants it. */
+export function NoAccess({ title, permission, children }: { title: string; permission?: string; children?: ReactNode }) {
+  return (
+    <EmptyState icon="alert" title={title}>
+      {children ?? (
+        <>
+          {permission ? <>Cần quyền {permission}. </> : null}
+          Nhờ admin cấp ở Admin › Phân quyền.
+        </>
+      )}
+    </EmptyState>
+  );
+}
+
 export function EmptyState({
   icon = "inbox",
   tone,

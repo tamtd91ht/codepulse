@@ -115,6 +115,14 @@ CATALOG: tuple[Permission, ...] = (
     # §14: making one's own Claude Code (MCP) / API tokens. Tokens already made keep working
     # without it, and anyone may always revoke their own.
     _p("mcp.self", "Tích hợp MCP", "Tạo token MCP (Claude Code) / API của mình"),
+    # 2026-12-18 audit: the call log of every tool call (docs/specs/26 §13.2) was admins' only by
+    # role; now a right an admin can delegate.
+    _p(
+        "report.mcp_calls",
+        "Tích hợp MCP",
+        "Xem nhật ký gọi tool MCP của mọi người",
+        sensitive=True,
+    ),
     # §14: other people's findings feed their scores: sensitive from "team" up.
     _p(
         "review.view",
@@ -165,6 +173,8 @@ CATALOG: tuple[Permission, ...] = (
     _p("dpi.final_view", "DPI", "Xem scorecard DPI đã chốt (HR)", sensitive=True),
     _p("dpi.defects", "DPI", "Xác nhận RCA lỗi production", "team project all"),
     _p("dpi.admin", "DPI", "Cấu hình rubric, profile, level, cờ chạy thử"),
+    # 2026-12-18 audit: peer feedback had no right of its own (everyone, always).
+    _p("dpi.peer", "DPI", "Gửi phản hồi đồng nghiệp (DPI)"),
     # docs/specs/27 §11: the Jira connection (URL, token), Jira projects, field mapping, the
     # DPI task source and "sync now". No built-in set holds it: admins, or a set granting it.
     _p(
@@ -330,6 +340,8 @@ CATALOG: tuple[Permission, ...] = (
         managed_team=True,
     ),
     _p("tasks.export", "Task", "Xuất danh sách task ra CSV", "project all"),
+    # 2026-12-18 audit: deleting someone else's saved template was admins' only by role.
+    _p("tasks.templates", "Task", "Quản lý thư viện mẫu Task (xoá mẫu đã lưu của người khác)"),
     _p("knowledge.view", "Tiền đề review", "Xem Tiền đề review của repo"),
     _p(
         "knowledge.edit",
@@ -429,6 +441,23 @@ CATALOG: tuple[Permission, ...] = (
     _p("admin.commands", "Quản trị", "Chạy command .claude"),
     _p("admin.purge", "Quản trị", "Xoá dữ liệu"),
     _p("admin.permissions", "Quản trị", "Tạo, sửa, gán bộ quyền", sensitive=True),
+    # 2026-12-18 audit: the admin screens that were still admin-by-role. Targets stay guarded:
+    # never an admin, a Quản lý tổng or a holder of admin.* (§8.8); "sign everyone out" stays
+    # the admins'.
+    _p(
+        "admin.access",
+        "Quản trị",
+        "Token và phiên đăng nhập của người khác: xem, thu hồi, buộc đăng xuất",
+        sensitive=True,
+    ),
+    # Sensitive: the open transactions show query text, which may hold literal values.
+    _p(
+        "admin.system",
+        "Quản trị",
+        "Hệ thống: transaction DB đang mở, truy vấn chậm",
+        sensitive=True,
+    ),
+    _p("usage.view", "Quản trị", "Thống kê sử dụng (ẩn danh)"),
 )
 BY_KEY: dict[str, Permission] = {p.key: p for p in CATALOG}
 
@@ -551,6 +580,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "mcp.self": FLAG,
             "tasks.export": "all",
             "tests.export": "all",
+            # 2026-12-18: everyone could always send peer feedback.
+            "dpi.peer": FLAG,
         },
     ),
     BuiltinSet(

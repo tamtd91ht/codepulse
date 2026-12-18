@@ -46,7 +46,7 @@ from app.models import (
 )
 from app.tasks import service as ts
 from app.tasks import switchover as sw
-from app.testcases import bugs, content
+from app.testcases import approval, bugs, content
 from app.testcases import runs as rs
 from app.testcases import service as tc
 from app.testcases import statuses as tst
@@ -704,6 +704,14 @@ def put_project_settings(
     if body.assigned_only is not None:
         row.assigned_only = body.assigned_only
     if body.require_approval is not None:
+        # Turning the approval rule off lets anyone who edits set "approved": that is the
+        # approvers' call (tests.approve over the dự án), not only the run managers'.
+        if (
+            row.require_approval
+            and not body.require_approval
+            and not approval.may_approve(principal, bp.id)
+        ):
+            raise HTTPException(403, "tắt bắt buộc duyệt testcase cần quyền duyệt (tests.approve)")
         row.require_approval = body.require_approval
     if "jira_project_key" in given:
         key = (body.jira_project_key or "").strip().upper()

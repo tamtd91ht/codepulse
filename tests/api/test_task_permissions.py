@@ -270,3 +270,34 @@ def test_images_show_in_place_other_files_download(
         client.delete(f"{API}/tasks/attachments/{files['b.png']['id']}", headers=binh).status_code
         == 204
     )
+
+
+def test_own_comment_and_worklog_need_the_right_still(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: editing / deleting one's own comment needs tasks.comment on the task, and
+    deleting one's own worklog tasks.worklog (as one's own file needs tasks.attach);
+    tasks.moderate covers everyone's."""
+    enable(client, world, as_user)
+    an, binh = as_user(world.an), as_user(world.binh)
+    task = create(client, an, world)
+    path = f"{API}/tasks/{task['key']}"
+    comment = client.post(f"{path}/comments", headers=an, json={"body": "của An"}).json()
+    log = client.post(f"{path}/worklogs", headers=an, json={"minutes": 30})
+    assert log.status_code == 201, log.text
+    got = client.get(path, headers=an).json()
+    assert got["comments"][0]["can_edit"] is True
+    assert got["worklogs"][0]["can_delete"] is True
+    drop(db_session, "tasks.comment")
+    drop(db_session, "tasks.worklog")
+    got = client.get(path, headers=an).json()
+    assert got["comments"][0]["can_edit"] is False
+    assert got["worklogs"][0]["can_delete"] is False
+    url = f"{path}/comments/{comment['id']}"
+    assert client.patch(url, headers=an, json={"body": "sửa"}).status_code == 403
+    assert client.delete(url, headers=an).status_code == 403
+    worklog = f"{path}/worklogs/{log.json()['id']}"
+    assert client.delete(worklog, headers=an).status_code == 403
+    give(db_session, world, world.binh, {"tasks.moderate": "all"})
+    assert client.patch(url, headers=binh, json={"body": "sửa"}).status_code == 200
+    assert client.delete(worklog, headers=binh).status_code == 204

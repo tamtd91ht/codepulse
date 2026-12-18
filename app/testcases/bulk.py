@@ -106,7 +106,8 @@ class Outcome:
 
 
 class Statuses:
-    """`approval.guard_status` asked once per (dự án, status before, status wanted, content)."""
+    """`approval.guard_status` asked once per (suite, status before, status wanted, content):
+    who approves is tests.approve in any dự án of the suite (`approval.may_approve_suite`)."""
 
     def __init__(self, session: Session, principal: Principal) -> None:
         self.session = session
@@ -114,18 +115,19 @@ class Statuses:
         self.seen: dict[tuple[int, str | None, str | None, bool], str | HTTPException | None] = {}
 
     def __call__(
-        self, bp_id: int, *, before: str | None, wanted: str | None, content_changed: bool
+        self, suite: TestSuite, *, before: str | None, wanted: str | None, content_changed: bool
     ) -> str | None:
-        key = (bp_id, before, wanted, content_changed)
+        key = (suite.id, before, wanted, content_changed)
         if key not in self.seen:
             try:
                 self.seen[key] = approval.guard_status(
                     self.session,
                     self.principal,
-                    bp_id,
+                    suite.business_project_id,
                     before=before,
                     wanted=wanted,
                     content_changed=content_changed,
+                    suite=suite,
                 )
             except HTTPException as exc:
                 self.seen[key] = exc
@@ -205,9 +207,10 @@ def change_cases(
                 continue
             if not any(getattr(case, k) != v for k, v in values.items()):
                 continue
-            bp_id = suites[case.suite_id].business_project_id
+            suite = suites[case.suite_id]
+            bp_id = suite.business_project_id
             status = statuses(
-                bp_id,
+                suite,
                 before=case.status,
                 wanted=values.get("status"),
                 content_changed=content_changed,
@@ -280,8 +283,7 @@ def _locked_cases(
             raise HTTPException(404, "có testcase không còn")
         projects = tc.projects_of(session, suite)
         if delete:
-            if not any(approval.may_delete(principal, bp) for bp in projects):
-                approval.check_delete(principal, suite.business_project_id)
+            approval.check_delete_suite(session, principal, suite)  # home dự án only
         elif not any(tc.may_edit(principal, bp) for bp in projects):
             raise HTTPException(403, "có testcase bạn không có quyền sửa")
     if section:
@@ -1154,7 +1156,7 @@ def _restore(
     values = tc.check_refs(session, suite, values, lenient=True, current=None if moving else case)
     try:
         status = statuses(
-            suite.business_project_id,
+            suite,
             before=case.status,
             wanted=values.get("status"),
             content_changed=False,
@@ -1206,10 +1208,7 @@ def _delete_copies(
         )
     }
     editable = {i: tc.may_edit_suite(session, principal, s) for i, s in suites.items()}
-    deletable = {
-        i: own or any(approval.may_delete(principal, bp) for bp in tc.projects_of(session, s))
-        for i, s in suites.items()
-    }
+    deletable = {i: own or approval.may_delete_suite(principal, s) for i, s in suites.items()}
     gone: list[TestCase] = []
     for case in cases:
         if case.id in tested:
