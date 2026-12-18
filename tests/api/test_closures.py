@@ -638,9 +638,9 @@ def test_an_argument_without_proof_in_the_code_shown_stays_open(
     not_fixed = {"index": 0, "verdict": "not_fixed", "reason": "Không thấy file prod."}
     assert check(db_session, settings, again, not_fixed) == "unmet"
     closure = db_session.get(FindingClosure, again)
-    assert closure is not None and "Phản biện chưa được code trên nhánh HEAD chứng minh" in (
-        closure.reason or ""
-    )
+    reason = closure.reason if closure else None
+    assert reason and "Phản biện chưa được code chứng minh" in reason
+    assert reason.endswith("Code đối chiếu: nhánh HEAD.")  # no commit: the default branch
 
 
 def test_accepted_is_not_a_verdict_without_an_argument(
