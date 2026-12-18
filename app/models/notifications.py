@@ -66,7 +66,7 @@ class UserNotification(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    # review_done | review_failed | finding_closed | dispute_new | dispute_decided
+    # review_done | review_failed | finding_closed | dispute_new | dispute_decided | dispute_update
     kind: Mapped[str]
     title: Mapped[str]
     body: Mapped[str | None]

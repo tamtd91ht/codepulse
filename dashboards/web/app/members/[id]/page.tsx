@@ -46,6 +46,8 @@ function DisputeState({ d }: { d: Dispute }) {
         Từ chối
       </Pill>
     );
+  if (d.decision === "withdrawn")
+    return <Pill title="Người gửi đã rút: finding trở lại trạng thái mở">Đã rút</Pill>;
   return <Pill tone="warn">Chờ duyệt</Pill>;
 }
 
@@ -56,13 +58,14 @@ function DisputeLog({ userId }: { userId: number }) {
   const pending = data?.filter((d) => d.decision === null).length ?? 0;
   const accepted = data?.filter((d) => d.decision === "accepted").length ?? 0;
   const rejected = data?.filter((d) => d.decision === "rejected").length ?? 0;
+  const withdrawn = data?.filter((d) => d.decision === "withdrawn").length ?? 0;
   return (
     <Card
       id="member-disputes"
       title="Khiếu nại"
       subtitle={
         data && data.length
-          ? `${data.length >= DISPUTE_CAP ? `${DISPUTE_CAP}+` : data.length} khiếu nại bạn được xem · ${accepted} chấp nhận · ${rejected} từ chối · ${pending} chờ duyệt`
+          ? `${data.length >= DISPUTE_CAP ? `${DISPUTE_CAP}+` : data.length} khiếu nại bạn được xem · ${accepted} chấp nhận · ${rejected} từ chối · ${pending} chờ duyệt${withdrawn ? ` · ${withdrawn} đã rút` : ""}`
           : undefined
       }
     >
@@ -123,7 +126,10 @@ function DisputeItem({ d }: { d: Dispute }) {
           {d.decision && (
             <>
               {" "}
-              · {d.decision === "accepted" ? "chấp nhận" : "từ chối"} bởi {d.decided_by_name ?? "—"} {dateTime(d.decided_at)}
+              ·{" "}
+              {d.decision === "withdrawn"
+                ? `đã rút ${dateTime(d.decided_at)}`
+                : `${d.decision === "accepted" ? "chấp nhận" : "từ chối"} bởi ${d.decided_by_name ?? "—"} ${dateTime(d.decided_at)}`}
             </>
           )}
         </div>

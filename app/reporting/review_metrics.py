@@ -217,7 +217,10 @@ def collect(
         dispute_rows = session.execute(
             select(ReviewFinding.review_id, ReviewFinding.severity, FindingDispute.decision)
             .join(FindingDispute, FindingDispute.finding_id == ReviewFinding.id)
-            .where(ReviewFinding.review_id.in_(review_ids))
+            .where(
+                ReviewFinding.review_id.in_(review_ids),
+                FindingDispute.decision.is_distinct_from("withdrawn"),  # never decided
+            )
         ).all()
         for rid, severity, decision in dispute_rows:
             if rid is not None:

@@ -6,11 +6,15 @@ import { useState } from "react";
 import { CLOSED_AS } from "@/components/FindingClose";
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
+import { DisputeHistory, OwnDisputeActions } from "@/components/DisputeOwn";
 import { mutate as mutateAll } from "swr";
 
 import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
 import { date, dateTime } from "@/lib/format";
 import type { Dispute, DisputeAiVerdict, Me } from "@/lib/types";
+
+/** A rejection says why (feedback #5; the server refuses fewer characters). */
+const REJECT_NOTE_MIN = 10;
 
 type Status = "pending" | "all";
 /** team: what you decide or oversee; mine: what you raised yourself. */
@@ -44,16 +48,34 @@ export default function DisputesPage() {
   // The decision being written: the lead may add an answer the developer will read.
   const [deciding, setDeciding] = useState<{ id: number; decision: "accepted" | "rejected"; note: string } | null>(null);
 
+  /** Both lists (pending and all) and the finding's review hold this row. */
+  const refreshAll = (d: Dispute) =>
+    mutateAll((key) => typeof key === "string" && (key.startsWith("/disputes") || (!!d.review_id && key.startsWith(`/reviews/${d.review_id}`))));
+
   async function decide(dispute: Dispute, decision: "accepted" | "rejected", note: string) {
+    if (decision === "rejected" && note.trim().length < REJECT_NOTE_MIN) {
+      setMessage(`Ghi lý do từ chối (ít nhất ${REJECT_NOTE_MIN} ký tự) để người khiếu nại biết.`);
+      return;
+    }
     setBusy(dispute.id);
     try {
-      await api.post(`/disputes/${dispute.id}/decide`, { decision, note: note.trim() || null });
+      // The argument as read: an edit since then is refused (409) instead of decided unseen.
+      await api.post(`/disputes/${dispute.id}/decide`, {
+        decision,
+        note: note.trim() || null,
+        seen_edited_at: dispute.reason_edited_at ?? null,
+      });
       setMessage(decision === "accepted" ? "Đã chấp nhận; điểm đã được tính lại." : "Đã từ chối khiếu nại.");
       setDeciding(null);
       // Both lists (pending and all) hold this row; revalidate whichever is cached.
-      await mutateAll((key) => typeof key === "string" && key.startsWith("/disputes"));
+      await refreshAll(dispute);
     } catch (e) {
       setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
+      if (e instanceof ApiError && e.status === 409) {
+        // Withdrawn or decided meanwhile: show it as it is now.
+        setDeciding(null);
+        await refreshAll(dispute);
+      }
     } finally {
       setBusy(null);
     }
@@ -117,6 +139,7 @@ export default function DisputesPage() {
       {counts && (
         <p className="muted small" role="status">
           {counts.total} khiếu nại · {counts.pending} đang chờ · {counts.accepted} được chấp nhận · {counts.rejected} bị từ chối
+          {counts.withdrawn ? ` · ${counts.withdrawn} đã rút` : ""}
         </p>
       )}
 
@@ -168,8 +191,11 @@ export default function DisputesPage() {
                       </td>
                       {!mine && <td>{d.raised_by_name ?? "—"}</td>}
                       <td style={{ whiteSpace: "normal", maxWidth: 420 }}>
-                        {d.reason}
+                        <span style={{ whiteSpace: "pre-wrap" }}>{d.reason}</span>
+                        {d.reason_edited_at && <div className="muted small">Sửa lúc {dateTime(d.reason_edited_at)}</div>}
+                        {(d.earlier?.length ?? 0) > 0 && <Earlier d={d} />}
                         <AiAnalysis d={d} />
+                        <DisputeHistory d={d} />
                       </td>
                       <td style={{ whiteSpace: "normal", minWidth: 220, maxWidth: 380 }}>
                         {d.decision ? (
@@ -184,11 +210,15 @@ export default function DisputesPage() {
                           >
                             <label className="adm-field">
                               <span className="small muted">
-                                {deciding.decision === "accepted" ? "Chấp nhận" : "Từ chối"}: phản hồi cho {d.raised_by_name ?? "người khiếu nại"} (tuỳ chọn)
+                                {deciding.decision === "accepted"
+                                  ? `Chấp nhận: phản hồi cho ${d.raised_by_name ?? "người khiếu nại"} (tuỳ chọn)`
+                                  : `Từ chối: lý do cho ${d.raised_by_name ?? "người khiếu nại"} (bắt buộc, ít nhất ${REJECT_NOTE_MIN} ký tự)`}
                               </span>
                               <textarea
                                 rows={3}
                                 maxLength={2000}
+                                required={deciding.decision === "rejected"}
+                                minLength={deciding.decision === "rejected" ? REJECT_NOTE_MIN : undefined}
                                 autoFocus
                                 value={deciding.note}
                                 onChange={(e) => setDeciding({ ...deciding, note: e.target.value })}
@@ -196,10 +226,14 @@ export default function DisputesPage() {
                               />
                             </label>
                             <span style={{ display: "flex", gap: 6 }}>
-                              <button type="submit" className="primary sm" disabled={busy === d.id}>
+                              <button
+                                type="submit"
+                                className="primary sm"
+                                disabled={busy === d.id || (deciding.decision === "rejected" && deciding.note.trim().length < REJECT_NOTE_MIN)}
+                              >
                                 {deciding.decision === "accepted" ? "Xác nhận chấp nhận" : "Xác nhận từ chối"}
                               </button>
-                              <button type="button" className="ghost sm" onClick={() => setDeciding(null)}>
+                              <button type="button" className="ghost sm" disabled={busy === d.id} onClick={() => setDeciding(null)}>
                                 Huỷ
                               </button>
                             </span>
@@ -228,7 +262,10 @@ export default function DisputesPage() {
                             )}
                           </span>
                         ) : (
-                          <Pill tone="warn">Chờ lead duyệt</Pill>
+                          <Waiting d={d} onChanged={async (text) => {
+                            setMessage(text);
+                            await refreshAll(d);
+                          }} />
                         )}
                       </td>
                     </tr>
@@ -249,11 +286,61 @@ function tally(list: Dispute[]) {
     pending: list.filter((d) => !d.decision).length,
     accepted: list.filter((d) => d.decision === "accepted").length,
     rejected: list.filter((d) => d.decision === "rejected").length,
+    withdrawn: list.filter((d) => d.decision === "withdrawn").length,
   };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const startOfDay = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
+
+/** Pending: how long, who decides it (for its raiser), and the raiser's own actions. */
+function Waiting({ d, onChanged }: { d: Dispute; onChanged: (message: string) => Promise<void> }) {
+  // Calendar days, not 24-hour periods: sent at 23:00 yesterday is "1 ngày" this morning.
+  const days = d.created_at ? Math.round((startOfDay(new Date()) - startOfDay(new Date(d.created_at))) / DAY_MS) : null;
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Pill tone="warn">Chờ lead duyệt</Pill>
+        {days !== null && <span className="muted small">{days < 1 ? "gửi hôm nay" : `đã chờ ${days} ngày`}</span>}
+      </span>
+      {(d.deciders?.length ?? 0) > 0 && (
+        <span className="muted small">Người duyệt được: {d.deciders!.join(", ")}</span>
+      )}
+      <OwnDisputeActions d={d} onChanged={onChanged} />
+    </div>
+  );
+}
+
+/** Earlier disputes of this finding (a new one after a rejection): their outcome and answer. */
+function Earlier({ d }: { d: Dispute }) {
+  const text: Record<string, string> = { accepted: "chấp nhận", rejected: "bị từ chối", withdrawn: "đã rút" };
+  return (
+    <ul className="muted small" style={{ margin: "6px 0 0", paddingLeft: 16 }}>
+      {d.earlier!.map((e) => (
+        <li key={e.id}>
+          Lần trước{e.decided_at ? ` (${date(e.decided_at)})` : ""}: {text[e.decision ?? ""] ?? "chưa duyệt"}
+          {e.decision_note ? ` vì: ${e.decision_note}` : ""}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** A decided dispute: the decision, who and when, their answer, and the finding now. */
 function Outcome({ d }: { d: Dispute }) {
+  if (d.decision === "withdrawn")
+    return (
+      <div style={{ display: "grid", gap: 4 }}>
+        <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <Pill icon="history">Đã rút</Pill>
+          <span className="muted small">
+            {d.decided_at ? date(d.decided_at) : ""}
+            {d.decided_by_name ? ` · ${d.decided_by_name}` : ""}
+          </span>
+        </span>
+        <span className="muted small">Người gửi đã rút; finding trở lại trạng thái mở.</span>
+      </div>
+    );
   const accepted = d.decision === "accepted";
   return (
     <div style={{ display: "grid", gap: 4 }}>
@@ -316,6 +403,7 @@ function AiAnalysis({ d }: { d: Dispute }) {
         {d.ai_evidence && <code>{d.ai_evidence}</code>}
       </span>
       {d.ai_reason && <span>{d.ai_reason}</span>}
+      {d.ai_stale && <span className="muted">Phản biện đã được sửa sau lần phân tích này: nên nhờ AI phân tích lại.</span>}
       {d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (
         <span className="muted">
           Khiếu nại dẫn một commit sửa: chấp nhận khiếu nại nghĩa là finding sai. Lỗi có thật lúc review và đã sửa

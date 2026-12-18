@@ -77,6 +77,7 @@ from app.models.project_docs import (
 from app.models.review import (
     FindingClosure,
     FindingDispute,
+    FindingDisputeEvent,
     LlmHealth,
     Review,
     ReviewFinding,
@@ -175,6 +176,7 @@ __all__ = [
     "FeedbackItem",
     "FindingClosure",
     "FindingDispute",
+    "FindingDisputeEvent",
     "Incident",
     "InsightsBackfill",
     "Issue",

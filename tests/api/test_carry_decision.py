@@ -85,7 +85,7 @@ def test_rejected_dispute_leaves_the_copy_open(
     client.post(
         f"/api/v1/disputes/{raised['id']}/decide",
         headers=as_user(world.lead),
-        json={"decision": "rejected"},
+        json={"decision": "rejected", "note": "Finding vẫn đúng: chưa kiểm tra đầu vào."},
     )
     db_session.refresh(copy)
     assert copy.status == "open"

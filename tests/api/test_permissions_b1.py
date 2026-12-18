@@ -62,7 +62,9 @@ def raise_dispute(client: TestClient, finding_id: int, headers: dict[str, str]) 
 
 def decide(client: TestClient, dispute_id: int, headers: dict[str, str]) -> Any:
     return client.post(
-        f"/api/v1/disputes/{dispute_id}/decide", headers=headers, json={"decision": "rejected"}
+        f"/api/v1/disputes/{dispute_id}/decide",
+        headers=headers,
+        json={"decision": "rejected", "note": "Finding vẫn đúng: chưa kiểm tra đầu vào."},
     )
 
 

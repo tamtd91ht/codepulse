@@ -1,11 +1,13 @@
-"""Dispute flow (docs/specs/01 F11, 09; task 5.2): dispute -> lead decides -> recompute."""
+"""Dispute flow (docs/specs/01 F11, 09; task 5.2): dispute -> lead decides -> recompute.
+Feedback #5 (user 2026-12-18): while pending, the raiser edits or adds to the argument and may
+withdraw it (the finding goes back to open); a rejection needs the decider's reason."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, and_, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.api.access import (
@@ -23,7 +25,14 @@ from app.api.schemas import ORM
 from app.api.security import Principal, require
 from app.collector.sync import Enqueuer
 from app.config import Settings, get_settings
-from app.models import FindingClosure, FindingDispute, Review, ReviewFinding, User
+from app.models import (
+    FindingClosure,
+    FindingDispute,
+    FindingDisputeEvent,
+    Review,
+    ReviewFinding,
+    User,
+)
 from app.models.review import CLOSURE_OPEN
 from app.notifications import inbox
 from app.review.status import carry_decision, settle_open_requests
@@ -40,14 +49,51 @@ DecidePrincipal = Annotated[Principal, require("dispute.decide")]
 AiCheckPrincipal = Annotated[Principal, require("dispute.ai_check")]
 
 
+REASON_MAX = 2000  # an argument as first written, or one addition
+REASON_TOTAL = 6000  # the argument with every addition (an edit may rewrite all of it)
+MAX_EVENTS = 20  # edits and additions of one dispute
+NOTIFY_EVERY = timedelta(minutes=10)  # one "updated" notice per dispute per decider at most
+REJECT_NOTE_MIN = 10  # a rejection says why (feedback #5)
+
+
 class DisputeIn(BaseModel):
-    reason: str = Field(min_length=5, max_length=2000)
+    reason: str = Field(min_length=5, max_length=REASON_MAX)
+
+
+class DisputeEditIn(BaseModel):
+    """Exactly one: `reason` replaces the argument, `add` appends to it."""
+
+    reason: str | None = Field(default=None, min_length=5, max_length=REASON_TOTAL)
+    add: str | None = Field(default=None, min_length=5, max_length=REASON_MAX)
 
 
 class DecisionIn(BaseModel):
     decision: Literal["accepted", "rejected"]
-    # The answer the developer reads on their Khiếu nại page and in the notification.
+    # When the argument the decider read was last edited (its `reason_edited_at`): a later edit
+    # refuses the decision, which would be about text they have not seen.
+    seen_edited_at: datetime | None = None
+    # The answer the developer reads on their Khiếu nại page and in the notification; required
+    # (REJECT_NOTE_MIN characters) to reject.
     note: str | None = Field(default=None, max_length=2000)
+
+
+class DisputeEvent(BaseModel):
+    """One step of a dispute's history, oldest first: raised, edited (`body`: the text it
+    replaced), added (`body`: what was added), then decided or withdrawn."""
+
+    kind: Literal["raised", "edited", "added", "accepted", "rejected", "withdrawn"]
+    at: datetime | None
+    by: str | None
+    body: str | None = None
+
+
+class EarlierDispute(BaseModel):
+    """An earlier dispute of the same finding (a new one after a rejection)."""
+
+    id: int
+    decision: str | None
+    decision_note: str | None
+    decided_at: datetime | None
 
 
 class DisputeOut(ORM):
@@ -59,6 +105,7 @@ class DisputeOut(ORM):
     decided_by: int | None
     decided_at: datetime | None
     decision_note: str | None = None
+    reason_edited_at: datetime | None = None
 
 
 class DisputeListItem(DisputeOut):
@@ -81,7 +128,16 @@ class DisputeListItem(DisputeOut):
     ai_reason: str | None = None
     ai_evidence: str | None = None
     ai_finished_at: datetime | None = None
+    # The argument changed after the analysis: it looked at the earlier text.
+    ai_stale: bool = False
     can_ai_check: bool = False
+    # The raiser's own actions while it is pending (feedback #5).
+    can_edit: bool = False
+    can_withdraw: bool = False
+    history: list[DisputeEvent] = Field(default_factory=list)
+    earlier: list[EarlierDispute] = Field(default_factory=list)
+    # Pending, for its raiser: who may decide it (names, a few).
+    deciders: list[str] = Field(default_factory=list)
 
 
 def _review_of(session: Session, finding: ReviewFinding) -> Review:
@@ -144,7 +200,10 @@ def raise_dispute(
         raise HTTPException(
             409, "finding đang có yêu cầu đóng chờ duyệt hoặc đang kiểm; rút yêu cầu trước"
         )
-    dispute = FindingDispute(finding_id=finding.id, raised_by=principal.user_id, reason=body.reason)
+    reason = body.reason.strip()
+    if len(reason) < 5:
+        raise HTTPException(422, "lý do khiếu nại cần ít nhất 5 ký tự (không tính khoảng trắng)")
+    dispute = FindingDispute(finding_id=finding.id, raised_by=principal.user_id, reason=reason)
     finding.status = "disputed"
     session.add(dispute)
     session.flush()
@@ -158,6 +217,8 @@ def raise_dispute(
 def list_disputes(
     principal: ViewPrincipal,
     session: SessionDep,
+    # None (the assistant's context): no "who decides" lookup.
+    settings: Annotated[Settings | None, Depends(get_settings)],
     pending: bool = True,
     user_id: int | None = None,
     mine: bool = False,
@@ -188,7 +249,9 @@ def list_disputes(
             .outerjoin(Review, Review.id == ReviewFinding.review_id)
             .where(or_(*seen))
         )
-    return [_item(session, principal, d) for d in session.scalars(query.limit(200))]
+    rows = list(session.scalars(query.limit(200)))
+    batch = _Batch.load(session, rows)
+    return [_item(session, principal, d, settings, batch) for d in rows]
 
 
 def _recompute_for(session: Session, review: Review, settings: Settings) -> None:
@@ -196,10 +259,150 @@ def _recompute_for(session: Session, review: Review, settings: Settings) -> None
     rescore_review(session, review, settings)
 
 
-def _item(session: Session, principal: Principal, dispute: FindingDispute) -> dict[str, Any]:
+class _Batch:
+    """A page's histories and earlier disputes in two queries, and each (raiser, dự án)'s
+    deciders once, instead of per row."""
+
+    def __init__(self) -> None:
+        self.events: dict[int, list[FindingDisputeEvent]] = {}
+        self.by_finding: dict[int, list[FindingDispute]] = {}
+        self.users: dict[int, User] = {}
+        self.deciders: dict[tuple[int, int | None], list[str]] = {}
+        self.loaded = False
+
+    @classmethod
+    def load(cls, session: Session, rows: list[FindingDispute]) -> "_Batch":
+        batch = cls()
+        batch.loaded = True
+        ids = [d.id for d in rows]
+        findings = {d.finding_id for d in rows if d.finding_id is not None}
+        if ids:
+            for e in session.scalars(
+                select(FindingDisputeEvent)
+                .where(FindingDisputeEvent.dispute_id.in_(ids))
+                .order_by(FindingDisputeEvent.id)
+            ):
+                batch.events.setdefault(e.dispute_id, []).append(e)
+        if findings:
+            for d in session.scalars(
+                select(FindingDispute)
+                .where(FindingDispute.finding_id.in_(findings))
+                .order_by(FindingDispute.id.desc())
+            ):
+                batch.by_finding.setdefault(d.finding_id or 0, []).append(d)
+        actors = {e.actor_id for es in batch.events.values() for e in es if e.actor_id}
+        if actors:
+            batch.users = {
+                u.id: u for u in session.scalars(select(User).where(User.id.in_(actors)))
+            }
+        return batch
+
+
+def _name(user: User | None) -> str | None:
+    return (user.full_name or user.primary_email) if user else None
+
+
+def _history(
+    session: Session,
+    dispute: FindingDispute,
+    raiser: User | None,
+    decider: User | None,
+    batch: "_Batch",
+) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = [
+        {"kind": "raised", "at": dispute.created_at, "by": _name(raiser)}
+    ]
+    if batch.loaded:
+        rows = batch.events.get(dispute.id, [])
+        actors = batch.users
+    else:
+        rows = list(
+            session.scalars(
+                select(FindingDisputeEvent)
+                .where(FindingDisputeEvent.dispute_id == dispute.id)
+                .order_by(FindingDisputeEvent.id)
+            )
+        )
+        ids = {r.actor_id for r in rows if r.actor_id}
+        actors = {u.id: u for u in session.scalars(select(User).where(User.id.in_(ids)))}
+    events += [
+        {
+            "kind": r.kind,
+            "at": r.created_at,
+            "by": _name(actors.get(r.actor_id or 0)),
+            "body": r.body,
+        }
+        for r in rows
+    ]
+    if dispute.decision in ("accepted", "rejected", "withdrawn"):
+        events.append(
+            {
+                "kind": dispute.decision,
+                "at": dispute.decided_at,
+                "by": _name(decider),
+                "body": dispute.decision_note,
+            }
+        )
+    return events
+
+
+def _earlier(session: Session, dispute: FindingDispute, batch: "_Batch") -> list[dict[str, Any]]:
+    if dispute.finding_id is None:
+        return []
+    if batch.loaded:
+        same = batch.by_finding.get(dispute.finding_id, [])
+        rows = [d for d in same if d.id < dispute.id][:5]
+    else:
+        rows = list(
+            session.scalars(
+                select(FindingDispute)
+                .where(
+                    FindingDispute.finding_id == dispute.finding_id,
+                    FindingDispute.id < dispute.id,
+                )
+                .order_by(FindingDispute.id.desc())
+                .limit(5)
+            )
+        )
+    return [
+        {
+            "id": d.id,
+            "decision": d.decision,
+            "decision_note": d.decision_note,
+            "decided_at": d.decided_at,
+        }
+        for d in rows
+    ]
+
+
+def _decider_names(
+    session: Session, dispute: FindingDispute, settings: Settings, batch: "_Batch"
+) -> list[str]:
+    """Who may decide a pending dispute, for its raiser ("chờ ai?"); a few names, looked up
+    once per (raiser, dự án) on a page."""
+    if dispute.raised_by is None:
+        return []
+    key = (dispute.raised_by, _bp_of(session, dispute))
+    if key not in batch.deciders:
+        ids = inbox.dispute_deciders(session, key[0], key[1], settings)
+        users = session.scalars(select(User).where(User.id.in_(ids[:20]))).all()
+        batch.deciders[key] = sorted(n for u in users if (n := _name(u)))[:5]
+    return batch.deciders[key]
+
+
+def _item(
+    session: Session,
+    principal: Principal,
+    dispute: FindingDispute,
+    settings: Settings | None = None,
+    batch: "_Batch | None" = None,
+) -> dict[str, Any]:
+    batch = batch or _Batch()
     finding = session.get(ReviewFinding, dispute.finding_id) if dispute.finding_id else None
     raiser = session.get(User, dispute.raised_by) if dispute.raised_by else None
     decider = session.get(User, dispute.decided_by) if dispute.decided_by else None
+    own = dispute.raised_by is not None and dispute.raised_by == principal.user_id
+    pending = dispute.decision is None
     return {
         **DisputeOut.model_validate(dispute).model_dump(),
         "created_at": dispute.created_at,
@@ -216,6 +419,13 @@ def _item(session: Session, principal: Principal, dispute: FindingDispute) -> di
         and _decider(session, principal, dispute, "dispute.decide")
         and _sees(session, principal, dispute),
         **_ai_view(session, principal, dispute),
+        "can_edit": own and pending,
+        "can_withdraw": own and pending,
+        "history": _history(session, dispute, raiser, decider, batch),
+        "earlier": _earlier(session, dispute, batch),
+        "deciders": _decider_names(session, dispute, settings, batch)
+        if own and pending and settings is not None
+        else [],
     }
 
 
@@ -248,6 +458,12 @@ def _ai_view(session: Session, principal: Principal, dispute: FindingDispute) ->
         else dispute.ai_reason,
         "ai_evidence": dispute.ai_evidence,
         "ai_finished_at": dispute.ai_finished_at,
+        # Edited after the analysis was asked for: the job may have read the earlier text.
+        "ai_stale": bool(
+            dispute.ai_requested_at
+            and dispute.reason_edited_at
+            and dispute.reason_edited_at > dispute.ai_requested_at
+        ),
         "can_ai_check": dispute.decision is None and not live,
     }
 
@@ -323,13 +539,25 @@ def decide(
     session: SessionDep,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> FindingDispute:
-    dispute = session.get(FindingDispute, dispute_id)
+    note = (body.note or "").strip()
+    if body.decision == "rejected" and len(note) < REJECT_NOTE_MIN:
+        raise HTTPException(
+            422, f"ghi lý do từ chối (ít nhất {REJECT_NOTE_MIN} ký tự) để người khiếu nại biết"
+        )
+    # Locked: a withdrawal or an edit by the raiser at the same moment waits, then is refused.
+    dispute = session.scalars(
+        select(FindingDispute).where(FindingDispute.id == dispute_id).with_for_update()
+    ).first()
     if dispute is None:
         raise HTTPException(404, "dispute not found")
     if dispute.decision is not None:
-        raise HTTPException(409, "dispute already decided")
+        raise HTTPException(409, "khiếu nại đã được duyệt hoặc đã rút")
     if dispute.raised_by == principal.user_id:
         raise HTTPException(403, "you cannot decide your own dispute")
+    if (
+        body.seen_edited_at is not None or dispute.reason_edited_at is not None
+    ) and body.seen_edited_at != dispute.reason_edited_at:
+        raise HTTPException(409, "phản biện vừa được sửa; tải lại và đọc bản mới trước khi duyệt")
     if not _decider(session, principal, dispute, "dispute.decide"):
         raise HTTPException(403, "only the developer's lead or an admin can decide")
     if not _sees(session, principal, dispute):
@@ -339,7 +567,7 @@ def decide(
         raise HTTPException(404, "finding not found")
 
     dispute.decision = body.decision
-    dispute.decision_note = (body.note or "").strip() or None
+    dispute.decision_note = note or None
     dispute.decided_by = principal.user_id
     dispute.decided_at = datetime.now(UTC)
     finding.status = "false_positive" if body.decision == "accepted" else "open"
@@ -374,3 +602,102 @@ def decide(
     inbox.dispute_decided(session, dispute)
     session.commit()
     return dispute
+
+
+def _own_pending(session: Session, principal: Principal, dispute_id: int) -> FindingDispute:
+    """The raiser's own dispute, still pending, locked (a decision at the same moment waits)."""
+    seen = session.get(FindingDispute, dispute_id)
+    if seen is None or not _sees(session, principal, seen):
+        raise HTTPException(404, "dispute not found")
+    if seen.raised_by != principal.user_id:
+        raise HTTPException(403, "chỉ người gửi khiếu nại sửa hoặc rút được")
+    dispute = session.scalars(
+        select(FindingDispute).where(FindingDispute.id == dispute_id).with_for_update()
+    ).first()
+    if dispute is None or not _sees(session, principal, dispute):
+        raise HTTPException(404, "dispute not found")
+    if dispute.raised_by != principal.user_id:
+        raise HTTPException(403, "chỉ người gửi khiếu nại sửa hoặc rút được")
+    if dispute.decision is not None:
+        raise HTTPException(409, "khiếu nại đã được duyệt hoặc đã rút; tải lại trang")
+    return dispute
+
+
+@router.patch("/disputes/{dispute_id}", response_model=DisputeListItem)
+def edit_dispute(
+    dispute_id: int,
+    body: DisputeEditIn,
+    principal: RaisePrincipal,
+    session: SessionDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """The raiser rewrites (`reason`) or adds to (`add`) the argument of a pending dispute; the
+    replaced text or the addition is kept in its history and the deciders are told."""
+    if (body.reason is None) == (body.add is None):
+        raise HTTPException(422, "gửi một trong hai: reason (sửa) hoặc add (thêm)")
+    text = (body.reason if body.reason is not None else body.add or "").strip()
+    if len(text) < 5:
+        raise HTTPException(422, "phản biện cần ít nhất 5 ký tự (không tính khoảng trắng)")
+    dispute = _own_pending(session, principal, dispute_id)
+    done = session.scalar(
+        select(func.count())
+        .select_from(FindingDisputeEvent)
+        .where(FindingDisputeEvent.dispute_id == dispute.id)
+    )
+    if int(done or 0) >= MAX_EVENTS:
+        raise HTTPException(
+            409, f"đã sửa / thêm {MAX_EVENTS} lần; chờ người duyệt hoặc rút rồi gửi lại"
+        )
+    now = datetime.now(UTC)
+    old = dispute.reason or ""
+    if body.reason is not None:
+        new = text
+        if new == old.strip():
+            raise HTTPException(422, "phản biện không đổi")
+        kind, kept = "edited", old
+    else:
+        added = text
+        new = f"{old.rstrip()}\n\n[Bổ sung {now:%d/%m %H:%M} UTC] {added}".strip()
+        kind, kept = "added", added
+    if len(new) > REASON_TOTAL:
+        raise HTTPException(422, f"phản biện dài quá {REASON_TOTAL} ký tự (kể cả phần bổ sung)")
+    dispute.reason = new
+    dispute.reason_edited_at = now
+    session.add(
+        FindingDisputeEvent(
+            dispute_id=dispute.id, kind=kind, actor_id=principal.user_id, body=kept, created_at=now
+        )
+    )
+    audit(session, principal.user_id, f"dispute.{kind}", f"dispute:{dispute.id}")
+    inbox.dispute_updated(session, dispute, settings, withdrawn=False, quiet_for=NOTIFY_EVERY)
+    session.commit()
+    return _item(session, principal, dispute, settings)
+
+
+@router.post("/disputes/{dispute_id}/withdraw", response_model=DisputeListItem)
+def withdraw_dispute(
+    dispute_id: int,
+    principal: ViewPrincipal,
+    session: SessionDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """The raiser takes a pending dispute back: it leaves the deciders' queue and the finding is
+    open again, counted as before (a disputed finding never stopped counting)."""
+    dispute = _own_pending(session, principal, dispute_id)
+    now = datetime.now(UTC)
+    dispute.decision = "withdrawn"
+    dispute.decided_by = principal.user_id
+    dispute.decided_at = now
+    finding = session.get(ReviewFinding, dispute.finding_id) if dispute.finding_id else None
+    if finding is not None and finding.status == "disputed":
+        finding.status = "open"
+    audit(
+        session,
+        principal.user_id,
+        "dispute.withdraw",
+        f"dispute:{dispute.id}",
+        finding_id=dispute.finding_id,
+    )
+    inbox.dispute_updated(session, dispute, settings, withdrawn=True)
+    session.commit()
+    return _item(session, principal, dispute, settings)

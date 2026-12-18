@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, MetricsUserPeriod, UserNotification
+from app.models import AuditLog, FindingDisputeEvent, MetricsUserPeriod, UserNotification
 from tests.api.conftest import WEEK, World
 
 pytestmark = pytest.mark.integration
@@ -58,7 +58,7 @@ def test_rejected_dispute_reopens_the_finding(
     client.post(
         f"/api/v1/disputes/{raised['id']}/decide",
         headers=as_user(world.admin),
-        json={"decision": "rejected"},
+        json={"decision": "rejected", "note": "Finding vẫn đúng: chưa kiểm tra đầu vào."},
     )
     db_session.refresh(world.an_finding)
     assert world.an_finding.status == "open"
@@ -96,7 +96,7 @@ def test_member_dispute_log(client: TestClient, world: World, as_user: Any) -> N
     res = client.post(
         f"/api/v1/disputes/{made['id']}/decide",
         headers=as_user(world.lead),
-        json={"decision": "rejected"},
+        json={"decision": "rejected", "note": "Finding vẫn đúng: chưa kiểm tra đầu vào."},
     )
     assert res.status_code == 200, res.text
     path = f"/api/v1/disputes?pending=false&user_id={world.an.id}"
@@ -170,3 +170,94 @@ def test_a_decision_note_is_capped(client: TestClient, world: World, as_user: An
         json={"decision": "accepted", "note": "x" * 2001},
     )
     assert res.status_code == 422
+
+
+def test_a_rejection_needs_a_reason(client: TestClient, world: World, as_user: Any) -> None:
+    """Feedback #5: the developer always learns why it was rejected."""
+    made = dispute(client, world, as_user(world.an)).json()
+    url = f"/api/v1/disputes/{made['id']}/decide"
+    lead = as_user(world.lead)
+    for note in (None, "   ", "ngắn"):
+        res = client.post(url, headers=lead, json={"decision": "rejected", "note": note})
+        assert res.status_code == 422, note
+    ok = client.post(url, headers=lead, json={"decision": "accepted"})
+    assert ok.status_code == 200  # accepting needs none
+
+
+def test_the_raiser_edits_and_adds_to_a_pending_dispute(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    made = dispute(client, world, as_user(world.an)).json()
+    an, lead = as_user(world.an), as_user(world.lead)
+    url = f"/api/v1/disputes/{made['id']}"
+    assert client.patch(url, headers=an, json={}).status_code == 422  # one of the two
+    blank = client.patch(url, headers=an, json={"reason": "        "})
+    assert blank.status_code == 422  # whitespace is not an argument
+    assert client.patch(url, headers=lead, json={"add": "Not mine to add."}).status_code == 403
+    edited = client.patch(url, headers=an, json={"reason": "The caller checks the id first."})
+    assert edited.status_code == 200, edited.text
+    added = client.patch(url, headers=an, json={"add": "See api/q.py line 12."}).json()
+    assert added["reason"].startswith("The caller checks the id first.")
+    assert "See api/q.py line 12." in added["reason"] and added["reason_edited_at"]
+    kinds = [(e["kind"], e["body"]) for e in added["history"]]
+    assert kinds == [
+        ("raised", None),
+        ("edited", "The input is validated by the caller."),  # the text it replaced
+        ("added", "See api/q.py line 12."),
+    ]
+    # The decider sees the new text and was told.
+    (for_lead,) = client.get("/api/v1/disputes", headers=lead).json()
+    assert "See api/q.py line 12." in for_lead["reason"]
+    told = db_session.scalars(
+        select(UserNotification.user_id).where(UserNotification.kind == "dispute_update")
+    ).all()
+    assert world.lead.id in told and world.an.id not in told
+    assert db_session.scalar(select(FindingDisputeEvent.id)) is not None
+    actions = set(db_session.scalars(select(AuditLog.action)))
+    assert {"dispute.edited", "dispute.added"} <= actions
+    # Deciding on the text read before the last edit is refused; on the latest it goes.
+    note = "Caller does not check it: see api/q.py."
+    stale = client.post(f"{url}/decide", headers=lead, json={"decision": "rejected", "note": note})
+    assert stale.status_code == 409
+    decided = client.post(
+        f"{url}/decide",
+        headers=lead,
+        json={"decision": "rejected", "note": note, "seen_edited_at": for_lead["reason_edited_at"]},
+    )
+    assert decided.status_code == 200, decided.text
+    assert client.patch(url, headers=an, json={"add": "One more thing."}).status_code == 409
+    (mine,) = client.get("/api/v1/disputes?pending=false&mine=true", headers=an).json()
+    assert mine["can_edit"] is False and mine["can_withdraw"] is False
+    assert mine["history"][-1]["kind"] == "rejected"
+    assert mine["history"][-1]["body"] == "Caller does not check it: see api/q.py."
+
+
+def test_the_raiser_withdraws_a_pending_dispute(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    made = dispute(client, world, as_user(world.an)).json()
+    an, lead = as_user(world.an), as_user(world.lead)
+    url = f"/api/v1/disputes/{made['id']}/withdraw"
+    (waiting,) = client.get("/api/v1/disputes?mine=true", headers=an).json()
+    assert waiting["can_withdraw"] is True and "Lead" in waiting["deciders"]
+    assert client.post(url, headers=lead).status_code == 403  # only its raiser
+    res = client.post(url, headers=an)
+    assert res.status_code == 200, res.text
+    assert (
+        res.json()["decision"] == "withdrawn" and res.json()["history"][-1]["kind"] == "withdrawn"
+    )
+    db_session.refresh(world.an_finding)
+    assert world.an_finding.status == "open"
+    # Out of the deciders' queue; deciding or withdrawing again is refused.
+    assert client.get("/api/v1/disputes", headers=lead).json() == []
+    decide = client.post(
+        f"/api/v1/disputes/{made['id']}/decide", headers=lead, json={"decision": "accepted"}
+    )
+    assert decide.status_code == 409
+    assert client.post(url, headers=an).status_code == 409
+    assert "dispute.withdraw" in set(db_session.scalars(select(AuditLog.action)))
+    # A new dispute of the same finding shows the earlier one.
+    again = dispute(client, world, an)
+    assert again.status_code == 201, again.text
+    (latest,) = client.get("/api/v1/disputes?mine=true", headers=an).json()
+    assert [e["decision"] for e in latest["earlier"]] == ["withdrawn"]

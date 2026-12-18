@@ -519,7 +519,7 @@ def _datetime(raw: str | None) -> datetime | None:
 
 
 def disputes_section(session: Session, principal: Principal) -> list[str]:
-    items = list_disputes(principal, session, pending=True)
+    items = list_disputes(principal, session, None, pending=True)
     lines = [f"Khiếu nại đang chờ duyệt người hỏi xem được ({len(items)}):"]
     for d in items[:MAX_ROWS]:
         lines.append(

@@ -891,7 +891,7 @@ export interface Dispute {
   finding_id: number | null;
   raised_by: number | null;
   reason: string | null;
-  decision: string | null;
+  decision: DisputeDecision | null;
   decided_at: string | null;
   /** The decider's answer to the developer (why accepted / rejected). */
   decision_note?: string | null;
@@ -915,6 +915,29 @@ export interface Dispute {
   can_ai_check?: boolean;
   /** The viewer may decide it now (server-side: pending, not theirs, dispute.decide over it). */
   can_decide?: boolean;
+  /** The argument changed after the AI analysis (it read the earlier text). */
+  ai_stale?: boolean;
+  reason_edited_at?: string | null;
+  /** The raiser's own actions while pending (feedback #5). */
+  can_edit?: boolean;
+  can_withdraw?: boolean;
+  /** Oldest first: raised, edited (body: the text replaced), added (body: what was added),
+   * then accepted / rejected (body: the decider's answer) or withdrawn. */
+  history?: DisputeEvent[];
+  /** Earlier disputes of the same finding (a new one after a rejection). */
+  earlier?: { id: number; decision: DisputeDecision | null; decision_note: string | null; decided_at: string | null }[];
+  /** Pending, for its raiser: who may decide it. */
+  deciders?: string[];
+}
+
+/** "withdrawn": its raiser took it back (feedback #5). */
+export type DisputeDecision = "accepted" | "rejected" | "withdrawn";
+
+export interface DisputeEvent {
+  kind: "raised" | "edited" | "added" | "accepted" | "rejected" | "withdrawn";
+  at: string | null;
+  by: string | null;
+  body?: string | null;
 }
 
 export type DisputeAiStatus = "queued" | "running" | "done" | "failed";
@@ -2303,6 +2326,7 @@ export type NotificationKind =
   | "finding_closed"
   | "dispute_new"
   | "dispute_decided"
+  | "dispute_update"
   // Task (docs/specs/31 §9, §19.4, §19.7)
   | "task.assigned"
   | "task.mentioned"

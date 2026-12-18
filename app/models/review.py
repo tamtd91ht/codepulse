@@ -11,6 +11,7 @@ from sqlalchemy import (
     Numeric,
     UniqueConstraint,
     case,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -190,8 +191,11 @@ class FindingDispute(TimestampMixin, Base):
     decision: Mapped[str | None]
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The decider's answer to the developer: why accepted or rejected (optional).
+    # The decider's answer to the developer: why accepted (optional) or rejected (required
+    # since 2026-12-18). `decision` is also "withdrawn": the raiser took it back (decided_by).
     decision_note: Mapped[str | None]
+    # When the raiser last edited or added to `reason` (feedback #5); its history in events.
+    reason_edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # An AI second look the lead asked for before deciding (app/review/dispute_check.py).
     ai_status: Mapped[str | None]  # queued|running|done|failed
     ai_verdict: Mapped[str | None]  # finding_holds|dispute_holds|unclear
@@ -203,6 +207,27 @@ class FindingDispute(TimestampMixin, Base):
     ai_requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     ai_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ai_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+DISPUTE_EVENT_KINDS = ("edited", "added")
+
+
+class FindingDisputeEvent(Base):
+    """A change the raiser made to a pending dispute's argument (feedback #5): `edited` keeps the
+    text it replaced, `added` the text added. Raising, deciding and withdrawing are on the
+    dispute itself; together they make its history."""
+
+    __tablename__ = "finding_dispute_events"
+    __table_args__ = (CheckConstraint("kind IN ('edited', 'added')", name="kind"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    dispute_id: Mapped[int] = mapped_column(
+        ForeignKey("finding_disputes.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str]
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    body: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 CLOSURE_KINDS = ("auto", "request", "admin", "reopen")

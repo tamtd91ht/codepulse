@@ -92,7 +92,7 @@ def list_inbox(
     kind: Annotated[
         str | None,
         Query(
-            pattern=r"^(review_done|review_failed|finding_closed|dispute_new|dispute_decided"
+            pattern=r"^(review_done|review_failed|finding_closed|dispute_new|dispute_decided|dispute_update"
             r"|(task|system|feedback)\.[a-z_]+)$"
         ),
     ] = None,

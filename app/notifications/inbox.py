@@ -52,7 +52,7 @@ CLOSED_AS = {
 # task updates, then no longer buries the others.
 GROUPS = ("review", "dispute", "task", "auto", "other")
 REVIEW_KINDS = frozenset({"review_done", "review_failed", "finding_closed"})
-DISPUTE_KINDS = frozenset({"dispute_new", "dispute_decided"})
+DISPUTE_KINDS = frozenset({"dispute_new", "dispute_decided", "dispute_update"})
 # Reminders, urgent alerts and summaries: sent by a schedule or a rule about one's work as a
 # whole. What happens on a task of one's own (unblocked, an MR to review, a testcase failed)
 # stays with the task updates, though a tick finds it.
@@ -515,6 +515,50 @@ def dispute_raised(
         + (f" — {dispute.reason}" if dispute.reason else ""),
         link="/disputes",
         tone="warn",
+        actor_id=dispute.raised_by,
+        ref=f"dispute:{dispute.id}",
+    )
+
+
+def dispute_updated(
+    session: Session,
+    dispute: FindingDispute,
+    settings: Settings,
+    *,
+    withdrawn: bool,
+    quiet_for: timedelta | None = None,
+) -> list[UserNotification]:
+    """The raiser added to, edited or withdrew a pending dispute: its deciders hear of it. With
+    `quiet_for`, a decider told of this dispute that recently is not told again (a run of small
+    edits is one notice; the dispute page shows the latest text anyway)."""
+    finding = _dispute_finding(session, dispute)
+    if dispute.raised_by is None or finding is None:
+        return []
+    raiser = session.get(User, dispute.raised_by)
+    who = (raiser.full_name or raiser.primary_email) if raiser else "Một thành viên"
+    review = _finding_owner(session, finding)
+    to = dispute_deciders(session, dispute.raised_by, _bp_of_review(session, review), settings)
+    if quiet_for is not None and to:
+        told = set(
+            session.scalars(
+                select(UserNotification.user_id).where(
+                    UserNotification.user_id.in_(to),
+                    UserNotification.kind == "dispute_update",
+                    UserNotification.ref == f"dispute:{dispute.id}",
+                    UserNotification.created_at > datetime.now(UTC) - quiet_for,
+                )
+            )
+        )
+        to = [u for u in to if u not in told]
+    return notify(
+        session,
+        to,
+        kind="dispute_update",
+        title=f"{who} đã rút khiếu nại" if withdrawn else f"{who} cập nhật phản biện khiếu nại",
+        body=f"{finding.severity} · {finding.title}"
+        + (" — finding trở lại trạng thái mở." if withdrawn else ""),
+        link="/disputes",
+        tone="info",
         actor_id=dispute.raised_by,
         ref=f"dispute:{dispute.id}",
     )

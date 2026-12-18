@@ -424,6 +424,7 @@ def run_dispute_check(
             FindingDispute.id == dispute_id,
             FindingDispute.ai_status == "queued",
             FindingDispute.ai_requested_at == token,
+            FindingDispute.decision.is_(None),  # withdrawn or decided meanwhile: not paid for
         )
         .values(ai_status="running")
     ).rowcount  # type: ignore[attr-defined]

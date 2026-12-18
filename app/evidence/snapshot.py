@@ -351,6 +351,7 @@ def build(
     disputes = session.execute(
         select(FindingDispute.decision).where(
             FindingDispute.raised_by == user_id,
+            FindingDispute.decision.is_distinct_from("withdrawn"),  # taken back: not raised
             FindingDispute.created_at >= lo,
             FindingDispute.created_at < hi,
         )
