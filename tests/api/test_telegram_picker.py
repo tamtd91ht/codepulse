@@ -391,7 +391,7 @@ def test_a_member_cannot_review_their_own_work_again(
     token = kb["☐ 1"].split("|")[1]
     tg.updates = [tap(2, f"pk|{token}|again")]
     run(db_session, bot, settings, queue, tg, store)
-    assert "quản lý dự án" in tg.answered[-1]["text"]
+    assert "chưa có quyền chạy lại review" in tg.answered[-1]["text"]
 
 
 class BranchGitLab(FakeGitLab):

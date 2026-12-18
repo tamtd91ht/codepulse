@@ -126,6 +126,15 @@ export default function AdminPage() {
       </>
     );
   }
+  if (tabs.length === 0) {
+    // /auth/me not loaded yet (and the server prerender): no tab is known to be allowed.
+    return (
+      <>
+        <PageHeader eyebrow="Admin" title="Quản trị" subtitle="Mọi thay đổi ở đây được ghi audit log." />
+        <Loading rows={3} />
+      </>
+    );
+  }
   const current = tabs.find((t) => t.key === tab) ?? tabs[0];
   const nav: SubNav = { sub, onSub: (part) => go(current.key, part) };
 

@@ -362,7 +362,7 @@ def test_report_mcp_calls_opens_everyones_call_log(
 
     db_session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.binh.id))
     db_session.flush()
-    res = client.get(f"{API}/calls", params={**OCT, "page_size": 200}, headers=as_user(world.binh))
+    res = client.get(f"{API}/calls", params={**OCT, "page_size": 100}, headers=as_user(world.binh))
     assert res.status_code == 200, res.text
     assert res.json()["total"] < every
     assert all(item["project"] is None for item in res.json()["items"])

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import AuditLog, PermissionSet, PermissionSetItem, UserPermissionSet
@@ -35,7 +35,12 @@ def actions(db: Session) -> list[str]:
 
 
 def give(db: Session, world: World, user: Any, items: dict[str, str]) -> PermissionSet:
-    row = PermissionSet(name=f"Bộ của {user.full_name}", builtin=False)
+    # A second set for the same person gets a number: set names are unique.
+    name = f"Bộ của {user.full_name}"
+    taken = db.scalar(
+        select(func.count()).select_from(PermissionSet).where(PermissionSet.name.like(f"{name}%"))
+    )
+    row = PermissionSet(name=f"{name} #{taken + 1}" if taken else name, builtin=False)
     db.add(row)
     db.flush()
     db.add_all(PermissionSetItem(set_id=row.id, permission=k, scope=v) for k, v in items.items())
