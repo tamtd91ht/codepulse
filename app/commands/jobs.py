@@ -24,7 +24,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.admin_settings import effective
-from app.collector.gitlab.client import GitLabClient, GitLabError
+from app.collector.clients import make_client
+from app.collector.gitlab.client import GitLabError
 from app.commands import catalog, container, runner, workspace
 from app.commands.store import RunStore, run_dir
 from app.config import Settings, get_settings
@@ -70,17 +71,23 @@ class Plan:
     shared_token: str
     base_url: str
     shared_base_url: str
+    kind: str = "gitlab"  # docs/specs/34: the connection's source
+    shared_kind: str = "gitlab"
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _connection_token(session: Session, connection_id: int | None) -> tuple[str, str]:
+def _connection_token(session: Session, connection_id: int | None) -> tuple[str, str, str]:
     connection = session.get(Connection, connection_id) if connection_id else None
     if connection is None:
-        raise RuntimeError("repo không có kết nối GitLab")
-    return connection.base_url, secret_box().decrypt(connection.token_encrypted)
+        raise RuntimeError("repo không có kết nối GitLab / GitHub")
+    return (
+        connection.kind,
+        connection.base_url,
+        secret_box().decrypt(connection.token_encrypted),
+    )
 
 
 def _plan(session: Session, run: CommandRun, settings: Settings) -> Plan:
@@ -100,11 +107,13 @@ def _plan(session: Session, run: CommandRun, settings: Settings) -> Plan:
     shared_id = business.claude_repo_external_id if business else None
     if (project is None or run.source == "shared") and not shared_id:
         raise RuntimeError("dự án không có repo .claude dùng chung")
-    base_url, token = _connection_token(session, project.connection_id) if project else ("", "")
-    shared_base, shared_token = (
+    kind, base_url, token = (
+        _connection_token(session, project.connection_id) if project else ("gitlab", "", "")
+    )
+    shared_kind, shared_base, shared_token = (
         _connection_token(session, business.claude_repo_connection_id)
         if business and shared_id
-        else ("", "")
+        else ("gitlab", "", "")
     )
     return Plan(
         run_id=run.id,
@@ -119,6 +128,8 @@ def _plan(session: Session, run: CommandRun, settings: Settings) -> Plan:
         shared_token=shared_token,
         base_url=base_url,
         shared_base_url=shared_base,
+        kind=kind,
+        shared_kind=shared_kind,
     )
 
 
@@ -211,7 +222,7 @@ def _execute(
     boxed: container.ContainerRun | None = None
     try:
         if plan.repo_external_id is not None:
-            with GitLabClient(plan.base_url, plan.repo_token) as client:
+            with make_client(plan.kind, plan.base_url, plan.repo_token) as client:
                 url = str(client.project(plan.repo_external_id)["http_url_to_repo"])
             note(f"Clone repo, nhánh {plan.ref}")
             ended["repo_sha"] = workspace.clone(
@@ -226,7 +237,7 @@ def _execute(
             workspace.remove_symlinks(work)
             check_cancel()
         if plan.shared_external_id is not None:
-            with GitLabClient(plan.shared_base_url, plan.shared_token) as client:
+            with make_client(plan.shared_kind, plan.shared_base_url, plan.shared_token) as client:
                 info = client.project(plan.shared_external_id)
             shared_ref = plan.shared_ref or str(info["default_branch"])
             ended["shared_ref"] = shared_ref

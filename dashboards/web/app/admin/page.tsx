@@ -38,7 +38,7 @@ type Tab =
   | "system"
   | "data";
 const TABS: { key: Tab; label: string; icon: IconName; hint: string }[] = [
-  { key: "gitlab", label: "Kết nối GitLab", icon: "gitlab", hint: "Token bot và máy chủ GitLab" },
+  { key: "gitlab", label: "Kết nối GitLab / GitHub", icon: "gitlab", hint: "Token bot và máy chủ GitLab hoặc GitHub" },
   { key: "repos", label: "Dự án & Repo", icon: "folder", hint: "Dự án, group, repo, review theo repo" },
   { key: "criteria", label: "Bộ tiêu chí", icon: "scale", hint: "Bộ tiêu chí có trọng số để chấm điểm review, gán cho dự án" },
   { key: "people", label: "Người & Team", icon: "members", hint: "Tài khoản, người dùng, team, vai trò" },
@@ -52,7 +52,7 @@ const TABS: { key: Tab; label: string; icon: IconName; hint: string }[] = [
   { key: "data", label: "Xoá dữ liệu", icon: "remove", hint: "Làm sạch dữ liệu trên server này" },
 ];
 const isTab = (v: string): v is Tab => TABS.some((t) => t.key === v);
-const KIND: Record<string, string> = { git_email: "Email git", gitlab_user: "GitLab", telegram: "Telegram" };
+const KIND: Record<string, string> = { git_email: "Email git", gitlab_user: "GitLab", github_user: "GitHub", telegram: "Telegram" };
 
 /** `#people/teams` → ["people", "teams"]; the sub-tab part is optional. */
 function readHash(): [string, string | null] {
@@ -217,12 +217,15 @@ function ConnectionsTab() {
   const [renaming, setRenaming] = useState<number | null>(null);
   const [retoken, setRetoken] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  // docs/specs/34: GitLab or GitHub; fixed once the connection is made.
+  const [addKind, setAddKind] = useState<"gitlab" | "github">("gitlab");
+  const github = addKind === "github";
   const error = message?.startsWith("Lỗi") ? message : null;
   return (
     <>
       {!adding && <Message text={message} onClose={() => setMessage(null)} />}
       {adding && (
-        <Drawer title="Thêm kết nối GitLab" width={480} onClose={() => setAdding(false)}>
+        <Drawer title="Thêm kết nối GitLab / GitHub" width={480} onClose={() => setAdding(false)}>
           <form
             className="adm-form"
             onSubmit={(e) =>
@@ -231,28 +234,47 @@ function ConnectionsTab() {
                 async (f) => {
                   await api.post("/connections", {
                     name: f.get("name"),
+                    kind: addKind,
                     base_url: f.get("base_url"),
                     token: f.get("token"),
                   });
                   await connections.mutate();
                 },
-                "Đã thêm kết nối GitLab.",
+                github ? "Đã thêm kết nối GitHub." : "Đã thêm kết nối GitLab.",
                 () => setAdding(false),
               )
             }
           >
             <Message text={error} onClose={() => setMessage(null)} />
-            <p className="muted small">Tài khoản bot GitLab với scope read_api (thêm api nếu muốn comment lên MR).</p>
+            <label className="adm-field">
+              <span className="small muted">Loại</span>
+              <select value={addKind} onChange={(e) => setAddKind(e.target.value === "github" ? "github" : "gitlab")}>
+                <option value="gitlab">GitLab</option>
+                <option value="github">GitHub (github.com hoặc Enterprise)</option>
+              </select>
+            </label>
+            <p className="muted small">
+              {github
+                ? "Personal access token. Classic: scope repo (thêm admin:repo_hook để đăng ký webhook). Fine-grained: đọc Contents, Pull requests, Issues, Actions, Deployments; ghi Pull requests + Issues nếu comment lên PR; ghi Webhooks nếu đăng ký webhook."
+                : "Tài khoản bot GitLab với scope read_api (thêm api nếu muốn comment lên MR)."}
+            </p>
             <label className="adm-field">
               <span className="small muted">Tên</span>
-              <input name="name" placeholder="Ví dụ gitlab" required autoFocus />
+              <input name="name" placeholder={github ? "Ví dụ github" : "Ví dụ gitlab"} required autoFocus />
             </label>
             <label className="adm-field">
               <span className="small muted">URL máy chủ</span>
-              <input name="base_url" type="url" placeholder="https://gitlab.company.vn" required />
+              <input
+                key={addKind}
+                name="base_url"
+                type="url"
+                defaultValue={github ? "https://github.com" : undefined}
+                placeholder={github ? "https://github.com hoặc https://github.company.vn" : "https://gitlab.company.vn"}
+                required
+              />
             </label>
             <label className="adm-field">
-              <span className="small muted">Token bot (read_api, + api để comment)</span>
+              <span className="small muted">{github ? "Token (personal access token)" : "Token bot (read_api, + api để comment)"}</span>
               <input name="token" type="password" required autoComplete="new-password" />
             </label>
             <div className="adm-form-foot">
@@ -267,7 +289,7 @@ function ConnectionsTab() {
         </Drawer>
       )}
       <Card
-        title="Kết nối GitLab"
+        title="Kết nối GitLab / GitHub"
         subtitle="Token được mã hoá trong DB và không bao giờ hiển thị lại."
         collapsible={false}
         flush
@@ -283,8 +305,8 @@ function ConnectionsTab() {
             <Loading error={connections.error} />
           </div>
         ) : connections.data.length === 0 ? (
-          <EmptyState icon="gitlab" title="Chưa có kết nối GitLab nào">
-            Bấm &ldquo;Thêm kết nối&rdquo; để khai báo máy chủ GitLab và token bot, rồi thêm repo ở tab Dự án &amp; Repo.
+          <EmptyState icon="gitlab" title="Chưa có kết nối nào">
+            Bấm &ldquo;Thêm kết nối&rdquo; để khai báo máy chủ GitLab hoặc GitHub và token, rồi thêm repo ở tab Dự án &amp; Repo.
           </EmptyState>
         ) : (
           <div className="table-wrap scroll-y">
@@ -292,6 +314,7 @@ function ConnectionsTab() {
               <thead>
                 <tr>
                   <th>Tên</th>
+                  <th>Loại</th>
                   <th>URL</th>
                   <th className="num">Repo</th>
                   <th>
@@ -331,6 +354,7 @@ function ConnectionsTab() {
                         </span>
                       )}
                     </td>
+                    <td>{c.kind === "github" ? "GitHub" : "GitLab"}</td>
                     <td className="muted">{c.base_url}</td>
                     <td className="num">{c.repos}</td>
                     <td>

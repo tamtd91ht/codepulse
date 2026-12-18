@@ -239,8 +239,7 @@ def lookup_user(client: GitLabClient, connection_id: int, query: str) -> Member 
         if key.isascii() and key.isdigit():
             raw: Any = client.user(int(key))
         else:
-            users = client.get("/users", {"username": key})
-            raw = users[0] if isinstance(users, list) and users else None
+            raw = client.user_by_username(key)
     except GitLabError as exc:
         if exc.status_code == 404:
             return None

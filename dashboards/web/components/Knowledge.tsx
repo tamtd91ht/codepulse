@@ -8,6 +8,7 @@ import { ExternalLink, Loading, Message, Pill } from "@/components/ui";
 import { ApiError, canEditKnowledge, knowledgeApi, knowledgePath, knowledgePoll, useApi } from "@/lib/api";
 import { date, dateTime } from "@/lib/format";
 import type { KnowledgeResponse, KnowledgeSource, KnowledgeStaleReason, KnowledgeVersion, Me } from "@/lib/types";
+import { repoLink } from "@/lib/repoLinks";
 
 export const BUILT_BY_LABEL: Record<string, string> = {
   manual: "rà soát thủ công",
@@ -70,7 +71,7 @@ export function SourceRef({
   const text = source.lines ? `${source.path}:${source.lines}` : source.path;
   if (!webUrl) return <code>{text}</code>;
   const anchor = /^\d+(-\d+)?$/.test(String(source.lines ?? "")) ? `#L${source.lines}` : "";
-  const href = `${webUrl.replace(/\/$/, "")}/-/blob/${sha || "HEAD"}/${source.path}${anchor}`;
+  const href = `${repoLink(webUrl, "blob", `${sha || "HEAD"}/${source.path}`)}${anchor}`;
   return (
     <ExternalLink href={href}>
       <code>{text}</code>

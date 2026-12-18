@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.admin_settings import with_overrides
 from app.api.audit import audit
+from app.collector.clients import make_client
 from app.collector.gitlab.client import GitLabClient
 from app.collector.sync import ClientFactory, Enqueuer
 from app.config import Settings, get_settings
@@ -58,7 +59,8 @@ MAX_RETRY_AFTER_S = 5.0
 
 def interactive_client_factory(box: SecretBox) -> ClientFactory:
     def make(connection: Connection) -> GitLabClient:
-        return GitLabClient(
+        return make_client(
+            connection.kind,
             connection.base_url,
             box.decrypt(connection.token_encrypted),
             timeout=INTERACTIVE_TIMEOUT_S,

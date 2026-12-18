@@ -7,7 +7,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from redis import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_queue, get_secret_box, get_session
@@ -46,7 +46,10 @@ def token_matches(session: Session, box: SecretBox, external_id: int, token: str
     secrets = session.scalars(
         select(Connection.webhook_secret_encrypted)
         .join(Project, Project.connection_id == Connection.id)
-        .where(Project.external_id == external_id)
+        # A GitHub connection's secret signs; it is never a GitLab token (docs/specs/34 §3).
+        .where(
+            Project.external_id == external_id, func.coalesce(Connection.kind, "gitlab") != "github"
+        )
     ).all()
     matched = False
     for encrypted in secrets:

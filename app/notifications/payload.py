@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from app.collector.links import Target, repo_url, web_link
 from app.models import (
     BusinessProject,
     Commit,
@@ -80,20 +81,22 @@ def finding_counts(session: Session, review_id: int) -> dict[str, int]:
 
 def _target(session: Session, review: Review) -> tuple[Project | None, str | None, str]:
     """Project, GitLab web URL and a short label ("!7" / "commit ab12cd34") of the target."""
+    path: tuple[Target, str | int] | None
     if review.mr_id is not None:
         mr = session.get(MergeRequest, review.mr_id)
         project = session.get(Project, mr.project_id) if mr and mr.project_id else None
-        label, path = (f"!{mr.iid}", f"/-/merge_requests/{mr.iid}") if mr else ("MR", None)
+        label, path = (f"!{mr.iid}", ("mr", mr.iid)) if mr else ("MR", None)
     else:
         commit = session.get(Commit, review.commit_sha) if review.commit_sha else None
         project = session.get(Project, commit.project_id) if commit and commit.project_id else None
         sha = review.commit_sha or ""
-        label, path = f"commit {sha[:8]}", f"/-/commit/{sha}"
+        label, path = f"commit {sha[:8]}", ("commit", sha)
     url = None
     if project and path and project.connection_id is not None:
         connection = session.get(Connection, project.connection_id)
         if connection:
-            url = f"{connection.base_url}/{project.path_with_namespace}{path}"
+            repo = repo_url(connection.base_url, project.path_with_namespace, connection.kind)
+            url = web_link(repo, path[0], path[1])
     return project, url, label
 
 

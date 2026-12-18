@@ -73,6 +73,11 @@ KNOWN = {
 SHA = re.compile(r"^[0-9a-f]{7,40}$", re.IGNORECASE)
 MR_URL = re.compile(r"^/(?P<path>.+?)/-/merge_requests/(?P<iid>\d+)(?:/.*)?$")
 COMMIT_URL = re.compile(r"^/(?P<path>.+?)/-/commit/(?P<sha>[0-9a-f]{7,40})", re.IGNORECASE)
+# GitHub links (docs/specs/34): /owner/repo/pull/7, /owner/repo/commit/<sha>.
+GITHUB_PR_URL = re.compile(r"^/(?P<path>[^/]+/[^/]+)/pull/(?P<iid>\d+)(?:/.*)?$")
+GITHUB_COMMIT_URL = re.compile(
+    r"^/(?P<path>[^/]+/[^/]+)/commit/(?P<sha>[0-9a-f]{7,40})", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -338,6 +343,10 @@ def parse_gitlab_url(text: str) -> tuple[str, str, str] | None:
         return "mr", m["path"].strip("/"), m["iid"]
     if m := COMMIT_URL.match(path):
         return "commit", m["path"].strip("/"), m["sha"]
+    if m := GITHUB_PR_URL.match(path):
+        return "mr", m["path"], m["iid"]
+    if m := GITHUB_COMMIT_URL.match(path):
+        return "commit", m["path"], m["sha"]
     return None
 
 

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, aliased
 from app import usage
 from app.api.security import Principal
 from app.avatars import avatar_url
+from app.collector.links import repo_url, web_link
 from app.models import (
     BusinessProject,
     Connection,
@@ -1583,8 +1584,8 @@ def git_detail(session: Session, task: Task) -> dict[str, Any]:
     def base(project: Project | None) -> str | None:
         if project is None or project.connection_id not in connections:
             return None
-        root = connections[project.connection_id].base_url.rstrip("/")
-        return f"{root}/{project.path_with_namespace}"
+        connection = connections[project.connection_id]
+        return repo_url(connection.base_url, project.path_with_namespace, connection.kind)
 
     review_of = latest_reviews(session, links)
     reviews = (
@@ -1654,7 +1655,7 @@ def git_detail(session: Session, task: Task) -> dict[str, Any]:
                 {
                     **common,
                     "branch": link.branch,
-                    "web_url": f"{url_base}/-/tree/{link.branch}" if url_base else None,
+                    "web_url": web_link(url_base, "tree", link.branch or ""),
                 }
             )
             continue
@@ -1672,7 +1673,7 @@ def git_detail(session: Session, task: Task) -> dict[str, Any]:
                     **common,
                     "sha": link.sha,
                     "title": link.title,
-                    "web_url": f"{url_base}/-/commit/{link.sha}" if url_base else None,
+                    "web_url": web_link(url_base, "commit", link.sha or ""),
                     "review": review,
                 }
             )
@@ -1691,7 +1692,7 @@ def git_detail(session: Session, task: Task) -> dict[str, Any]:
                     "mr_iid": link.mr_iid,
                     "title": (mr.title if mr else None) or link.title,
                     "state": (mr.state if mr else None) or link.state,
-                    "web_url": f"{url_base}/-/merge_requests/{link.mr_iid}" if url_base else None,
+                    "web_url": web_link(url_base, "mr", link.mr_iid or 0),
                     "pipeline": {"status": pipeline} if pipeline else None,
                     "review": review,
                 }

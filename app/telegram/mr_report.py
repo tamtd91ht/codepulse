@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.collector.links import repo_url, web_link
 from app.config import Settings
 from app.models import Account, Connection, MergeRequest, Project, Review, ReviewFinding, User
 from app.scoring.criteria_store import criteria_results
@@ -226,7 +227,7 @@ def render(
     repo = project.path_with_namespace if project else "?"
     iid = mr.iid if mr else "?"
     gitlab = (
-        f"{connection.base_url.rstrip('/')}/{repo}/-/merge_requests/{iid}"
+        web_link(repo_url(connection.base_url, repo, connection.kind), "mr", iid)
         if connection and project and mr and connection.base_url.startswith(("https://", "http://"))
         else None
     )

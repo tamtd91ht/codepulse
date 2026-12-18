@@ -19,6 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.security import Principal
+from app.collector.links import repo_url, web_link
+from app.identity.platform import PLATFORM_KINDS
 from app.models import (
     Account,
     Connection,
@@ -53,7 +55,7 @@ def _mr_url(session: Session, project: Project, iid: int) -> str | None:
     conn = session.get(Connection, project.connection_id)
     if conn is None or not conn.base_url:
         return None
-    return f"{conn.base_url.rstrip('/')}/{project.path_with_namespace}/-/merge_requests/{iid}"
+    return web_link(repo_url(conn.base_url, project.path_with_namespace, conn.kind), "mr", iid)
 
 
 def my_work(session: Session, p: Principal, tz: ZoneInfo) -> dict[str, Any]:
@@ -98,7 +100,7 @@ def my_work(session: Session, p: Principal, tz: ZoneInfo) -> dict[str, Any]:
     my_accounts = [
         int(a)
         for a in session.scalars(
-            select(Account.id).where(Account.user_id == me, Account.kind == "gitlab_user")
+            select(Account.id).where(Account.user_id == me, Account.kind.in_(PLATFORM_KINDS))
         )
     ]
     reviews: list[dict[str, Any]] = []

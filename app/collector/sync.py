@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.collector.base import CollectResult
+from app.collector.clients import make_client
 from app.collector.gitlab.client import GitLabClient, GitLabError
 from app.collector.gitlab.collect import (
     EP_COMMIT,
@@ -40,6 +41,13 @@ from app.db import get_redis, get_sessionmaker
 from app.dpi.task_source import task_source
 from app.identity.attribution import Attribution, attribute_reviews, rebuild_after_commit
 from app.identity.autolink import PublicEmailLookup, autolink, is_bot
+from app.identity.platform import (
+    GITHUB_USER,
+    GITLAB_USER,
+    logins_are_company_names,
+    platform_kind,
+    project_platform_kind,
+)
 from app.models import Account, Connection, Deployment, Incident, Project, RawGitlab
 
 log = logging.getLogger(__name__)
@@ -49,6 +57,12 @@ WEBHOOK_JOB_TIMEOUT = 5 * 60
 ADVISORY_LOCK_NAMESPACE = 0x5C  # first key of pg_try_advisory_xact_lock(ns, project_id)
 
 WEBHOOK_PATH = "/api/v1/webhooks/gitlab"
+GITHUB_WEBHOOK_PATH = "/api/v1/webhooks/github"  # docs/specs/34 §3
+
+
+def webhook_path(connection_kind: str | None) -> str:
+    return GITHUB_WEBHOOK_PATH if connection_kind == "github" else WEBHOOK_PATH
+
 
 ClientFactory = Callable[[Connection], GitLabClient]
 
@@ -69,7 +83,9 @@ class Enqueuer(Protocol):
 
 def client_factory(box: SecretBox) -> ClientFactory:
     def make(connection: Connection) -> GitLabClient:
-        return GitLabClient(connection.base_url, box.decrypt(connection.token_encrypted))
+        return make_client(
+            connection.kind, connection.base_url, box.decrypt(connection.token_encrypted)
+        )
 
     return make
 
@@ -81,14 +97,15 @@ def register_webhook(
     project: Project,
     base_url: str,
 ) -> tuple[str, bool]:
-    """Add the CodePulse hook to a GitLab project; returns (url, created). Idempotent.
+    """Add the CodePulse hook to a GitLab project or GitHub repo; returns (url, created).
+    Idempotent.
 
     GitLab never returns a hook's secret, so an existing hook is re-sent the current one: that
     repairs hooks left behind by a secret rotation or by an earlier run that failed to commit.
     """
     if not connection.webhook_secret_encrypted:
         connection.webhook_secret_encrypted = box.encrypt(secrets.token_urlsafe(32))
-    url = base_url.rstrip("/") + WEBHOOK_PATH
+    url = base_url.rstrip("/") + webhook_path(connection.kind)
     secret = box.decrypt(connection.webhook_secret_encrypted)
     with make_client(connection) as client:
         hooks = client.project_hooks(project.external_id)
@@ -161,11 +178,16 @@ def _commit_emails(rows: Sequence[RawGitlab]) -> dict[str, str | None]:
     return out
 
 
-def _needs_linked(session: Session, rows: Sequence[RawGitlab], domains: Sequence[str]) -> bool:
+def _needs_linked(
+    session: Session,
+    rows: Sequence[RawGitlab],
+    domains: Sequence[str],
+    kind: str = GITLAB_USER,
+) -> bool:
     """Whether `autolink` may read the public email of the linked GitLab users: some git email
     (stored and unlinked, or new in this run) the rules without a lookup do not settle. When in
     doubt, yes: asking ahead more than needed costs calls, never a different link."""
-    from app.identity.autolink import NOREPLY
+    from app.identity.autolink import GITHUB_NOREPLY, NOREPLY
     from app.models import User
 
     users = {e.lower() for e in session.scalars(select(User.primary_email)) if e}
@@ -173,7 +195,7 @@ def _needs_linked(session: Session, rows: Sequence[RawGitlab], domains: Sequence
         key: (name or "").lower()
         for key, name in session.execute(
             select(Account.external_key, Account.display_name).where(
-                Account.kind == "gitlab_user", Account.user_id.is_not(None)
+                Account.kind == kind, Account.user_id.is_not(None)
             )
         ).tuples()
     }
@@ -194,7 +216,8 @@ def _needs_linked(session: Session, rows: Sequence[RawGitlab], domains: Sequence
             continue
         if email in users:
             continue
-        if (m := NOREPLY.match(email)) and m["id"] in linked:
+        noreply = GITHUB_NOREPLY if kind == GITHUB_USER else NOREPLY
+        if (m := noreply.match(email)) and m["id"] in linked:
             continue
         local, _, domain = email.partition("@")
         if domain in wanted and local in names:
@@ -204,7 +227,10 @@ def _needs_linked(session: Session, rows: Sequence[RawGitlab], domains: Sequence
 
 
 def _lookup_ids(
-    session: Session, rows: Sequence[RawGitlab] = (), domains: Sequence[str] = ()
+    session: Session,
+    rows: Sequence[RawGitlab] = (),
+    domains: Sequence[str] = (),
+    kind: str = GITLAB_USER,
 ) -> list[int]:
     """The GitLab users `autolink` will ask the public email of: the GitLab accounts not yet
     linked, the ones this run's rows bring in (they are new, so unlinked) and, while some git
@@ -214,24 +240,21 @@ def _lookup_ids(
     for row in rows:
         _gitlab_users(row.payload, seen)
     stored = {
-        key
-        for key in session.scalars(
-            select(Account.external_key).where(Account.kind == "gitlab_user")
-        )
+        key for key in session.scalars(select(Account.external_key).where(Account.kind == kind))
     }
     new = {uid for uid in seen if str(uid) not in stored}
     unlinked = [a for a in session.scalars(select(Account).where(Account.user_id.is_(None)))]
     ids = new | {
         int(a.external_key)
         for a in unlinked
-        if a.kind == "gitlab_user" and not is_bot(a) and a.external_key.isdigit()
+        if a.kind == kind and not is_bot(a) and a.external_key.isdigit()
     }
-    if _needs_linked(session, rows, domains):
+    if _needs_linked(session, rows, domains, kind):
         ids |= {
             int(key)
             for key in session.scalars(
                 select(Account.external_key).where(
-                    Account.kind == "gitlab_user", Account.user_id.is_not(None)
+                    Account.kind == kind, Account.user_id.is_not(None)
                 )
             )
             if key.isdigit()
@@ -368,7 +391,8 @@ def _sync_staged(
             incident_labels=o.incident_labels,
             issues=issues,
         )
-        ids = _lookup_ids(session, rows, o.allowed_email_domains)
+        kind = platform_kind(connection.kind)
+        ids = _lookup_ids(session, rows, o.allowed_email_domains, kind)
         session.commit()
         lookup = prefetched_lookup(client, ids)
 
@@ -433,8 +457,15 @@ def _convert_and_finish(
 ) -> SyncResult:
     """Raw rows of this run (and any newer) -> domain layer, identities, last_synced_at."""
     rows = session.scalars(raw_rows_query(project, fetched_since=collected.started_at)).all()
-    converted = Converter(session, project, o.ignore_paths).run(extract(rows))
-    linked = autolink(session, o.allowed_email_domains, public_email=lookup)
+    kind = project_platform_kind(session, project)
+    converted = Converter(session, project, o.ignore_paths, kind).run(extract(rows))
+    linked = autolink(
+        session,
+        o.allowed_email_domains,
+        public_email=lookup,
+        platform_kind=kind,
+        username_domain=logins_are_company_names(session.get(Connection, project.connection_id)),
+    )
 
     project.last_synced_at = started
     session.flush()
@@ -488,8 +519,15 @@ def fetch_commit(
             if exc.status_code == 404:
                 return False
             raise
-        Converter(session, project, ignore_paths).run(extract(rows))
-        autolink(session, allowed_email_domains, public_email=public_email_lookup(client))
+        kind = platform_kind(connection.kind)
+        Converter(session, project, ignore_paths, kind).run(extract(rows))
+        autolink(
+            session,
+            allowed_email_domains,
+            public_email=public_email_lookup(client),
+            platform_kind=kind,
+            username_domain=logins_are_company_names(connection),
+        )
     log.info("commit fetched for review", extra={"project_id": project.id, "sha": sha[:12]})
     return True
 

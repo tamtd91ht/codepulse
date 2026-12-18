@@ -587,7 +587,7 @@ function Detail({
             {c.shas.length > 0 && (
               <div className="small">
                 Commit ({c.shas.length}):
-                <CommitList shas={c.shas} repoUrl={c.repo?.web_url} />
+                <CommitList shas={c.shas} repoUrl={c.repo?.web_url} repoKind={c.repo?.kind} />
               </div>
             )}
             {c.kind === "auto" && c.review_id && (

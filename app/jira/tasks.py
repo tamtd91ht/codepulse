@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.api.access import may_rerun, work_scope
 from app.api.security import Principal
+from app.collector.links import web_link
 from app.jira.scopes import jira_issue_in, projects_in
 from app.models import (
     Account,
@@ -323,7 +324,7 @@ def mr_summaries(
                 "title": mr.title,
                 "state": mr.state,
                 "repo": repo.path_with_namespace if repo is not None else None,
-                "url": f"{base}/-/merge_requests/{mr.iid}" if base else None,
+                "url": web_link(base, "mr", mr.iid),
                 "author": authors.get(mr.author_account_id or 0),
                 "created_at": mr.created_at_src,
                 "merged_at": mr.merged_at,
@@ -425,7 +426,7 @@ def commit_summaries(
                 "sha": c.sha,
                 "title": (c.message or "").split("\n", 1)[0][:300],
                 "repo": repo.path_with_namespace if repo is not None else None,
-                "url": f"{base}/-/commit/{c.sha}" if base else None,
+                "url": web_link(base, "commit", c.sha),
                 "author": author,
                 "authored_at": c.authored_at,
                 "kind": link.kind,
@@ -575,7 +576,7 @@ def candidates(
                 "sha": c.sha,
                 "title": (c.message or "").split("\n", 1)[0][:300],
                 "repo": proj.path_with_namespace if proj is not None else None,
-                "url": f"{base}/-/commit/{c.sha}" if base else None,
+                "url": web_link(base, "commit", c.sha),
                 "author": authors.get(c.author_account_id or 0),
                 "authored_at": c.authored_at,
                 "review": reviews.get(c.sha),
@@ -843,7 +844,7 @@ def unlinked_mrs(
                 "title": mr.title,
                 "state": mr.state,
                 "repo": repo.path_with_namespace if repo is not None else None,
-                "url": f"{base}/-/merge_requests/{mr.iid}" if base else None,
+                "url": web_link(base, "mr", mr.iid),
                 "branch": mr.source_branch,
                 "author": authors.get(mr.author_account_id or 0),
                 "created_at": mr.created_at_src,
@@ -922,7 +923,7 @@ def unlinked_commits(
                 "sha": c.sha,
                 "title": (c.message or "").split("\n", 1)[0][:300],
                 "repo": repo.path_with_namespace if repo is not None else None,
-                "url": f"{base}/-/commit/{c.sha}" if base else None,
+                "url": web_link(base, "commit", c.sha),
                 "author": authors.get(c.author_account_id or 0),
                 "authored_at": c.authored_at,
                 "keys": [k for k in c.jira_keys or [] if k.rsplit("-", 1)[0] in registered][:5],

@@ -101,17 +101,21 @@ def alias_used(session: Session, space: TaskSpace, external_key: str, task: Task
         )
 
 
-def _gitlab_user(session: Session, author: Any) -> tuple[int | None, str | None]:
+def _gitlab_user(
+    session: Session, author: Any, project: Any = None
+) -> tuple[int | None, str | None]:
+    """The person of the MR author: an account of the project's source (GitLab or GitHub)."""
+    from app.identity.platform import GITLAB_USER, project_platform_kind
+
     if author is None:
         return None, None
+    kind = project_platform_kind(session, project) if project is not None else GITLAB_USER
     name = getattr(author, "username", None)
     ident = getattr(author, "id", None)
     user_id = None
     if ident is not None:
         user_id = session.scalar(
-            select(Account.user_id).where(
-                Account.kind == "gitlab_user", Account.external_key == str(ident)
-            )
+            select(Account.user_id).where(Account.kind == kind, Account.external_key == str(ident))
         )
     return (int(user_id) if user_id is not None else None), name
 
@@ -146,7 +150,7 @@ def _record_from(
         )
     elif where == "on_sync" and scope.get("mr") is not None:
         mr = scope["mr"]
-        user_id, name = _gitlab_user(session, getattr(mr, "author", None))
+        user_id, name = _gitlab_user(session, getattr(mr, "author", None), project)
         record(
             session,
             space,

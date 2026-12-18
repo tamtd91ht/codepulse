@@ -58,12 +58,7 @@ class GitLabClient:
         max_retry_after: float = 120.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._http = httpx.Client(
-            base_url=base_url.rstrip("/") + "/api/v4",
-            headers={"PRIVATE-TOKEN": token},
-            timeout=timeout,
-            transport=transport,
-        )
+        self._http = self._make_http(base_url, token, timeout, transport)
         self._max_retries = max_retries
         self._sleep = sleep
         self._timeout = timeout
@@ -72,6 +67,27 @@ class GitLabClient:
         self._deadline: float | None = None  # `clock()` value past which no call is tried
         self._mr_diffs_broken = False  # set once /diffs failed and /changes answered
         self._limiter = RateLimiter(max_per_second, sleep=sleep)
+
+    kind = "gitlab"
+
+    @staticmethod
+    def _make_http(
+        base_url: str, token: str, timeout: float, transport: httpx.BaseTransport | None
+    ) -> httpx.Client:
+        return httpx.Client(
+            base_url=base_url.rstrip("/") + "/api/v4",
+            headers={"PRIVATE-TOKEN": token},
+            timeout=timeout,
+            transport=transport,
+        )
+
+    def _retry_after(self, response: httpx.Response) -> str | bool | None:
+        """Whether an error answer is worth another try: False for no, else its Retry-After
+        header (None: none given). GitHub's rate limit answers 403 (app/collector/github)."""
+        if response.status_code in RETRY_STATUS:
+            value: str | None = response.headers.get("Retry-After")
+            return value
+        return False
 
     def close(self) -> None:
         self._http.close()
@@ -127,9 +143,10 @@ class GitLabClient:
                 self._sleep(delay)
                 continue
             self._limiter.observe(response.headers)
-            if response.status_code in RETRY_STATUS and attempt < self._max_retries:
+            retry_after = self._retry_after(response) if response.is_error else False
+            if retry_after is not False and attempt < self._max_retries:
                 delay = min(
-                    self._backoff(attempt, response.headers.get("Retry-After")),
+                    self._backoff(attempt, retry_after if isinstance(retry_after, str) else None),
                     self._max_retry_after,
                 )
                 if not self._may_wait(delay):
@@ -336,6 +353,13 @@ class GitLabClient:
     def pipeline(self, project_id: int, pipeline_id: int) -> Any:
         return self.get(f"/projects/{project_id}/pipelines/{pipeline_id}")
 
+    # GitLab lists pipelines by update time: an unfinished one shows up again once it changes.
+    lists_pipelines_by_creation = False
+
+    def pipeline_run(self, project_id: int, pipeline_id: int) -> Any:
+        """One pipeline in full, as the list gives it plus the detail (docs/specs/34 §2.1)."""
+        return self.pipeline(project_id, pipeline_id)
+
     def pipeline_test_summary(self, project_id: int, pipeline_id: int) -> Any:
         """docs/specs/25 §4.2: totals of the pipeline's JUnit reports (empty when none)."""
         return self.get(f"/projects/{project_id}/pipelines/{pipeline_id}/test_report_summary")
@@ -421,6 +445,10 @@ class GitLabClient:
     def user(self, user_id: int) -> Any:
         return self.get(f"/users/{user_id}")
 
+    def user_by_username(self, username: str) -> Any | None:
+        users = self.get("/users", {"username": username})
+        return users[0] if isinstance(users, list) and users else None
+
     def project_member(self, project_id: int, user_id: int) -> Any:
         """One member of the project (inherited included): works where /users/:id is closed."""
         return self.get(f"/projects/{project_id}/members/all/{user_id}")
@@ -481,6 +509,32 @@ class GitLabClient:
             exc.partial = out  # type: ignore[attr-defined]
             raise
         return out
+
+    def root_tree_id(self, project_id: int, ref: str, name: str, max_pages: int = 20) -> str | None:
+        """The git tree id of the top-level folder `name` at `ref` (None: no such folder),
+        paging through the root listing (100 entries a page)."""
+        for page in range(1, max_pages + 1):
+            entries = self.get(
+                f"/projects/{project_id}/repository/tree",
+                {"ref": ref, "per_page": 100, "page": page},
+            )
+            if not isinstance(entries, list):
+                return None
+            for entry in entries:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("name") == name
+                    and entry.get("type") == "tree"
+                ):
+                    return str(entry.get("id") or "") or None
+            if len(entries) < 100:
+                return None
+        return None
+
+    def create_branch(self, project_id: int, name: str, ref: str) -> Any:
+        return self.post(
+            f"/projects/{project_id}/repository/branches", {"branch": name, "ref": ref}
+        )
 
     def file_raw(self, project_id: int, path: str, ref: str) -> str:
         encoded = quote(path, safe="")

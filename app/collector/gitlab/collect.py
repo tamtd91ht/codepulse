@@ -37,6 +37,7 @@ EP_ISSUE = "issue"  # one row per issue (docs/specs/25 §4.1)
 EP_ISSUE_CLOSED_BY = "issue_closed_by"  # params.iid, payload: MR iids that close it
 EP_PIPELINE_TESTS = "pipeline_tests"  # params.id, payload: test_report_summary.total
 FINISHED_PIPELINE = frozenset({"success", "failed"})
+TERMINAL_PIPELINE = frozenset({"success", "failed", "canceled", "skipped"})
 # GitLab label filter wildcards, never a real incident label.
 LABEL_WILDCARDS = frozenset({"any", "none"})
 
@@ -72,6 +73,14 @@ class Known:
     # Stored pipelines of the repo: id -> tests_total (None: no test summary yet).
     pipelines: dict[int, int | None] = field(default_factory=dict)
     open_incident_iids: list[int] = field(default_factory=list)
+    # Stored runs not finished when last read, newest first (docs/specs/34 §2.1): read again by
+    # a source whose list is windowed on creation, not on update (GitHub).
+    unfinished_pipelines: list[int] = field(default_factory=list)
+
+
+# A run still unfinished after this long is left as stored (GitHub's own limit is 35 days).
+UNFINISHED_PIPELINE_DAYS = 35
+UNFINISHED_PIPELINE_MAX = 100
 
 
 def read_known(session: Session, project: Project) -> Known:
@@ -85,6 +94,20 @@ def read_known(session: Session, project: Project) -> Known:
                 select(Pipeline.id, Pipeline.tests_total).where(Pipeline.project_id == project.id)
             ).tuples()
         },
+        unfinished_pipelines=[
+            int(pid)
+            for pid in session.scalars(
+                select(Pipeline.id)
+                .where(
+                    Pipeline.project_id == project.id,
+                    Pipeline.status.not_in(TERMINAL_PIPELINE),
+                    Pipeline.created_at_src
+                    >= datetime.now(UTC) - timedelta(days=UNFINISHED_PIPELINE_DAYS),
+                )
+                .order_by(Pipeline.created_at_src.desc())
+                .limit(UNFINISHED_PIPELINE_MAX)
+            )
+        ],
         open_incident_iids=list(
             session.scalars(
                 select(Incident.iid).where(
@@ -219,9 +242,11 @@ class GitLabCollector:
             for endpoint, payload in parts.items():
                 store(endpoint, payload, iid=iid)
 
+        listed: set[int] = set()
         for pipeline in self._client.pipelines(pid, since):
             # The list omits duration/finished_at; the detail endpoint has them.
             pipeline_id = pipeline["id"]
+            listed.add(int(pipeline_id))
             extra = detail(
                 EP_PIPELINE, partial(self._client.pipeline, pid, pipeline_id), id=pipeline_id
             )
@@ -247,6 +272,18 @@ class GitLabCollector:
                 total = (tests or {}).get("total") if isinstance(tests, dict) else None
                 if total and total.get("count"):
                     store(EP_PIPELINE_TESTS, total, id=pipeline_id)
+        if self._client.lists_pipelines_by_creation:
+            # A run made before the window and finished since is in no list: read it again.
+            for pipeline_id in known.unfinished_pipelines:
+                if pipeline_id in listed:
+                    continue
+                run = detail(
+                    EP_PIPELINE,
+                    partial(self._client.pipeline_run, pid, pipeline_id),
+                    id=pipeline_id,
+                )
+                if run:
+                    store(EP_PIPELINE, run, id=pipeline_id)
 
         self._collect_deployments(project, deployments_since or since, store, detail)
         self._collect_incidents(

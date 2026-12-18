@@ -499,7 +499,7 @@ export interface ReviewListItem extends Review {
 /** The author of a review with no person: a git email (commit) or a GitLab account (MR). */
 export interface ReviewAuthorAccount {
   id: number;
-  kind: "git_email" | "gitlab_user" | string;
+  kind: "git_email" | "gitlab_user" | "github_user" | string;
   name: string | null;
   email: string | null;
   /** Linked after the review ran: a sync moves the review to them. */
@@ -863,7 +863,7 @@ export interface ClosureListItem extends FindingClosure {
   /** The finding's outcome when it is closed now (fixed, accepted_risk, false_positive). */
   shown_closed_as?: string | null;
   /** web_url: the repo on GitLab (commit links); null when its connection is unknown. */
-  repo: { id: number; path: string; web_url?: string | null } | null;
+  repo: { id: number; path: string; web_url?: string | null; kind?: string | null } | null;
   business_project: { id: number; name: string } | null;
   author: { id: number; name: string | null } | null;
   requested_by_name: string | null;

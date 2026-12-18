@@ -85,6 +85,13 @@ def _refused(exc: ImportRefused) -> HTTPException:
     return HTTPException(status, text.format(str(exc)))
 
 
+def _gitlab_only(connection: Connection) -> None:
+    """Member import makes `gitlab_user` accounts, the sign-in identity (docs/specs/34 §1): a
+    GitHub user id there would let the GitLab user with that same number sign in as them."""
+    if connection.kind == "github":
+        raise HTTPException(400, "Nhập thành viên chưa hỗ trợ kết nối GitHub (chỉ GitLab).")
+
+
 def _members(
     session: Session, box: SecretBox, settings: Settings, projects: list[Project]
 ) -> dict[str, Any]:
@@ -93,7 +100,9 @@ def _members(
         for c in session.scalars(
             select(Connection).where(Connection.id.in_({p.connection_id for p in projects}))
         )
+        if c.kind != "github"
     }
+    projects = [p for p in projects if p.connection_id in connections]
     linked = {
         int(key)
         for key in session.scalars(
@@ -159,11 +168,16 @@ def lookup_member(
     """One GitLab user by username, numeric id or profile URL, with what to do with them:
     to add a member who is in no tracked repo (or whose repo GitLab would not list)."""
     if connection_id is None:
-        connection = session.scalars(select(Connection).order_by(Connection.id)).first()
+        connection = session.scalars(
+            select(Connection)
+            .where(func.coalesce(Connection.kind, "gitlab") != "github")
+            .order_by(Connection.id)
+        ).first()
     else:
         connection = session.get(Connection, connection_id)
     if connection is None:
         raise HTTPException(404, "Chưa có kết nối GitLab; thêm ở tab Kết nối GitLab.")
+    _gitlab_only(connection)
     session.commit()  # no transaction stays open while GitLab answers
     try:
         with client_factory(box)(connection) as client, client.retries(1):
@@ -194,6 +208,9 @@ def repo_members(
     project = session.get(Project, project_id)
     if project is None:
         raise HTTPException(404, "project not found")
+    connection = session.get(Connection, project.connection_id)
+    if connection is not None:
+        _gitlab_only(connection)
     return _members(session, box, settings, [project])
 
 
@@ -241,6 +258,8 @@ def import_gitlab_members(
     }
     if set(wanted) - set(connections):
         raise HTTPException(404, "Không tìm thấy kết nối GitLab; lấy lại danh sách.")
+    for connection in connections.values():
+        _gitlab_only(connection)
     # Where GitLab listed each member (tracked repos of that connection, from our own table):
     # asked when GET /users/:id is closed on the instance.
     paths = {p for c in choices for p in c.repos}

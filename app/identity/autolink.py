@@ -9,11 +9,14 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.identity.platform import GITHUB_USER, GITLAB_USER, PLATFORM_KINDS
 from app.models import Account, User
 
 log = logging.getLogger(__name__)
 
 NOREPLY = re.compile(r"^(?P<id>\d+)-(?P<username>[^@]+)@users\.noreply\.[^@]+$")
+# GitHub's no-reply address: <id>+<login>@users.noreply.github.com (docs/specs/34 §2.3).
+GITHUB_NOREPLY = re.compile(r"^(?P<id>\d+)\+(?P<username>[^@]+)@users\.noreply\.[^@]+$")
 BOT_PATTERNS = [
     re.compile(p, re.IGNORECASE)
     for p in (
@@ -52,8 +55,16 @@ def autolink(
     session: Session,
     allowed_email_domains: Sequence[str],
     public_email: PublicEmailLookup | None = None,
+    platform_kind: str = GITLAB_USER,
+    username_domain: bool = True,
 ) -> LinkResult:
+    """`platform_kind`: the account kind `public_email` answers for (the source being synced:
+    `gitlab_user` or `github_user`); only accounts of that kind are looked up.
+
+    `username_domain`: whether <username>@<allowed domain> names a person. True on a company
+    server; False on github.com, where anyone may register any free login (docs/specs/34 §2.3)."""
     result = LinkResult()
+    prefix = platform_kind.removesuffix("_user")
     if public_email is not None:
         public_email = functools.cache(public_email)  # one GET /users/:id per GitLab user
     domains = {d.lower() for d in allowed_email_domains}
@@ -63,7 +74,13 @@ def autolink(
     unlinked = list(session.scalars(select(Account).where(Account.user_id.is_(None))))
     gitlab_accounts = {
         a.external_key: a
-        for a in session.scalars(select(Account).where(Account.kind == "gitlab_user"))
+        for a in session.scalars(select(Account).where(Account.kind == platform_kind))
+    }
+    # No-reply addresses name the platform account by id, whichever source is synced.
+    noreply_accounts = {
+        (kind, a.external_key): a
+        for kind in PLATFORM_KINDS
+        for a in session.scalars(select(Account).where(Account.kind == kind))
     }
 
     def link(account: Account, user: User | None, reason: str) -> bool:
@@ -88,13 +105,16 @@ def autolink(
     unlinked = [a for a in unlinked if a.user_id is None]
 
     # GitLab users: their public email, or <username>@<allowed domain>, is a primary email.
-    for account in [a for a in unlinked if a.kind == "gitlab_user"]:
+    for account in [a for a in unlinked if a.kind == platform_kind]:
         username = (account.display_name or "").lower()
         email = public_email(int(account.external_key)) if public_email else None
-        if email and link(account, users_by_email.get(email.lower()), "gitlab_public_email"):
+        if email and link(account, users_by_email.get(email.lower()), f"{prefix}_public_email"):
+            continue
+        if not username_domain:
             continue
         for domain in domains:
-            if link(account, users_by_email.get(f"{username}@{domain}"), "gitlab_username_domain"):
+            found = users_by_email.get(f"{username}@{domain}")
+            if link(account, found, f"{prefix}_username_domain"):
                 break
 
     # Git emails.
@@ -102,24 +122,28 @@ def autolink(
         email = account.external_key.lower()
         if link(account, users_by_email.get(email), "primary_email"):
             continue
-        if m := NOREPLY.match(email):
-            gitlab = gitlab_accounts.get(m["id"])
-            if gitlab and link(account, user_of(gitlab.user_id), "gitlab_noreply"):
+        if m := GITHUB_NOREPLY.match(email):
+            owner = noreply_accounts.get((GITHUB_USER, m["id"]))
+            if owner and link(account, user_of(owner.user_id), "github_noreply"):
+                continue
+        elif m := NOREPLY.match(email):
+            owner = noreply_accounts.get((GITLAB_USER, m["id"]))
+            if owner and link(account, user_of(owner.user_id), "gitlab_noreply"):
                 continue
         local, domain = _domain_and_local(email)
-        if domain in domains:
+        if username_domain and domain in domains:
             gitlab = next(
                 (a for a in gitlab_accounts.values() if (a.display_name or "").lower() == local),
                 None,
             )
-            if gitlab and link(account, user_of(gitlab.user_id), "gitlab_username_domain"):
+            if gitlab and link(account, user_of(gitlab.user_id), f"{prefix}_username_domain"):
                 continue
         if public_email:
             for gitlab in gitlab_accounts.values():
                 if gitlab.user_id is None:
                     continue
                 if (public_email(int(gitlab.external_key)) or "").lower() == email:
-                    link(account, user_of(gitlab.user_id), "gitlab_public_email")
+                    link(account, user_of(gitlab.user_id), f"{prefix}_public_email")
                     break
 
     session.flush()

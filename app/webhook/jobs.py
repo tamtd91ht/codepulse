@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from rq import Retry
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.collector.gitlab.client import GitLabError
@@ -126,11 +126,25 @@ def handle_event(
     payload: dict[str, Any],
     commit_in_mr: CommitInMr | None = None,
     redis: Any | None = None,
+    project_ids: list[int] | None = None,
 ) -> None:
-    external_id = (payload.get("project") or {}).get("id") or payload.get("project_id")
-    projects = session.scalars(
-        select(Project).where(Project.external_id == external_id, Project.tracked)
-    ).all()
+    """`project_ids`: the repos the event is for, when the endpoint already knew them (a GitHub
+    event, docs/specs/34 §3); else the GitLab project id of the payload, on GitLab connections
+    only (a GitHub repo may carry the same number)."""
+    if project_ids is not None:
+        query = select(Project).where(Project.id.in_(project_ids), Project.tracked)
+    else:
+        external_id = (payload.get("project") or {}).get("id") or payload.get("project_id")
+        query = (
+            select(Project)
+            .outerjoin(Connection, Connection.id == Project.connection_id)
+            .where(
+                Project.external_id == external_id,
+                Project.tracked,
+                func.coalesce(Connection.kind, "gitlab") != "github",
+            )
+        )
+    projects = session.scalars(query).all()
     attrs = payload.get("object_attributes") or {}
     for project in projects:
         # Pull the change into the domain layer; same job id as the scheduler, so no pile-up.
@@ -229,8 +243,10 @@ def gitlab_commit_in_mr(session: Session) -> CommitInMr:
     return check
 
 
-def process_gitlab_event(event: str, payload: dict[str, Any]) -> None:
-    """RQ entry point."""
+def process_gitlab_event(
+    event: str, payload: dict[str, Any], project_ids: list[int] | None = None
+) -> None:
+    """RQ entry point (GitLab events, and GitHub ones turned into them: docs/specs/34 §3)."""
     from rq import Queue
 
     redis = get_redis()
@@ -242,4 +258,5 @@ def process_gitlab_event(event: str, payload: dict[str, Any]) -> None:
             payload,
             commit_in_mr=gitlab_commit_in_mr(session),
             redis=redis,
+            project_ids=project_ids,
         )

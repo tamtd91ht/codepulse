@@ -21,6 +21,7 @@ from app.api.access import visible_repo
 from app.api.deps import get_session
 from app.api.routers.overview import RANGE_MIN, OverviewPeriod, Window, _window
 from app.api.security import Principal, require
+from app.collector.links import repo_url, web_link
 from app.config import Settings, get_settings
 from app.insights import INSIGHTS_VERSION, dora
 from app.insights import confidence as conf
@@ -132,8 +133,8 @@ class Names:
 
 def _web_urls(session: Session, repos: list[Project]) -> dict[int, str]:
     """repo id -> its GitLab web root."""
-    bases = {
-        c.id: c.base_url.rstrip("/")
+    connections = {
+        c.id: c
         for c in session.scalars(
             select(Connection).where(
                 Connection.id.in_({r.connection_id for r in repos if r.connection_id})
@@ -141,9 +142,13 @@ def _web_urls(session: Session, repos: list[Project]) -> dict[int, str]:
         )
     }
     return {
-        r.id: f"{bases[r.connection_id]}/{r.path_with_namespace}"
+        r.id: repo_url(
+            connections[r.connection_id].base_url,
+            r.path_with_namespace,
+            connections[r.connection_id].kind,
+        )
         for r in repos
-        if r.connection_id in bases
+        if r.connection_id in connections
     }
 
 
@@ -335,9 +340,7 @@ def insights_flow(
                         (r.path_with_namespace for r in repos if r.id == m.project_id), None
                     ),
                     "web_url": (
-                        f"{urls[m.project_id]}/-/merge_requests/{m.iid}"
-                        if m.project_id in urls
-                        else None
+                        web_link(urls[m.project_id], "mr", m.iid) if m.project_id in urls else None
                     ),
                     "waiting_h": age,
                     "author": names.person(author_of(flow(m)), [bp_of.get(m.project_id)]),
@@ -398,9 +401,7 @@ def insights_flow_mrs(
                 "project_id": repo.id,
                 "path_with_namespace": repo.path_with_namespace,
                 "target_branch": f.mr.target_branch,
-                "web_url": (
-                    f"{urls[repo.id]}/-/merge_requests/{f.mr.iid}" if repo.id in urls else None
-                ),
+                "web_url": (web_link(urls[repo.id], "mr", f.mr.iid) if repo.id in urls else None),
                 "opened_at": f.mr.opened_at.isoformat() if f.mr.opened_at else None,
                 "merged_at": f.mr.merged_at.isoformat() if f.mr.merged_at else None,
                 "size": f.mr.size,

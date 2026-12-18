@@ -54,6 +54,7 @@ from app.api.routers.closures import (
     start_check,
 )
 from app.api.security import Principal
+from app.collector.clients import make_client
 from app.collector.gitlab.client import GitLabClient, GitLabError
 from app.collector.sync import Enqueuer
 from app.config import Settings, get_settings
@@ -124,7 +125,8 @@ class RateStore(Protocol):
 def _gitlab(connection: Connection) -> GitLabClient:
     """A client for an interactive call: short timeout, few retries, short Retry-After waits
     (the dev is waiting; `verify_pushed` adds an overall deadline)."""
-    return GitLabClient(
+    return make_client(
+        connection.kind,
         connection.base_url,
         secret_box().decrypt(connection.token_encrypted),
         timeout=GITLAB_TIMEOUT_S,

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, case, exists, func, literal, or_, select
 from sqlalchemy.orm import Session
 
+from app.collector.links import Target, repo_url, web_link
 from app.dpi.labels import blocked
 from app.dpi.metrics import (
     CommentFact,
@@ -109,12 +110,17 @@ def classify_rule(body: str | None) -> str:
     return "other"
 
 
+DPI_TARGETS: dict[str, Target] = {"merge_requests": "mr", "issues": "issue", "commit": "commit"}
+
+
 def web_root(session: Session, project: Project | None) -> str | None:
     """The repo's GitLab web root (connection base URL + path)."""
     if project is None or project.connection_id is None:
         return None
-    base = session.scalar(select(Connection.base_url).where(Connection.id == project.connection_id))
-    return f"{base.rstrip('/')}/{project.path_with_namespace}" if base else None
+    row = session.execute(
+        select(Connection.base_url, Connection.kind).where(Connection.id == project.connection_id)
+    ).first()
+    return repo_url(row[0], project.path_with_namespace, row[1]) if row and row[0] else None
 
 
 def author_hours(
@@ -205,7 +211,7 @@ class Loader:
         if pid not in self._roots:
             self._roots[pid] = web_root(self.s, self.project(pid))
         root = self._roots[pid]
-        return f"{root}/-/{kind}/{ref}" if root else None
+        return web_link(root, DPI_TARGETS.get(kind, "commit"), ref)
 
     def primary_sets(self) -> dict[int, int]:
         """dự án -> its primary criteria set (spec 22)."""

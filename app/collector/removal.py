@@ -16,7 +16,7 @@ from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.collector.gitlab.client import GitLabError
-from app.collector.sync import WEBHOOK_PATH, client_factory
+from app.collector.sync import client_factory, webhook_path
 from app.models import (
     Commit,
     CommitFile,
@@ -148,7 +148,6 @@ def remove_webhook_job(connection_id: int, external_id: int, base_url: str) -> d
     from app.crypto import secret_box
     from app.db import get_sessionmaker
 
-    url = base_url.rstrip("/") + WEBHOOK_PATH
     removed = 0
     with get_sessionmaker()() as session:
         readded = session.scalar(
@@ -161,6 +160,7 @@ def remove_webhook_job(connection_id: int, external_id: int, base_url: str) -> d
         connection = session.get(Connection, connection_id)
         if connection is None:
             return {"removed": 0, "reason": "connection not found"}
+        url = base_url.rstrip("/") + webhook_path(connection.kind)
         try:
             with client_factory(secret_box())(connection) as client:
                 for hook in client.project_hooks(external_id):

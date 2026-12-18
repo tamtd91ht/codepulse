@@ -26,7 +26,7 @@ Team dùng GitLab (Cloud hoặc self-hosted). Cần biết: ai commit gì, chấ
 - [ ] **F12** Kèm metric quy trình: PR review time, PR size, review rounds, build success rate.
 
 ## Ngoài phạm vi (v1)
-- GitHub/Bitbucket (thiết kế collector dạng plugin để mở rộng sau).
+- Bitbucket (thiết kế collector dạng plugin để mở rộng sau). GitHub: đã có từ task 6.4 (34).
 - Tự động sửa code.
 - Xếp hạng lương/thưởng tự động.
 

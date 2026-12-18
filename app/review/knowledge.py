@@ -1436,23 +1436,7 @@ def claude_tree_sha(client: GitLabClient, project_external_id: int, ref: str) ->
     """The git tree id of `.claude/` at `ref`, paging through the root listing (GitLab caps a
     page at 100 entries and the folder sorts after lowercase names); None when the repo has no
     such folder or GitLab does not answer. Used to tell a stale RK from a current one."""
-    for page in range(1, TREE_MAX_PAGES + 1):
-        try:
-            entries = client.get(
-                f"/projects/{project_external_id}/repository/tree",
-                {"ref": ref, "per_page": TREE_PAGE, "page": page},
-            )
-        except GitLabError:
-            return None
-        if not isinstance(entries, list):
-            return None
-        for entry in entries:
-            if (
-                isinstance(entry, dict)
-                and entry.get("name") == ".claude"
-                and entry.get("type") == "tree"
-            ):
-                return str(entry.get("id") or "") or None
-        if len(entries) < TREE_PAGE:
-            return None
-    return None
+    try:
+        return client.root_tree_id(project_external_id, ref, ".claude", TREE_MAX_PAGES)
+    except GitLabError:
+        return None

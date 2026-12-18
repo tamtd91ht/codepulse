@@ -21,6 +21,7 @@ from app.api.access import review_repo, sees_work
 from app.api.deps import get_queue, get_session
 from app.api.schemas import ActivityItem, ActivityOut, LiveReviewOut
 from app.api.security import Principal, require
+from app.collector.links import kind_of, repo_url, tagged, web_link
 from app.db import get_redis
 from app.models import Account, Commit, Connection, MergeRequest, Project, Review, User
 from app.review.progress import ProgressReader, RedisProgress, queued_reviews
@@ -258,23 +259,21 @@ def _projects(session: Session, ids: set[int]) -> dict[int, ProjectRow]:
     if not ids:
         return {}
     rows = session.execute(
-        select(Project, Connection.base_url)
+        select(Project, Connection.base_url, Connection.kind)
         .outerjoin(Connection, Connection.id == Project.connection_id)
         .where(Project.id.in_(ids), Project.tracked)
     ).all()
-    return {p.id: (p, base) for p, base in rows}
+    return {p.id: (p, tagged(base, kind) if base else None) for p, base, kind in rows}
 
 
 def _web_url(project: ProjectRow, kind: str, ref: str) -> str | None:
-    if not project[1]:
+    base = project[1]
+    if not base:
         return None
+    repo = repo_url(base, project[0].path_with_namespace, kind_of(base))
     if kind == "knowledge":
-        path = f"/-/tree/{ref}" if ref else ""
-    elif kind == "mr":
-        path = f"/-/merge_requests/{ref}"
-    else:
-        path = f"/-/commit/{ref}"
-    return f"{project[1]}/{project[0].path_with_namespace}{path}"
+        return web_link(repo, "tree", ref) if ref else repo
+    return web_link(repo, "mr" if kind == "mr" else "commit", ref)
 
 
 def _resolve_queued(session: Session, items: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.collector.links import repo_url, web_link
 from app.insights import INSIGHTS_VERSION
 from app.insights.flow import STAGES, Flow, flow, size_bucket
 from app.insights.load import (
@@ -67,9 +68,7 @@ def _mr_row(f: Flow, repos: dict[int, Project], urls: dict[int, str]) -> dict[st
         "project_id": f.mr.project_id,
         "path_with_namespace": repo.path_with_namespace if repo else None,
         "web_url": (
-            f"{urls[f.mr.project_id]}/-/merge_requests/{f.mr.iid}"
-            if f.mr.project_id in urls
-            else None
+            web_link(urls[f.mr.project_id], "mr", f.mr.iid) if f.mr.project_id in urls else None
         ),
         "merged_at": f.mr.merged_at.isoformat() if f.mr.merged_at else None,
         "size": f.mr.size,
@@ -226,7 +225,7 @@ def _direct_commits(
                 "sha": sha,
                 "project_id": pid,
                 "path_with_namespace": repos[pid].path_with_namespace if pid in repos else None,
-                "web_url": f"{urls[pid]}/-/commit/{sha}" if pid in urls else None,
+                "web_url": web_link(urls[pid], "commit", sha) if pid in urls else None,
                 "title": (message or "").strip().splitlines()[0][:200] if message else None,
                 "authored_at": at.isoformat() if at else None,
             }
@@ -271,11 +270,15 @@ def build(
 ) -> dict[str, Any]:
     lo, hi = month_bounds(period_start, tz)
     repos = {r.id: r for r in session.scalars(select(Project))}
-    bases = {c.id: c.base_url.rstrip("/") for c in session.scalars(select(Connection))}
-    urls = {
-        r.id: f"{bases[r.connection_id]}/{r.path_with_namespace}"
+    connections = {c.id: c for c in session.scalars(select(Connection))}
+    urls: dict[int, str] = {
+        r.id: repo_url(
+            connections[r.connection_id].base_url,
+            r.path_with_namespace,
+            connections[r.connection_id].kind,
+        )
         for r in repos.values()
-        if r.connection_id in bases
+        if r.connection_id in connections
     }
     # Every MR merged in the month: theirs, those they reviewed, and the repo's pickup p75.
     if flows is None:

@@ -47,6 +47,7 @@ from app.api.schemas import (
     encode_cursor_text,
 )
 from app.api.security import CurrentPrincipal, Principal, require
+from app.collector.links import Target, repo_url, web_link
 from app.collector.sync import Enqueuer
 from app.config import Settings, get_settings
 from app.identity.attribution import Attribution, attribute_reviews, rebuild_after_commit
@@ -138,17 +139,19 @@ def _range(
 def _target(session: Session, review: Review) -> tuple[Project | None, str | None, str]:
     """Project, GitLab web URL and a short label for a review's MR or commit."""
     project = review_repo(session, review)
+    path: tuple[Target, str | int] | None
     if review.mr_id is not None:
         mr = session.get(MergeRequest, review.mr_id)
-        label, path = (f"MR !{mr.iid}", f"/-/merge_requests/{mr.iid}") if mr else ("MR", None)
+        label, path = (f"MR !{mr.iid}", ("mr", mr.iid)) if mr else ("MR", None)
     else:
         sha = review.commit_sha or ""
-        label, path = f"commit {sha[:8]}", f"/-/commit/{sha}"
+        label, path = f"commit {sha[:8]}", ("commit", sha)
     url = None
     if project and path:
         connection = session.get(Connection, project.connection_id)
         if connection:
-            url = f"{connection.base_url}/{project.path_with_namespace}{path}"
+            repo = repo_url(connection.base_url, project.path_with_namespace, connection.kind)
+            url = web_link(repo, path[0], path[1])
     return project, url, label
 
 

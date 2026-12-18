@@ -600,10 +600,7 @@ def create_branch(
     try:
         with client_factory(secret_box())(connection) as client:
             if not client.branch_exists(project.external_id, name):
-                client.post(
-                    f"/projects/{project.external_id}/repository/branches",
-                    {"branch": name, "ref": ref},
-                )
+                client.create_branch(project.external_id, name, ref)
     except GitLabError as exc:
         raise HTTPException(502, f"GitLab không tạo được nhánh: {exc}") from None
     got = link(session, task, "branch", project.id, branch=name, manual=True, linked_by=user_id)

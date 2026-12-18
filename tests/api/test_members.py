@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import Account, AuditLog, BusinessProject, Project, User
+from app.models import Account, AuditLog, BusinessProject, Connection, Project, User
 from tests.api.conftest import World
 
 pytestmark = pytest.mark.integration
@@ -411,3 +411,35 @@ def test_nothing_is_saved_and_the_admin_is_told_why(
     assert res.status_code == 502
     assert "không đủ quyền" in res.json()["detail"] and "Chưa lưu gì" in res.json()["detail"]
     assert db_session.scalars(select(Account).where(Account.external_key == "13")).first() is None
+
+
+def test_members_are_never_imported_through_github(
+    client: TestClient, members_world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/34 §1: a GitHub user id as a `gitlab_user` account would sign the GitLab user
+    with the same number in as that person."""
+    world = members_world
+    connection = db_session.get(Connection, world.project.connection_id)
+    assert connection is not None
+    connection.kind = "github"
+    db_session.flush()
+    admin = as_user(world.admin)
+    with respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        listed = client.get(f"/api/v1/projects/{world.project.id}/gitlab-members", headers=admin)
+        looked = client.get(
+            "/api/v1/gitlab-members/lookup",
+            params={"q": "an", "connection_id": connection.id},
+            headers=admin,
+        )
+        choice = {
+            "gitlab_id": 11,
+            "connection_id": connection.id,
+            "action": "link",
+            "user_id": world.an.id,
+        }
+        imported = client.post(
+            "/api/v1/gitlab-members/import", json={"members": [choice]}, headers=admin
+        )
+    assert (listed.status_code, looked.status_code, imported.status_code) == (400, 400, 400)
+    assert not db_session.scalars(select(Account).where(Account.external_key == "11")).all()

@@ -31,6 +31,7 @@ from app.api.security import Principal, load_principal
 from app.collector.gitlab.client import GitLabError
 from app.collector.sync import SYNC_JOB_TIMEOUT, ClientFactory, Enqueuer
 from app.config import Settings
+from app.identity.platform import PLATFORM_KINDS, project_platform_kind
 from app.models import (
     Account,
     BusinessProject,
@@ -682,7 +683,7 @@ class BotService:
         if word.startswith("@") or "@" not in word:
             account = self._s.scalars(
                 select(Account).where(
-                    Account.kind == "gitlab_user",
+                    Account.kind.in_(PLATFORM_KINDS),
                     func.lower(Account.display_name) == bare.casefold(),
                     Account.user_id.is_not(None),
                 )
@@ -879,7 +880,7 @@ class BotService:
             head = str(info.get("sha") or head or "")
             title = str(info.get("title") or title or "")
             if author is None:
-                author = self._gitlab_author(info)
+                author = self._gitlab_author(info, project)
         if not head:
             raise Denied(
                 f"Không thấy MR !{iid} trong <code>{esc(project.path_with_namespace)}</code>."
@@ -1171,21 +1172,20 @@ class BotService:
             return None
         try:
             with self._make_client(connection) as client:
-                info = client.get(f"/projects/{project.external_id}/repository/commits/{sha}")
+                info = client.commit(project.external_id, sha)
         except GitLabError as exc:
             if exc.status_code == 404:
                 return None
             raise
         return info if isinstance(info, dict) else None
 
-    def _gitlab_author(self, info: dict[str, Any]) -> int | None:
+    def _gitlab_author(self, info: dict[str, Any], project: Project) -> int | None:
         author = info.get("author") or {}
         if not author.get("id"):
             return None
+        kind = project_platform_kind(self._s, project)
         account = self._s.scalars(
-            select(Account).where(
-                Account.kind == "gitlab_user", Account.external_key == str(author["id"])
-            )
+            select(Account).where(Account.kind == kind, Account.external_key == str(author["id"]))
         ).first()
         return account.user_id if account else None
 
@@ -1563,12 +1563,13 @@ class BotService:
                 log.warning("picker: gitlab mrs failed", extra={"status": exc.status_code})
         items: list[Item] = []
         if raw:
+            platform = project_platform_kind(self._s, project)
             for m in raw:
                 head = str(m.get("sha") or "")
                 author = m.get("author") or {}
                 account = self._s.scalars(
                     select(Account).where(
-                        Account.kind == "gitlab_user", Account.external_key == str(author.get("id"))
+                        Account.kind == platform, Account.external_key == str(author.get("id"))
                     )
                 ).first()
                 uid = account.user_id if account else None

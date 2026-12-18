@@ -93,6 +93,8 @@ class ConnectionOut(ORM):
 
 class ConnectionIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    # docs/specs/34: the source; fixed once made (its repos and accounts belong to it).
+    kind: Literal["gitlab", "github"] = "gitlab"
     base_url: HttpUrl
     token: str = Field(min_length=8)
     webhook_secret: str | None = Field(default=None, min_length=16)

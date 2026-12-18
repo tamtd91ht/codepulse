@@ -97,6 +97,7 @@ from app.logging import configure_logging, request_id_var
 from app.mcp.server import mcp_http
 from app.monitoring import CodePulseCollector
 from app.usage import UsageContext
+from app.webhook.github import router as github_webhook_router
 from app.webhook.router import router as webhook_router
 
 
@@ -128,6 +129,7 @@ app = FastAPI(title="CodePulse", version="0.1.0", lifespan=lifespan)
 # docs/specs/26: MCP for Claude Code (Streamable HTTP, personal access tokens only).
 app.router.routes.append(Route("/mcp", endpoint=mcp_http, include_in_schema=False))
 app.include_router(webhook_router, prefix="/api/v1")
+app.include_router(github_webhook_router, prefix="/api/v1")
 for api_router in (
     auth.router,
     admin.router,

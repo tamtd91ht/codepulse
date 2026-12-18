@@ -21,6 +21,7 @@ from app.api.access import team_reach, whole_projects, work_scope
 from app.api.routers.closures import parse_commit, quota
 from app.api.routers.reviews import _visible_review
 from app.api.security import Principal
+from app.collector.links import repo_url
 from app.models import (
     Account,
     BusinessProject,
@@ -681,17 +682,18 @@ def _latest_requests(session: Session, ids: list[int]) -> dict[int, FindingClosu
 
 
 def repo_urls(session: Session, projects: list[Project | None]) -> dict[int, str]:
-    """project id -> its GitLab web URL (the connection's base URL, never its token)."""
+    """project id -> its web URL (the connection's base URL, never its token), as a `WebUrl`
+    that knows whether it is GitLab or GitHub (app/collector/links.py)."""
     known = {p.id: p for p in projects if p is not None}
     wanted = {p.connection_id for p in known.values() if p.connection_id is not None}
     if not wanted:
         return {}
     rows = session.execute(
-        select(Connection.id, Connection.base_url).where(Connection.id.in_(wanted))
+        select(Connection.id, Connection.base_url, Connection.kind).where(Connection.id.in_(wanted))
     ).all()
-    bases = {int(cid): str(url) for cid, url in rows}
+    bases = {int(cid): (str(url), kind) for cid, url, kind in rows}
     return {
-        pid: f"{bases[p.connection_id].rstrip('/')}/{p.path_with_namespace}"
+        pid: repo_url(bases[p.connection_id][0], p.path_with_namespace, bases[p.connection_id][1])
         for pid, p in known.items()
         if p.connection_id in bases
     }

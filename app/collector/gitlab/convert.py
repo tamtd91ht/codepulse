@@ -23,6 +23,7 @@ from app.collector.gitlab.extract import (
     review_rounds,
 )
 from app.dpi.labels import label_fields
+from app.identity.platform import project_platform_kind
 from app.jira.commit_links import commit_keys, link_commits
 from app.jira.links import link_merge_requests
 from app.jira.settings import JIRA_ID_OFFSET
@@ -60,11 +61,19 @@ def _loc(files: list[GlFileStat], ignore: list[str]) -> tuple[int, int, int]:
 
 
 class Converter:
-    def __init__(self, session: Session, project: Project, ignore_paths: list[str]) -> None:
+    def __init__(
+        self,
+        session: Session,
+        project: Project,
+        ignore_paths: list[str],
+        account_kind: str | None = None,
+    ) -> None:
         self._session = session
         self._project = project
         self._ignore = ignore_paths
         self._accounts: dict[tuple[str, str], int] = {}
+        # docs/specs/34 §2.3: the users of a GitHub repo are `github_user` accounts.
+        self._account_kind = account_kind or project_platform_kind(session, project)
 
     # -- accounts ----------------------------------------------------------------------------
 
@@ -102,7 +111,7 @@ class Converter:
         return self._accounts[key]
 
     def gitlab_account(self, user: GlUser) -> int:
-        return self.account_id("gitlab_user", str(user.id), user.username)
+        return self.account_id(self._account_kind, str(user.id), user.username)
 
     def email_account(self, email: str, name: str | None) -> int | None:
         return self.account_id("git_email", email, name) if email else None

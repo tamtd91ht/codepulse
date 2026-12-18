@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.collector.github.client import web_url as github_web_url
 from app.collector.gitlab.client import GitLabError
 from app.collector.gitlab.convert import backfill_commit_files
 from app.collector.sync import ClientFactory, client_factory, register_webhook, sync_project
@@ -20,6 +21,7 @@ from app.config import get_settings
 from app.crypto import SecretBox, secret_box
 from app.identity.autolink import unmapped_accounts
 from app.identity.csv_import import CsvImportError, import_identity
+from app.identity.platform import other_github_host
 from app.models import Connection, Project, ReviewFinding
 from app.permissions import snapshot as permission_snapshot
 from app.reporting import review_metrics
@@ -63,10 +65,17 @@ def connections_add(
     url: str,
     token: str,
     secret: str | None,
+    kind: str = "gitlab",
 ) -> Connection:
+    base_url = url.rstrip("/")
+    if kind == "github":
+        base_url = github_web_url(base_url)  # docs/specs/34: the web address, not the API
+        if other := other_github_host(session, base_url):
+            raise CliError(f"a GitHub connection to {other} exists: one GitHub host only")
     connection = Connection(
         name=name,
-        base_url=url.rstrip("/"),
+        kind=kind,
+        base_url=base_url,
         token_encrypted=box.encrypt(token),
         webhook_secret_encrypted=box.encrypt(secret or secrets.token_urlsafe(32)),
     )
@@ -267,6 +276,7 @@ def build_parser() -> argparse.ArgumentParser:
     add = conn.add_parser("add", help="register a GitLab instance")
     add.add_argument("--name", default="gitlab")
     add.add_argument("--url", required=True)
+    add.add_argument("--kind", choices=["gitlab", "github"], default="gitlab")
     add.add_argument("--token", required=True, help="bot token: read_api (+ api to comment)")
     add.add_argument("--webhook-secret", help="default: a random secret")
     conn.add_parser("list")
@@ -386,7 +396,9 @@ def run(
         case ("permissions-snapshot-diff", None):
             return permissions_snapshot_diff(out, args.before, args.after)
         case ("connections", "add"):
-            connections_add(session, box, out, args.name, args.url, args.token, args.webhook_secret)
+            connections_add(
+                session, box, out, args.name, args.url, args.token, args.webhook_secret, args.kind
+            )
         case ("connections", "list"):
             connections_list(session, out)
         case ("connections", "rotate"):

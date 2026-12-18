@@ -59,7 +59,8 @@ def parse_repo_ref(text: str) -> RepoRef:
         path = _clean_path(parts.path)
         if "/" not in path:
             raise RepoRefError("link phải trỏ tới một repo, dạng https://gitlab…/group/repo")
-        return RepoRef(parts.hostname.lower(), None, path, url_path)
+        host = parts.hostname.lower()
+        return RepoRef("github.com" if host == "www.github.com" else host, None, path, url_path)
     path = _clean_path(raw)
     if "/" not in path or " " in path:
         raise RepoRefError("nhập link GitLab, đường dẫn dạng group/repo hoặc project ID")
@@ -70,7 +71,10 @@ def parse_repo_ref(text: str) -> RepoRef:
 
 def _base(connection: Connection) -> tuple[str, str]:
     parts = urlsplit(connection.base_url)
-    return (parts.hostname or "").lower(), parts.path.rstrip("/")
+    host = (parts.hostname or "").lower()
+    if connection.kind == "github" and host in ("www.github.com", "api.github.com"):
+        host = "github.com"
+    return host, parts.path.rstrip("/")
 
 
 def resolve_repo_ref(
@@ -92,7 +96,9 @@ def resolve_repo_ref(
             raise RepoRefError(
                 "có nhiều kết nối GitLab: chọn kết nối, hoặc dán link đầy đủ của repo"
             )
-        return connection, ref.external_id if ref.external_id is not None else ref.path or ""
+        if ref.external_id is not None:
+            return connection, ref.external_id
+        return connection, _repo_path(connection, ref.path or "")
 
     candidates = [c for c in ([chosen] if chosen else connections) if _base(c)[0] == ref.host]
     if not candidates:
@@ -102,7 +108,7 @@ def resolve_repo_ref(
     if ref.ssh:
         if len(candidates) > 1 and chosen is None:
             raise RepoRefError(f"có {len(candidates)} kết nối tới {ref.host}: chọn một kết nối")
-        return candidates[0], ref.path or ""
+        return candidates[0], _repo_path(candidates[0], ref.path or "")
     # A GitLab served under a sub-path (https://host/gitlab): drop that prefix from the link.
     best = max(candidates, key=lambda c: len(_base(c)[1]) if _url_under(ref, c) else -1)
     if not _url_under(ref, best):
@@ -114,7 +120,14 @@ def resolve_repo_ref(
     path = _clean_path(ref.url_path[len(prefix) :])
     if "/" not in path:
         raise RepoRefError("link phải trỏ tới một repo, dạng https://gitlab…/group/repo")
-    return best, path
+    return best, _repo_path(best, path)
+
+
+def _repo_path(connection: Connection, path: str) -> str:
+    """A GitHub link names the repo in its first two parts (`owner/repo/pull/7`)."""
+    if connection.kind == "github":
+        return "/".join(path.split("/")[:2])
+    return path
 
 
 def _url_under(ref: RepoRef, connection: Connection) -> bool:

@@ -67,6 +67,8 @@ from app.api.security import (
     require,
     require_setup,
 )
+from app.collector.clients import make_client
+from app.collector.github.client import web_url as github_web_url
 from app.collector.gitlab.client import GitLabClient, GitLabError
 from app.collector.gitlab.repo_ref import RepoRefError, parse_repo_ref, resolve_repo_ref
 from app.collector.removal import REMOVAL_JOB_TIMEOUT, confirmation_phrase, remove_projects
@@ -81,6 +83,7 @@ from app.config import Settings, get_settings
 from app.crypto import SecretBox
 from app.identity.attribution import Attribution, attribute_reviews, rebuild_after_commit
 from app.identity.autolink import unmapped_accounts
+from app.identity.platform import other_github_host
 from app.models import (
     Account,
     AuditLog,
@@ -254,9 +257,19 @@ def create_connection(
     session: SessionDep,
     box: Annotated[SecretBox, Depends(get_secret_box)],
 ) -> Connection:
+    base_url = str(body.base_url).rstrip("/")
+    if body.kind == "github":
+        base_url = github_web_url(base_url)  # api.github.com / …/api/v3 -> the web address
+        if other := other_github_host(session, base_url):
+            raise HTTPException(
+                409,
+                f"Đã có kết nối GitHub tới {other}: mỗi hệ thống chỉ nối một máy chủ GitHub "
+                "(tài khoản GitHub được nhận theo id, chỉ duy nhất trên một máy chủ).",
+            )
     connection = Connection(
         name=body.name,
-        base_url=str(body.base_url).rstrip("/"),
+        kind=body.kind,
+        base_url=base_url,
         token_encrypted=box.encrypt(body.token),
         webhook_secret_encrypted=box.encrypt(body.webhook_secret or secrets.token_urlsafe(32)),
     )
@@ -284,10 +297,13 @@ def update_connection(
     if body.token is not None:
         # Check the new token before replacing the old one: the operator revokes the old token next.
         try:
-            with GitLabClient(connection.base_url, body.token, max_retries=1) as client:
+            with make_client(
+                connection.kind, connection.base_url, body.token, max_retries=1
+            ) as client:
                 client.current_user()
         except GitLabError as exc:
-            raise HTTPException(422, f"GitLab rejected the token ({exc})") from None
+            source = "GitHub" if connection.kind == "github" else "GitLab"
+            raise HTTPException(422, f"{source} rejected the token ({exc})") from None
         connection.token_encrypted = box.encrypt(body.token)
     audit(
         session,
@@ -700,7 +716,7 @@ def set_review_branch(
     checked = bool(value) and value != ALL_BRANCHES and len(projects) <= BRANCH_CHECK_MAX
     # What the GitLab check needs, read now: it runs after the commit, with no DB connection
     # or row lock held while GitLab answers.
-    targets: list[tuple[str, str, int, str]] = []
+    targets: list[tuple[str, str, str, int, str]] = []
     if checked:
         connections = {
             c.id: c
@@ -709,7 +725,7 @@ def set_review_branch(
             )
         }
         targets = [
-            (c.base_url, c.token_encrypted, p.external_id, p.path_with_namespace)
+            (c.kind, c.base_url, c.token_encrypted, p.external_id, p.path_with_namespace)
             for p in projects
             if (c := connections.get(p.connection_id or 0)) is not None
         ]
@@ -733,23 +749,23 @@ def set_review_branch(
 
 
 def _without_branch(
-    box: SecretBox, targets: list[tuple[str, str, int, str]], branch: str
+    box: SecretBox, targets: list[tuple[str, str, str, int, str]], branch: str
 ) -> list[str]:
     """Paths of the repos where GitLab has no branch with exactly this name. A repo GitLab does
     not answer for is not reported; the whole check stops at BRANCH_CHECK_BUDGET_S."""
     missing: list[str] = []
     deadline = monotonic() + BRANCH_CHECK_BUDGET_S
-    by_connection: dict[tuple[str, str], list[tuple[int, str]]] = {}
-    for base_url, token, external_id, path in targets:
-        by_connection.setdefault((base_url, token), []).append((external_id, path))
-    for (base_url, token), items in by_connection.items():
+    by_connection: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
+    for kind, base_url, token, external_id, path in targets:
+        by_connection.setdefault((kind, base_url, token), []).append((external_id, path))
+    for (kind, base_url, token), items in by_connection.items():
         for external_id, path in items:
             remaining = deadline - monotonic()
             if remaining <= 0:
                 return missing
             # Short and without retries: this runs inside an admin's request.
-            with GitLabClient(
-                base_url, box.decrypt(token), timeout=min(5.0, remaining), max_retries=0
+            with make_client(
+                kind, base_url, box.decrypt(token), timeout=min(5.0, remaining), max_retries=0
             ) as client:
                 try:
                     if not client.branch_exists(external_id, branch):
@@ -1746,8 +1762,9 @@ def sync_team_gitlab(
     if not team.gitlab_group_path:
         raise HTTPException(409, "team chưa gắn nhóm GitLab")
 
-    def make_client(connection: Connection) -> GitLabClient:
-        return GitLabClient(
+    def team_client(connection: Connection) -> GitLabClient:
+        return make_client(
+            connection.kind,
             connection.base_url,
             box.decrypt(connection.token_encrypted),
             timeout=15.0,
@@ -1755,7 +1772,7 @@ def sync_team_gitlab(
             max_retry_after=10.0,
         )
 
-    outcome = sync_team(session, team_id, make_client, actor_user_id=principal.user_id)
+    outcome = sync_team(session, team_id, team_client, actor_user_id=principal.user_id)
     if outcome is None:  # unlinked while GitLab was read
         raise HTTPException(409, "team chưa gắn nhóm GitLab")
     session.commit()

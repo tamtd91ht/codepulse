@@ -59,6 +59,7 @@ from app.api.deps import get_queue, get_session
 from app.api.routers.reviews import _visible_review
 from app.api.schemas import ORM
 from app.api.security import CurrentPrincipal, Principal, require
+from app.collector.links import kind_of, repo_url
 from app.config import Settings, get_settings
 from app.models import (
     BusinessProject,
@@ -1338,6 +1339,7 @@ def list_closures(
                     "id": project.id,
                     "path": project.path_with_namespace,
                     "web_url": urls.get(project.id),
+                    "kind": kind_of(urls.get(project.id)),
                 }
                 if project
                 else None,
@@ -1369,11 +1371,11 @@ def _repo_web_urls(session: Session, projects: list[Project | None]) -> dict[int
         return {}
     wanted = {p.connection_id for p in known.values()}
     rows = session.execute(
-        select(Connection.id, Connection.base_url).where(Connection.id.in_(wanted))
+        select(Connection.id, Connection.base_url, Connection.kind).where(Connection.id.in_(wanted))
     ).all()
-    bases = {int(cid): str(url).rstrip("/") for cid, url in rows if url}
+    bases = {int(cid): (str(url), kind) for cid, url, kind in rows if url}
     return {
-        pid: f"{bases[p.connection_id]}/{p.path_with_namespace}"
+        pid: repo_url(bases[p.connection_id][0], p.path_with_namespace, bases[p.connection_id][1])
         for pid, p in known.items()
         if p.connection_id in bases
     }

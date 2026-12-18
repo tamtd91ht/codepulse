@@ -44,6 +44,7 @@ from app.api.schemas import (
     UserOut,
 )
 from app.api.security import CurrentPrincipal, Principal, guard_setup, require
+from app.collector.clients import make_client
 from app.collector.gitlab.client import GitLabClient, GitLabError
 from app.collector.gitlab.convert import Converter
 from app.collector.gitlab.extract import _commit as gl_commit
@@ -72,7 +73,8 @@ PEOPLE_ACTIVE_DAYS = 90
 
 
 def _client(box: SecretBox, connection: Connection) -> GitLabClient:
-    return GitLabClient(
+    return make_client(
+        connection.kind,
         connection.base_url,
         box.decrypt(connection.token_encrypted),
         timeout=REQUEST_TIMEOUT_S,

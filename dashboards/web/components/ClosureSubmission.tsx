@@ -7,6 +7,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { Icon } from "@/components/icons";
 import { dateTimeMin } from "@/lib/format";
 import type { ClosureListItem } from "@/lib/types";
+import { repoHostName, repoLink } from "@/lib/repoLinks";
 
 /** Did the author send anything worth opening: commits, a note, an argument, MCP details. */
 export function hasSubmission(c: ClosureListItem): boolean {
@@ -24,16 +25,25 @@ function summary(c: ClosureListItem): string {
   return parts.join(" · ") || "chi tiết";
 }
 
-/** One fixing commit: its full SHA (copyable as text) and, when the repo is known, a GitLab link. */
-export function CommitList({ shas, repoUrl }: { shas: string[]; repoUrl?: string | null }) {
+/** One fixing commit: its full SHA (copyable as text) and, when the repo is known, a link to it. */
+export function CommitList({
+  shas,
+  repoUrl,
+  repoKind,
+}: {
+  shas: string[];
+  repoUrl?: string | null;
+  /** gitlab | github (docs/specs/34); guessed from the URL when not given. */
+  repoKind?: string | null;
+}) {
   return (
     <ul className="closure-commits">
       {shas.map((sha) => (
         <li key={sha}>
           <code>{sha}</code>
           {repoUrl && (
-            <a href={`${repoUrl}/-/commit/${sha}`} target="_blank" rel="noreferrer noopener" className="small">
-              Mở trên GitLab <Icon name="external" size={12} />
+            <a href={repoLink(repoUrl, "commit", sha, repoKind)} target="_blank" rel="noreferrer noopener" className="small">
+              Mở trên {repoHostName(repoUrl, repoKind)} <Icon name="external" size={12} />
             </a>
           )}
         </li>

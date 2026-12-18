@@ -71,37 +71,38 @@ export function AddRepoFields({
   return (
     <>
       {connections.length === 0 && (
-        <p className="muted small">Chưa có kết nối GitLab: thêm một kết nối trước khi thêm repo.</p>
+        <p className="muted small">Chưa có kết nối GitLab / GitHub: thêm một kết nối trước khi thêm repo.</p>
       )}
       {connections.length > 1 && (
         <label className="adm-field">
-          <span className="small muted">Kết nối GitLab</span>
+          <span className="small muted">Kết nối</span>
           <select name="connection_id" defaultValue="">
             <option value="">Tự nhận theo link</option>
             {connections.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} ({c.base_url})
+                {c.name} ({c.kind === "github" ? "GitHub" : "GitLab"}, {c.base_url})
               </option>
             ))}
           </select>
         </label>
       )}
       <label className="adm-field">
-        <span className="small muted">Repo GitLab{optional ? " (tuỳ chọn)" : ""}</span>
+        <span className="small muted">Repo{optional ? " (tuỳ chọn)" : ""}</span>
         <textarea
           name="repos"
           rows={3}
           required={!optional}
           autoFocus={autoFocus}
           spellCheck={false}
-          placeholder={"https://gitlab.example.com/group/repo\ngroup/sub/repo\n1234"}
+          placeholder={"https://gitlab.example.com/group/repo\nhttps://github.com/owner/repo\ngroup/sub/repo\n1234"}
         />
       </label>
       <label className="inline-check">
-        <input name="webhook" type="checkbox" defaultChecked /> Đăng ký webhook GitLab cho repo mới
+        <input name="webhook" type="checkbox" defaultChecked /> Đăng ký webhook (GitLab / GitHub) cho repo mới
       </label>
       <p className="muted small">
-        Dán link repo (link merge request, nhánh hay clone URL cũng được), đường dẫn group/repo hoặc project ID; mỗi
+        Dán link repo (link merge request / pull request, nhánh hay clone URL cũng được), đường dẫn group/repo
+        (owner/repo với GitHub) hoặc project ID; mỗi
         repo một dòng. Repo đã có trong CodePulse sẽ được chuyển vào dự án này.
       </p>
     </>

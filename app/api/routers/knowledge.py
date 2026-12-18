@@ -21,6 +21,7 @@ from app.api.access import visible_repo
 from app.api.audit import audit
 from app.api.deps import get_queue, get_secret_box, get_session
 from app.api.security import Principal, require
+from app.collector.clients import make_client
 from app.collector.gitlab.client import GitLabClient, GitLabError
 from app.collector.sync import Enqueuer
 from app.crypto import SecretBox
@@ -82,7 +83,8 @@ def _manual_id(taken: set[str]) -> str:
 
 
 def _client(box: SecretBox, connection: Connection) -> GitLabClient:
-    return GitLabClient(
+    return make_client(
+        connection.kind,
         connection.base_url,
         box.decrypt(connection.token_encrypted),
         timeout=REQUEST_TIMEOUT_S,

@@ -58,6 +58,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, SessionTransaction
 
+from app.identity.platform import PLATFORM_KINDS
 from app.models import (
     Account,
     AppSetting,
@@ -2203,7 +2204,7 @@ def _review_requests(session: Session, now: datetime) -> int:
             for u in session.scalars(
                 select(Account.user_id).where(
                     Account.id.in_(accounts),
-                    Account.kind == "gitlab_user",
+                    Account.kind.in_(PLATFORM_KINDS),
                     Account.user_id.is_not(None),
                 )
             )

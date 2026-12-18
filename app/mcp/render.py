@@ -21,6 +21,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from app.collector.links import web_link
 from app.mcp.queries import FindingView, RequestView, finding_closed_as
 from app.models import FindingClosure, MergeRequest, Project, Review
 from app.review.prepare import redact
@@ -108,11 +109,11 @@ def code_allowed(project: Project | None, local_llm: bool = False) -> bool:
 
 
 def _mr_url(repo_url: str | None, mr: MergeRequest | None) -> str | None:
-    return f"{repo_url}/-/merge_requests/{mr.iid}" if repo_url and mr else None
+    return web_link(repo_url, "mr", mr.iid) if mr else None
 
 
 def _commit_url(repo_url: str | None, sha: str | None) -> str | None:
-    return f"{repo_url}/-/commit/{sha}" if repo_url and sha else None
+    return web_link(repo_url, "commit", sha) if sha else None
 
 
 def _first_line(text: str | None) -> str | None:

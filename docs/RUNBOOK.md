@@ -47,6 +47,15 @@ codepulse projects sync <id>
 Bật/tắt AI review, comment lên MR, cho phép gửi code ra LLM: dashboard → Admin → Dự án & Repo (bấm vào ô dự án để xem repo của nó, hoặc chuyển sang **Danh sách** để thao tác hàng loạt).
 Project có `allow_external_llm = false` **không được review** ở v1 (chưa có provider local).
 
+**Repo GitHub** (spec 34): thêm kết nối loại GitHub (Admin › Kết nối GitLab / GitHub, hoặc
+`codepulse connections add --kind github --url https://github.com --token <PAT>`; GitHub Enterprise:
+`--url https://github.company.vn`, API tự là `/api/v3`). Token: classic `repo` (+ `admin:repo_hook` để
+đăng ký webhook) hoặc fine-grained đọc Contents, Pull requests, Issues, Actions, Deployments, ghi Pull
+requests + Issues (comment lên PR) và Webhooks. Thêm repo bằng link `https://github.com/owner/repo` hoặc
+`owner/repo`; webhook trỏ về `/api/v1/webhooks/github` (secret của kết nối ký HMAC `X-Hub-Signature-256`).
+Giới hạn: chỉ sync commit nhánh mặc định và commit của PR; không có test report, incident chỉ theo nhãn;
+không bảo vệ nhánh / không đồng bộ team theo group (chỉ GitLab).
+
 ## 3. Xoay token / secret
 
 | Thứ cần xoay | Cách làm |

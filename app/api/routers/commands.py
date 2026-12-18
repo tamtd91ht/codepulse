@@ -25,6 +25,7 @@ from app.admin_settings import effective
 from app.api.audit import audit
 from app.api.deps import get_secret_box, get_session
 from app.api.security import Principal, require
+from app.collector.clients import make_client
 from app.collector.gitlab.client import GitLabClient
 from app.commands import catalog
 from app.commands.jobs import job_id, job_timeout_s
@@ -137,7 +138,8 @@ def _client(session: Session, box: SecretBox, connection_id: int | None) -> GitL
     connection = session.get(Connection, connection_id) if connection_id else None
     if connection is None:
         raise HTTPException(409, "repo has no GitLab connection")
-    return GitLabClient(
+    return make_client(
+        connection.kind,
         connection.base_url,
         box.decrypt(connection.token_encrypted),
         timeout=REQUEST_TIMEOUT_S,

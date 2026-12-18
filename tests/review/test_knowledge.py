@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from app.collector.gitlab.client import GitLabClient
 from app.models import ReviewKnowledge
 from app.review.discover import Doc, ProjectDocs
 from app.review.knowledge import (
@@ -480,6 +481,9 @@ class PagedTree:
         page, per_page = int(params["page"]), int(params["per_page"])
         self.pages.append(page)
         return self.entries[(page - 1) * per_page : page * per_page]
+
+    # The paging now lives on the client (docs/specs/34: GitHub answers it its own way).
+    root_tree_id = GitLabClient.root_tree_id
 
 
 def test_claude_tree_sha_pages_past_the_first_hundred_entries() -> None:
