@@ -1,0 +1,217 @@
+"""DocStudio (docs/specs/35): a dự án's versioned business knowledge, its imports, the documents
+generated from it (BRD, SRS, test cases, automation scripts), their comments, the BRD / SRS
+templates and the automation repos."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Numeric,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, deferred, mapped_column
+
+from app.models.base import Base, TimestampMixin
+
+IMPORT_STATUSES = (
+    "queued",
+    "fetching",
+    "writing",
+    "ready",  # the AI is done: the importer picks items
+    "review",  # sent to an approver
+    "applied",
+    "returned",  # the approver sent it back
+    "failed",
+    "discarded",
+)
+DOC_KINDS = ("brd", "srs", "testcases", "automation")
+DOC_STATUSES = ("queued", "writing", "running", "draft", "approved", "failed", "discarded")
+FRAMEWORKS = ("selenium_testng", "playwright_ts", "appium_wdio")
+
+
+class BizVersion(Base):
+    """One version of a dự án's knowledge: every item, whole (docs/specs/35 §3)."""
+
+    __tablename__ = "biz_versions"
+    __table_args__ = (UniqueConstraint("business_project_id", "number"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE"), index=True
+    )
+    number: Mapped[int]
+    items: Mapped[list[dict[str, Any]]] = deferred(mapped_column(JSONB, nullable=False))
+    item_count: Mapped[int] = mapped_column(server_default="0", default=0)
+    note: Mapped[str | None]
+    import_id: Mapped[int | None] = mapped_column(ForeignKey("biz_imports.id", ondelete="SET NULL"))
+    rollback_of: Mapped[int | None]  # the version number this one copies
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BizImport(TimestampMixin, Base):
+    """Business documents read by the AI into proposed items, picked, then approved (§4)."""
+
+    __tablename__ = "biz_imports"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','fetching','writing','ready','review','applied','returned',"
+            "'failed','discarded')",
+            name="status",
+        ),
+        Index("ix_biz_imports_bp_id", "business_project_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    status: Mapped[str] = mapped_column(server_default="queued")
+    # urls, files [{name, text}], images [ids of staged doc draft images], instruction
+    input: Mapped[dict[str, Any]] = deferred(mapped_column(JSONB, nullable=False))
+    sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # The proposed items with their label, reason, the matched item and the picks (§4).
+    items: Mapped[list[dict[str, Any]] | None] = deferred(mapped_column(JSONB))
+    summary: Mapped[str | None]
+    warnings: Mapped[list[str] | None] = mapped_column(JSONB)
+    base_version: Mapped[int | None]
+    applied_version: Mapped[int | None]
+    error: Mapped[str | None]
+    model: Mapped[str | None]
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None]
+
+
+class BizDoc(TimestampMixin, Base):
+    """A generated document: BRD, SRS, test cases or automation scripts (§5)."""
+
+    __tablename__ = "biz_docs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('brd','srs','testcases','automation')", name="kind"),
+        CheckConstraint(
+            "status IN ('queued','writing','running','draft','approved','failed','discarded')",
+            name="status",
+        ),
+        Index("ix_biz_docs_bp_id", "business_project_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str]
+    title: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default="queued")
+    scope: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("biz_docs.id", ondelete="SET NULL"))
+    instruction: Mapped[str | None]
+    target_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_automation_targets.id", ondelete="SET NULL")
+    )
+    body: Mapped[str | None] = deferred(mapped_column(String))  # brd / srs: Markdown
+    # testcases: {"cases": [...]}; automation: {"files": [{path, content}], "skipped": [...]}
+    result: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSONB))
+    warnings: Mapped[list[str] | None] = mapped_column(JSONB)
+    refs: Mapped[dict[str, str]] = mapped_column(JSONB, server_default="{}", default=dict)
+    base_version: Mapped[int | None]
+    error: Mapped[str | None]
+    model: Mapped[str | None]
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    command_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("command_runs.id", ondelete="SET NULL")
+    )
+    suite_id: Mapped[int | None] = mapped_column(ForeignKey("test_suites.id", ondelete="SET NULL"))
+    case_ids: Mapped[list[int]] = mapped_column(JSONB, server_default="[]", default=list)
+    mr_url: Mapped[str | None]
+    mr_branch: Mapped[str | None]
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    edited_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BizDocComment(Base):
+    __tablename__ = "biz_doc_comments"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("biz_docs.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    body: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BizTemplate(TimestampMixin, Base):
+    """An admin's BRD / SRS template: the shared one (no dự án) or one dự án's (§5)."""
+
+    __tablename__ = "biz_templates"
+    __table_args__ = (
+        CheckConstraint("kind IN ('brd','srs')", name="kind"),
+        # One shared template per kind, one per kind and dự án.
+        Index(
+            "uq_biz_templates_shared",
+            "kind",
+            unique=True,
+            postgresql_where=text("business_project_id IS NULL"),
+        ),
+        Index(
+            "uq_biz_templates_project",
+            "kind",
+            "business_project_id",
+            unique=True,
+            postgresql_where=text("business_project_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str]
+    business_project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    body: Mapped[str]
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class BizAutomationTarget(TimestampMixin, Base):
+    """A repo automation scripts go to, with the `.claude` command that writes them (§5)."""
+
+    __tablename__ = "biz_automation_targets"
+    __table_args__ = (
+        CheckConstraint(
+            "framework IN ('selenium_testng','playwright_ts','appium_wdio')", name="framework"
+        ),
+        CheckConstraint("command_source IN ('repo','shared')", name="command_source"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE"), index=True
+    )
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    name: Mapped[str]
+    framework: Mapped[str]
+    command: Mapped[str]
+    command_source: Mapped[str] = mapped_column(server_default="shared", default="shared")
+    target_branch: Mapped[str]  # the MR goes to it; never written directly
+    folder: Mapped[str]  # where the scripts go; only files under it are kept
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

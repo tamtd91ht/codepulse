@@ -13,6 +13,14 @@ from app.models.criteria import (
     ProjectCriteriaSet,
     ReviewCriteriaScore,
 )
+from app.models.docstudio import (
+    BizAutomationTarget,
+    BizDoc,
+    BizDocComment,
+    BizImport,
+    BizTemplate,
+    BizVersion,
+)
 from app.models.domain import (
     Commit,
     CommitFile,
@@ -136,6 +144,12 @@ __all__ = [
     "AssistantTurn",
     "AuditLog",
     "Base",
+    "BizAutomationTarget",
+    "BizDoc",
+    "BizDocComment",
+    "BizImport",
+    "BizTemplate",
+    "BizVersion",
     "BusinessProject",
     "CommandRun",
     "Commit",

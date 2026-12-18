@@ -536,6 +536,79 @@ class GitLabClient:
             f"/projects/{project_id}/repository/branches", {"branch": name, "ref": ref}
         )
 
+    def commit_files(
+        self,
+        project_id: int,
+        branch: str,
+        message: str,
+        files: dict[str, str],
+        *,
+        fresh: bool = False,
+    ) -> str:
+        """One commit on `branch` writing each file (created or replaced); returns its sha
+        (docs/specs/35 §5: DocStudio's automation scripts). `fresh`: the branch was just made,
+        so a folder listing per folder tells what exists instead of one request per file."""
+        actions = []
+        for path, content in sorted(files.items()):
+            exists = (
+                self._probably_exists(project_id, path, branch)
+                if fresh
+                else self.file_exists(project_id, path, branch)
+            )
+            actions.append(
+                {"action": "update" if exists else "create", "file_path": path, "content": content}
+            )
+        out = self.post(
+            f"/projects/{project_id}/repository/commits",
+            {"branch": branch, "commit_message": message, "actions": actions},
+        )
+        return str(out.get("id") or "")
+
+    def _probably_exists(self, project_id: int, path: str, branch: str) -> bool:
+        """On a fresh branch a file exists only if the target already had it: one tree read
+        of its folder tells, instead of one request per file."""
+        folder = path.rsplit("/", 1)[0] if "/" in path else ""
+        cache = self.__dict__.setdefault("_tree_cache", {})
+        key = (project_id, branch, folder)
+        if key not in cache:
+            try:
+                cache[key] = {
+                    str(e.get("path"))
+                    for e in self.paginate(
+                        f"/projects/{project_id}/repository/tree",
+                        {"path": folder, "ref": branch},
+                    )
+                }
+            except GitLabError as exc:
+                if exc.status_code != 404:
+                    raise
+                cache[key] = set()
+        return path in cache[key]
+
+    def find_merge_request(self, project_id: int, source: str, target: str) -> str:
+        """The open MR from `source` to `target`, if any (its web URL, else "")."""
+        found = self.get(
+            f"/projects/{project_id}/merge_requests",
+            {"source_branch": source, "target_branch": target, "state": "opened"},
+        )
+        return str(found[0].get("web_url") or "") if found else ""
+
+    def create_merge_request(
+        self, project_id: int, source: str, target: str, title: str, description: str
+    ) -> str:
+        """Opens an MR; returns its web URL."""
+        out = self.post(
+            f"/projects/{project_id}/merge_requests",
+            {
+                "source_branch": source,
+                "target_branch": target,
+                "title": title,
+                "description": description,
+                "remove_source_branch": True,
+            },
+        )
+        return str(out.get("web_url") or "")
+
     def file_raw(self, project_id: int, path: str, ref: str) -> str:
         encoded = quote(path, safe="")
         response = self.request(

@@ -154,6 +154,61 @@ Người & Team); token MCP / API cá nhân không bị ảnh hưởng.
 Hệ thống chỉ ghi thời gian, không ghi bạn đang xem trang nào hay gõ gì. Số liệu giữ 180 ngày, chỉ để giám sát:
 **không tính vào DPI hay bất kỳ điểm đánh giá nào**. Thời gian online không phải là thời gian làm việc.
 
+## 3e. DocStudio: kho nghiệp vụ, BRD / SRS, test case, script automation
+
+Menu **DocStudio** giữ một **kho nghiệp vụ** cho mỗi dự án (module → chức năng → quy tắc Rx / AC) và sinh tài
+liệu từ kho đó. Kho có phiên bản: mỗi lần duyệt là một phiên bản mới, xem lại được, so sánh được, không mất
+lịch sử.
+
+**Ai làm gì**
+- **QA / BA** (quyền *Dùng DocStudio*): import tài liệu, chọn mục, sinh BRD / SRS / test case / script, sửa
+  bản nháp, góp ý.
+- **Lead / BA / PM** (quyền *Duyệt DocStudio*): duyệt mục vào kho, xử lý mâu thuẫn, rollback kho, duyệt tài
+  liệu, đưa test case vào Testcase, tạo MR cho script.
+- **Admin** (quyền *Cấu hình DocStudio*): sửa mẫu BRD / SRS, khai báo repo automation.
+- Ai xem được tài liệu dự án thì xem được kho và tài liệu DocStudio của dự án đó.
+
+**1. Import nghiệp vụ** (tab *Import*)
+1. Thêm tối đa 5 nguồn: file (docx, pdf, xlsx, md, txt), link (wiki, GitLab, trang công khai), văn bản dán.
+   Có thể ghi chú cho AI, ví dụ "chỉ lấy module Thanh toán".
+2. AI tách nguồn thành mục và so với kho hiện có. Mỗi mục có một nhãn: **Mới**, **Thay đổi**, **Trùng**,
+   **Mâu thuẫn**. Mục đã có trong kho hiện kèm nội dung cũ để so sánh. AI có thể gắn nhãn sai: bạn đổi nhãn
+   được ở từng mục.
+3. Tick **Đưa vào kho** những mục muốn giữ rồi bấm **Gửi duyệt**.
+4. Người duyệt xem lại, chọn cách xử lý mục **Mâu thuẫn**: *Giữ bản cũ*, *Lấy bản mới* hoặc *Sửa tay*.
+   Bấm **Duyệt vào kho** để tạo phiên bản mới, hoặc **Trả lại** kèm ghi chú để người import chọn lại.
+
+Mục chỉ vào kho khi được duyệt. Mục *Trùng* được duyệt chỉ cập nhật nguồn.
+
+**2. Kho nghiệp vụ** (tab *Kho nghiệp vụ*): cây module / chức năng / quy tắc, mỗi mục ghi nguồn (file, trang
+/ mục). Ở *Lịch sử phiên bản*: **Xem** một phiên bản cũ, **So với bản trước** để thấy mục thêm / đổi / bỏ,
+**Rollback** (người duyệt) để tạo phiên bản mới giống phiên bản cũ.
+
+**3. Sinh tài liệu** (tab *Tài liệu*)
+- **BRD**: chọn module / chức năng (bỏ trống là cả kho). AI viết đúng khung mẫu (Mục đích, Phạm vi, Luồng,
+  User story, GUI, Acceptance Criteria, Quy tắc Rx, Câu hỏi mở). Mục mẫu bị thiếu hiện cảnh báo. Tải Word
+  (.docx) hoặc Markdown.
+- **SRS**: từ một BRD hoặc từ kho (chức năng, phi chức năng, API, dữ liệu, ràng buộc). Tải Word.
+- **Test case**: từ phạm vi kho, có thể kèm BRD / SRS. Mỗi ca có loại (Functional, Negative, Boundary,
+  UI/UX, Security, Performance), mức ưu tiên, bước, kết quả mong đợi và **Rx / AC** nó kiểm. Tải Excel / CSV.
+  Sau khi duyệt, bấm **Đưa vào Testcase** để tạo một bộ testcase mới trong module Testcase: mỗi ca có tag
+  loại và `rx:<mã>`, ở trạng thái *Đã duyệt* nếu bạn có quyền duyệt testcase, không thì *Chờ duyệt*.
+- **Script automation**: chọn một bộ test case **đã duyệt** và một repo automation. CodePulse chạy command
+  `.claude` của team trên repo đó (đưa test case và yêu cầu vào thư mục `.codepulse/docstudio/`). Script
+  command viết trong thư mục đích hiện ở tài liệu để xem. Người duyệt bấm **Duyệt** rồi **Tạo MR**: script
+  lên một nhánh mới `docstudio/…` và có Merge / Pull Request về nhánh đích. Nhánh đích không bao giờ bị ghi
+  thẳng.
+
+Mọi tài liệu sinh ra là **Nháp**. Người duyệt bấm **Duyệt**. Sửa một tài liệu đã duyệt thì nó về nháp và
+cần duyệt lại. **Sinh lại** tạo một bản mới từ kho hiện hành; bản cũ vẫn giữ để so.
+
+**4. Truy vết** (tab *Truy vết*): mỗi mục nghiệp vụ có những BRD, SRS, test case, script nào dựa vào. Khi một
+mục đổi hoặc bị bỏ khỏi kho, mọi tài liệu dựa vào nó hiện **Cần sinh lại**. Tick *Chỉ quy tắc chưa có test
+case* để thấy chỗ còn thiếu test.
+
+Giới hạn: mỗi người 20 lần chạy AI mỗi ngày (import và sinh tài liệu), 3 việc cùng lúc, tối đa 300 mục một
+lần import. Chi phí tính vào ngân sách LLM chung của tháng.
+
 ## 4. Bot Telegram (nếu dự án của bạn có)
 
 - Liên kết một lần: **Của tôi → Telegram → Tạo mã liên kết**, gửi `/link MÃ` cho bot. Gõ `/whoami` để kiểm tra.

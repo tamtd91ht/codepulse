@@ -12,7 +12,7 @@ import os
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -73,6 +73,34 @@ class Plan:
     shared_base_url: str
     kind: str = "gitlab"  # docs/specs/34: the connection's source
     shared_kind: str = "gitlab"
+    # docs/specs/35 §5: files written into the clone before the command runs (DocStudio's
+    # test cases and requirements), {relative path under INPUT_DIR: text}.
+    inputs: dict[str, str] = field(default_factory=dict)
+
+
+# Where a run's input files go in the clone; never handed back as a result.
+INPUT_DIR = ".codepulse"
+INPUT_MAX_BYTES = 5 * 1024 * 1024
+
+
+def write_inputs(work: Path, inputs: dict[str, str]) -> list[str]:
+    """Each input under `work/INPUT_DIR`; a path leaving that folder is refused (the caller
+    built them, but a path is never trusted)."""
+    root = (work / INPUT_DIR).resolve()
+    written: list[str] = []
+    total = 0
+    for rel, text in sorted(inputs.items()):
+        data = str(text).encode()
+        total += len(data)
+        if total > INPUT_MAX_BYTES:
+            raise workspace.WorkspaceError("file đầu vào quá lớn")
+        target = (root / rel).resolve()
+        if root not in target.parents:
+            raise workspace.WorkspaceError(f"đường dẫn đầu vào không hợp lệ: {rel[:80]}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        written.append(f"{INPUT_DIR}/{target.relative_to(root).as_posix()}")
+    return written
 
 
 def _now() -> datetime:
@@ -101,6 +129,12 @@ def _plan(session: Session, run: CommandRun, settings: Settings) -> Plan:
         raise RuntimeError("repo không còn")
     if project is not None and project.review_enabled is False:
         raise RuntimeError("repo đang tắt review: không gửi code của repo ra LLM")
+    if (
+        project is not None
+        and project.allow_external_llm is False
+        and (run.meta or {}).get("docstudio_doc")
+    ):
+        raise RuntimeError("repo không cho gửi code tới LLM bên ngoài")
     business = (
         session.get(BusinessProject, run.business_project_id) if run.business_project_id else None
     )
@@ -130,6 +164,11 @@ def _plan(session: Session, run: CommandRun, settings: Settings) -> Plan:
         shared_base_url=shared_base,
         kind=kind,
         shared_kind=shared_kind,
+        inputs={
+            str(k): str(v)
+            for k, v in dict((run.meta or {}).get("inputs") or {}).items()
+            if isinstance(k, str)
+        },
     )
 
 
@@ -283,6 +322,8 @@ def _execute(
         meta["git_history"] = keep_git
         meta["settings_dropped"] = workspace.sanitize_settings(work / ".claude")
         meta["sensitive_removed"] = workspace.drop_sensitive(work, settings.sensitive_paths)
+        if plan.inputs:  # before the snapshot: the inputs are not part of what comes back
+            meta["inputs"] = write_inputs(work, plan.inputs)
         before = workspace.snapshot(work)
         check_cancel()
         if settings.command_sandbox == "docker":

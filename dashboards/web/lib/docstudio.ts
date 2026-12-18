@@ -1,0 +1,296 @@
+/** DocStudio (docs/specs/35): the shapes the API returns and the labels shown for them. */
+
+export type ItemKind = "module" | "function" | "rule";
+export type Label = "new" | "changed" | "duplicate" | "conflict";
+export type Resolution = "keep_old" | "take_new" | "edited";
+export type DocKind = "brd" | "srs" | "testcases" | "automation";
+
+export interface KbItem {
+  key: string;
+  kind: ItemKind;
+  parent: string | null;
+  code: string | null;
+  title: string;
+  body: string;
+  source: { name: string; where: string };
+  hash: string;
+}
+
+export interface StudioProject {
+  id: number;
+  name: string;
+  can_use: boolean;
+  can_approve: boolean;
+  version: number | null;
+  item_count: number;
+}
+
+export interface StudioProjects {
+  projects: StudioProject[];
+  can_config: boolean;
+}
+
+export interface Kb {
+  version: number | null;
+  created_at: string | null;
+  created_by: string | null;
+  note: string | null;
+  current: number | null;
+  items: KbItem[];
+}
+
+export interface KbVersion {
+  number: number;
+  item_count: number;
+  note: string | null;
+  import_id: number | null;
+  rollback_of: number | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface Compare {
+  a: number;
+  b: number;
+  added: number;
+  removed: number;
+  changed: number;
+  changes: { key: string; change: "added" | "removed" | "changed"; before: KbItem | null; after: KbItem | null }[];
+}
+
+export interface Proposal extends KbItem {
+  id: number;
+  label: Label;
+  matches: string | null;
+  reason: string;
+  decision: "approve" | "skip" | null;
+  resolution: Resolution | null;
+  edited_body: string | null;
+  existing: { title: string; body: string; hash: string } | null;
+}
+
+export interface ImportBrief {
+  id: number;
+  status: string;
+  summary: string | null;
+  sources: { url: string | null; name: string | null; title: string | null; chars: number; error: string | null }[];
+  counts: Record<string, number>;
+  base_version: number | null;
+  applied_version: number | null;
+  error: string | null;
+  requested_by: string | null;
+  requested_at: string;
+  submitted_by: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_note: string | null;
+  running: boolean;
+}
+
+export interface ImportDetail extends ImportBrief {
+  items: Proposal[];
+  warnings: string[];
+  current_version: number | null;
+  can_edit: boolean;
+  can_decide: boolean;
+  model: string | null;
+  cost_usd: number | null;
+}
+
+export interface TestStep {
+  action: string;
+  expected: string;
+}
+
+export interface StudioCase {
+  id: number;
+  title: string;
+  category: string;
+  priority: string;
+  preconditions: string;
+  test_data: string;
+  steps: TestStep[];
+  refs: string[];
+}
+
+export interface StudioFile {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export interface Target {
+  id: number;
+  business_project_id: number;
+  project_id: number;
+  repo: string | null;
+  name: string;
+  framework: string;
+  framework_label: string;
+  command: string;
+  command_source: "repo" | "shared";
+  target_branch: string;
+  folder: string;
+  usable: boolean;
+  blocked: string | null;
+}
+
+export interface DocBrief {
+  id: number;
+  kind: DocKind;
+  title: string;
+  status: string;
+  scope: string[];
+  parent_id: number | null;
+  base_version: number | null;
+  stale: boolean;
+  stale_keys: string[];
+  cases: number | null;
+  files: number | null;
+  error: string | null;
+  requested_by: string | null;
+  requested_at: string;
+  approved_by: string | null;
+  approved_at: string | null;
+  mr_url: string | null;
+  suite_id: number | null;
+  running: boolean;
+}
+
+export interface DocDetail extends DocBrief {
+  body: string | null;
+  result: { cases?: StudioCase[]; files?: StudioFile[] } | null;
+  warnings: string[];
+  refs: Record<string, string>;
+  instruction: string | null;
+  target: Target | null;
+  command_run_id: number | null;
+  mr_branch: string | null;
+  content_hash: string;
+  case_ids: number[];
+  comments: { id: number; user: string | null; body: string; created_at: string }[];
+  can_edit: boolean;
+  can_approve: boolean;
+  can_push: boolean;
+  can_mr: boolean;
+  can_regenerate: boolean;
+  can_discard: boolean;
+  model: string | null;
+  cost_usd: number | null;
+}
+
+export interface TraceCell {
+  id: number;
+  title: string;
+  status: string;
+  stale: boolean;
+  cases: number | null;
+}
+
+export interface TraceRow {
+  key: string;
+  kind: ItemKind;
+  code: string | null;
+  title: string;
+  brd: TraceCell[];
+  srs: TraceCell[];
+  testcases: TraceCell[];
+  automation: TraceCell[];
+}
+
+export interface Trace {
+  rows: TraceRow[];
+  rules: number;
+  covered: number;
+  stale_docs: number;
+}
+
+export interface Template {
+  kind: "brd" | "srs";
+  body: string;
+  source: "project" | "shared" | "default";
+  can_edit: boolean;
+}
+
+export interface Repo {
+  id: number;
+  path: string;
+  default_branch: string | null;
+  llm_allowed: boolean;
+}
+
+export const KIND_LABEL: Record<ItemKind, string> = { module: "Module", function: "Chức năng", rule: "Quy tắc" };
+
+export const LABEL: Record<Label, { text: string; tone: "good" | "info" | "warn" | "bad" }> = {
+  new: { text: "Mới", tone: "good" },
+  changed: { text: "Thay đổi", tone: "info" },
+  duplicate: { text: "Trùng", tone: "warn" },
+  conflict: { text: "Mâu thuẫn", tone: "bad" },
+};
+
+export const RESOLUTION: Record<Resolution, string> = {
+  keep_old: "Giữ bản cũ",
+  take_new: "Lấy bản mới",
+  edited: "Sửa tay",
+};
+
+export const DOC_KIND: Record<DocKind, string> = {
+  brd: "BRD",
+  srs: "SRS",
+  testcases: "Test case",
+  automation: "Script automation",
+};
+
+export const IMPORT_STATUS: Record<string, { text: string; tone?: "good" | "info" | "warn" | "bad" }> = {
+  queued: { text: "Đang chờ", tone: "info" },
+  fetching: { text: "Đang đọc nguồn", tone: "info" },
+  writing: { text: "AI đang tách mục", tone: "info" },
+  ready: { text: "Chờ chọn mục", tone: "warn" },
+  review: { text: "Chờ duyệt", tone: "warn" },
+  applied: { text: "Đã vào kho", tone: "good" },
+  failed: { text: "Lỗi", tone: "bad" },
+  discarded: { text: "Đã bỏ" },
+};
+
+export const DOC_STATUS: Record<string, { text: string; tone?: "good" | "info" | "warn" | "bad" }> = {
+  queued: { text: "Đang chờ", tone: "info" },
+  writing: { text: "AI đang viết", tone: "info" },
+  running: { text: "Command đang chạy", tone: "info" },
+  draft: { text: "Nháp", tone: "warn" },
+  approved: { text: "Đã duyệt", tone: "good" },
+  failed: { text: "Lỗi", tone: "bad" },
+  discarded: { text: "Đã bỏ" },
+};
+
+export const CATEGORY: Record<string, string> = {
+  functional: "Functional",
+  negative: "Negative",
+  boundary: "Boundary",
+  uiux: "UI/UX",
+  security: "Security",
+  performance: "Performance",
+};
+
+export const PRIORITY: Record<string, string> = { critical: "Rất cao", high: "Cao", medium: "Trung bình", low: "Thấp" };
+
+export const FRAMEWORKS: { value: string; label: string }[] = [
+  { value: "selenium_testng", label: "Java Selenium / TestNG" },
+  { value: "playwright_ts", label: "Playwright TypeScript" },
+  { value: "appium_wdio", label: "Appium WebdriverIO" },
+];
+
+/** Depth of an item in the tree: module 0, function 1, rule 2. */
+export const depth = (key: string) => key.split("/").length - 1;
+
+/** Depth-first order (each module, then its functions, each followed by its rules), whatever
+ * order the server sent: keys are paths, so comparing them segment by segment is enough. */
+export function treeOrder<T extends { key: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    const x = a.key.split("/");
+    const y = b.key.split("/");
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    }
+    return x.length - y.length;
+  });
+}

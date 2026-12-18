@@ -1,0 +1,298 @@
+"""The knowledge base of a dự án (docs/specs/35 §3): versions holding every item whole, item
+keys stable across imports, comparing two versions, rolling back, applying an approved import."""
+
+import hashlib
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models import BizVersion
+
+KINDS = ("module", "function", "rule")
+LABELS = ("new", "changed", "duplicate", "conflict")
+RESOLUTIONS = ("keep_old", "take_new", "edited")
+SLUG_MAX = 60
+TITLE_MAX = 300
+BODY_MAX = 8_000
+CODE_MAX = 20
+SOURCE_MAX = 200
+RULE_CODE = re.compile(r"^[A-Za-z]{1,6}[-_. ]?\d{1,4}[a-z]?$")
+
+
+def slug(text: str) -> str:
+    """ASCII words joined by "-", Vietnamese marks dropped ("Đăng nhập" -> "dang-nhap")."""
+    folded = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
+    ascii_text = folded.encode("ascii", "ignore").decode().lower()
+    words = re.findall(r"[a-z0-9]+", ascii_text)
+    out = "-".join(words)[:SLUG_MAX].strip("-")
+    return out or "muc"
+
+
+def rule_code(code: str | None) -> str | None:
+    """A rule's code as written in the documents (R1, AC-2, BR.10), when it looks like one."""
+    value = (code or "").strip()[:CODE_MAX]
+    return value if value and RULE_CODE.match(value) else None
+
+
+def item_key(module: str, function: str | None = None, rule: str | None = None) -> str:
+    """`module`, `module/function`, `module/function/r-<code or title>`."""
+    parts = [slug(module)]
+    if function:
+        parts.append(slug(function))
+    if rule:
+        code = rule_code(rule)
+        parts.append("r-" + (slug(code) if code else slug(rule)))
+    return "/".join(parts)
+
+
+def item_hash(kind: str, title: str, body: str) -> str:
+    return hashlib.sha256(f"{kind}\0{title.strip()}\0{body.strip()}".encode()).hexdigest()[:16]
+
+
+def clean_text(value: Any, limit: int) -> str:
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value or "")).strip()[:limit]
+
+
+def make_item(
+    *,
+    kind: str,
+    key: str,
+    title: str,
+    body: str = "",
+    code: str | None = None,
+    source: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    title = clean_text(title, TITLE_MAX) or key
+    body = clean_text(body, BODY_MAX)
+    parent = key.rsplit("/", 1)[0] if "/" in key else None
+    return {
+        "key": key,
+        "kind": kind,
+        "parent": parent,
+        "code": rule_code(code) if kind == "rule" else None,
+        "title": title,
+        "body": body,
+        "source": {
+            "name": clean_text((source or {}).get("name"), SOURCE_MAX),
+            "where": clean_text((source or {}).get("where"), SOURCE_MAX),
+        },
+        "hash": item_hash(kind, title, body),
+    }
+
+
+def ordered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Parents before children, then by key: how a version is kept and shown."""
+    return sorted(items, key=lambda i: (i["key"].count("/"), i["key"]))
+
+
+# -- versions ---------------------------------------------------------------------------------
+
+
+def current(session: Session, bp_id: int) -> BizVersion | None:
+    return session.scalar(
+        select(BizVersion)
+        .where(BizVersion.business_project_id == bp_id)
+        .order_by(BizVersion.number.desc())
+        .limit(1)
+    )
+
+
+def version(session: Session, bp_id: int, number: int) -> BizVersion | None:
+    return session.scalar(
+        select(BizVersion).where(
+            BizVersion.business_project_id == bp_id, BizVersion.number == number
+        )
+    )
+
+
+def current_items(session: Session, bp_id: int) -> list[dict[str, Any]]:
+    head = current(session, bp_id)
+    return list(head.items or []) if head else []
+
+
+def by_key(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {i["key"]: i for i in items}
+
+
+def save_version(
+    session: Session,
+    bp_id: int,
+    items: list[dict[str, Any]],
+    *,
+    user_id: int | None,
+    note: str,
+    import_id: int | None = None,
+    rollback_of: int | None = None,
+) -> BizVersion:
+    """The next version of the dự án's knowledge. Callers hold the dự án row lock (`lock`)."""
+    last = session.scalar(
+        select(func.max(BizVersion.number)).where(BizVersion.business_project_id == bp_id)
+    )
+    row = BizVersion(
+        business_project_id=bp_id,
+        number=(last or 0) + 1,
+        items=ordered(with_parents(items)),
+        note=note[:500],
+        import_id=import_id,
+        rollback_of=rollback_of,
+        created_by=user_id,
+    )
+    row.item_count = len(row.items)
+    session.add(row)
+    session.flush()
+    return row
+
+
+def with_parents(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every item's module and function exist: a rule never hangs without its chain."""
+    keys = by_key(items)
+    out = list(items)
+    for item in items:
+        parent = item.get("parent")
+        while parent and parent not in keys:
+            kind = "function" if "/" in parent else "module"
+            stub = make_item(kind=kind, key=parent, title=parent.rsplit("/", 1)[-1])
+            keys[parent] = stub
+            out.append(stub)
+            parent = stub["parent"]
+    return out
+
+
+@dataclass
+class Change:
+    key: str
+    change: str  # added | removed | changed
+    before: dict[str, Any] | None = None
+    after: dict[str, Any] | None = None
+
+
+@dataclass
+class Comparison:
+    added: int = 0
+    removed: int = 0
+    changed: int = 0
+    changes: list[Change] = field(default_factory=list)
+
+
+def compare(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> Comparison:
+    a, b = by_key(old), by_key(new)
+    out = Comparison()
+    for key in sorted(set(a) | set(b), key=lambda k: (k.count("/"), k)):
+        before, after = a.get(key), b.get(key)
+        if before is None:
+            out.added += 1
+            out.changes.append(Change(key, "added", after=after))
+        elif after is None:
+            out.removed += 1
+            out.changes.append(Change(key, "removed", before=before))
+        elif before["hash"] != after["hash"]:
+            out.changed += 1
+            out.changes.append(Change(key, "changed", before=before, after=after))
+    return out
+
+
+def descendants(items: list[dict[str, Any]], scope: list[str]) -> list[dict[str, Any]]:
+    """The items a scope covers: each chosen key, everything under it, and its parents (for the
+    context a document needs)."""
+    keys = by_key(items)
+    chosen = [k for k in scope if k in keys]
+    picked: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if any(item["key"] == k or item["key"].startswith(k + "/") for k in chosen):
+            picked[item["key"]] = item
+    for key in list(picked):
+        parent = picked[key].get("parent")
+        while parent and parent in keys and parent not in picked:
+            picked[parent] = keys[parent]
+            parent = keys[parent].get("parent")
+    return ordered(list(picked.values()))
+
+
+def as_markdown(items: list[dict[str, Any]], body_limit: int | None = None) -> str:
+    """The items as an outline for a prompt or a skill's input file."""
+    lines: list[str] = []
+    for item in ordered(items):
+        depth = item["key"].count("/")
+        head = "#" * (depth + 2)
+        code = f"{item['code']} · " if item.get("code") else ""
+        lines.append(f"{head} {code}{item['title']}  `{item['key']}`")
+        body = item.get("body") or ""
+        if body_limit is not None and len(body) > body_limit:
+            body = body[:body_limit] + "…"
+        if body:
+            lines.append(body)
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+# -- an import's proposals --------------------------------------------------------------------
+
+
+def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> None:
+    """The server's own check of the AI's labels (docs/specs/35 §4.3), in place: the same key
+    and content is a duplicate; the same key with other content is at least a change; a match
+    the knowledge does not hold is new."""
+    keys = by_key(kb)
+    for p in proposals:
+        matched = p.get("matches")
+        if matched and (matched not in keys or keys[matched]["kind"] != p["kind"]):
+            matched = None  # a rule never replaces a module (or the other way round)
+        same = keys.get(p["key"])
+        if matched is None and same is not None:
+            matched = p["key"]
+        p["matches"] = matched
+        old = keys.get(matched) if matched else None
+        p["existing"] = (
+            {"title": old["title"], "body": old["body"][:1_500], "hash": old["hash"]}
+            if old
+            else None
+        )
+        label = p.get("label") if p.get("label") in LABELS else "new"
+        if old is None:
+            label = "new"
+        elif old["hash"] == p["hash"]:
+            label = "duplicate"
+        elif label in ("new", "duplicate"):
+            label = "changed"
+        p["label"] = label
+
+
+def apply(
+    kb: list[dict[str, Any]], proposals: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], int]:
+    """The knowledge after the approved proposals (§4.5-6). Returns (items, how many changed).
+    A conflict goes in only resolved: kept (nothing), taken, or with the approver's own text."""
+    keys = by_key(kb)
+    changed = 0
+    for p in proposals:
+        if p.get("decision") != "approve":
+            continue
+        target = p.get("matches") or p["key"]
+        label = p.get("label")
+        if label == "conflict":
+            resolution = p.get("resolution")
+            if resolution == "keep_old":
+                continue
+            if resolution not in ("take_new", "edited"):
+                raise ValueError(f"mục mâu thuẫn chưa được xử lý: {p['title']}")
+        body = p.get("edited_body") if p.get("resolution") == "edited" else p["body"]
+        old = keys.get(target)
+        new = make_item(
+            kind=p["kind"],
+            key=target,
+            title=p["title"],
+            body=body if body is not None else p["body"],
+            code=p.get("code"),
+            source=p.get("source"),
+        )
+        if old is not None and old["hash"] == new["hash"]:
+            if old.get("source") != new["source"]:
+                keys[target] = {**old, "source": new["source"]}
+            continue
+        keys[target] = new
+        changed += 1
+    return ordered(list(keys.values())), changed

@@ -1,0 +1,414 @@
+"""DocStudio end to end (docs/specs/35): import -> review -> approve into a version, rollback,
+QA cannot approve, a BRD and test cases from the knowledge, export, test cases into Testcase,
+the merge request of automation scripts, traceability flagging what needs writing again."""
+
+import io
+import zipfile
+from datetime import datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.routers import docstudio as router_module
+from app.collector.gitlab.client import GitLabError
+from app.docstudio import jobs
+from app.models import (
+    BizDoc,
+    BizImport,
+    PermissionSet,
+    PermissionSetItem,
+    TestCase,
+    UserPermissionSet,
+)
+from app.review.providers.fake import FakeLLMProvider
+from tests.api.conftest import FakeQueue, World, grant
+
+pytestmark = pytest.mark.integration
+API = "/api/v1/docstudio"
+
+
+def give(db: Session, user: Any, items: dict[str, str]) -> None:
+    row = PermissionSet(name=f"DocStudio {user.full_name} {len(items)}", builtin=False)
+    db.add(row)
+    db.flush()
+    db.add_all(PermissionSetItem(set_id=row.id, permission=k, scope=v) for k, v in items.items())
+    db.add(UserPermissionSet(user_id=user.id, set_id=row.id))
+    db.flush()
+
+
+def items_answer(body: str = "Sai 5 lần thì khoá 15 phút") -> dict[str, Any]:
+    return {
+        "summary": "Đăng nhập",
+        "items": [
+            {"kind": "module", "module": "Tài khoản", "title": "Tài khoản", "label": "new"},
+            {
+                "kind": "function",
+                "module": "Tài khoản",
+                "title": "Đăng nhập",
+                "body": "Đăng nhập bằng email",
+                "label": "new",
+            },
+            {
+                "kind": "rule",
+                "module": "Tài khoản",
+                "function": "Đăng nhập",
+                "code": "R1",
+                "title": "Khoá tài khoản",
+                "body": body,
+                "label": "new",
+                "source_name": "brd.docx",
+                "source_where": "mục 3",
+            },
+        ],
+    }
+
+
+def approve_doc(client: TestClient, who: dict[str, str], doc_id: int) -> Any:
+    """Approve what was read: the document's current content hash."""
+    seen = client.get(f"{API}/docs/{doc_id}", headers=who).json()
+    return client.post(
+        f"{API}/docs/{doc_id}/approve", json={"content_hash": seen["content_hash"]}, headers=who
+    )
+
+
+def run_import(db: Session, import_id: int, answer: dict[str, Any]) -> str:
+    row = db.get(BizImport, import_id)
+    assert row is not None
+    status = jobs.run_import(
+        db,
+        import_id,
+        row.requested_at,
+        web=lambda url: ("Trang", "nội dung"),
+        gitlab=lambda conn: None,  # type: ignore[arg-type,return-value]
+        provider=lambda: FakeLLMProvider(responder=lambda p: answer, cost_usd=0.01),
+        over_budget=lambda: False,
+        audit_cost=lambda cost, model: None,
+    )
+    db.expire_all()
+    return status
+
+
+def run_doc(db: Session, doc_id: int, answer: dict[str, Any]) -> str:
+    doc = db.get(BizDoc, doc_id)
+    assert doc is not None
+    status = jobs.run_doc(
+        db,
+        doc_id,
+        doc.requested_at,
+        provider=lambda: FakeLLMProvider(responder=lambda p: answer, cost_usd=0.01),
+        over_budget=lambda: False,
+        audit_cost=lambda cost, model: None,
+    )
+    db.expire_all()
+    return status
+
+
+def imported(
+    client: TestClient, db: Session, who: dict[str, str], bp: int, answer: dict[str, Any]
+) -> dict[str, Any]:
+    made = client.post(
+        f"{API}/{bp}/imports",
+        json={"files": [{"name": "brd.txt", "kind": "txt", "size": 10, "text": "BRD gốc"}]},
+        headers=who,
+    )
+    assert made.status_code == 201, made.text
+    assert run_import(db, made.json()["id"], answer) == "ready"
+    out = client.get(f"{API}/imports/{made.json()['id']}", headers=who).json()
+    assert out["status"] == "ready"
+    return dict(out)
+
+
+def approve_all(
+    client: TestClient, who: dict[str, str], approver: dict[str, str], row: dict[str, Any]
+) -> dict[str, Any]:
+    picks = [{"id": i["id"], "decision": "approve"} for i in row["items"]]
+    assert (
+        client.patch(
+            f"{API}/imports/{row['id']}/items", json={"items": picks}, headers=who
+        ).status_code
+        == 200
+    )
+    assert client.post(f"{API}/imports/{row['id']}/submit", headers=who).status_code == 200
+    done = client.post(f"{API}/imports/{row['id']}/approve", json={}, headers=approver)
+    assert done.status_code == 200, done.text
+    return dict(done.json())
+
+
+@pytest.fixture
+def qa(db_session: Session, world: World) -> Any:
+    bp = world.project.business_project_id
+    grant(db_session, world.an, bp)
+    give(db_session, world.an, {"docstudio.use": "all"})
+    return world.an
+
+
+def test_import_review_approve_versions_and_rollback(
+    client: TestClient, world: World, as_user: Any, db_session: Session, queue: FakeQueue, qa: Any
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, admin = as_user(qa), as_user(world.admin)
+    row = imported(client, db_session, an, bp, items_answer())
+    assert queue.jobs[-1][0] == "app.docstudio.jobs.import_job"
+    keys = [i["key"] for i in row["items"]]
+    assert "tai-khoan/dang-nhap/r-r1" in keys
+    assert {i["label"] for i in row["items"]} == {"new"}
+
+    # QA picks and sends; QA cannot approve.
+    picks = [{"id": i["id"], "decision": "approve"} for i in row["items"]]
+    client.patch(f"{API}/imports/{row['id']}/items", json={"items": picks}, headers=an)
+    assert client.post(f"{API}/imports/{row['id']}/submit", headers=an).status_code == 200
+    denied = client.post(f"{API}/imports/{row['id']}/approve", json={}, headers=an)
+    assert denied.status_code == 403
+    done = client.post(f"{API}/imports/{row['id']}/approve", json={"note": "v1"}, headers=admin)
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "applied" and done.json()["applied_version"] == 1
+
+    got = client.get(f"{API}/{bp}/kb", headers=an).json()
+    assert got["version"] == 1 and len(got["items"]) == 3
+    rule = next(i for i in got["items"] if i["kind"] == "rule")
+    assert rule["code"] == "R1" and rule["source"]["name"] == "brd.docx"
+
+    # A second import changing R1: labelled changed against the knowledge.
+    second = imported(client, db_session, an, bp, items_answer("Sai 3 lần thì khoá 30 phút"))
+    labels = {i["key"]: i["label"] for i in second["items"]}
+    assert labels["tai-khoan/dang-nhap/r-r1"] == "changed"
+    assert labels["tai-khoan"] == "duplicate"
+    approve_all(client, an, admin, second)
+    compared = client.get(f"{API}/{bp}/kb/compare?a=1&b=2", headers=an).json()
+    assert compared["changed"] == 1 and compared["added"] == 0
+
+    # Rollback: approver only, a new version holding version 1's items.
+    assert (
+        client.post(f"{API}/{bp}/kb/rollback", json={"version": 1}, headers=an).status_code == 403
+    )
+    back = client.post(f"{API}/{bp}/kb/rollback", json={"version": 1}, headers=admin)
+    assert back.status_code == 201, back.text
+    assert back.json()["number"] == 3 and back.json()["rollback_of"] == 1
+    now = client.get(f"{API}/{bp}/kb", headers=an).json()
+    assert "15 phút" in next(i for i in now["items"] if i["kind"] == "rule")["body"]
+    versions = client.get(f"{API}/{bp}/kb/versions", headers=an).json()
+    assert [v["number"] for v in versions] == [3, 2, 1]
+
+
+def test_conflict_needs_a_resolution(
+    client: TestClient, world: World, as_user: Any, db_session: Session, qa: Any
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, admin = as_user(qa), as_user(world.admin)
+    approve_all(client, an, admin, imported(client, db_session, an, bp, items_answer()))
+    answer = items_answer("Không bao giờ khoá")
+    answer["items"][2]["label"] = "conflict"
+    row = imported(client, db_session, an, bp, answer)
+    rule = next(i for i in row["items"] if i["kind"] == "rule")
+    assert rule["label"] == "conflict" and rule["existing"]["body"].startswith("Sai 5")
+    client.patch(
+        f"{API}/imports/{row['id']}/items",
+        json={"items": [{"id": rule["id"], "decision": "approve"}]},
+        headers=an,
+    )
+    client.post(f"{API}/imports/{row['id']}/submit", headers=an)
+    refused = client.post(f"{API}/imports/{row['id']}/approve", json={}, headers=admin)
+    assert refused.status_code == 422
+    client.patch(
+        f"{API}/imports/{row['id']}/items",
+        json={"items": [{"id": rule["id"], "resolution": "edited", "body": "Khoá sau 4 lần"}]},
+        headers=admin,
+    )
+    done = client.post(f"{API}/imports/{row['id']}/approve", json={}, headers=admin)
+    assert done.status_code == 200, done.text
+    kb_now = client.get(f"{API}/{bp}/kb", headers=an).json()["items"]
+    assert next(i for i in kb_now if i["kind"] == "rule")["body"] == "Khoá sau 4 lần"
+
+
+def test_brd_testcases_testcase_module_and_trace(
+    client: TestClient, world: World, as_user: Any, db_session: Session, qa: Any
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, admin = as_user(qa), as_user(world.admin)
+    approve_all(client, an, admin, imported(client, db_session, an, bp, items_answer()))
+
+    made = client.post(f"{API}/{bp}/docs", json={"kind": "brd", "scope": ["tai-khoan"]}, headers=an)
+    assert made.status_code == 201, made.text
+    brd_id = made.json()["id"]
+    body = (
+        "# BRD\n\n## 1. Mục đích\nKhoá tài khoản (R1).\n\n## 6. Acceptance Criteria\nAC-1 theo R1."
+    )
+    assert run_doc(db_session, brd_id, {"title": "BRD Đăng nhập", "body": body}) == "draft"
+    brd = client.get(f"{API}/docs/{brd_id}", headers=an).json()
+    assert brd["status"] == "draft" and brd["title"] == "BRD Đăng nhập"
+    assert any("Thiếu mục của mẫu" in w for w in brd["warnings"])
+    assert "tai-khoan/dang-nhap/r-r1" in brd["refs"]
+    assert approve_doc(client, an, brd_id).status_code == 403
+    # Edited after the approver read it: refused, the approver must look again.
+    seen = client.get(f"{API}/docs/{brd_id}", headers=admin).json()["content_hash"]
+    edited = client.patch(f"{API}/docs/{brd_id}", json={"body": body + "\nThêm."}, headers=an)
+    assert edited.status_code == 200, edited.text
+    late = client.post(f"{API}/docs/{brd_id}/approve", json={"content_hash": seen}, headers=admin)
+    assert late.status_code == 409
+    assert approve_doc(client, admin, brd_id).status_code == 200
+    docx = client.get(f"{API}/docs/{brd_id}/export?format=docx", headers=an)
+    assert docx.status_code == 200
+    assert "word/document.xml" in zipfile.ZipFile(io.BytesIO(docx.content)).namelist()
+
+    made = client.post(
+        f"{API}/{bp}/docs", json={"kind": "testcases", "parent_id": brd_id}, headers=an
+    )
+    tc_id = made.json()["id"]
+    cases = {
+        "cases": [
+            {
+                "title": "Khoá sau 5 lần sai",
+                "category": "negative",
+                "priority": "high",
+                "steps": [{"action": "Sai 5 lần", "expected": "Khoá 15 phút"}],
+                "refs": ["tai-khoan/dang-nhap/r-r1"],
+            }
+        ]
+    }
+    assert run_doc(db_session, tc_id, cases) == "draft"
+    assert approve_doc(client, admin, tc_id).status_code == 200
+    csv = client.get(f"{API}/docs/{tc_id}/export?format=csv", headers=an)
+    assert csv.status_code == 200 and "R1" in csv.content.decode("utf-8-sig")
+
+    pushed = client.post(f"{API}/docs/{tc_id}/testcases", json={}, headers=admin)
+    assert pushed.status_code == 200, pushed.text
+    ids = pushed.json()["case_ids"]
+    case = db_session.get(TestCase, ids[0])
+    assert case is not None and case.source == "ai" and case.status == "approved"
+    assert "rx:R1" in case.tags and case.type == "functional"
+    assert client.post(f"{API}/docs/{tc_id}/testcases", json={}, headers=admin).status_code == 409
+
+    # The rule changes: the BRD and the test cases need writing again.
+    approve_all(
+        client, an, admin, imported(client, db_session, an, bp, items_answer("Khoá sau 3 lần"))
+    )
+    listed = {d["id"]: d for d in client.get(f"{API}/{bp}/docs", headers=an).json()}
+    assert listed[brd_id]["stale"] and listed[tc_id]["stale"]
+    matrix = client.get(f"{API}/{bp}/trace", headers=an).json()
+    row = next(r for r in matrix["rows"] if r["key"] == "tai-khoan/dang-nhap/r-r1")
+    assert row["brd"][0]["stale"] and row["testcases"][0]["cases"] == 1
+    assert matrix["covered"] == 1 and matrix["stale_docs"] == 2
+
+
+class FakeHost:
+    def __init__(self, fail_mr: bool = False) -> None:
+        self.calls: list[tuple[str, Any]] = []
+        self.branches: set[str] = set()
+        self.fail_mr = fail_mr
+
+    def __enter__(self) -> "FakeHost":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def create_branch(self, project_id: int, name: str, ref: str) -> None:
+        self.calls.append(("branch", (name, ref)))
+        if name in self.branches:
+            raise GitLabError("POST branches -> HTTP 400", 400)
+        self.branches.add(name)
+
+    def commit_files(
+        self, project_id: int, branch: str, message: str, files: dict[str, str], *, fresh: bool
+    ) -> str:
+        self.calls.append(("commit", (branch, sorted(files), fresh)))
+        return "abc"
+
+    def create_merge_request(
+        self, project_id: int, source: str, target: str, title: str, description: str
+    ) -> str:
+        self.calls.append(("mr", (source, target)))
+        if self.fail_mr:
+            raise GitLabError("POST merge_requests -> HTTP 500", 500)
+        return "https://git.example/mr/1"
+
+    def find_merge_request(self, project_id: int, source: str, target: str) -> str:
+        return ""
+
+
+def test_automation_target_and_merge_request(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    qa: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, admin = as_user(qa), as_user(world.admin)
+    target = client.post(
+        f"{API}/targets",
+        json={
+            "business_project_id": bp,
+            "project_id": world.project.id,
+            "name": "E2E",
+            "framework": "playwright_ts",
+            "command": "automation:generate",
+            "target_branch": "main",
+            "folder": "e2e/",
+        },
+        headers=admin,
+    )
+    assert target.status_code == 201, target.text
+    assert target.json()["folder"] == "e2e"
+    assert client.post(
+        f"{API}/targets", json={**target.json(), "business_project_id": bp}, headers=an
+    ).status_code in (403, 422)
+
+    doc = BizDoc(
+        business_project_id=bp,
+        kind="automation",
+        title="Automation đăng nhập",
+        status="approved",
+        target_id=target.json()["id"],
+        result={
+            "files": [
+                {"path": "e2e/login.spec.ts", "content": "test()", "size": 6},
+                {"path": "src/evil.ts", "content": "x", "size": 1},
+            ]
+        },
+        refs={},
+        requested_at=datetime.now().astimezone(),
+    )
+    db_session.add(doc)
+    db_session.flush()
+    host = FakeHost(fail_mr=True)
+    monkeypatch.setattr(router_module, "make_client", lambda *a, **k: host)
+    assert client.post(f"{API}/docs/{doc.id}/merge-request", headers=an).status_code == 403
+    # The host fails after the branch was made: the branch is kept, a retry goes on from it.
+    failed = client.post(f"{API}/docs/{doc.id}/merge-request", headers=admin)
+    assert failed.status_code == 502
+    branch = host.calls[0][1][0]
+    assert branch.startswith("docstudio/") and branch != "main"
+    assert host.calls[1] == ("commit", (branch, ["e2e/login.spec.ts"], True))
+    host.fail_mr = False
+    host.calls.clear()
+    made = client.post(f"{API}/docs/{doc.id}/merge-request", headers=admin)
+    assert made.status_code == 200, made.text
+    assert made.json()["mr_url"] == "https://git.example/mr/1"
+    assert made.json()["mr_branch"] == branch
+    assert host.calls[1] == ("commit", (branch, ["e2e/login.spec.ts"], False))
+    assert host.calls[2] == ("mr", (branch, "main"))
+    assert client.post(f"{API}/docs/{doc.id}/merge-request", headers=admin).status_code == 409
+
+
+def test_outsider_sees_nothing(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = world.project.business_project_id
+    out = as_user(world.outsider)
+    assert client.get(f"{API}/{bp}/kb", headers=out).status_code == 404
+    assert (
+        client.post(f"{API}/{bp}/imports", json={"urls": ["https://a.b"]}, headers=out).status_code
+        == 404
+    )
+    listed = client.get(f"{API}/projects", headers=out).json()
+    assert all(p["id"] != bp for p in listed["projects"])
+    assert db_session.scalars(select(BizImport)).first() is None

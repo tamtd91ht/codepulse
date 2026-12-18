@@ -31,6 +31,7 @@ from app.api.routers import (
     criteria_rescore,
     disputes,
     doc_drafts,
+    docstudio,
     dpi,
     evaluation,
     evidence,
@@ -173,6 +174,7 @@ for api_router in (
     # Before project_docs: /docs/drafts must not be read as /docs/{doc_id}.
     doc_drafts.router,
     project_docs.router,
+    docstudio.router,
     test_ai.router,
     # Before testcases: /testcases/runs, /testcases/people... are not a case id.
     testcase_api_docs.router,

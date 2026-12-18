@@ -312,3 +312,19 @@ ngột chỉ được ghi nhận sau tối đa 115 giây.
 
 Tham số (`app/presence/__init__.py`): `BEAT_S` 30, `TAB_TTL_S` 100, `IDLE_S` 300 (ngưỡng Tạm vắng, phía trình duyệt là
 `IDLE_MS` trong `dashboards/web/lib/presence.ts`), `SWEEP_S` 15, `KEEP_DAYS` 180.
+
+## 18. DocStudio: mẫu và repo automation (spec 35)
+
+- Migration `e7b9d1f3a5c8` tạo các bảng `biz_*` và cấp quyền cho các bộ có sẵn: Tester được *Dùng
+  DocStudio* ở mọi dự án; Manager dự án và Quản lý tất cả được *Dùng* và *Duyệt*. Quyền *Cấu hình DocStudio*
+  (`docstudio.config`) chỉ admin có; muốn giao cho người khác thì thêm vào bộ quyền của họ.
+- **Mẫu BRD / SRS**: DocStudio › Cấu hình. Có mẫu chung cho mọi dự án, mẫu riêng một dự án, và mặc định
+  nếu không đặt. Các tiêu đề `##` là khung mà bản sinh phải giữ.
+- **Repo automation**: DocStudio › Cấu hình › Repo automation. Khai báo: repo (của dự án, phải cho gửi code
+  tới LLM và đang bật review), framework, command `.claude` viết script (ví dụ `automation:generate`, nằm
+  trong `.claude` chung của dự án hoặc của repo), nhánh đích của MR, thư mục script.
+- Command chạy như mục 15 (cần `LLM_PROVIDER=claude_code`, một command mỗi repo cùng lúc). Trước khi chạy,
+  worker ghi vào bản clone `.codepulse/docstudio/README.md`, `testcases.json`, `requirements.md` và truyền
+  tham số `framework=<framework> input=.codepulse/docstudio target=<thư mục>`. Command nên đọc ba file đó và
+  chỉ ghi vào thư mục đích. Chỉ file text trong thư mục đích được lấy (tối đa 200 file, 2 MB).
+- **Tạo MR** dùng token của kết nối GitLab / GitHub của repo: token cần quyền tạo nhánh, commit và mở MR / PR.

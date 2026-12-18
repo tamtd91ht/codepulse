@@ -1,0 +1,143 @@
+# 35 – DocStudio: kho nghiệp vụ có phiên bản, sinh BRD / SRS / test case / script automation
+
+> Nguồn: phản ánh #3 (quidn, 2026-12-18, `feedback/docs/viet-document/3-…`). Người dùng 2026-12-18:
+> "làm toàn bộ 1 lần đi, sau đó bổ sung vào hướng dẫn nếu cần". Các câu hỏi mở của phản ánh được
+> agent chốt theo đánh giá đã gửi người dùng; mỗi mục ghi **[Quyết định]**, người dùng xem lại.
+
+## 1. Phạm vi và quyết định
+
+| Câu hỏi | **[Quyết định]** |
+|---|---|
+| Module riêng hay trong Tài liệu dự án? | Menu riêng **DocStudio** cạnh *Tài liệu dự án*, dùng chung bộ trích file / link (spec 29 §12: docx, pdf, xlsx, md, csv, ảnh, văn bản dán, link Google Docs / Sheets công khai) và cùng phạm vi dự án. Figma chưa hỗ trợ (cần token Figma) → ảnh chụp màn hình thay thế. |
+| Áp dụng dự án nào? | Mọi dự án (mỗi dự án một kho). |
+| Mẫu BRD / SRS | Mẫu mặc định dựng theo các mục của phản ánh; admin thay mẫu chung, hoặc mẫu riêng một dự án (Admin › DocStudio). |
+| Test case | Đưa thẳng vào **module Testcase** (bộ do người duyệt chọn), vẫn xuất CSV / Excel từ DocStudio. |
+| Bộ skill | Script automation chạy bằng **Chạy command `.claude`** (container cô lập, trần chi phí, spec RUNBOOK §15): skill của QA đặt trong repo `.claude` dùng chung của dự án (hoặc `.claude` của repo automation). BRD / SRS / test case sinh trong CodePulse theo mẫu (cần đúng khung). |
+| Mục *Mâu thuẫn* | Không vào kho khi người duyệt chưa chọn: giữ bản cũ / lấy bản mới / sửa tay. |
+
+## 2. Quyền (spec 21)
+
+| Quyền | Phạm vi | Mặc định | Cho phép |
+|---|---|---|---|
+| `docs.view` (sẵn có) | flag | mọi người | xem kho, tài liệu đã sinh (dự án mình thấy) |
+| `docstudio.use` | project / all | Tester: all; Quản lý dự án: project; Quản lý tổng: all | import nghiệp vụ, gửi duyệt, sinh BRD / SRS / test case / script, sửa và comment bản nháp |
+| `docstudio.approve` | project / all | Quản lý dự án: project; Quản lý tổng: all | duyệt mục nghiệp vụ vào kho, rollback, duyệt tài liệu, đưa test case vào Testcase, tạo MR |
+| `docstudio.config` | flag | admin | mẫu BRD / SRS, repo automation |
+
+Hai quyền đầu gán được trong bộ quyền của dự án (§13 spec 21) — cách cấp quyền cho BA. Không tự duyệt
+import / tài liệu do chính mình gửi? **[Quyết định]** Được: phản ánh tách vai QA / Lead-BA bằng quyền,
+không bằng người; một người giữ cả hai quyền là được giao cả hai việc. Audit ghi người gửi và người duyệt.
+
+## 3. Kho nghiệp vụ (F2)
+
+Một kho mỗi dự án = chuỗi **phiên bản** `biz_versions` (số tăng dần). Mỗi phiên bản giữ **toàn bộ**
+mục (JSONB) — so sánh, rollback và truy vết đọc thẳng một bản, không ghép delta.
+
+Mục: `{key, kind, parent, code, title, body, source: {name, where}, hash}`.
+- `kind`: `module` › `function` › `rule` (quy tắc Rx / AC). `key` do server dựng, ổn định qua các lần
+  import: `slug(module)`, `…/slug(chức năng)`, `…/r-<code>` (code R1, AC2…) hoặc `…/slug(tiêu đề)`.
+  `slug` bỏ dấu tiếng Việt, `[a-z0-9-]`, ≤ 60 ký tự.
+- `hash` = sha256(kind, title, body)[:16]: đổi nội dung → đổi hash (truy vết §6).
+- `source`: file / link và trang, mục, sheet (AI ghi, ≤ 200 ký tự).
+
+Rollback về bản *n* = phiên bản mới chép bản *n* (không xoá lịch sử). So sánh hai bản: thêm / bớt /
+đổi theo `key`, kèm nội dung trước – sau.
+
+## 4. Import (F1)
+
+1. Người có `docstudio.use` chọn nguồn (≤ 5: file, link, văn bản dán; ảnh ≤ 5) + ghi chú → job AI
+   (hàng đợi *asked*). Nội dung nguồn đọc bằng `app/docs/synthesis.fetch_all`.
+2. AI nhận nguồn + kho hiện hành (gọn: key, tiêu đề, 300 ký tự thân, ≤ 80 000 ký tự) và trả các mục
+   tách được, mỗi mục một nhãn `new | changed | duplicate | conflict`, `matches` (key cũ), lý do.
+3. Server kiểm lại nhãn: key trùng và hash trùng → `duplicate`; key trùng, hash khác mà AI ghi `new`
+   → `changed`; `matches` không có trong kho → `new`. Mỗi mục có đúng một nhãn **kèm lý do và trích
+   đoạn mục cũ**; người dùng đổi được nhãn (tiêu chí chấp nhận được viết lại: AI có thể sai nhãn,
+   người duyệt sửa trước khi đưa vào kho).
+4. Người import tick *đưa vào* / *bỏ qua* từng mục rồi **Gửi duyệt** (`review`).
+5. Người có `docstudio.approve` sửa lựa chọn, xử lý *Mâu thuẫn* (giữ cũ / lấy mới / sửa tay), bấm
+   **Duyệt vào kho** → phiên bản mới; hoặc **Trả lại**. Import dựa trên bản *n* mà kho đã sang bản
+   khác vẫn duyệt được: nhãn được tính lại theo kho hiện hành ngay lúc duyệt (mục đã có cùng hash
+   thành *Trùng*).
+6. Mục chỉ vào kho khi được duyệt. `duplicate` được duyệt chỉ cập nhật nguồn.
+
+Giới hạn: 20 lần chạy AI / người / ngày (import + sinh), 3 job đang chạy / người, ≤ 300 mục / import.
+
+## 5. Sinh tài liệu (F3, F4, F5)
+
+Bảng `biz_docs`, `kind`:
+- **brd**: phạm vi = các module / chức năng chọn (kèm mọi Rx con) → Markdown theo mẫu BRD (Mục đích,
+  Phạm vi, Luồng, User story, GUI, Acceptance Criteria, Quy tắc Rx, Câu hỏi mở). Tiêu đề `##` của mẫu
+  thiếu trong bản sinh → cảnh báo. Tải **.docx** (bộ ghi docx nội bộ `app/docstudio/docx.py`, không thêm thư viện:
+  tiêu đề, đoạn, danh sách, bảng, code) hoặc .md.
+- **srs**: từ một BRD (nội dung BRD + phạm vi của nó) hoặc từ kho → mẫu SRS (chức năng, phi chức năng,
+  API, dữ liệu, ràng buộc). Tải .docx.
+- **testcases**: từ phạm vi kho (± BRD / SRS làm ngữ cảnh). Mỗi ca: loại (Functional, Negative,
+  Boundary, UI/UX, Security, Performance), mức ưu tiên, tiền điều kiện, bước + kết quả mong đợi,
+  `refs` = key mục nghiệp vụ (Rx / AC) mà ca kiểm. Ca không có ref hợp lệ bị loại (cảnh báo). Xuất
+  **CSV / Excel** (cột: Mã, Tiêu đề, Loại, Ưu tiên, Tiền điều kiện, Bước, Kết quả mong đợi, Rx/AC).
+  **Đưa vào Testcase** (người duyệt, bộ đích chọn): tạo ca `source=ai`, tag loại + `rx:<code>`,
+  trạng thái *Đã duyệt* nếu người duyệt giữ `tests.approve` ở dự án đó, không thì *Chờ duyệt*.
+  Loại → `type` của Testcase: Functional / Negative / Boundary → functional, UI/UX → usability,
+  Security → security, Performance → performance.
+- **automation**: từ một bộ test case đã duyệt + một **repo automation** đã cấu hình (repo, framework
+  Java Selenium/TestNG | Playwright TS | Appium WDIO, command `.claude`, nhánh đích, thư mục gợi ý).
+  Tạo một *command run* (spec RUNBOOK §15) trên repo đó; trước khi chạy, worker ghi vào bản clone
+  `.codepulse/docstudio/` (`testcases.json`, `requirements.md`, `README.md` mô tả việc cần làm) và
+  truyền tham số `framework=… input=.codepulse/docstudio target=<thư mục>`. Xong, file command tạo
+  / sửa trong repo (trừ `.codepulse/`, `.claude/`, tối đa 200 file, 2 MB, chỉ text) được chép vào
+  tài liệu để duyệt. **Tạo MR** (người duyệt): nhánh mới `docstudio/<id>-<slug>` từ nhánh đích, một
+  commit với các file, Merge / Pull Request về nhánh đích — **không bao giờ push thẳng** nhánh đích.
+  Repo có `allow_external_llm = false` hoặc tắt review → không chạy (code repo sẽ tới LLM).
+
+Mọi tài liệu sinh ra ở **Nháp** (`draft`). Người có `docstudio.use` sửa trực tiếp nội dung (BRD / SRS:
+Markdown; test case: từng ca; script: từng file) và comment; **Duyệt** (`approved`) cần
+`docstudio.approve`. Sửa một tài liệu đã duyệt đưa nó về Nháp.
+
+Mỗi tài liệu lưu `refs` = {key: hash} của các mục nghiệp vụ dùng lúc sinh và `base_version`.
+Ngân sách: chung `MONTHLY_LLM_BUDGET_USD`; chi phí ghi audit `docstudio.cost` (cộng vào chi tiêu tháng).
+
+## 6. Truy vết (F6)
+
+Ma trận theo dự án: hàng = mục nghiệp vụ hiện hành, cột = BRD / SRS / Test case / Script, ô = các tài
+liệu tham chiếu mục đó (test case: số ca). Một tài liệu **cần sinh lại** khi có ref mà hash hiện hành
+khác hash lúc sinh hoặc mục đã bị bỏ khỏi kho; chỉ tính tham chiếu trực tiếp (không lan theo chuỗi), để
+cờ không phủ hết mọi thứ. Danh sách tài liệu và ma trận hiện nhãn *Cần sinh lại* kèm mục đã đổi;
+**Sinh lại** tạo bản nháp mới cùng phạm vi (bản cũ giữ nguyên).
+
+## 7. API (`app/api/routers/docstudio.py`, tiền tố `/docstudio`)
+
+| Method | Path | Quyền |
+|---|---|---|
+| GET | `/docstudio/projects` | dự án thấy được + quyền của mình ở từng dự án |
+| GET | `/docstudio/{bp}/kb?version=` | kho (bản hiện hành hoặc bản chọn) | view |
+| GET | `/docstudio/{bp}/kb/versions` · `/kb/compare?a=&b=` | lịch sử, so sánh | view |
+| POST | `/docstudio/{bp}/kb/rollback` `{version}` | rollback | approve |
+| POST | `/docstudio/{bp}/extract?filename=` | chữ của một file tải lên (không lưu) | use |
+| GET/POST | `/docstudio/{bp}/imports` | danh sách / tạo import (`urls`, `files`, `images`, `instruction`) | view / use |
+| GET | `/docstudio/imports/{id}` | chi tiết | view |
+| PATCH | `/docstudio/imports/{id}/items` `{items: [{id, decision, label?, resolution?, body?}]}` | chọn từng mục | use (approve khi đang chờ duyệt) |
+| POST | `/docstudio/imports/{id}/submit` · `/approve` · `/return` · `/discard` · `/retry` | | use / approve / approve / người gửi hoặc approve / use |
+| GET/POST | `/docstudio/{bp}/docs` | danh sách / sinh (`kind`, `scope`, `parent_id`, `instruction`, `target_id`) | view / use |
+| GET/PATCH/DELETE | `/docstudio/docs/{id}` | xem / sửa (`title`, `body`, `cases`, `files`) / bỏ nháp | view / use / use |
+| POST | `/docstudio/docs/{id}/approve` · `/regenerate` · `/comments` | | approve / use / use |
+| GET | `/docstudio/docs/{id}/export?format=docx\|csv\|xlsx` | tải | view |
+| POST | `/docstudio/docs/{id}/testcases` `{suite_id}` · `/merge-request` | đưa vào Testcase / tạo MR | approve |
+| GET | `/docstudio/{bp}/trace` | ma trận truy vết | view |
+| GET/PUT | `/docstudio/templates/{kind}?bp=` | mẫu BRD / SRS | view / config |
+| GET/POST/PATCH/DELETE | `/docstudio/targets` | repo automation | view / config |
+| GET | `/docstudio/{bp}/repos` | repo của dự án chọn làm repo automation | view |
+
+Ảnh chụp màn hình làm nguồn import: API nhận `image_ids` (ảnh đã tải qua `/docs/drafts/images`, cần
+`docs.edit`); màn DocStudio hiện nhận file, link, văn bản dán.
+
+## 8. Kiểm thử
+
+Unit: slug / key, nhãn được server kiểm lại, so sánh hai phiên bản, đọc kết quả AI (mục, BRD, test
+case), Markdown → docx, CSV / Excel, cờ cần sinh lại, chọn file đưa vào MR. Integration (CI): import →
+gửi duyệt → duyệt vào kho → phiên bản; QA không duyệt được; rollback; sinh BRD với `FakeLLMProvider`,
+duyệt; test case vào Testcase; tạo MR (respx); ma trận đánh dấu cần sinh lại khi mục đổi.
+
+## 9. Ngoài phạm vi (IDEAS.md)
+
+Link Figma; sửa tay một mục trong kho ngoài luồng import; comment theo dòng trong tài liệu; đồng bộ
+ngược test case đã sửa trong Testcase về DocStudio; tự sinh lại hàng loạt khi kho đổi.

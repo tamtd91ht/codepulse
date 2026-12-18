@@ -786,6 +786,54 @@ class GitHubClient(GitLabClient):
         sha = self.get(f"{repo}/commits/{quote(ref, safe='')}").get("sha")
         return self.post(f"{repo}/git/refs", {"ref": f"refs/heads/{name}", "sha": sha})
 
+    def commit_files(
+        self,
+        project_id: int,
+        branch: str,
+        message: str,
+        files: dict[str, str],
+        *,
+        fresh: bool = False,
+    ) -> str:
+        """Every file in one commit on `branch` (the git data API: a tree with the files on top
+        of the branch's, a commit, the ref moved); returns the commit's sha."""
+        repo = self._repo(project_id)
+        ref = quote(branch, safe="/")
+        head = self.get(f"{repo}/git/ref/heads/{ref}")["object"]["sha"]
+        base_tree = self.get(f"{repo}/git/commits/{head}")["tree"]["sha"]
+        tree = self.post(
+            f"{repo}/git/trees",
+            {
+                "base_tree": base_tree,
+                "tree": [
+                    {"path": path, "mode": "100644", "type": "blob", "content": content}
+                    for path, content in sorted(files.items())
+                ],
+            },
+        )
+        commit = self.post(
+            f"{repo}/git/commits", {"message": message, "tree": tree["sha"], "parents": [head]}
+        )
+        self.request("PATCH", f"{repo}/git/refs/heads/{ref}", json={"sha": commit["sha"]})
+        return str(commit["sha"])
+
+    def find_merge_request(self, project_id: int, source: str, target: str) -> str:
+        repo = self._repo(project_id)
+        owner = str(self.get(repo).get("owner", {}).get("login") or "")
+        found = self.get(
+            f"{repo}/pulls", {"head": f"{owner}:{source}", "base": target, "state": "open"}
+        )
+        return str(found[0].get("html_url") or "") if found else ""
+
+    def create_merge_request(
+        self, project_id: int, source: str, target: str, title: str, description: str
+    ) -> str:
+        out = self.post(
+            f"{self._repo(project_id)}/pulls",
+            {"head": source, "base": target, "title": title, "body": description},
+        )
+        return str(out.get("html_url") or "")
+
     def tree_paths(self, project_id: int, ref: str, limit: int = 5000) -> list[str]:
         tree = self.get(
             f"{self._repo(project_id)}/git/trees/{quote(ref, safe='')}", {"recursive": "1"}

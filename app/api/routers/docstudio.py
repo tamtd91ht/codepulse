@@ -1,0 +1,2055 @@
+"""DocStudio (docs/specs/35): a dự án's versioned business knowledge, imports reviewed item by
+item and approved into it, BRD / SRS / test cases / automation scripts generated from it,
+approved, exported, pushed to Testcase or a merge request; traceability between them.
+
+Who (§2): reading needs the dự án in one's view and `docs.view` or a DocStudio right there;
+`docstudio.use` imports and generates; `docstudio.approve` approves, rolls back, pushes;
+`docstudio.config` edits the templates and the automation repos.
+"""
+
+import hashlib
+import json
+import logging
+import zipfile
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from rq import Queue
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, undefer
+from starlette.concurrency import run_in_threadpool
+
+from app.admin_settings import effective, monthly_budget_usd
+from app.api.audit import audit
+from app.api.deps import get_queue, get_secret_box, get_session
+from app.api.routers.commands import get_command_queue
+from app.api.routers.doc_drafts import FileIn, FileOut
+from app.api.routers.project_docs import _convert, _file_name, _read_body
+from app.api.security import CurrentPrincipal, Principal
+from app.collector.clients import make_client
+from app.collector.gitlab.client import GitLabError
+from app.commands import catalog as command_catalog
+from app.commands.jobs import job_id, job_timeout_s
+from app.config import Settings, get_settings
+from app.crypto import SecretBox
+from app.docs import service as docs_service
+from app.docs import synthesis
+from app.docstudio import ai, automation, exports, jobs, kb, templates, trace
+from app.docstudio import service as ds
+from app.docstudio.docx import to_docx
+from app.models import (
+    BizAutomationTarget,
+    BizDoc,
+    BizDocComment,
+    BizImport,
+    BizTemplate,
+    BizVersion,
+    BusinessProject,
+    CommandRun,
+    Connection,
+    Project,
+    TestCase,
+    TestSuite,
+    User,
+)
+from app.testcases import approval as tc_approval
+from app.testcases import service as tc
+from app.workers.knowledge_jobs import month_spend_usd
+from app.workers.queues import review_queue
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["docstudio"])
+SessionDep = Annotated[Session, Depends(get_session)]
+QueueDep = Annotated[Queue, Depends(get_queue)]
+CommandQueueDep = Annotated[Queue, Depends(get_command_queue)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
+REQUEST_TIMEOUT_S = 20.0
+LIST_LIMIT = 100
+CASE_TYPE = {k: v[1] for k, v in ai.CATEGORIES.items()}
+FRAMEWORK_LABEL = {
+    "selenium_testng": "Java Selenium / TestNG",
+    "playwright_ts": "Playwright TypeScript",
+    "appium_wdio": "Appium WebdriverIO",
+}
+
+
+# -- shapes ---------------------------------------------------------------------------------------
+
+
+class ProjectRights(BaseModel):
+    id: int
+    name: str
+    can_use: bool
+    can_approve: bool
+    version: int | None
+    item_count: int
+
+
+class ProjectsOut(BaseModel):
+    projects: list[ProjectRights]
+    can_config: bool
+
+
+class KbOut(BaseModel):
+    version: int | None
+    created_at: datetime | None
+    created_by: str | None
+    note: str | None
+    current: int | None
+    items: list[dict[str, Any]]
+
+
+class VersionOut(BaseModel):
+    number: int
+    item_count: int
+    note: str | None
+    import_id: int | None
+    rollback_of: int | None
+    created_by: str | None
+    created_at: datetime
+
+
+class CompareOut(BaseModel):
+    a: int
+    b: int
+    added: int
+    removed: int
+    changed: int
+    changes: list[dict[str, Any]]
+
+
+class RollbackIn(BaseModel):
+    version: int = Field(ge=1)
+    note: str | None = Field(default=None, max_length=300)
+
+
+class ImportIn(BaseModel):
+    urls: list[str] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
+    files: list[FileIn] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
+    image_ids: list[int] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
+    instruction: str | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
+
+
+class ImportBrief(BaseModel):
+    id: int
+    status: str
+    summary: str | None
+    sources: list[dict[str, Any]]
+    counts: dict[str, int]
+    base_version: int | None
+    applied_version: int | None
+    error: str | None
+    requested_by: str | None
+    requested_at: datetime
+    submitted_by: str | None
+    decided_by: str | None
+    decided_at: datetime | None
+    decision_note: str | None
+    running: bool
+
+
+class ImportOut(ImportBrief):
+    items: list[dict[str, Any]]
+    warnings: list[str]
+    current_version: int | None
+    can_edit: bool
+    can_decide: bool
+    model: str | None
+    cost_usd: float | None
+
+
+class ItemChoice(BaseModel):
+    id: int
+    decision: Literal["approve", "skip"] | None = None
+    label: Literal["new", "changed", "duplicate", "conflict"] | None = None
+    resolution: Literal["keep_old", "take_new", "edited"] | None = None
+    body: str | None = Field(default=None, max_length=kb.BODY_MAX)
+
+
+class ItemsIn(BaseModel):
+    items: list[ItemChoice] = Field(max_length=ai.MAX_ITEMS)
+
+
+class DecideIn(BaseModel):
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class ApproveDocIn(BaseModel):
+    # The content the approver read (DocOut.content_hash): a change since then is refused.
+    content_hash: str = Field(min_length=1, max_length=64)
+
+
+class DocIn(BaseModel):
+    kind: Literal["brd", "srs", "testcases", "automation"]
+    scope: list[str] = Field(default_factory=list, max_length=200)
+    parent_id: int | None = None
+    instruction: str | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
+    target_id: int | None = None
+    title: str | None = Field(default=None, max_length=200)
+
+
+class DocBrief(BaseModel):
+    id: int
+    kind: str
+    title: str
+    status: str
+    scope: list[str]
+    parent_id: int | None
+    base_version: int | None
+    stale: bool
+    stale_keys: list[str]
+    cases: int | None
+    files: int | None
+    error: str | None
+    requested_by: str | None
+    requested_at: datetime
+    approved_by: str | None
+    approved_at: datetime | None
+    mr_url: str | None
+    suite_id: int | None
+    running: bool
+
+
+class DocOut(DocBrief):
+    body: str | None
+    result: dict[str, Any] | None
+    warnings: list[str]
+    refs: dict[str, str]
+    instruction: str | None
+    target: dict[str, Any] | None
+    command_run_id: int | None
+    mr_branch: str | None
+    content_hash: str
+    case_ids: list[int]
+    comments: list[dict[str, Any]]
+    can_edit: bool
+    can_approve: bool
+    can_push: bool  # into Testcase: an approved test case set, approver holding tests.edit
+    can_mr: bool  # an approved automation document without its MR yet, approver
+    can_regenerate: bool
+    can_discard: bool
+    model: str | None
+    cost_usd: float | None
+
+
+class DocPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    body: str | None = Field(default=None, min_length=1, max_length=ai.DOC_MAX)
+    cases: list[dict[str, Any]] | None = Field(default=None, max_length=ai.MAX_CASES * 2)
+    files: list[dict[str, Any]] | None = Field(default=None, max_length=automation.MAX_FILES)
+
+
+class CommentIn(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class PushCasesIn(BaseModel):
+    suite_id: int | None = None  # None: a new suite named after the document
+
+
+class TemplateOut(BaseModel):
+    kind: str
+    body: str
+    source: str  # project | shared | default
+    can_edit: bool
+
+
+class TemplateIn(BaseModel):
+    body: str = Field(min_length=20, max_length=templates.TEMPLATE_MAX)
+    business_project_id: int | None = None
+
+
+class TargetIn(BaseModel):
+    business_project_id: int
+    project_id: int
+    name: str = Field(min_length=1, max_length=120)
+    framework: Literal["selenium_testng", "playwright_ts", "appium_wdio"]
+    command: str = Field(min_length=1, max_length=200)
+    command_source: Literal["repo", "shared"] = "shared"
+    target_branch: str = Field(min_length=1, max_length=255)
+    folder: str = Field(min_length=1, max_length=200)
+
+
+class TargetPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    framework: Literal["selenium_testng", "playwright_ts", "appium_wdio"] | None = None
+    command: str | None = Field(default=None, min_length=1, max_length=200)
+    command_source: Literal["repo", "shared"] | None = None
+    target_branch: str | None = Field(default=None, min_length=1, max_length=255)
+    folder: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class TargetOut(BaseModel):
+    id: int
+    business_project_id: int
+    project_id: int
+    repo: str | None
+    name: str
+    framework: str
+    framework_label: str
+    command: str
+    command_source: str
+    target_branch: str
+    folder: str
+    usable: bool
+    blocked: str | None
+
+
+# -- helpers --------------------------------------------------------------------------------------
+
+
+def _names(session: Session, ids: set[int | None]) -> dict[int, str]:
+    wanted = {i for i in ids if i is not None}
+    if not wanted:
+        return {}
+    return {
+        u.id: u.full_name or u.primary_email or f"#{u.id}"
+        for u in session.scalars(select(User).where(User.id.in_(wanted)))
+    }
+
+
+def _budget(session: Session, settings: Settings) -> None:
+    budget = monthly_budget_usd(session, settings)
+    if budget > 0 and month_spend_usd(session) >= budget:
+        raise HTTPException(429, "đã dùng hết ngân sách LLM của tháng")
+
+
+def _llm_allowed(session: Session, bp_id: int) -> None:
+    """AGENTS.md: a dự án whose repos all keep their code from outside LLMs (and a local LLM
+    setting) send nothing out. Business documents are not code, but the rule is applied the
+    same way to stay on the safe side: at least one repo of the dự án must allow it, or none
+    exist."""
+    repos = list(
+        session.scalars(
+            select(Project.allow_external_llm).where(Project.business_project_id == bp_id)
+        )
+    )
+    if repos and not any(r is not False for r in repos):
+        raise HTTPException(409, "mọi repo của dự án đều không cho gửi dữ liệu tới LLM bên ngoài")
+
+
+def _enqueue(
+    session: Session, queue: Queue, row: BizImport | BizDoc, func_name: str, prefix: str
+) -> None:
+    try:
+        review_queue(queue, asked=True, bp_id=row.business_project_id).enqueue(
+            func_name,
+            row.id,
+            row.requested_at.isoformat(),
+            job_id=f"{prefix}-{row.id}-{int(row.requested_at.timestamp() * 1000)}",
+            job_timeout=jobs.JOB_TIMEOUT_S,
+        )
+    except Exception:
+        row.status = "failed"
+        row.error = "Không xếp hàng được; thử lại."
+        row.finished_at = datetime.now(UTC)
+        session.commit()
+        raise HTTPException(503, "could not queue the job") from None
+
+
+def _counts(items: list[dict[str, Any]]) -> dict[str, int]:
+    out = {label: 0 for label in kb.LABELS}
+    out["approve"] = 0
+    for item in items:
+        out[item.get("label") or "new"] = out.get(item.get("label") or "new", 0) + 1
+        if item.get("decision") == "approve":
+            out["approve"] += 1
+    out["total"] = len(items)
+    return out
+
+
+def _import_brief(
+    row: BizImport, names: dict[int, str], items: list[dict[str, Any]]
+) -> ImportBrief:
+    return ImportBrief(
+        id=row.id,
+        status=row.status,
+        summary=row.summary,
+        sources=list(row.sources or []),
+        counts=_counts(items),
+        base_version=row.base_version,
+        applied_version=row.applied_version,
+        error=row.error,
+        requested_by=names.get(row.requested_by or 0),
+        requested_at=row.requested_at,
+        submitted_by=names.get(row.submitted_by or 0),
+        decided_by=names.get(row.decided_by or 0),
+        decided_at=row.decided_at,
+        decision_note=row.decision_note,
+        running=jobs.running(row.status, row.requested_at, row.started_at),
+    )
+
+
+def _import_for(session: Session, principal: Principal, import_id: int) -> BizImport:
+    row = session.get(BizImport, import_id)
+    if row is None or not ds.may_view(principal, row.business_project_id):
+        raise HTTPException(404, "import not found")
+    return row
+
+
+def _import_out(session: Session, principal: Principal, row: BizImport) -> ImportOut:
+    items = list(row.items or [])
+    names = _names(session, {row.requested_by, row.submitted_by, row.decided_by})
+    head = kb.current(session, row.business_project_id)
+    bp = row.business_project_id
+    return ImportOut(
+        **_import_brief(row, names, items).model_dump(),
+        items=items,
+        warnings=list(row.warnings or []),
+        current_version=head.number if head else None,
+        can_edit=(row.status == "ready" and ds.may_use(principal, bp))
+        or (row.status == "review" and ds.may_approve(principal, bp)),
+        can_decide=row.status == "review" and ds.may_approve(principal, bp),
+        model=row.model,
+        cost_usd=float(row.cost_usd) if row.cost_usd is not None else None,
+    )
+
+
+def content_hash(doc: BizDoc) -> str:
+    """What an approval is about: the title, the text and the cases / files."""
+    payload = json.dumps(
+        {"t": doc.title, "b": doc.body, "r": doc.result}, sort_keys=True, ensure_ascii=False
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
+def _staleness(doc: BizDoc, current: dict[str, dict[str, Any]]) -> trace.Staleness:
+    if doc.status not in ("draft", "approved") or not doc.refs:
+        return trace.Staleness()
+    return trace.staleness(dict(doc.refs), current)
+
+
+def _doc_brief(
+    doc: BizDoc,
+    names: dict[int, str],
+    current: dict[str, dict[str, Any]],
+    counts: tuple[int | None, int | None] | None = None,
+) -> DocBrief:
+    """`counts`: (cases, files) read in SQL for a list; else from the loaded result."""
+    stale = _staleness(doc, current)
+    if counts is None:
+        loaded = doc.__dict__.get("result") or {}
+        counts = (len(loaded.get("cases") or []), len(loaded.get("files") or []))
+    return DocBrief(
+        id=doc.id,
+        kind=doc.kind,
+        title=doc.title,
+        status=doc.status,
+        scope=list(doc.scope or []),
+        parent_id=doc.parent_id,
+        base_version=doc.base_version,
+        stale=stale.stale,
+        stale_keys=(stale.changed + stale.removed)[:50],
+        cases=(counts[0] or 0) if doc.kind == "testcases" else None,
+        files=(counts[1] or 0) if doc.kind == "automation" else None,
+        error=doc.error,
+        requested_by=names.get(doc.requested_by or 0),
+        requested_at=doc.requested_at,
+        approved_by=names.get(doc.approved_by or 0),
+        approved_at=doc.approved_at,
+        mr_url=doc.mr_url,
+        suite_id=doc.suite_id,
+        running=doc.status == "running"
+        or jobs.running(doc.status, doc.requested_at, doc.started_at),
+    )
+
+
+def _in_progress(doc: BizDoc) -> bool:
+    """Being written or run now (a job a dead worker left behind is not)."""
+    if doc.status == "running":
+        return True
+    return jobs.running(doc.status, doc.requested_at, doc.started_at)
+
+
+def _doc_for(session: Session, principal: Principal, doc_id: int) -> BizDoc:
+    doc = session.get(BizDoc, doc_id, options=[undefer(BizDoc.body), undefer(BizDoc.result)])
+    if doc is None or not ds.may_view(principal, doc.business_project_id):
+        raise HTTPException(404, "tài liệu không tồn tại")
+    return doc
+
+
+def _target_out(session: Session, target: BizAutomationTarget) -> TargetOut:
+    project = session.get(Project, target.project_id)
+    blocked = None
+    if project is None:
+        blocked = "repo không còn"
+    elif project.review_enabled is False:
+        blocked = "repo đang tắt review: code không được gửi tới LLM"
+    elif project.allow_external_llm is False:
+        blocked = "repo không cho gửi code tới LLM bên ngoài"
+    return TargetOut(
+        id=target.id,
+        business_project_id=target.business_project_id,
+        project_id=target.project_id,
+        repo=project.path_with_namespace if project else None,
+        name=target.name,
+        framework=target.framework,
+        framework_label=FRAMEWORK_LABEL.get(target.framework, target.framework),
+        command=target.command,
+        command_source=target.command_source,
+        target_branch=target.target_branch,
+        folder=target.folder,
+        usable=blocked is None,
+        blocked=blocked,
+    )
+
+
+def _sync_run(session: Session, settings: Settings, doc: BizDoc) -> None:
+    """An automation document follows its command run: when the run ends, its files become the
+    draft (read once, then kept on the document)."""
+    if doc.kind != "automation" or doc.status != "running" or doc.command_run_id is None:
+        return
+    run = session.get(CommandRun, doc.command_run_id)
+    if run is not None and run.status in ("queued", "running"):
+        return
+    # One reader turns the finished run into the draft; a concurrent one skips it.
+    locked = session.scalar(
+        select(BizDoc)
+        .where(BizDoc.id == doc.id, BizDoc.status == "running")
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        session.rollback()
+        session.refresh(doc)
+        return
+    if run is None:
+        doc.status, doc.error = "failed", "lần chạy command không còn"
+    elif run.status in ("queued", "running"):
+        return
+    elif run.status != "succeeded":
+        doc.status = "failed"
+        doc.error = (run.error or f"command {run.status}")[:500]
+    else:
+        target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
+        folder = target.folder if target else ""
+        meta = dict(run.meta or {})
+        download = str(meta.get("download") or "")
+        files: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        expired = run.files_deleted_at is not None
+        if download and not expired and folder:
+            try:
+                files, warnings = automation.collect(
+                    settings.command_runs_dir, run.id, download, list(run.files or []), folder
+                )
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                warnings = [f"Không đọc được kết quả ({exc.__class__.__name__})."]
+        if not files:
+            doc.status = "failed"
+            doc.error = (
+                "Kết quả của lần chạy đã hết hạn lưu; chạy lại."
+                if expired
+                else "Command không tạo file nào trong thư mục đích."
+            )
+            doc.warnings = warnings
+        else:
+            doc.status = "draft"
+            doc.result = {**(doc.result or {}), "files": files}
+            doc.warnings = warnings
+            doc.cost_usd = run.cost_usd
+    doc.finished_at = datetime.now(UTC)
+    session.commit()
+
+
+def _doc_out(session: Session, settings: Settings, principal: Principal, doc: BizDoc) -> DocOut:
+    _sync_run(session, settings, doc)
+    bp = doc.business_project_id
+    current = kb.by_key(kb.current_items(session, bp))
+    comments = list(
+        session.scalars(
+            select(BizDocComment)
+            .where(BizDocComment.doc_id == doc.id)
+            .order_by(BizDocComment.id)
+            .limit(200)
+        )
+    )
+    names = _names(
+        session,
+        {doc.requested_by, doc.approved_by, doc.edited_by} | {c.user_id for c in comments},
+    )
+    target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
+    return DocOut(
+        **_doc_brief(doc, names, current).model_dump(),
+        body=doc.body,
+        result=doc.result,
+        warnings=list(doc.warnings or []),
+        refs=dict(doc.refs or {}),
+        instruction=doc.instruction,
+        target=_target_out(session, target).model_dump() if target else None,
+        command_run_id=doc.command_run_id,
+        mr_branch=doc.mr_branch,
+        content_hash=content_hash(doc),
+        case_ids=list(doc.case_ids or []),
+        comments=[
+            {
+                "id": c.id,
+                "user": names.get(c.user_id or 0),
+                "user_id": c.user_id,
+                "body": c.body,
+                "created_at": c.created_at,
+            }
+            for c in comments
+        ],
+        can_edit=doc.status in ("draft", "approved") and ds.may_use(principal, bp),
+        can_approve=doc.status == "draft" and ds.may_approve(principal, bp),
+        can_push=doc.kind == "testcases"
+        and doc.status == "approved"
+        and not doc.case_ids
+        and ds.may_approve(principal, bp)
+        and tc.may_edit(principal, bp),
+        can_mr=doc.kind == "automation"
+        and doc.status == "approved"
+        and not doc.mr_url
+        and ds.may_approve(principal, bp),
+        can_regenerate=doc.status in ("draft", "approved", "failed") and ds.may_use(principal, bp),
+        can_discard=ds.may_use(principal, bp)
+        and doc.status != "discarded"
+        and not _in_progress(doc)
+        and (doc.status != "approved" or ds.may_approve(principal, bp)),
+        model=doc.model,
+        cost_usd=float(doc.cost_usd) if doc.cost_usd is not None else None,
+    )
+
+
+# -- dự án and knowledge --------------------------------------------------------------------------
+
+
+@router.get("/docstudio/projects", response_model=ProjectsOut)
+def projects(principal: CurrentPrincipal, session: SessionDep) -> ProjectsOut:
+    query = select(BusinessProject).order_by(BusinessProject.name)
+    seen = principal.visible_projects()
+    if seen is not None:
+        query = query.where(BusinessProject.id.in_(seen))
+    rows = [bp for bp in session.scalars(query) if ds.may_view(principal, bp.id)]
+    heads: dict[int, tuple[int, int]] = {}
+    if rows:
+        newest = (
+            select(BizVersion.business_project_id, func.max(BizVersion.number).label("n"))
+            .where(BizVersion.business_project_id.in_([bp.id for bp in rows]))
+            .group_by(BizVersion.business_project_id)
+            .subquery()
+        )
+        for bp_id, number, count in session.execute(
+            select(BizVersion.business_project_id, BizVersion.number, BizVersion.item_count).join(
+                newest,
+                (newest.c.business_project_id == BizVersion.business_project_id)
+                & (newest.c.n == BizVersion.number),
+            )
+        ):
+            heads[bp_id] = (number, count)
+    return ProjectsOut(
+        projects=[
+            ProjectRights(
+                id=bp.id,
+                name=bp.name,
+                can_use=ds.may_use(principal, bp.id),
+                can_approve=ds.may_approve(principal, bp.id),
+                version=heads.get(bp.id, (None, 0))[0],
+                item_count=heads.get(bp.id, (None, 0))[1],
+            )
+            for bp in rows
+        ],
+        can_config=ds.may_config(principal),
+    )
+
+
+@router.get("/docstudio/{bp_id}/kb", response_model=KbOut)
+def knowledge(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    version: Annotated[int | None, Query(ge=1)] = None,
+) -> KbOut:
+    ds.project_for(session, principal, bp_id)
+    head = kb.current(session, bp_id)
+    row = kb.version(session, bp_id, version) if version is not None else head
+    if version is not None and row is None:
+        raise HTTPException(404, "phiên bản không tồn tại")
+    names = _names(session, {row.created_by} if row else set())
+    return KbOut(
+        version=row.number if row else None,
+        created_at=row.created_at if row else None,
+        created_by=names.get(row.created_by or 0) if row else None,
+        note=row.note if row else None,
+        current=head.number if head else None,
+        items=list(row.items or []) if row else [],
+    )
+
+
+@router.get("/docstudio/{bp_id}/kb/versions", response_model=list[VersionOut])
+def versions(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> list[VersionOut]:
+    ds.project_for(session, principal, bp_id)
+    rows = list(
+        session.scalars(
+            select(BizVersion)
+            .where(BizVersion.business_project_id == bp_id)
+            .order_by(BizVersion.number.desc())
+            .limit(200)
+        )
+    )
+    names = _names(session, {r.created_by for r in rows})
+    return [
+        VersionOut(
+            number=r.number,
+            item_count=r.item_count,
+            note=r.note,
+            import_id=r.import_id,
+            rollback_of=r.rollback_of,
+            created_by=names.get(r.created_by or 0),
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/docstudio/{bp_id}/kb/compare", response_model=CompareOut)
+def compare(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    a: Annotated[int, Query(ge=1)],
+    b: Annotated[int, Query(ge=1)],
+) -> CompareOut:
+    ds.project_for(session, principal, bp_id)
+    old, new = kb.version(session, bp_id, a), kb.version(session, bp_id, b)
+    if old is None or new is None:
+        raise HTTPException(404, "phiên bản không tồn tại")
+    result = kb.compare(list(old.items or []), list(new.items or []))
+    return CompareOut(
+        a=a,
+        b=b,
+        added=result.added,
+        removed=result.removed,
+        changed=result.changed,
+        changes=[
+            {"key": c.key, "change": c.change, "before": c.before, "after": c.after}
+            for c in result.changes[:500]
+        ],
+    )
+
+
+@router.post("/docstudio/{bp_id}/kb/rollback", response_model=VersionOut, status_code=201)
+def rollback(
+    bp_id: int, body: RollbackIn, principal: CurrentPrincipal, session: SessionDep
+) -> VersionOut:
+    """§3: a rollback is a new version holding an older one's items (history kept)."""
+    ds.project_for(session, principal, bp_id, approve=True)
+    ds.lock(session, bp_id)
+    old = kb.version(session, bp_id, body.version)
+    if old is None:
+        raise HTTPException(404, "phiên bản không tồn tại")
+    head = kb.current(session, bp_id)
+    if head is not None and head.number == old.number:
+        raise HTTPException(409, "đây đã là phiên bản hiện hành")
+    note = (body.note or "").strip() or f"Quay về phiên bản {old.number}"
+    row = kb.save_version(
+        session,
+        bp_id,
+        list(old.items or []),
+        user_id=principal.user_id,
+        note=note,
+        rollback_of=old.number,
+    )
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.rollback",
+        f"business_project:{bp_id}",
+        business_project_id=bp_id,
+        to=old.number,
+        version=row.number,
+    )
+    session.commit()
+    return VersionOut(
+        number=row.number,
+        item_count=row.item_count,
+        note=row.note,
+        import_id=None,
+        rollback_of=row.rollback_of,
+        created_by=_names(session, {principal.user_id}).get(principal.user_id or 0),
+        created_at=row.created_at,
+    )
+
+
+# -- imports (F1, F2) -----------------------------------------------------------------------------
+
+
+@router.post("/docstudio/{bp_id}/extract", response_model=FileOut)
+async def extract_file(
+    bp_id: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    filename: Annotated[str, Query(min_length=1, max_length=255)],
+) -> FileOut:
+    """The text of one uploaded file (raw bytes as the body), sent with an import as a source.
+    Nothing is stored. Same reader as the document drafts (docx, pdf, xlsx, md, txt...)."""
+    name, kind = _file_name(filename)
+    await run_in_threadpool(lambda: ds.project_for(session, principal, bp_id, use=True))
+    data = await _read_body(request, session)
+
+    def convert() -> FileOut:
+        text, meta = _convert(name, kind, data)
+        text = text.replace("\r\n", "\n").strip()
+        if not text:
+            raise HTTPException(422, f"{name} không có nội dung chữ")
+        limit = synthesis.SOURCE_CHARS
+        return FileOut(
+            name=name,
+            kind=kind,
+            size=len(data),
+            chars=len(text),
+            truncated=len(text) > limit,
+            text=text[:limit],
+            pages=meta.get("pages"),
+        )
+
+    return await run_in_threadpool(convert)
+
+
+@router.get("/docstudio/{bp_id}/imports", response_model=list[ImportBrief])
+def list_imports(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> list[ImportBrief]:
+    ds.project_for(session, principal, bp_id)
+    rows = list(
+        session.scalars(
+            select(BizImport)
+            .options(undefer(BizImport.items))
+            .where(BizImport.business_project_id == bp_id, BizImport.status != "discarded")
+            .order_by(BizImport.id.desc())
+            .limit(LIST_LIMIT)
+        )
+    )
+    names = _names(
+        session,
+        {r.requested_by for r in rows}
+        | {r.submitted_by for r in rows}
+        | {r.decided_by for r in rows},
+    )
+    return [_import_brief(r, names, list(r.items or [])) for r in rows]
+
+
+@router.post("/docstudio/{bp_id}/imports", response_model=ImportOut, status_code=201)
+def create_import(
+    bp_id: int,
+    body: ImportIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+) -> ImportOut:
+    ds.project_for(session, principal, bp_id, use=True)
+    urls = [u.strip() for u in body.urls if u.strip()]
+    if not urls and not body.files and not body.image_ids:
+        raise HTTPException(422, "chọn ít nhất một nguồn: file, link, văn bản hoặc ảnh")
+    if len(urls) + len(body.files) > jobs.MAX_SOURCES:
+        raise HTTPException(422, f"tối đa {jobs.MAX_SOURCES} nguồn mỗi lần")
+    for url in urls:
+        if not url.startswith(("http://", "https://")):
+            raise HTTPException(422, f"link không hợp lệ: {url[:80]}")
+    if body.image_ids and not docs_service.may_edit(principal, bp_id):
+        raise HTTPException(403, "ảnh chụp làm nguồn cần quyền sửa tài liệu dự án (docs.edit)")
+    _llm_allowed(session, bp_id)
+    ds.check_quota(session, principal.user_id)
+    _budget(session, settings)
+    now = datetime.now(UTC)
+    row = BizImport(
+        business_project_id=bp_id,
+        status="queued",
+        input={
+            "urls": urls,
+            "files": [f.model_dump() for f in body.files],
+            "images": list(dict.fromkeys(body.image_ids)),
+            "instruction": (body.instruction or "").strip() or None,
+        },
+        requested_by=principal.user_id,
+        requested_at=now,
+    )
+    session.add(row)
+    session.flush()
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.run",
+        f"biz_import:{row.id}",
+        business_project_id=bp_id,
+        sources=len(urls) + len(body.files) + len(body.image_ids),
+    )
+    session.commit()
+    _enqueue(session, queue, row, "app.docstudio.jobs.import_job", "biz-import")
+    return _import_out(session, principal, row)
+
+
+@router.get("/docstudio/imports/{import_id}", response_model=ImportOut)
+def get_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
+    return _import_out(session, principal, _import_for(session, principal, import_id))
+
+
+@router.patch("/docstudio/imports/{import_id}/items", response_model=ImportOut)
+def choose_items(
+    import_id: int, body: ItemsIn, principal: CurrentPrincipal, session: SessionDep
+) -> ImportOut:
+    """The importer picks while the result is ready; the approver adjusts while it waits."""
+    row = _import_for(session, principal, import_id)
+    session.refresh(row, with_for_update=True)
+    bp = row.business_project_id
+    if row.status == "ready":
+        own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
+        if not own and not ds.may_approve(principal, bp):
+            raise HTTPException(403, "chỉ người import hoặc người duyệt chọn mục được")
+    elif row.status == "review":
+        if not ds.may_approve(principal, bp):
+            raise HTTPException(403, "import đang chờ duyệt: chỉ người duyệt sửa được")
+    else:
+        raise HTTPException(409, "import không còn chỉnh được")
+    items = [dict(i) for i in row.items or []]
+    by_id = {i.get("id"): i for i in items}
+    for choice in body.items:
+        item = by_id.get(choice.id)
+        if item is None:
+            raise HTTPException(422, f"mục {choice.id} không có trong import")
+        given = choice.model_fields_set
+        if "decision" in given:
+            item["decision"] = choice.decision
+        if "label" in given and choice.label is not None:
+            item["label"] = choice.label
+        if "resolution" in given:
+            item["resolution"] = choice.resolution
+        if "body" in given:
+            item["edited_body"] = kb.clean_text(choice.body, kb.BODY_MAX) or None
+        if item.get("resolution") == "edited" and not item.get("edited_body"):
+            raise HTTPException(422, f"mục {choice.id}: sửa tay cần nội dung")
+    row.items = items
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.import.items",
+        f"biz_import:{row.id}",
+        business_project_id=bp,
+        items=len(body.items),
+    )
+    session.commit()
+    return _import_out(session, principal, row)
+
+
+def _locked_import(session: Session, principal: Principal, import_id: int) -> BizImport:
+    row = _import_for(session, principal, import_id)
+    session.refresh(row, with_for_update=True)
+    return row
+
+
+@router.post("/docstudio/imports/{import_id}/submit", response_model=ImportOut)
+def submit_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
+    row = _locked_import(session, principal, import_id)
+    bp = row.business_project_id
+    own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
+    if not own and not ds.may_approve(principal, bp):
+        raise HTTPException(403, "chỉ người import gửi duyệt được")
+    if row.status != "ready":
+        raise HTTPException(409, "chỉ gửi duyệt được import đã đọc xong")
+    if not any(i.get("decision") == "approve" for i in row.items or []):
+        raise HTTPException(422, "chọn ít nhất một mục để đưa vào kho")
+    row.status = "review"
+    row.submitted_by, row.submitted_at = principal.user_id, datetime.now(UTC)
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.import.submit",
+        f"biz_import:{row.id}",
+        business_project_id=row.business_project_id,
+    )
+    session.commit()
+    return _import_out(session, principal, row)
+
+
+@router.post("/docstudio/imports/{import_id}/approve", response_model=ImportOut)
+def approve_import(
+    import_id: int, body: DecideIn, principal: CurrentPrincipal, session: SessionDep
+) -> ImportOut:
+    """§4.5: the chosen items become a new version. Labels are worked out again against the
+    knowledge as it is now (it may have moved on since the import read it)."""
+    row = _import_for(session, principal, import_id)
+    bp = row.business_project_id
+    if not ds.may_approve(principal, bp):
+        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    ds.lock(session, bp)
+    session.refresh(row, with_for_update=True)
+    if row.status != "review":
+        raise HTTPException(409, "import không ở trạng thái chờ duyệt")
+    current = kb.current_items(session, bp)
+    items = [dict(i) for i in row.items or []]
+    chosen = [i for i in items if i.get("decision") == "approve"]
+    if not chosen:
+        raise HTTPException(422, "không có mục nào được chọn")
+    # Labels against today's knowledge; a conflict the approver resolved keeps its label.
+    kept = {i["id"]: i["label"] for i in chosen if i.get("label") == "conflict"}
+    kb.settle_labels(chosen, current)
+    for item in chosen:
+        if kept.get(item["id"]) == "conflict":
+            item["label"] = "conflict"
+    unresolved = [
+        i["title"]
+        for i in chosen
+        if i.get("label") == "conflict" and i.get("resolution") not in kb.RESOLUTIONS
+    ]
+    if unresolved:
+        raise HTTPException(
+            422, "còn mục mâu thuẫn chưa xử lý: " + "; ".join(t[:60] for t in unresolved[:5])
+        )
+    try:
+        new_items, changed = kb.apply(current, chosen)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    note = (body.note or "").strip() or (row.summary or f"Import #{row.id}")
+    version = kb.save_version(
+        session, bp, new_items, user_id=principal.user_id, note=note, import_id=row.id
+    )
+    row.items = items
+    row.status = "applied"
+    row.applied_version = version.number
+    row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
+    row.decision_note = (body.note or "").strip() or None
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.import.approve",
+        f"biz_import:{row.id}",
+        business_project_id=bp,
+        version=version.number,
+        changed=changed,
+    )
+    session.commit()
+    return _import_out(session, principal, row)
+
+
+@router.post("/docstudio/imports/{import_id}/return", response_model=ImportOut)
+def return_import(
+    import_id: int, body: DecideIn, principal: CurrentPrincipal, session: SessionDep
+) -> ImportOut:
+    row = _locked_import(session, principal, import_id)
+    if not ds.may_approve(principal, row.business_project_id):
+        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if row.status != "review":
+        raise HTTPException(409, "import không ở trạng thái chờ duyệt")
+    row.status = "ready"  # back to the importer, who changes the picks and sends it again
+    row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
+    row.decision_note = (body.note or "").strip() or None
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.import.return",
+        f"biz_import:{row.id}",
+        business_project_id=row.business_project_id,
+    )
+    session.commit()
+    return _import_out(session, principal, row)
+
+
+@router.post("/docstudio/imports/{import_id}/discard", response_model=ImportOut)
+def discard_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
+    row = _locked_import(session, principal, import_id)
+    bp = row.business_project_id
+    own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
+    if not own and not ds.may_approve(principal, bp):
+        raise HTTPException(403, "chỉ người tạo hoặc người duyệt bỏ được import")
+    if row.status in ("applied", "discarded"):
+        raise HTTPException(409, "import đã kết thúc")
+    row.status = "discarded"
+    row.finished_at = row.finished_at or datetime.now(UTC)
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.import.discard",
+        f"biz_import:{row.id}",
+        business_project_id=bp,
+    )
+    session.commit()
+    return _import_out(session, principal, row)
+
+
+@router.post("/docstudio/imports/{import_id}/retry", response_model=ImportOut)
+def retry_import(
+    import_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+) -> ImportOut:
+    row = _locked_import(session, principal, import_id)
+    bp = row.business_project_id
+    if not ds.may_use(principal, bp):
+        raise HTTPException(403, "bạn không có quyền dùng DocStudio ở dự án này")
+    stuck = row.status in jobs.IMPORT_ACTIVE and not jobs.running(
+        row.status, row.requested_at, row.started_at
+    )
+    if row.status != "failed" and not stuck:
+        raise HTTPException(409, "chỉ chạy lại được import lỗi")
+    ds.check_quota(session, principal.user_id)
+    _budget(session, settings)
+    row.status, row.error = "queued", None
+    row.requested_at, row.started_at, row.finished_at = datetime.now(UTC), None, None
+    row.requested_by = principal.user_id
+    audit(
+        session, principal.user_id, "docstudio.run", f"biz_import:{row.id}", business_project_id=bp
+    )
+    session.commit()
+    _enqueue(session, queue, row, "app.docstudio.jobs.import_job", "biz-import")
+    return _import_out(session, principal, row)
+
+
+# -- documents (F3, F4, F5, F6) -------------------------------------------------------------------
+
+
+@router.get("/docstudio/{bp_id}/docs", response_model=list[DocBrief])
+def list_docs(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    kind: Annotated[str | None, Query(max_length=20)] = None,
+) -> list[DocBrief]:
+    ds.project_for(session, principal, bp_id)
+    query = (
+        select(BizDoc)
+        .where(BizDoc.business_project_id == bp_id, BizDoc.status != "discarded")
+        .order_by(BizDoc.id.desc())
+        .limit(LIST_LIMIT)
+    )
+    if kind:
+        query = query.where(BizDoc.kind == kind)
+    rows = list(session.scalars(query))
+    for doc in rows:
+        if doc.status == "running":
+            _sync_run(session, settings, doc)
+    # Only the counts of cases and files: a document's result may hold megabytes of scripts.
+    counts: dict[int, tuple[int | None, int | None]] = {}
+    if rows:
+        for doc_id, cases, files in session.execute(
+            select(
+                BizDoc.id,
+                func.jsonb_array_length(BizDoc.result["cases"]),
+                func.jsonb_array_length(BizDoc.result["files"]),
+            ).where(BizDoc.id.in_([d.id for d in rows]))
+        ):
+            counts[doc_id] = (cases, files)
+    current = kb.by_key(kb.current_items(session, bp_id))
+    names = _names(session, {d.requested_by for d in rows} | {d.approved_by for d in rows})
+    return [_doc_brief(d, names, current, counts.get(d.id, (None, None))) for d in rows]
+
+
+def _check_parent(
+    session: Session, bp_id: int, parent_id: int | None, kinds: tuple[str, ...]
+) -> BizDoc | None:
+    if parent_id is None:
+        return None
+    parent = session.get(BizDoc, parent_id, options=[undefer(BizDoc.result)])
+    if parent is None or parent.business_project_id != bp_id or parent.kind not in kinds:
+        raise HTTPException(422, "tài liệu nguồn không hợp lệ")
+    if parent.status not in ("draft", "approved"):
+        raise HTTPException(422, "tài liệu nguồn chưa có nội dung")
+    return parent
+
+
+def _start_automation(
+    session: Session,
+    settings: Settings,
+    principal: Principal,
+    command_queue: Queue,
+    doc: BizDoc,
+    parent: BizDoc,
+    target: BizAutomationTarget,
+) -> None:
+    """§5 automation: a command run of the team's skill on the target repo, with the approved
+    test cases written into the clone first."""
+    if settings.llm_provider != "claude_code":
+        raise HTTPException(409, "chạy command cần LLM_PROVIDER=claude_code")
+    project = session.get(Project, target.project_id)
+    out = _target_out(session, target)
+    if project is None or not out.usable:
+        raise HTTPException(409, out.blocked or "repo không dùng được")
+    if project.business_project_id != doc.business_project_id:
+        raise HTTPException(409, "repo không còn thuộc dự án này")
+    if not command_catalog.COMMAND_NAME.match(target.command):
+        raise HTTPException(422, "tên command không hợp lệ")
+    bp = session.get(BusinessProject, doc.business_project_id)
+    if target.command_source == "shared" and not (
+        bp and bp.claude_repo_external_id and bp.claude_repo_path
+    ):
+        raise HTTPException(422, "dự án chưa có repo .claude dùng chung")
+    busy = session.scalar(
+        select(CommandRun.id)
+        .where(CommandRun.project_id == project.id, CommandRun.status.in_(("queued", "running")))
+        .limit(1)
+    )
+    if busy is not None:
+        raise HTTPException(409, "repo đang chạy một command khác; đợi xong rồi thử lại")
+    cases = list((parent.result or {}).get("cases") or [])
+    if not cases:
+        raise HTTPException(422, "bộ test case trống")
+    items = kb.current_items(session, doc.business_project_id)
+    files = automation.inputs(
+        cases,
+        items,
+        project=bp.name if bp else "",
+        framework=FRAMEWORK_LABEL.get(target.framework, target.framework),
+        folder=target.folder,
+        title=parent.title,
+        instruction=doc.instruction,
+    )
+    run = CommandRun(
+        project_id=project.id,
+        business_project_id=doc.business_project_id,
+        source=target.command_source,
+        command=target.command,
+        arguments=automation.arguments(target.framework, target.folder),
+        ref=target.target_branch,
+        status="queued",
+        started_by_user_id=principal.user_id,
+        meta={"inputs": files, "docstudio_doc": doc.id},
+    )
+    session.add(run)
+    try:
+        session.flush()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "repo đang chạy một command khác; đợi xong rồi thử lại") from None
+    doc.command_run_id = run.id
+    audit(
+        session,
+        principal.user_id,
+        "command.run",
+        f"project:{project.id}",
+        command=target.command,
+        source=target.command_source,
+        ref=target.target_branch,
+        run_id=run.id,
+        docstudio_doc=doc.id,
+    )
+    session.commit()
+    timeout_s = int(effective(session, settings)["command_timeout_min"]) * 60
+    try:
+        command_queue.enqueue(
+            "app.commands.jobs.run_command_job",
+            run.id,
+            timeout_s,
+            job_id=job_id(run.id),
+            job_timeout=job_timeout_s(timeout_s),
+        )
+    except Exception:
+        log.exception("docstudio command run not queued")
+        run.status, run.error, run.finished_at = "failed", "không xếp hàng được", datetime.now(UTC)
+        doc.status, doc.error = "failed", "Không xếp hàng được; thử lại."
+        session.commit()
+        raise HTTPException(503, "the job queue is not reachable") from None
+
+
+@router.post("/docstudio/{bp_id}/docs", response_model=DocOut, status_code=201)
+def create_doc(
+    bp_id: int,
+    body: DocIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+    command_queue: CommandQueueDep,
+) -> DocOut:
+    ds.project_for(session, principal, bp_id, use=True)
+    items = kb.current_items(session, bp_id)
+    keys = kb.by_key(items)
+    scope = list(dict.fromkeys(k for k in body.scope if k in keys))
+    now = datetime.now(UTC)
+    if body.kind == "automation":
+        parent = _check_parent(session, bp_id, body.parent_id, ("testcases",))
+        if parent is None or parent.status != "approved":
+            raise HTTPException(422, "chọn một bộ test case đã duyệt")
+        target = session.get(BizAutomationTarget, body.target_id) if body.target_id else None
+        if target is None or target.business_project_id != bp_id:
+            raise HTTPException(422, "chọn repo automation của dự án")
+        ds.check_quota(session, principal.user_id)
+        _budget(session, settings)
+        doc = BizDoc(
+            business_project_id=bp_id,
+            kind="automation",
+            title=(body.title or f"Automation - {parent.title}")[:200],
+            status="running",
+            scope=list(parent.scope or []),
+            parent_id=parent.id,
+            instruction=(body.instruction or "").strip() or None,
+            target_id=target.id,
+            refs=dict(parent.refs or {}),
+            base_version=parent.base_version,
+            requested_by=principal.user_id,
+            requested_at=now,
+            started_at=now,
+        )
+        session.add(doc)
+        session.flush()
+        audit(
+            session,
+            principal.user_id,
+            "docstudio.run",
+            f"biz_doc:{doc.id}",
+            business_project_id=bp_id,
+        )
+        _start_automation(session, settings, principal, command_queue, doc, parent, target)
+        return _doc_out(session, settings, principal, doc)
+    if not items:
+        raise HTTPException(422, "kho nghiệp vụ trống: import và duyệt nghiệp vụ trước")
+    if body.scope and not scope:
+        raise HTTPException(422, "phạm vi đã chọn không có trong kho")
+    parent_kinds = {"srs": ("brd",), "testcases": ("brd", "srs"), "brd": ()}[body.kind]
+    parent = _check_parent(session, bp_id, body.parent_id, parent_kinds) if parent_kinds else None
+    if parent is not None and not scope:
+        scope = list(parent.scope or [])
+    _llm_allowed(session, bp_id)
+    ds.check_quota(session, principal.user_id)
+    _budget(session, settings)
+    label = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}[body.kind]
+    names = [keys[k]["title"] for k in scope[:3]]
+    title = body.title or f"{label} - " + (", ".join(names) if names else "toàn bộ kho")
+    doc = BizDoc(
+        business_project_id=bp_id,
+        kind=body.kind,
+        title=title[:200],
+        status="queued",
+        scope=scope,
+        parent_id=parent.id if parent else None,
+        instruction=(body.instruction or "").strip() or None,
+        requested_by=principal.user_id,
+        requested_at=now,
+    )
+    session.add(doc)
+    session.flush()
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.run",
+        f"biz_doc:{doc.id}",
+        business_project_id=bp_id,
+        kind=body.kind,
+    )
+    session.commit()
+    _enqueue(session, queue, doc, "app.docstudio.jobs.doc_job", "biz-doc")
+    return _doc_out(session, settings, principal, doc)
+
+
+@router.get("/docstudio/docs/{doc_id}", response_model=DocOut)
+def get_doc(
+    doc_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> DocOut:
+    return _doc_out(session, settings, principal, _doc_for(session, principal, doc_id))
+
+
+def _editable(session: Session, principal: Principal, doc_id: int) -> BizDoc:
+    doc = _doc_for(session, principal, doc_id)
+    session.refresh(doc, with_for_update=True)
+    if not ds.may_use(principal, doc.business_project_id):
+        raise HTTPException(403, "bạn không có quyền dùng DocStudio ở dự án này")
+    return doc
+
+
+@router.patch("/docstudio/docs/{doc_id}", response_model=DocOut)
+def edit_doc(
+    doc_id: int,
+    body: DocPatch,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    """§5: editing an approved document sends it back to draft (it needs approving again)."""
+    doc = _editable(session, principal, doc_id)
+    if doc.status not in ("draft", "approved"):
+        raise HTTPException(409, "tài liệu chưa sẵn sàng để sửa")
+    given = body.model_fields_set
+    if "title" in given and body.title:
+        doc.title = " ".join(body.title.split())[:200]
+    if "body" in given:
+        if doc.kind not in ("brd", "srs") or not body.body:
+            raise HTTPException(422, "cần nội dung văn bản (chỉ BRD / SRS)")
+        doc.body = body.body
+    if "cases" in given and body.cases is not None:
+        if doc.kind != "testcases":
+            raise HTTPException(422, "chỉ bộ test case có danh sách ca")
+        current = kb.by_key(kb.current_items(session, doc.business_project_id))
+        valid = set(current)  # a case may only point at what the knowledge holds now
+        cases = []
+        for n, raw in enumerate(body.cases, start=1):
+            case = ai.clean_case(raw, valid, n)
+            if case is None:
+                raise HTTPException(422, f"ca {n}: cần tiêu đề và ít nhất một Rx/AC hợp lệ")
+            cases.append(case)
+        if not cases:
+            raise HTTPException(422, "bộ test case cần ít nhất một ca")
+        old_refs = dict(doc.refs or {})
+        refs = {}
+        for key in {r for c in cases for r in c["refs"]}:
+            # A ref kept keeps the content it was written from (staleness stays visible).
+            refs[key] = old_refs.get(key) or current[key]["hash"]
+        doc.result = {**(doc.result or {}), "cases": cases}
+        doc.refs = refs
+    if "files" in given and body.files is not None:
+        if doc.kind != "automation":
+            raise HTTPException(422, "chỉ tài liệu automation có file")
+        target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
+        folder = target.folder if target else ""
+        files = []
+        total = 0
+        for raw in body.files:
+            path = str(raw.get("path") or "").strip()
+            content = str(raw.get("content") or "")
+            if not path or not automation._keep(path, folder):
+                raise HTTPException(422, f"file {path[:80]} phải nằm trong `{folder}`")
+            total += len(content.encode())
+            if total > automation.MAX_TOTAL_BYTES:
+                raise HTTPException(422, "tổng dung lượng file quá 2 MB")
+            files.append({"path": path, "content": content, "size": len(content.encode())})
+        doc.result = {**(doc.result or {}), "files": files}
+    if doc.status == "approved":
+        doc.status = "draft"
+        doc.approved_by, doc.approved_at = None, None
+    doc.edited_by = principal.user_id
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.edit",
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+@router.delete("/docstudio/docs/{doc_id}", status_code=204)
+def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
+    """A draft or a failed run is dropped (kept as `discarded`, never deleted); an approved
+    document needs the approver."""
+    doc = _editable(session, principal, doc_id)
+    if doc.status == "approved" and not ds.may_approve(principal, doc.business_project_id):
+        raise HTTPException(403, "tài liệu đã duyệt: cần người duyệt để bỏ")
+    if _in_progress(doc):
+        raise HTTPException(409, "tài liệu đang được sinh; đợi xong rồi bỏ")
+    if doc.status == "discarded":
+        raise HTTPException(409, "tài liệu đã bị bỏ")
+    doc.status = "discarded"
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.discard",
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+    )
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.post("/docstudio/docs/{doc_id}/approve", response_model=DocOut)
+def approve_doc(
+    doc_id: int,
+    body: ApproveDocIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    """The approver approves what they read: a change since (`content_hash`) is refused."""
+    doc = _doc_for(session, principal, doc_id)
+    session.refresh(doc, with_for_update=True)
+    if not ds.may_approve(principal, doc.business_project_id):
+        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if doc.status != "draft":
+        raise HTTPException(409, "chỉ duyệt được bản nháp")
+    if body.content_hash != content_hash(doc):
+        raise HTTPException(409, "tài liệu vừa được sửa; tải lại và xem bản mới trước khi duyệt")
+    doc.status = "approved"
+    doc.approved_by, doc.approved_at = principal.user_id, datetime.now(UTC)
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.approve",
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+        kind=doc.kind,
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+@router.post("/docstudio/docs/{doc_id}/regenerate", response_model=DocOut, status_code=201)
+def regenerate_doc(
+    doc_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+    command_queue: CommandQueueDep,
+) -> DocOut:
+    """A new document of the same kind, scope and sources from today's knowledge (the old one
+    stays as it was, to compare)."""
+    old = _doc_for(session, principal, doc_id)
+    body = DocIn(
+        kind=old.kind,
+        scope=list(old.scope or []),
+        parent_id=old.parent_id,
+        instruction=old.instruction,
+        target_id=old.target_id,
+        title=old.title,
+    )
+    return create_doc(
+        old.business_project_id, body, principal, session, settings, queue, command_queue
+    )
+
+
+@router.post("/docstudio/docs/{doc_id}/comments", response_model=DocOut, status_code=201)
+def comment_doc(
+    doc_id: int,
+    body: CommentIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    doc = _doc_for(session, principal, doc_id)
+    bp = doc.business_project_id
+    if not (ds.may_use(principal, bp) or ds.may_approve(principal, bp)):
+        raise HTTPException(403, "bạn không có quyền góp ý tài liệu này")
+    session.add(BizDocComment(doc_id=doc.id, user_id=principal.user_id, body=body.body.strip()))
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+def _codes(session: Session, bp_id: int, refs: dict[str, str]) -> dict[str, str]:
+    current = kb.by_key(kb.current_items(session, bp_id))
+    return {k: (current[k].get("code") or current[k]["title"]) if k in current else k for k in refs}
+
+
+@router.get("/docstudio/docs/{doc_id}/export")
+def export_doc(
+    doc_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    format: Annotated[Literal["docx", "csv", "xlsx", "md"], Query()] = "docx",
+) -> Response:
+    doc = _doc_for(session, principal, doc_id)
+    if doc.status not in ("draft", "approved"):
+        raise HTTPException(409, "tài liệu chưa có nội dung")
+    name = kb.slug(doc.title) or f"tai-lieu-{doc.id}"
+    if doc.kind in ("brd", "srs"):
+        if format == "md":
+            data, mime = (doc.body or "").encode(), "text/markdown; charset=utf-8"
+        elif format == "docx":
+            data = to_docx(doc.body or "", doc.title)
+            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else:
+            raise HTTPException(422, "BRD / SRS tải được dạng docx hoặc md")
+    elif doc.kind == "testcases":
+        cases = list((doc.result or {}).get("cases") or [])
+        codes = _codes(session, doc.business_project_id, dict(doc.refs or {}))
+        if format == "csv":
+            data, mime = exports.to_csv(cases, codes), "text/csv; charset=utf-8"
+        elif format == "xlsx":
+            data = exports.to_xlsx(cases, codes, doc.title)
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        else:
+            raise HTTPException(422, "test case tải được dạng csv hoặc xlsx")
+    else:
+        raise HTTPException(422, "script automation xem trên màn hình hoặc qua MR")
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.export",
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+        format=format,
+    )
+    session.commit()
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Content-Disposition": f'attachment; filename="{name}.{format}"'},
+    )
+
+
+@router.post("/docstudio/docs/{doc_id}/testcases", response_model=DocOut)
+def push_testcases(
+    doc_id: int,
+    body: PushCasesIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    """§5: an approved test case set into the Testcase module (a suite chosen or a new one)."""
+    doc = _doc_for(session, principal, doc_id)
+    session.refresh(doc, with_for_update=True)
+    bp = doc.business_project_id
+    if not ds.may_approve(principal, bp):
+        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if doc.kind != "testcases" or doc.status != "approved":
+        raise HTTPException(409, "chỉ đưa được bộ test case đã duyệt")
+    if doc.case_ids:
+        raise HTTPException(409, "bộ test case này đã được đưa vào Testcase")
+    if not tc.may_edit(principal, bp):
+        raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này (tests.edit)")
+    if body.suite_id is not None:
+        suite = tc.suite_for(session, principal, body.suite_id, edit=True)
+        if suite.business_project_id != bp:
+            raise HTTPException(422, "bộ testcase phải thuộc dự án này")
+    else:
+        top = session.scalar(
+            select(func.max(TestSuite.position)).where(TestSuite.business_project_id == bp)
+        )
+        suite = TestSuite(
+            business_project_id=bp,
+            name=doc.title[:200],
+            description=f"Từ DocStudio (tài liệu #{doc.id}).",
+            position=int(top or 0) + 1,
+            created_by=principal.user_id,
+            updated_by=principal.user_id,
+        )
+        session.add(suite)
+        session.flush()
+    status = "approved" if tc_approval.may_approve(principal, bp) else "review"
+    codes = _codes(session, bp, dict(doc.refs or {}))
+    position = tc.next_position(session, suite.id)
+    ids: list[int] = []
+    for n, case in enumerate((doc.result or {}).get("cases") or []):
+        category = case.get("category") or "functional"
+        values = tc.clean(
+            {
+                "title": case["title"],
+                "template": "steps",
+                "type": CASE_TYPE.get(category, "functional"),
+                "priority": case.get("priority") or "medium",
+                "preconditions": case.get("preconditions") or None,
+                "test_data": case.get("test_data") or None,
+                "steps_list": [
+                    {"content": s.get("action") or "", "expected": s.get("expected") or ""}
+                    for s in case.get("steps") or []
+                ],
+                "tags": [ai.CATEGORIES.get(category, ("Functional",))[0]]
+                + [f"rx:{codes.get(r, r)}"[:40] for r in case.get("refs") or []],
+                "status": status,
+                "code": f"TC-{case.get('id')}",
+            }
+        )
+        row: TestCase = tc.create(
+            session, suite, values, user_id=principal.user_id, source="ai", position=position + n
+        )
+        ids.append(row.id)
+    doc.suite_id, doc.case_ids = suite.id, ids
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.testcases",
+        f"biz_doc:{doc.id}",
+        business_project_id=bp,
+        suite_id=suite.id,
+        cases=len(ids),
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+@router.post("/docstudio/docs/{doc_id}/merge-request", response_model=DocOut)
+def merge_request(
+    doc_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    box: BoxDep,
+) -> DocOut:
+    """§5: the approved scripts on a new branch, one MR / PR to the target branch. The target
+    branch itself is never written."""
+    doc = _doc_for(session, principal, doc_id)
+    session.refresh(doc, with_for_update=True)
+    bp = doc.business_project_id
+    if not ds.may_approve(principal, bp):
+        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if doc.kind != "automation" or doc.status != "approved":
+        raise HTTPException(409, "chỉ tạo MR được cho script automation đã duyệt")
+    if doc.mr_url:
+        raise HTTPException(409, "đã tạo MR cho tài liệu này")
+    target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
+    project = session.get(Project, target.project_id) if target else None
+    if project is not None and project.business_project_id != bp:
+        raise HTTPException(409, "repo không còn thuộc dự án này")
+    connection = (
+        session.get(Connection, project.connection_id)
+        if project and project.connection_id
+        else None
+    )
+    if target is None or project is None or connection is None:
+        raise HTTPException(409, "repo automation không còn")
+    files = {
+        str(f["path"]): str(f.get("content") or "")
+        for f in (doc.result or {}).get("files") or []
+        if automation._keep(str(f.get("path") or ""), target.folder)
+    }
+    if not files:
+        raise HTTPException(422, "không có file nào để đưa vào MR")
+    branch = automation.branch_name(doc.id, doc.title)
+    refs = sorted(_codes(session, bp, dict(doc.refs or {})).values())
+    parent = (
+        session.get(BizDoc, doc.parent_id, options=[undefer(BizDoc.result)])
+        if doc.parent_id
+        else None
+    )
+    cases = len(((parent.result if parent else None) or {}).get("cases") or [])
+    title, external_id, target_branch = doc.title, project.external_id, target.target_branch
+    if branch == target_branch:  # never: the prefix keeps them apart; checked all the same
+        raise HTTPException(409, "nhánh MR trùng nhánh đích")
+    approved = content_hash(doc)
+    # The branch is recorded first: a retry after a partial failure reuses it.
+    doc.mr_branch = branch
+    session.commit()
+    # No retry inside the client: a POST the host applied must not be sent twice. Each step is
+    # safe to repeat instead (branch kept, files rewritten, an open MR found again).
+    client = make_client(
+        connection.kind,
+        connection.base_url,
+        box.decrypt(connection.token_encrypted),
+        timeout=REQUEST_TIMEOUT_S,
+        max_retries=0,
+    )
+    session.rollback()  # no transaction held while the source host answers
+    try:
+        with client:
+            try:
+                client.create_branch(external_id, branch, target_branch)
+                fresh = True
+            except GitLabError as exc:
+                if exc.status_code not in (400, 409, 422):  # not "already exists"
+                    raise
+                fresh = False
+            client.commit_files(
+                external_id,
+                branch,
+                f"test: automation scripts from DocStudio #{doc_id}",
+                files,
+                fresh=fresh,
+            )
+            try:
+                url = client.create_merge_request(
+                    external_id,
+                    branch,
+                    target_branch,
+                    f"DocStudio: {title}"[:250],
+                    automation.mr_description(
+                        title,
+                        cases,
+                        refs,
+                        f"{settings.dashboard_url.rstrip('/')}/docstudio?project={bp}&doc={doc_id}",
+                    ),
+                )
+            except GitLabError as exc:
+                if exc.status_code not in (409, 422):
+                    raise
+                url = client.find_merge_request(external_id, branch, target_branch)
+                if not url:
+                    raise
+    except GitLabError as exc:
+        log.warning("docstudio MR failed", extra={"doc_id": doc_id, "status": exc.status_code})
+        raise HTTPException(
+            502, f"không tạo được MR (HTTP {exc.status_code or '?'}); bấm lại để thử tiếp"
+        ) from None
+    except (ValueError, KeyError) as exc:
+        log.warning("docstudio MR answer unreadable", extra={"doc_id": doc_id})
+        raise HTTPException(502, f"máy chủ git trả lời lạ ({exc.__class__.__name__})") from None
+    doc = _doc_for(session, principal, doc_id)
+    session.refresh(doc, with_for_update=True)
+    doc.mr_url, doc.mr_branch = url or None, branch
+    if content_hash(doc) != approved:
+        doc.warnings = [
+            *(doc.warnings or []),
+            "MR được tạo từ bản đã duyệt trước khi tài liệu bị sửa.",
+        ]
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.merge_request",
+        f"biz_doc:{doc.id}",
+        business_project_id=bp,
+        branch=branch,
+        files=len(files),
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+# -- traceability (§6) ----------------------------------------------------------------------------
+
+
+@router.get("/docstudio/{bp_id}/trace")
+def trace_matrix(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> dict[str, Any]:
+    ds.project_for(session, principal, bp_id)
+    items = kb.current_items(session, bp_id)
+    docs = list(
+        session.scalars(
+            select(BizDoc)
+            .where(BizDoc.business_project_id == bp_id, BizDoc.status.in_(("draft", "approved")))
+            .order_by(BizDoc.id.desc())
+            .limit(500)
+        )
+    )
+    # Cases only (per-item counts); an automation document's files are never loaded here.
+    case_sets: dict[int, list[dict[str, Any]]] = {}
+    tc_ids = [d.id for d in docs if d.kind == "testcases"]
+    if tc_ids:
+        for doc_id, cases in session.execute(
+            select(BizDoc.id, BizDoc.result["cases"]).where(BizDoc.id.in_(tc_ids))
+        ):
+            case_sets[doc_id] = list(cases or [])
+    rows = trace.matrix(
+        items,
+        [
+            {
+                "id": d.id,
+                "kind": d.kind,
+                "title": d.title,
+                "status": d.status,
+                "refs": dict(d.refs or {}),
+                "cases": case_sets.get(d.id, []),
+            }
+            for d in docs
+        ],
+    )
+    covered = sum(1 for r in rows if r["kind"] == "rule" and r["testcases"])
+    rules = sum(1 for r in rows if r["kind"] == "rule")
+    current = kb.by_key(items)
+    stale = sum(1 for d in docs if trace.staleness(dict(d.refs or {}), current).stale)
+    return {"rows": rows, "rules": rules, "covered": covered, "stale_docs": stale}
+
+
+# -- configuration: templates and automation repos ------------------------------------------------
+
+
+@router.get("/docstudio/templates/{kind}", response_model=TemplateOut)
+def get_template(
+    kind: Literal["brd", "srs"],
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    business_project_id: int | None = None,
+) -> TemplateOut:
+    if business_project_id is not None:
+        ds.project_for(session, principal, business_project_id)
+    elif not ds.may_config(principal):
+        raise HTTPException(403, "cần quyền cấu hình DocStudio")
+    body, source = templates.template_for(session, kind, business_project_id)
+    return TemplateOut(kind=kind, body=body, source=source, can_edit=ds.may_config(principal))
+
+
+@router.put("/docstudio/templates/{kind}", response_model=TemplateOut)
+def put_template(
+    kind: Literal["brd", "srs"], body: TemplateIn, principal: CurrentPrincipal, session: SessionDep
+) -> TemplateOut:
+    if not ds.may_config(principal):
+        raise HTTPException(403, "cần quyền cấu hình DocStudio")
+    bp_id = body.business_project_id
+    if bp_id is not None:
+        ds.project_for(session, principal, bp_id)
+    if not templates.headings(body.body):
+        raise HTTPException(422, "mẫu cần ít nhất một tiêu đề `## …`")
+    row = session.scalar(
+        select(BizTemplate).where(
+            BizTemplate.kind == kind,
+            BizTemplate.business_project_id.is_(None)
+            if bp_id is None
+            else BizTemplate.business_project_id == bp_id,
+        )
+    )
+    if row is None:
+        row = BizTemplate(kind=kind, business_project_id=bp_id, body=body.body)
+        session.add(row)
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, "mẫu vừa được người khác lưu; tải lại rồi lưu") from None
+    row.body = body.body
+    row.updated_by = principal.user_id
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.template",
+        f"biz_template:{kind}",
+        business_project_id=bp_id,
+    )
+    session.commit()
+    text, source = templates.template_for(session, kind, bp_id)
+    return TemplateOut(kind=kind, body=text, source=source, can_edit=True)
+
+
+@router.delete("/docstudio/templates/{kind}", response_model=TemplateOut)
+def reset_template(
+    kind: Literal["brd", "srs"],
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    business_project_id: int | None = None,
+) -> TemplateOut:
+    """Back to the shared template (a dự án's) or to the default (the shared one)."""
+    if not ds.may_config(principal):
+        raise HTTPException(403, "cần quyền cấu hình DocStudio")
+    row = session.scalar(
+        select(BizTemplate).where(
+            BizTemplate.kind == kind,
+            BizTemplate.business_project_id.is_(None)
+            if business_project_id is None
+            else BizTemplate.business_project_id == business_project_id,
+        )
+    )
+    if row is not None:
+        session.delete(row)
+        audit(
+            session,
+            principal.user_id,
+            "docstudio.template.reset",
+            f"biz_template:{kind}",
+            business_project_id=business_project_id,
+        )
+        session.commit()
+    text, source = templates.template_for(session, kind, business_project_id)
+    return TemplateOut(kind=kind, body=text, source=source, can_edit=True)
+
+
+@router.get("/docstudio/{bp_id}/repos")
+def repos(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> list[dict[str, Any]]:
+    """The dự án's repos an automation target may point at."""
+    ds.project_for(session, principal, bp_id)
+    rows = session.scalars(
+        select(Project)
+        .where(Project.business_project_id == bp_id, Project.tracked.is_(True))
+        .order_by(Project.path_with_namespace)
+    )
+    return [
+        {
+            "id": p.id,
+            "path": p.path_with_namespace,
+            "default_branch": p.default_branch,
+            "llm_allowed": p.review_enabled is not False and p.allow_external_llm is not False,
+        }
+        for p in rows
+    ]
+
+
+@router.get("/docstudio/targets", response_model=list[TargetOut])
+def list_targets(
+    principal: CurrentPrincipal, session: SessionDep, business_project_id: int
+) -> list[TargetOut]:
+    ds.project_for(session, principal, business_project_id)
+    rows = session.scalars(
+        select(BizAutomationTarget)
+        .where(BizAutomationTarget.business_project_id == business_project_id)
+        .order_by(BizAutomationTarget.name)
+    )
+    return [_target_out(session, t) for t in rows]
+
+
+def _check_target(
+    session: Session, bp_id: int, project_id: int, branch: str, folder: str, command: str
+) -> str:
+    project = session.get(Project, project_id)
+    if project is None or project.business_project_id != bp_id:
+        raise HTTPException(422, "repo phải thuộc dự án")
+    if not command_catalog.COMMAND_NAME.match(command):
+        raise HTTPException(422, "tên command không hợp lệ (vd. automation:generate)")
+    if ".." in branch or branch.startswith("-") or " " in branch:
+        raise HTTPException(422, "tên nhánh không hợp lệ")
+    try:
+        return automation.clean_folder(folder)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.post("/docstudio/targets", response_model=TargetOut, status_code=201)
+def create_target(body: TargetIn, principal: CurrentPrincipal, session: SessionDep) -> TargetOut:
+    if not ds.may_config(principal):
+        raise HTTPException(403, "cần quyền cấu hình DocStudio")
+    ds.project_for(session, principal, body.business_project_id)
+    folder = _check_target(
+        session,
+        body.business_project_id,
+        body.project_id,
+        body.target_branch,
+        body.folder,
+        body.command,
+    )
+    row = BizAutomationTarget(
+        business_project_id=body.business_project_id,
+        project_id=body.project_id,
+        name=body.name.strip(),
+        framework=body.framework,
+        command=body.command.strip(),
+        command_source=body.command_source,
+        target_branch=body.target_branch.strip(),
+        folder=folder,
+        created_by=principal.user_id,
+    )
+    session.add(row)
+    session.flush()
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.target.create",
+        f"biz_target:{row.id}",
+        business_project_id=body.business_project_id,
+    )
+    session.commit()
+    return _target_out(session, row)
+
+
+def _target_for(session: Session, principal: Principal, target_id: int) -> BizAutomationTarget:
+    if not ds.may_config(principal):
+        raise HTTPException(403, "cần quyền cấu hình DocStudio")
+    row = session.get(BizAutomationTarget, target_id)
+    if row is None or not ds.may_view(principal, row.business_project_id):
+        raise HTTPException(404, "repo automation không tồn tại")
+    return row
+
+
+@router.patch("/docstudio/targets/{target_id}", response_model=TargetOut)
+def update_target(
+    target_id: int, body: TargetPatch, principal: CurrentPrincipal, session: SessionDep
+) -> TargetOut:
+    row = _target_for(session, principal, target_id)
+    given = body.model_fields_set
+    branch = (
+        body.target_branch if "target_branch" in given and body.target_branch else row.target_branch
+    )
+    folder = body.folder if "folder" in given and body.folder else row.folder
+    command = body.command if "command" in given and body.command else row.command
+    row.folder = _check_target(
+        session, row.business_project_id, row.project_id, branch, folder, command
+    )
+    row.target_branch, row.command = branch.strip(), command.strip()
+    if body.name:
+        row.name = body.name.strip()
+    if body.framework:
+        row.framework = body.framework
+    if body.command_source:
+        row.command_source = body.command_source
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.target.update",
+        f"biz_target:{row.id}",
+        business_project_id=row.business_project_id,
+    )
+    session.commit()
+    return _target_out(session, row)
+
+
+@router.delete("/docstudio/targets/{target_id}", status_code=204)
+def delete_target(target_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
+    row = _target_for(session, principal, target_id)
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.target.delete",
+        f"biz_target:{row.id}",
+        business_project_id=row.business_project_id,
+    )
+    session.delete(row)
+    session.commit()
+    return Response(status_code=204)

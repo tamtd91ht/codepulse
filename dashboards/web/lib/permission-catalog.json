@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 37
+      "count": 39
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 39
+      "count": 41
     },
     {
       "role": "project_admin",
@@ -58,7 +58,7 @@
       "role": "tester",
       "name": "Tester",
       "description": "Người có cờ tester hoặc ở team QA: viết và chạy testcase, báo bug thành task.",
-      "count": 14
+      "count": 15
     }
   ],
   "groups": [
@@ -728,6 +728,54 @@
             "project_manager": "project",
             "manage_all": "all"
           }
+        }
+      ]
+    },
+    {
+      "name": "DocStudio",
+      "permissions": [
+        {
+          "key": "docstudio.use",
+          "label": "Import nghiệp vụ, sinh BRD / SRS / test case / script automation, sửa bản nháp",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.approve",
+          "label": "Duyệt nghiệp vụ vào kho, rollback kho, duyệt tài liệu, đưa test case vào Testcase, tạo MR",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docstudio.config",
+          "label": "Cấu hình mẫu BRD / SRS và repo automation",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
         }
       ]
     },

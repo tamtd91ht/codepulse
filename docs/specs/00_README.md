@@ -37,6 +37,7 @@ Tự động thu thập commit/MR từ GitLab, cho AI review từng thay đổi,
 | 27 | `27_JIRA.md` | **Jira Data Center làm nguồn task cho DPI**: chỉ đọc, sync JQL, Story Points → độ phức tạp, nối issue ↔ MR theo key, chọn nguồn task gitlab/jira | [ ] |
 | 32 | `32_FEEDBACK.md` | **Phản ánh & Đề xuất**: mọi người gửi lỗi / đề xuất; LLM phân loại thành bản .md trên cây Lĩnh vực ▸ Chức năng; người quản lý duyệt, tick chọn, export một file .md cho agent code | [x] |
 | 33 | `33_PRESENCE.md` | **Trạng thái online**: mỗi tab giữ một WebSocket (HTTP dự phòng), gộp nhiều tab / thiết bị thành Online / Tạm vắng / Offline của từng người; lịch sử theo đoạn thời gian, thời lượng theo ngày; màn giám sát theo quyền `presence.view`. Hướng tiếp cận dùng lại được: `docs/PRESENCE_PATTERN.md` | [x] |
+| 35 | `35_DOCSTUDIO.md` | **DocStudio**: kho nghiệp vụ có phiên bản (import tài liệu → AI tách mục, gắn nhãn mới/đổi/trùng/mâu thuẫn → duyệt), sinh BRD / SRS theo mẫu, test case (vào module Testcase, CSV/Excel), script automation qua command `.claude` + MR; ma trận truy vết, cờ cần sinh lại; quyền `docstudio.use/approve/config` | [x] |
 | 34 | `34_GITHUB.md` | **Nguồn GitHub** (task 6.4): kết nối github.com / GitHub Enterprise bằng PAT; sync commit, PR, timeline, Actions, deployment, issue vào cùng bảng; AI review PR/commit, comment tổng + inline lên PR, webhook ký HMAC; client GitHub trả dữ liệu dạng GitLab | [x] |
 
 ## Cách dùng với AI agent

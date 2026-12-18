@@ -111,6 +111,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         ...(me.jira_tasks ? [{ href: "/jira", label: "Task Jira", icon: "flag" } as Item] : []),
         // Tài liệu dự án (docs/specs/29): everyone holding docs.view (every member by default).
         ...(can(me, "docs.view") ? [{ href: "/docs", label: "Tài liệu dự án", icon: "file" } as Item] : []),
+        // DocStudio (docs/specs/35): readers of documents and whoever works in DocStudio.
+        ...(can(me, "docs.view") || can(me, "docstudio.use") || can(me, "docstudio.approve") || can(me, "docstudio.config")
+          ? [{ href: "/docstudio", label: "DocStudio", icon: "book" } as Item]
+          : []),
         // docs/specs/30: the test cases use the documents' permissions.
         ...(can(me, "tests.view") ? [{ href: "/testcases", label: "Testcase", icon: "clipboardCheck" } as Item] : []),
         // Task (docs/specs/31 §13): whoever holds tasks.view (every member by default).

@@ -254,7 +254,7 @@ def _out(session: Session, run: CommandRun) -> dict[str, Any]:
         "files": list(run.files or []),
         "download": _download_name(run, str(meta["download"])) if available else None,
         "files_deleted": run.files_deleted_at is not None,
-        "meta": {k: v for k, v in meta.items() if k != "download"},
+        "meta": {k: v for k, v in meta.items() if k not in ("download", "inputs")},
         "started_by": (user.full_name or user.primary_email) if user else None,
         "created_at": run.created_at,
         "started_at": run.started_at,

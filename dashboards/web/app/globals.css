@@ -23643,3 +23643,50 @@ button.doc-label-x:hover:not(:disabled) {
   gap: 6px;
   margin-bottom: 10px;
 }
+
+/* ---------- DocStudio (docs/specs/35) ---------- */
+.studio-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.studio-tree li + li {
+  border-top: 1px solid var(--border);
+}
+.studio-tree summary {
+  cursor: pointer;
+  padding: 6px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.studio-body {
+  white-space: pre-wrap;
+  font-size: 13px;
+  padding: 8px 12px;
+  margin: 4px 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.studio-proposal,
+.studio-change {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.studio-proposal.picked {
+  border-color: var(--border-strong);
+  box-shadow: inset 3px 0 0 var(--good);
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+tr.clickable {
+  cursor: pointer;
+}

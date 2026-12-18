@@ -1,0 +1,149 @@
+"""The knowledge base's pure parts (docs/specs/35 §3, §4): keys, labels, applying, comparing."""
+
+from typing import Any
+
+import pytest
+
+from app.docstudio import kb
+
+
+def item(key: str, title: str, body: str = "", kind: str = "rule") -> dict[str, Any]:
+    return kb.make_item(kind=kind, key=key, title=title, body=body)
+
+
+def proposal(key: str, title: str, body: str, **extra: Any) -> dict[str, Any]:
+    p = item(key, title, body)
+    p.update({"id": extra.pop("id", 1), "label": "new", "matches": None, "decision": None})
+    p.update(extra)
+    return p
+
+
+def test_slug_folds_vietnamese() -> None:
+    assert kb.slug("Đăng nhập bằng OTP") == "dang-nhap-bang-otp"
+    assert kb.slug("  !!! ") == "muc"
+
+
+def test_item_key_uses_rule_code_when_it_looks_like_one() -> None:
+    assert kb.item_key("Tài khoản", "Đăng nhập", "R1") == "tai-khoan/dang-nhap/r-r1"
+    assert kb.item_key("Tài khoản", "Đăng nhập", "AC-2") == "tai-khoan/dang-nhap/r-ac-2"
+    # Not a code: the title gives the key.
+    assert (
+        kb.item_key("TK", "ĐN", "Mật khẩu tối thiểu 8 ký tự")
+        == "tk/dn/r-mat-khau-toi-thieu-8-ky-tu"
+    )
+    assert kb.item_key("TK") == "tk"
+
+
+def test_hash_follows_content_only() -> None:
+    a = item("m/f/r-r1", "R1", "body")
+    b = item("m/f/r-r1", "R1", "body ")
+    c = item("m/f/r-r1", "R1", "other")
+    assert a["hash"] == b["hash"] != c["hash"]
+    assert a["parent"] == "m/f"
+
+
+def test_save_order_and_parents_are_filled() -> None:
+    out = kb.ordered(kb.with_parents([item("m/f/r-r1", "R1")]))
+    assert [i["key"] for i in out] == ["m", "m/f", "m/f/r-r1"]
+    assert [i["kind"] for i in out] == ["module", "function", "rule"]
+
+
+def test_settle_labels_corrects_the_ai() -> None:
+    kb_items = [item("m/f/r-r1", "R1", "old")]
+    same = proposal("m/f/r-r1", "R1", "old", id=1, label="new")
+    changed = proposal("m/f/r-r1", "R1", "new text", id=2, label="new")
+    bogus = proposal("m/f/r-r9", "R9", "x", id=3, label="changed", matches="nope")
+    conflict = proposal("m/f/r-r1", "R1", "contrary", id=4, label="conflict")
+    kb.settle_labels([same, changed, bogus, conflict], kb_items)
+    assert same["label"] == "duplicate"
+    assert changed["label"] == "changed"
+    assert bogus["label"] == "new" and bogus["matches"] is None
+    assert conflict["label"] == "conflict"
+    assert changed["existing"]["body"] == "old"
+
+
+def test_a_match_of_another_kind_is_ignored() -> None:
+    kb_items = [item("m", "Module", kind="module")]
+    rule = proposal("m/f/r-r1", "R1", "x", label="changed", matches="m")
+    kb.settle_labels([rule], kb_items)
+    assert rule["matches"] is None and rule["label"] == "new"
+
+
+def test_apply_takes_only_approved_and_resolves_conflicts() -> None:
+    kb_items = [item("m/f/r-r1", "R1", "old")]
+    take = proposal("m/f/r-r2", "R2", "two", id=1, decision="approve")
+    skip = proposal("m/f/r-r3", "R3", "three", id=2, decision="skip")
+    keep = proposal(
+        "m/f/r-r1",
+        "R1",
+        "contrary",
+        id=3,
+        decision="approve",
+        label="conflict",
+        resolution="keep_old",
+    )
+    out, changed = kb.apply(kb_items, [take, skip, keep])
+    keys = kb.by_key(out)
+    assert set(keys) == {"m/f/r-r1", "m/f/r-r2"}
+    assert keys["m/f/r-r1"]["body"] == "old"
+    assert changed == 1
+
+    edited = proposal(
+        "m/f/r-r1",
+        "R1",
+        "contrary",
+        id=4,
+        decision="approve",
+        label="conflict",
+        resolution="edited",
+        edited_body="merged",
+    )
+    out, changed = kb.apply(kb_items, [edited])
+    assert kb.by_key(out)["m/f/r-r1"]["body"] == "merged" and changed == 1
+
+
+def test_apply_refuses_an_unresolved_conflict() -> None:
+    p = proposal("m/f/r-r1", "R1", "x", decision="approve", label="conflict")
+    with pytest.raises(ValueError):
+        kb.apply([], [p])
+
+
+def test_apply_a_duplicate_only_updates_the_source() -> None:
+    old = item("m/f/r-r1", "R1", "same")
+    p = proposal(
+        "m/f/r-r1",
+        "R1",
+        "same",
+        decision="approve",
+        label="duplicate",
+        source={"name": "new.docx", "where": "p.2"},
+    )
+    out, changed = kb.apply([old], [p])
+    assert changed == 0
+    assert kb.by_key(out)["m/f/r-r1"]["source"]["name"] == "new.docx"
+
+
+def test_compare_two_versions() -> None:
+    a = [item("m", "M", kind="module"), item("m/f/r-r1", "R1", "a"), item("m/f/r-r2", "R2")]
+    b = [item("m", "M", kind="module"), item("m/f/r-r1", "R1", "b"), item("m/f/r-r3", "R3")]
+    out = kb.compare(a, b)
+    assert (out.added, out.removed, out.changed) == (1, 1, 1)
+    assert {c.key: c.change for c in out.changes} == {
+        "m/f/r-r1": "changed",
+        "m/f/r-r2": "removed",
+        "m/f/r-r3": "added",
+    }
+
+
+def test_descendants_bring_children_and_parents() -> None:
+    items = kb.ordered(
+        kb.with_parents([item("m/f/r-r1", "R1"), item("m/g/r-r2", "R2"), item("n/h/r-x", "X")])
+    )
+    picked = [i["key"] for i in kb.descendants(items, ["m/f"])]
+    assert picked == ["m", "m/f", "m/f/r-r1"]
+    assert [i["key"] for i in kb.descendants(items, ["missing"])] == []
+
+
+def test_as_markdown_outline() -> None:
+    text = kb.as_markdown([item("m", "Module", kind="module"), item("m/r-r1", "R1", "Body")])
+    assert "## Module" in text and "### R1" in text and "Body" in text

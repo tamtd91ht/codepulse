@@ -193,6 +193,20 @@ CATALOG: tuple[Permission, ...] = (
     ),
     # §14: taking a document out of everyone's list (and bringing it back) is its own right.
     _p("docs.archive", "Tài liệu dự án", "Lưu trữ / khôi phục tài liệu dự án", "project all"),
+    # docs/specs/35 §2: DocStudio. QA imports and generates; Lead / BA approve; admin sets up.
+    _p(
+        "docstudio.use",
+        "DocStudio",
+        "Import nghiệp vụ, sinh BRD / SRS / test case / script automation, sửa bản nháp",
+        "project all",
+    ),
+    _p(
+        "docstudio.approve",
+        "DocStudio",
+        "Duyệt nghiệp vụ vào kho, rollback kho, duyệt tài liệu, đưa test case vào Testcase, tạo MR",
+        "project all",
+    ),
+    _p("docstudio.config", "DocStudio", "Cấu hình mẫu BRD / SRS và repo automation"),
     # docs/specs/30 §2 (user 2026-11-12: "bổ sung module testcase vào bộ quyền"), roles as in
     # TestRail: who designs cases, who runs tests, who leads the testing.
     _p("tests.view", "Testcase", "Xem testcase, test run, test plan, milestone"),
@@ -458,6 +472,8 @@ PROJECT_ASSIGNABLE: frozenset[str] = frozenset(
         "dpi.defects",
         "docs.edit",
         "docs.archive",
+        "docstudio.use",
+        "docstudio.approve",
         "jira.sync",
         "tests.export",
         "tasks.export",
@@ -608,6 +624,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "docs.archive": "project",
             "docs.view": FLAG,
             "docs.edit": "project",
+            "docstudio.use": "project",
+            "docstudio.approve": "project",
             "tests.view": FLAG,
             "tests.edit": "project",
             "tests.delete": "project",
@@ -654,6 +672,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "docs.archive": "all",
             "docs.view": FLAG,
             "docs.edit": "all",
+            "docstudio.use": "all",
+            "docstudio.approve": "all",
             "tests.view": FLAG,
             "tests.edit": "all",
             "tests.delete": "all",
@@ -708,6 +728,7 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "tasks.worklog": "own",
             "tasks.link": "own",
             "docs.view": FLAG,
+            "docstudio.use": "all",
         },
     ),
 )

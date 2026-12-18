@@ -243,6 +243,12 @@ def month_spend_breakdown(session: Session, now: datetime | None = None) -> dict
             AuditLog.action == "feedback.analyze.cost", AuditLog.at >= month_start
         )
     )
+    # DocStudio imports and generated documents (docs/specs/35 §5), one audit row per call.
+    docstudio = session.scalar(
+        select(func.coalesce(func.sum(AuditLog.details["cost_usd"].as_float()), 0)).where(
+            AuditLog.action == "docstudio.cost", AuditLog.at >= month_start
+        )
+    )
     builds = 0.0
     for data in session.scalars(
         select(ReviewKnowledge.data).where(ReviewKnowledge.created_at >= month_start)
@@ -267,6 +273,7 @@ def month_spend_breakdown(session: Session, now: datetime | None = None) -> dict
         "test_ai_usd": round(float(test_ai or 0), 4),
         "task_ai_usd": round(float(task_ai or 0), 4),
         "feedback_ai_usd": round(float(feedback_ai or 0), 4),
+        "docstudio_usd": round(float(docstudio or 0), 4),
         "total_usd": round(
             float(reviews or 0)
             + float(commands or 0)
@@ -281,7 +288,8 @@ def month_spend_breakdown(session: Session, now: datetime | None = None) -> dict
             + float(doc_drafts or 0)
             + float(test_ai or 0)
             + float(task_ai or 0)
-            + float(feedback_ai or 0),
+            + float(feedback_ai or 0)
+            + float(docstudio or 0),
             4,
         ),
     }

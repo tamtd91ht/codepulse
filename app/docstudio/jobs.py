@@ -1,0 +1,441 @@
+"""DocStudio's AI jobs (docs/specs/35 §4, §5): reading business documents into proposed items,
+writing a BRD / SRS / test cases from the knowledge. Same lifecycle as the document drafts
+(app/docs/synthesis.py): a token (`requested_at`) fences a retry, the network work holds no
+transaction, the cost is audited on the shared monthly budget."""
+
+import logging
+import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.docs.synthesis import IMAGE_EXT, ClientFactory, Shot, WebFetch, fetch_all
+from app.docstudio import ai, kb, templates, trace
+from app.models import BizDoc, BizImport, BusinessProject, ProjectDocumentDraftImage
+from app.review.providers.base import LLMProvider, ReviewPrompt
+
+log = logging.getLogger(__name__)
+
+COST_ACTION = "docstudio.cost"
+IMPORT_ACTIVE = ("queued", "fetching", "writing")
+DOC_ACTIVE = ("queued", "writing")
+RUNS_PER_DAY = 20  # imports and generated documents together, per person
+ACTIVE_PER_USER = 3
+MAX_SOURCES = 5
+STALE = timedelta(minutes=30)  # longer than a job may live (JOB_TIMEOUT_S)
+QUEUED_STALE = timedelta(minutes=60)
+LLM_TIMEOUT_S = 600.0
+LLM_RETRIES = 1
+JOB_TIMEOUT_S = 1_320
+
+
+def running(status: str, requested_at: datetime, started_at: datetime | None) -> bool:
+    """Still being worked on, not left behind by a worker that died."""
+    now = datetime.now(UTC)
+    if status == "queued":
+        return now - requested_at < QUEUED_STALE
+    if status in ("fetching", "writing"):
+        return started_at is not None and now - started_at < STALE
+    return False
+
+
+def _move(
+    session: Session,
+    table: type[BizImport] | type[BizDoc],
+    row_id: int,
+    token: datetime,
+    status: str,
+    active: tuple[str, ...],
+    **values: Any,
+) -> bool:
+    done = session.execute(
+        update(table)
+        .where(table.id == row_id, table.requested_at == token, table.status.in_(active))
+        .values(status=status, **values)
+    )
+    session.commit()
+    return bool(done.rowcount)  # type: ignore[attr-defined]
+
+
+def _ask(model: LLMProvider, prompt: ReviewPrompt, shots: list[Shot]) -> Any:
+    """One call; with screenshots, the CLI's Read tool on a folder holding only them."""
+    if not shots:
+        return model.review(prompt)
+    agent = getattr(model, "review_in_repo", None)
+    if agent is None:
+        raise RuntimeError("the LLM provider cannot read images")
+    with tempfile.TemporaryDirectory(prefix="cp-docstudio-") as workdir:
+        for shot in shots:
+            (Path(workdir) / shot.file).write_bytes(shot.data)
+        return agent(
+            prompt, workdir, tools=("Read",), max_turns=len(shots) + 3, timeout_s=LLM_TIMEOUT_S
+        )
+
+
+def _shots(session: Session, bp_id: int, ids: list[int]) -> list[Shot]:
+    if not ids:
+        return []
+    rows = {
+        r.id: r
+        for r in session.scalars(
+            select(ProjectDocumentDraftImage).where(
+                ProjectDocumentDraftImage.id.in_(ids),
+                ProjectDocumentDraftImage.business_project_id == bp_id,
+            )
+        )
+    }
+    return [
+        Shot(
+            file=f"img-{n}{IMAGE_EXT.get(rows[i].mime, '.png')}",
+            name=rows[i].name,
+            mime=rows[i].mime,
+            size=rows[i].size,
+            data=rows[i].data,
+        )
+        for n, i in enumerate((i for i in ids if i in rows), start=1)
+    ]
+
+
+def run_import(
+    session: Session,
+    import_id: int,
+    token: datetime,
+    *,
+    web: WebFetch,
+    gitlab: ClientFactory,
+    provider: Callable[[], LLMProvider],
+    over_budget: Callable[[], bool],
+    audit_cost: Callable[[float, str], None],
+) -> str:
+    row = session.get(BizImport, import_id)
+    if row is None or row.requested_at != token or row.status not in IMPORT_ACTIVE:
+        return "superseded"
+    bp_id = row.business_project_id
+    given = dict(row.input or {})
+    shots = _shots(session, bp_id, [int(i) for i in given.get("images") or []])
+    bp = session.get(BusinessProject, bp_id)
+    project = bp.name if bp else ""
+
+    def fail(error: str, **values: Any) -> str:
+        _move(
+            session,
+            BizImport,
+            import_id,
+            token,
+            "failed",
+            IMPORT_ACTIVE,
+            error=error[:500],
+            finished_at=datetime.now(UTC),
+            **values,
+        )
+        return "failed"
+
+    if not _move(
+        session,
+        BizImport,
+        import_id,
+        token,
+        "fetching",
+        IMPORT_ACTIVE,
+        started_at=datetime.now(UTC),
+    ):
+        return "superseded"
+    fetched = fetch_all(
+        session,
+        bp_id,
+        list(given.get("urls") or []),
+        web=web,
+        gitlab=gitlab,
+        files=list(given.get("files") or []),
+    )
+    facts = [f.facts() for f in fetched] + [s.facts() for s in shots]
+    if not [f for f in fetched if not f.error] and not shots:
+        reasons = "; ".join(f"{f.label[:80]}: {f.error}" for f in fetched)
+        return fail(f"Không đọc được nguồn nào. {reasons}", sources=facts)
+    head = kb.current(session, bp_id)
+    current = list(head.items or []) if head else []
+    base = head.number if head else 0
+    if not _move(
+        session,
+        BizImport,
+        import_id,
+        token,
+        "writing",
+        IMPORT_ACTIVE,
+        sources=facts,
+        base_version=base,
+        started_at=datetime.now(UTC),  # the stale window counts from the LLM call
+    ):
+        return "superseded"
+    if over_budget():
+        return fail("Đã dùng hết ngân sách LLM của tháng.")
+    session.rollback()  # no transaction held while the model works
+    prompt = ai.import_prompt(
+        project=project,
+        sources=fetched,
+        current=current,
+        instruction=given.get("instruction"),
+        shots=shots,
+    )
+    try:
+        answer = _ask(provider(), prompt, shots)
+    except Exception as exc:
+        log.warning("docstudio import LLM call failed", extra={"error": exc.__class__.__name__})
+        return fail("AI không trả lời được (lỗi LLM); thử lại sau.")
+    cost = float(answer.cost_usd or 0.0)
+    if cost:
+        audit_cost(cost, answer.model)
+        session.commit()
+    try:
+        read = ai.read_import(answer.output)
+    except (ValueError, TypeError) as exc:
+        return fail(
+            f"AI trả về kết quả không dùng được ({exc}); thử lại.",
+            model=answer.model,
+            cost_usd=cost,
+        )
+    kb.settle_labels(read.items, current)
+    failed = [f for f in fetched if f.error]
+    if failed:
+        read.warnings.append(f"{len(failed)} nguồn không đọc được; kết quả dựa trên phần còn lại.")
+    _move(
+        session,
+        BizImport,
+        import_id,
+        token,
+        "ready",
+        IMPORT_ACTIVE,
+        items=read.items,
+        summary=read.summary or None,
+        warnings=read.warnings,
+        model=answer.model,
+        cost_usd=cost,
+        finished_at=datetime.now(UTC),
+    )
+    return "ready"
+
+
+def run_doc(
+    session: Session,
+    doc_id: int,
+    token: datetime,
+    *,
+    provider: Callable[[], LLMProvider],
+    over_budget: Callable[[], bool],
+    audit_cost: Callable[[float, str], None],
+) -> str:
+    """A BRD, an SRS or a test case set from the knowledge as it is now."""
+    doc = session.get(BizDoc, doc_id)
+    if doc is None or doc.requested_at != token or doc.status not in DOC_ACTIVE:
+        return "superseded"
+    bp_id, kind = doc.business_project_id, doc.kind
+    bp = session.get(BusinessProject, bp_id)
+    project = bp.name if bp else ""
+
+    def fail(error: str, **values: Any) -> str:
+        _move(
+            session,
+            BizDoc,
+            doc_id,
+            token,
+            "failed",
+            DOC_ACTIVE,
+            error=error[:500],
+            finished_at=datetime.now(UTC),
+            **values,
+        )
+        return "failed"
+
+    head = kb.current(session, bp_id)
+    items = list(head.items or []) if head else []
+    if not items:
+        return fail("Kho nghiệp vụ trống: import và duyệt nghiệp vụ trước.")
+    scoped = kb.descendants(items, list(doc.scope or [])) if doc.scope else kb.ordered(items)
+    if not scoped:
+        return fail("Phạm vi đã chọn không còn trong kho.")
+    parent_body = None
+    if doc.parent_id is not None:
+        parent = session.get(BizDoc, doc.parent_id)
+        parent_body = parent.body if parent is not None else None
+    instruction = doc.instruction
+    if not _move(
+        session,
+        BizDoc,
+        doc_id,
+        token,
+        "writing",
+        DOC_ACTIVE,
+        started_at=datetime.now(UTC),
+        base_version=head.number if head else None,
+    ):
+        return "superseded"
+    if over_budget():
+        return fail("Đã dùng hết ngân sách LLM của tháng.")
+    template = ""
+    if kind in templates.TEMPLATE_KINDS:
+        template, _where = templates.template_for(session, kind, bp_id)
+        prompt = ai.doc_prompt(
+            kind=kind,
+            project=project,
+            template=template,
+            items=scoped,
+            parent=parent_body,
+            instruction=instruction,
+        )
+    else:
+        prompt = ai.cases_prompt(
+            project=project, items=scoped, parent=parent_body, instruction=instruction
+        )
+    session.rollback()
+    try:
+        answer = provider().review(prompt)
+    except Exception as exc:
+        log.warning("docstudio LLM call failed", extra={"error": exc.__class__.__name__})
+        return fail("AI không trả lời được (lỗi LLM); thử lại sau.")
+    cost = float(answer.cost_usd or 0.0)
+    if cost:
+        audit_cost(cost, answer.model)
+        session.commit()
+    scope_refs = trace.refs_of(scoped)
+    values: dict[str, Any] = {"model": answer.model, "cost_usd": cost}
+    try:
+        if kind in templates.TEMPLATE_KINDS:
+            written = ai.read_doc(answer.output)
+            warnings = [
+                f"Thiếu mục của mẫu: {h}"
+                for h in templates.missing_sections(template, written.body)
+            ] + written.warnings
+            values.update(title=written.title, body=written.body, refs=scope_refs)
+        else:
+            cases, warnings = ai.read_cases(answer.output, set(scope_refs))
+            values.update(result={"cases": cases}, refs=trace.case_refs(cases, scope_refs))
+    except (ValueError, TypeError) as exc:
+        return fail(f"AI trả về kết quả không dùng được ({exc}); thử lại.", **values)
+    _move(
+        session,
+        BizDoc,
+        doc_id,
+        token,
+        "draft",
+        DOC_ACTIVE,
+        warnings=warnings,
+        finished_at=datetime.now(UTC),
+        **values,
+    )
+    return "draft"
+
+
+def _worker(row_kind: str, row_id: int) -> tuple[Settings, Any]:
+    from app.admin_settings import with_overrides
+    from app.config import get_settings
+    from app.db import get_sessionmaker
+
+    settings = get_settings()
+    session = get_sessionmaker()()
+    return with_overrides(session, settings), session
+
+
+def _paid(session: Session, user_id: int | None, ref: str) -> Callable[[float, str], None]:
+    from app.api.audit import audit
+
+    def paid(cost: float, model: str) -> None:
+        audit(session, user_id, COST_ACTION, ref, cost_usd=cost, model=model)
+
+    return paid
+
+
+def _over(session: Session, settings: Settings) -> Callable[[], bool]:
+    from app.admin_settings import monthly_budget_usd
+    from app.workers.knowledge_jobs import month_spend_usd
+
+    def over() -> bool:
+        budget = monthly_budget_usd(session, settings)
+        spent = budget > 0 and month_spend_usd(session) >= budget
+        session.commit()
+        return spent
+
+    return over
+
+
+def import_job(import_id: int, requested_at: str) -> str:
+    """Worker entry point (the asked-for queue: someone is waiting on the screen)."""
+    from app.assistant import importers
+    from app.collector.sync import client_factory
+    from app.config import get_settings
+    from app.crypto import secret_box
+    from app.review.providers import build_provider
+
+    tuned, session = _worker("import", import_id)
+    token = datetime.fromisoformat(requested_at)
+    hosts = importers.hosts_of(get_settings().assistant_url_hosts)
+    with session:
+        session.commit()
+        user_id = session.scalar(select(BizImport.requested_by).where(BizImport.id == import_id))
+        try:
+            return run_import(
+                session,
+                import_id,
+                token,
+                web=lambda url: importers.from_url(url, hosts),
+                gitlab=client_factory(secret_box()),
+                provider=lambda: build_provider(
+                    tuned, timeout_s=LLM_TIMEOUT_S, max_retries=LLM_RETRIES
+                ),
+                over_budget=_over(session, get_settings()),
+                audit_cost=_paid(session, user_id, f"biz_import:{import_id}"),
+            )
+        except Exception:
+            log.exception("docstudio import failed", extra={"import_id": import_id})
+            session.rollback()
+            _move(
+                session,
+                BizImport,
+                import_id,
+                token,
+                "failed",
+                IMPORT_ACTIVE,
+                error="Lỗi khi đọc tài liệu; thử lại sau.",
+                finished_at=datetime.now(UTC),
+            )
+            raise
+
+
+def doc_job(doc_id: int, requested_at: str) -> str:
+    from app.config import get_settings
+    from app.review.providers import build_provider
+
+    tuned, session = _worker("doc", doc_id)
+    token = datetime.fromisoformat(requested_at)
+    with session:
+        session.commit()
+        user_id = session.scalar(select(BizDoc.requested_by).where(BizDoc.id == doc_id))
+        try:
+            return run_doc(
+                session,
+                doc_id,
+                token,
+                provider=lambda: build_provider(
+                    tuned, timeout_s=LLM_TIMEOUT_S, max_retries=LLM_RETRIES
+                ),
+                over_budget=_over(session, get_settings()),
+                audit_cost=_paid(session, user_id, f"biz_doc:{doc_id}"),
+            )
+        except Exception:
+            log.exception("docstudio generation failed", extra={"doc_id": doc_id})
+            session.rollback()
+            _move(
+                session,
+                BizDoc,
+                doc_id,
+                token,
+                "failed",
+                DOC_ACTIVE,
+                error="Lỗi khi sinh tài liệu; thử lại sau.",
+                finished_at=datetime.now(UTC),
+            )
+            raise
