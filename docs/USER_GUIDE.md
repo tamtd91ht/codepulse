@@ -42,7 +42,7 @@ tính vào điểm và mọi chỉ số liên quan được tính lại ngay.
   tuần, MR/commit gần đây, finding đang mở.
 - Trên MR (nếu project bật): một comment tổng hợp của CodePulse, được cập nhật mỗi lần bạn push.
 - Trên MR (nếu project bật cờ **Inline**): một discussion ngay tại dòng code cho mỗi lỗi critical/high được tính điểm (tối đa 10 mỗi lần review). Lỗi đã có discussion thì lần review sau không đăng lại.
-- **Khiếu nại**: mở review → finding → *Khiếu nại* → ghi lý do. Theo dõi ở trang *Khiếu nại*; trang thành viên (thẻ *Khiếu nại*) lưu lại mọi khiếu nại bạn đã gửi, lý do và kết quả duyệt.
+- **Khiếu nại**: mở review → finding → *Khiếu nại* → ghi lý do. Theo dõi ở trang *Khiếu nại* (Review › Khiếu nại; lead/manager chọn *Của tôi*): mỗi khiếu nại có thời điểm gửi, finding (mức, file:dòng), trạng thái *Chờ lead duyệt* / *Chấp nhận* / *Từ chối*, ai duyệt, khi nào, **phản hồi của người duyệt** và finding hiện ra sao (chấp nhận: không tính điểm nữa; từ chối: finding vẫn mở, vẫn tính điểm). Chọn *Tất cả* để xem cả khiếu nại đã duyệt kèm số đếm. Có kết quả là bạn nhận thông báo kèm phản hồi; trang thành viên (thẻ *Khiếu nại*) lưu lại mọi khiếu nại bạn đã gửi, lý do và kết quả duyệt.
 - Mỗi thứ Hai bạn nhận email báo cáo cá nhân (chỉ dữ liệu của bạn).
 
 ## 3. Lead
@@ -52,7 +52,7 @@ tính vào điểm và mọi chỉ số liên quan được tính lại ngay.
 - **Team**: chỉ số tuần/tháng so với kỳ trước, finding theo mức độ, loại lỗi và file "nóng",
   bảng thành viên với xu hướng 8 tuần. Quality Index chỉ hiện khi một người có từ 3 review trong kỳ.
 - **Critical Board**: mọi finding critical/high còn mở, lọc theo project/người, cũ nhất trước.
-- **Duyệt khiếu nại**: chấp nhận hoặc từ chối; bạn không thể tự duyệt khiếu nại của mình.
+- **Duyệt khiếu nại**: chấp nhận hoặc từ chối, kèm **phản hồi** cho người khiếu nại (tuỳ chọn, nên ghi khi từ chối: vì sao finding vẫn đúng); bạn không thể tự duyệt khiếu nại của mình. Khiếu nại của chính bạn nằm ở *Của tôi*.
 - **Yêu cầu đóng finding** (thành viên báo đã sửa critical/high, hoặc phản biện là rủi ro chấp nhận được): lead hoặc manager của tác giả, hoặc admin, bấm **Chạy review** ngay trên finding ở trang review hoặc ở trang *Đóng finding*. AI đọc commit sửa và/hoặc phản biện cùng mã hiện tại, rồi đóng finding nếu đủ điều kiện. Bạn cũng có thể **Từ chối** kèm lý do. Người gửi không tự duyệt được yêu cầu của mình. Ở tab *Chờ duyệt* có thể tích nhiều yêu cầu rồi bấm **Chạy AI review N** để chạy một lần.
   - **Đóng nhờ commit** (AI thấy commit đã sửa): chỉ đổi trạng thái sang *Đã sửa*, **giữ mức và giữ điểm**.
   - **Đóng nhờ phản biện / ghi chú, không có commit** (chấp nhận rủi ro): người xác nhận chọn **Hạ xuống medium**, **Hạ xuống low** (AI có đề xuất sẵn) hoặc **Finding sai** (loại khỏi điểm); điểm review, kết luận merge và chỉ số tuần/tháng được **tính lại**. Hạ critical thẳng xuống low chỉ manager hoặc admin làm được, kèm lý do. Admin đóng thủ công cũng phải chọn: *Đã sửa* (dán commit) hoặc *Chấp nhận rủi ro* (chọn mức).

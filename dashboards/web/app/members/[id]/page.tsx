@@ -127,6 +127,11 @@ function DisputeItem({ d }: { d: Dispute }) {
             </>
           )}
         </div>
+        {d.decision_note && (
+          <div className="small" style={{ whiteSpace: "pre-wrap" }}>
+            Phản hồi: {d.decision_note}
+          </div>
+        )}
       </div>
     </li>
   );

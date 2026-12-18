@@ -190,6 +190,8 @@ class FindingDispute(TimestampMixin, Base):
     decision: Mapped[str | None]
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The decider's answer to the developer: why accepted or rejected (optional).
+    decision_note: Mapped[str | None]
     # An AI second look the lead asked for before deciding (app/review/dispute_check.py).
     ai_status: Mapped[str | None]  # queued|running|done|failed
     ai_verdict: Mapped[str | None]  # finding_holds|dispute_holds|unclear

@@ -891,6 +891,8 @@ export interface Dispute {
   reason: string | null;
   decision: string | null;
   decided_at: string | null;
+  /** The decider's answer to the developer (why accepted / rejected). */
+  decision_note?: string | null;
   created_at?: string | null;
   finding_title: string | null;
   finding_severity: Severity | null;
@@ -909,6 +911,8 @@ export interface Dispute {
   ai_evidence?: string | null;
   ai_finished_at?: string | null;
   can_ai_check?: boolean;
+  /** The viewer may decide it now (server-side: pending, not theirs, dispute.decide over it). */
+  can_decide?: boolean;
 }
 
 export type DisputeAiStatus = "queued" | "running" | "done" | "failed";

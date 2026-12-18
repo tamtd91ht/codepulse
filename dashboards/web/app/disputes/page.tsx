@@ -3,18 +3,36 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { CLOSED_AS } from "@/components/FindingClose";
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
 import { mutate as mutateAll } from "swr";
 
 import { ApiError, api, managesAnyProject, useApi } from "@/lib/api";
-import { date } from "@/lib/format";
+import { date, dateTime } from "@/lib/format";
 import type { Dispute, DisputeAiVerdict, Me } from "@/lib/types";
 
+type Status = "pending" | "all";
+/** team: what you decide or oversee; mine: what you raised yourself. */
+type Scope = "team" | "mine";
+
+/** The finding now, in words the developer reads (its status after the decision). */
+const FINDING_NOW: Record<string, string> = {
+  open: "Finding vẫn mở, vẫn tính điểm",
+  disputed: "Finding đang chờ duyệt khiếu nại",
+  ...Object.fromEntries(Object.entries(CLOSED_AS).map(([k, v]) => [k, `Finding đã đóng: ${v.toLowerCase()}`])),
+};
+
 export default function DisputesPage() {
-  const [pending, setPending] = useState(true);
   const { data: me } = useApi<Me>("/auth/me");
-  const { data, error, mutate } = useApi<Dispute[]>(`/disputes?pending=${pending}`, {
+  const isLead = !!me && (me.is_admin || me.lead_teams.length > 0);
+  // Leads and managers see others' disputes too; a member's list is always their own.
+  const oversees = isLead || managesAnyProject(me);
+  const [status, setStatus] = useState<Status>("pending");
+  const [scopeChoice, setScope] = useState<Scope>("team");
+  const scope: Scope = oversees ? scopeChoice : "mine";
+  const mine = scope === "mine";
+  const { data, error, mutate } = useApi<Dispute[]>(me ? `/disputes?pending=${status === "pending"}&mine=${mine}` : null, {
     keepPreviousData: true,
     // Poll while an AI analysis is queued or running.
     refreshInterval: (latest) =>
@@ -22,13 +40,15 @@ export default function DisputesPage() {
   });
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
-  const isLead = !!me && (me.is_admin || me.lead_teams.length > 0);
+  // The decision being written: the lead may add an answer the developer will read.
+  const [deciding, setDeciding] = useState<{ id: number; decision: "accepted" | "rejected"; note: string } | null>(null);
 
-  async function decide(dispute: Dispute, decision: "accepted" | "rejected") {
+  async function decide(dispute: Dispute, decision: "accepted" | "rejected", note: string) {
     setBusy(dispute.id);
     try {
-      await api.post(`/disputes/${dispute.id}/decide`, { decision });
+      await api.post(`/disputes/${dispute.id}/decide`, { decision, note: note.trim() || null });
       setMessage(decision === "accepted" ? "Đã chấp nhận; điểm đã được tính lại." : "Đã từ chối khiếu nại.");
+      setDeciding(null);
       // Both lists (pending and all) hold this row; revalidate whichever is cached.
       await mutateAll((key) => typeof key === "string" && key.startsWith("/disputes"));
     } catch (e) {
@@ -51,36 +71,64 @@ export default function DisputesPage() {
     }
   }
 
+  // "Cần duyệt" lists others' disputes; your own are under "Của tôi".
+  const rows = (data ?? []).filter((d) => mine || d.raised_by !== me?.id);
+  const counts = data && status === "all" ? tally(rows) : null;
+  const title = mine ? "Khiếu nại của tôi" : isLead ? "Duyệt khiếu nại" : "Khiếu nại trong dự án";
+
   return (
     <>
       <PageHeader
         eyebrow={REVIEW_MENU}
-        title={isLead ? "Duyệt khiếu nại" : managesAnyProject(me) ? "Khiếu nại trong dự án" : "Khiếu nại của tôi"}
+        title={title}
         subtitle={
-          isLead
-            ? "Khiếu nại được chấp nhận sẽ không tính vào điểm và các chỉ số liên quan được tính lại ngay."
-            : "Bạn khiếu nại từng finding ở trang review; lead của bạn duyệt tại đây."
+          mine
+            ? "Khiếu nại bạn đã gửi, trạng thái và kết quả duyệt kèm phản hồi của người duyệt. Bạn khiếu nại từng finding ở trang review."
+            : "Khiếu nại được chấp nhận sẽ không tính vào điểm và các chỉ số liên quan được tính lại ngay."
         }
         actions={
-          <Segmented
-            label="Trạng thái"
-            value={pending ? "pending" : "all"}
-            onChange={(v) => setPending(v === "pending")}
-            options={[
-              { value: "pending", label: "Đang chờ duyệt" },
-              { value: "all", label: "Tất cả" },
-            ]}
-          />
+          <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {oversees && (
+              <Segmented
+                label="Phạm vi"
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: "team", label: isLead ? "Cần duyệt" : "Trong dự án" },
+                  { value: "mine", label: "Của tôi" },
+                ]}
+              />
+            )}
+            <Segmented
+              label="Trạng thái"
+              value={status}
+              onChange={setStatus}
+              options={[
+                { value: "pending", label: "Đang chờ duyệt" },
+                { value: "all", label: "Tất cả" },
+              ]}
+            />
+          </span>
         }
       />
       <ReviewTabs current="/disputes" />
       <Message text={message} onClose={() => setMessage(null)} />
+      {counts && (
+        <p className="muted small" role="status">
+          {counts.total} khiếu nại · {counts.pending} đang chờ · {counts.accepted} được chấp nhận · {counts.rejected} bị từ chối
+        </p>
+      )}
 
       {!data ? (
         <Loading error={error} rows={4} />
-      ) : data.length === 0 ? (
+      ) : rows.length === 0 ? (
         <Card>
-          <EmptyState icon="scale" title={pending ? "Không có khiếu nại nào đang chờ" : "Chưa có khiếu nại nào"} />
+          <EmptyState
+            icon="scale"
+            title={status === "pending" ? "Không có khiếu nại nào đang chờ" : mine ? "Bạn chưa gửi khiếu nại nào" : "Chưa có khiếu nại nào"}
+          >
+            {mine && status === "pending" && "Chọn Tất cả để xem cả các khiếu nại đã được duyệt."}
+          </EmptyState>
         </Card>
       ) : (
         <Card flush>
@@ -88,69 +136,145 @@ export default function DisputesPage() {
             <table>
               <thead>
                 <tr>
+                  <th>Gửi lúc</th>
                   <th>Finding</th>
-                  <th>Người khiếu nại</th>
+                  {!mine && <th>Người khiếu nại</th>}
                   <th>Lý do</th>
-                  <th>Kết quả</th>
+                  <th>Trạng thái &amp; kết quả</th>
                 </tr>
               </thead>
               <tbody>
-                {data.map((d) => (
-                  <tr key={d.id}>
-                    <td style={{ whiteSpace: "normal", minWidth: 220 }}>
-                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                        {d.finding_severity && <SeverityBadge severity={d.finding_severity} />}
-                        <Link href={`/reviews/${d.review_id}`}>{d.finding_title ?? `#${d.finding_id}`}</Link>
-                      </div>
-                    </td>
-                    <td>{d.raised_by_name ?? "—"}</td>
-                    <td style={{ whiteSpace: "normal", maxWidth: 420 }}>
-                      {d.reason}
-                      <AiAnalysis d={d} />
-                    </td>
-                    <td>
-                      {d.decision ? (
-                        <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                          <Pill tone={d.decision === "accepted" ? "good" : "bad"} icon={d.decision === "accepted" ? "check" : "close"}>
-                            {d.decision === "accepted" ? "Chấp nhận" : "Từ chối"}
-                          </Pill>
-                          {d.decided_at && <span className="muted small">{date(d.decided_at)}</span>}
-                        </span>
-                      ) : d.raised_by !== me?.id && isLead ? (
-                        <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                          <button className="primary sm" disabled={busy === d.id} onClick={() => decide(d, "accepted")}>
-                            Chấp nhận
-                          </button>
-                          <button className="sm" disabled={busy === d.id} onClick={() => decide(d, "rejected")}>
-                            Từ chối
-                          </button>
-                          {(d.can_ai_check || d.ai_status === "queued" || d.ai_status === "running") && (
-                            <button
-                              className="sm"
-                              disabled={busy === d.id || !d.can_ai_check}
-                              onClick={() => askAi(d)}
-                              title="AI đọc lại finding, lý do khiếu nại và mã nguồn ở commit đã review rồi nêu bên nào có lý; bạn vẫn quyết định. Tốn ngân sách LLM."
-                            >
-                              {d.ai_status === "queued" || d.ai_status === "running"
-                                ? "AI đang phân tích…"
-                                : d.ai_status === "done" || d.ai_status === "failed"
-                                  ? "Nhờ AI phân tích lại"
-                                  : "Nhờ AI phân tích"}
-                            </button>
+                {rows.map((d) => {
+                  const canDecide = !!d.can_decide;
+                  return (
+                    <tr key={d.id}>
+                      <td className="muted small">{d.created_at ? dateTime(d.created_at) : "—"}</td>
+                      <td style={{ whiteSpace: "normal", minWidth: 220 }}>
+                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                          {d.finding_severity && <SeverityBadge severity={d.finding_severity} />}
+                          {d.review_id ? (
+                            <Link href={`/reviews/${d.review_id}#finding-${d.finding_id}`}>{d.finding_title ?? `#${d.finding_id}`}</Link>
+                          ) : (
+                            <span>{d.finding_title ?? `#${d.finding_id}`}</span>
                           )}
-                        </span>
-                      ) : (
-                        <Pill tone="warn">Chờ lead duyệt</Pill>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                        </div>
+                        {d.finding_file_path && (
+                          <code className="small muted">
+                            {d.finding_file_path}
+                            {d.finding_line_start ? `:${d.finding_line_start}` : ""}
+                          </code>
+                        )}
+                      </td>
+                      {!mine && <td>{d.raised_by_name ?? "—"}</td>}
+                      <td style={{ whiteSpace: "normal", maxWidth: 420 }}>
+                        {d.reason}
+                        <AiAnalysis d={d} />
+                      </td>
+                      <td style={{ whiteSpace: "normal", minWidth: 220, maxWidth: 380 }}>
+                        {d.decision ? (
+                          <Outcome d={d} />
+                        ) : canDecide && deciding?.id === d.id ? (
+                          <form
+                            style={{ display: "grid", gap: 6 }}
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void decide(d, deciding.decision, deciding.note);
+                            }}
+                          >
+                            <label className="adm-field">
+                              <span className="small muted">
+                                {deciding.decision === "accepted" ? "Chấp nhận" : "Từ chối"}: phản hồi cho {d.raised_by_name ?? "người khiếu nại"} (tuỳ chọn)
+                              </span>
+                              <textarea
+                                rows={3}
+                                maxLength={2000}
+                                autoFocus
+                                value={deciding.note}
+                                onChange={(e) => setDeciding({ ...deciding, note: e.target.value })}
+                                placeholder={deciding.decision === "rejected" ? "Vì sao finding vẫn đúng…" : "Ghi chú thêm…"}
+                              />
+                            </label>
+                            <span style={{ display: "flex", gap: 6 }}>
+                              <button type="submit" className="primary sm" disabled={busy === d.id}>
+                                {deciding.decision === "accepted" ? "Xác nhận chấp nhận" : "Xác nhận từ chối"}
+                              </button>
+                              <button type="button" className="ghost sm" onClick={() => setDeciding(null)}>
+                                Huỷ
+                              </button>
+                            </span>
+                          </form>
+                        ) : canDecide ? (
+                          <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button className="primary sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "" })}>
+                              Chấp nhận
+                            </button>
+                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "" })}>
+                              Từ chối
+                            </button>
+                            {(d.can_ai_check || d.ai_status === "queued" || d.ai_status === "running") && (
+                              <button
+                                className="sm"
+                                disabled={busy === d.id || !d.can_ai_check}
+                                onClick={() => askAi(d)}
+                                title="AI đọc lại finding, lý do khiếu nại và mã nguồn ở commit đã review rồi nêu bên nào có lý; bạn vẫn quyết định. Tốn ngân sách LLM."
+                              >
+                                {d.ai_status === "queued" || d.ai_status === "running"
+                                  ? "AI đang phân tích…"
+                                  : d.ai_status === "done" || d.ai_status === "failed"
+                                    ? "Nhờ AI phân tích lại"
+                                    : "Nhờ AI phân tích"}
+                              </button>
+                            )}
+                          </span>
+                        ) : (
+                          <Pill tone="warn">Chờ lead duyệt</Pill>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </Card>
       )}
     </>
+  );
+}
+
+function tally(list: Dispute[]) {
+  return {
+    total: list.length,
+    pending: list.filter((d) => !d.decision).length,
+    accepted: list.filter((d) => d.decision === "accepted").length,
+    rejected: list.filter((d) => d.decision === "rejected").length,
+  };
+}
+
+/** A decided dispute: the decision, who and when, their answer, and the finding now. */
+function Outcome({ d }: { d: Dispute }) {
+  const accepted = d.decision === "accepted";
+  return (
+    <div style={{ display: "grid", gap: 4 }}>
+      <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Pill tone={accepted ? "good" : "bad"} icon={accepted ? "check" : "close"}>
+          {accepted ? "Chấp nhận" : "Từ chối"}
+        </Pill>
+        <span className="muted small">
+          {d.decided_at ? date(d.decided_at) : ""}
+          {d.decided_by_name ? ` · ${d.decided_by_name}` : ""}
+        </span>
+      </span>
+      {d.decision_note && (
+        <blockquote className="small" style={{ margin: 0, paddingLeft: 8, borderLeft: "2px solid var(--border)", whiteSpace: "pre-wrap" }}>
+          {d.decision_note}
+        </blockquote>
+      )}
+      <span className="muted small">
+        {accepted ? "Không tính vào điểm; điểm đã được tính lại." : null}
+        {!accepted && d.finding_status ? (FINDING_NOW[d.finding_status] ?? d.finding_status) : null}
+      </span>
+    </div>
   );
 }
 

@@ -524,6 +524,8 @@ def dispute_decided(session: Session, dispute: FindingDispute) -> list[UserNotif
     finding = _dispute_finding(session, dispute)
     accepted = dispute.decision == "accepted"
     outcome = "finding được tính là sai, điểm đã tính lại." if accepted else "finding vẫn mở."
+    if note := dispute.decision_note:
+        outcome += f" Phản hồi: {note[:300]}…" if len(note) > 300 else f" Phản hồi: {note}"
     return notify(
         session,
         [dispute.raised_by],

@@ -46,6 +46,8 @@ class DisputeIn(BaseModel):
 
 class DecisionIn(BaseModel):
     decision: Literal["accepted", "rejected"]
+    # The answer the developer reads on their Khiếu nại page and in the notification.
+    note: str | None = Field(default=None, max_length=2000)
 
 
 class DisputeOut(ORM):
@@ -56,6 +58,7 @@ class DisputeOut(ORM):
     decision: str | None
     decided_by: int | None
     decided_at: datetime | None
+    decision_note: str | None = None
 
 
 class DisputeListItem(DisputeOut):
@@ -69,6 +72,8 @@ class DisputeListItem(DisputeOut):
     review_id: int | None
     raised_by_name: str | None
     decided_by_name: str | None
+    # Whether the viewer may decide it now (pending, not their own, `dispute.decide` over it).
+    can_decide: bool = False
     # The AI second look (POST /disputes/{id}/ai-check); only for who may decide.
     ai_status: str | None = None
     ai_verdict: str | None = None
@@ -155,14 +160,18 @@ def list_disputes(
     session: SessionDep,
     pending: bool = True,
     user_id: int | None = None,
+    mine: bool = False,
 ) -> list[dict[str, Any]]:
     """Your own disputes, plus those of the people you lead (all for admins). `user_id`: only
-    the disputes that person raised (their member page's log), among those you may see."""
+    the disputes that person raised (their member page's log), among those you may see.
+    `mine`: only the ones you raised (a lead's own, apart from those they decide)."""
     query = select(FindingDispute).order_by(FindingDispute.id.desc())
     if pending:
         query = query.where(FindingDispute.decision.is_(None))
     if user_id is not None:
         query = query.where(FindingDispute.raised_by == user_id)
+    if mine:
+        query = query.where(FindingDispute.raised_by == principal.user_id)
     # In SQL, before the limit (`review.view`): your own; those of the people you lead on
     # reviews of dự án you see; every one in a dự án you manage.
     if (allowed := work_scope(principal, "review.view")) is not None:
@@ -203,6 +212,9 @@ def _item(session: Session, principal: Principal, dispute: FindingDispute) -> di
         "review_id": finding.review_id if finding else None,
         "raised_by_name": raiser.full_name if raiser else None,
         "decided_by_name": decider.full_name if decider else None,
+        "can_decide": dispute.decision is None
+        and _decider(session, principal, dispute, "dispute.decide")
+        and _sees(session, principal, dispute),
         **_ai_view(session, principal, dispute),
     }
 
@@ -327,6 +339,7 @@ def decide(
         raise HTTPException(404, "finding not found")
 
     dispute.decision = body.decision
+    dispute.decision_note = (body.note or "").strip() or None
     dispute.decided_by = principal.user_id
     dispute.decided_at = datetime.now(UTC)
     finding.status = "false_positive" if body.decision == "accepted" else "open"

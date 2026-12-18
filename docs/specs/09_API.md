@@ -99,6 +99,8 @@ Base: `/api/v1`. Auth: SSO (OIDC với GitLab) – đã chốt ở Phase 0. Open
 | Method | Path | Mô tả | Quyền |
 |---|---|---|---|
 | GET | `/disputes?pending=false&user_id=` | Mọi khiếu nại một người đã gửi (trang thành viên), kèm thời điểm, người duyệt, finding (mức, loại, file:dòng, trạng thái); chỉ những khiếu nại người xem vốn được thấy | như `/disputes` |
+| GET | `/disputes?mine=true[&pending=false]` | Chỉ khiếu nại chính người xem đã gửi (trang *Khiếu nại của tôi*; lead/manager tách khỏi danh sách họ duyệt) – người dùng 2026-12-18 | như `/disputes` |
+| POST | `/disputes/{id}/decide` `{decision, note?}` | `note` (≤ 2000 ký tự, tuỳ chọn): phản hồi của người duyệt cho người khiếu nại, lưu ở `finding_disputes.decision_note`, trả trong `decision_note` của `GET /disputes` và gắn vào thông báo `dispute_decided` – người dùng 2026-12-18 | như decide |
 | GET | `/users/{id}` | Hồ sơ một người (Admin › Người & Team) | admin |
 | PATCH | `/users/{id}` `{full_name, primary_email, active, manage_all}` | Sửa tên, email (trùng → 409; admin không tự đổi email ra khỏi ADMIN_EMAILS → 409); audit `user.update` kèm `previous_email` | admin |
 | PUT | `/users/{id}/avatar` (body = bytes ảnh) | Thay ảnh đại diện: PNG/JPEG/WebP nhận theo nội dung file, ≤ `AVATAR_MAX_KB`; mỗi người một file `<id>.<ext>` trong `AVATAR_DIR`; audit `user.avatar` | admin |

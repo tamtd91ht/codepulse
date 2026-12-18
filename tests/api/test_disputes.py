@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, MetricsUserPeriod
+from app.models import AuditLog, MetricsUserPeriod, UserNotification
 from tests.api.conftest import WEEK, World
 
 pytestmark = pytest.mark.integration
@@ -123,3 +123,50 @@ def test_member_dispute_log(client: TestClient, world: World, as_user: Any) -> N
     # Someone who may not see An's work sees nothing of it.
     assert client.get(path, headers=as_user(world.outsider)).json() == []
     assert len(client.get(path, headers=as_user(world.an)).json()) == 1
+
+
+def test_the_developer_sees_the_outcome_and_the_lead_s_answer(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """2026-12-18: the developer's Khiếu nại page shows status, decision and the answer."""
+    made = dispute(client, world, as_user(world.an)).json()
+    an = as_user(world.an)
+    (waiting,) = client.get("/api/v1/disputes?mine=true", headers=an).json()
+    assert waiting["decision"] is None and waiting["decision_note"] is None
+    assert waiting["can_decide"] is False and waiting["ai_status"] is None  # never their own
+    (for_lead,) = client.get("/api/v1/disputes", headers=as_user(world.lead)).json()
+    assert for_lead["can_decide"] is True
+    res = client.post(
+        f"/api/v1/disputes/{made['id']}/decide",
+        headers=as_user(world.lead),
+        json={"decision": "rejected", "note": "  Caller does not validate: see api/q.py.  "},
+    )
+    assert res.status_code == 200, res.text
+    assert client.get("/api/v1/disputes?mine=true", headers=an).json() == []  # none pending
+    (item,) = client.get("/api/v1/disputes?pending=false&mine=true", headers=an).json()
+    assert (item["decision"], item["decided_by_name"], item["finding_status"]) == (
+        "rejected",
+        "Lead",
+        "open",
+    )
+    assert item["decision_note"] == "Caller does not validate: see api/q.py."
+    # The lead's own list (mine) has none: they raised nothing.
+    lead_own = "/api/v1/disputes?pending=false&mine=true"
+    assert client.get(lead_own, headers=as_user(world.lead)).json() == []
+    # The notification carries the answer.
+    body = db_session.scalar(
+        select(UserNotification.body).where(
+            UserNotification.user_id == world.an.id, UserNotification.kind == "dispute_decided"
+        )
+    )
+    assert body is not None and "Caller does not validate" in body
+
+
+def test_a_decision_note_is_capped(client: TestClient, world: World, as_user: Any) -> None:
+    made = dispute(client, world, as_user(world.an)).json()
+    res = client.post(
+        f"/api/v1/disputes/{made['id']}/decide",
+        headers=as_user(world.lead),
+        json={"decision": "accepted", "note": "x" * 2001},
+    )
+    assert res.status_code == 422
