@@ -48,4 +48,7 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       # Integration tests start PostgreSQL through the runner's Docker (testcontainers).
-      - run: make test
+      - run: make test PYTEST_ARGS=--junitxml=junit.xml
+      # Job logs need admin rights; annotations are public: name each failed test there.
+      - if: failure() && hashFiles('junit.xml') != ''
+        run: python scripts/junit_annotations.py junit.xml

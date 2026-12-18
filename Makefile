@@ -21,7 +21,7 @@ lint:
 
 # Integration tests start PostgreSQL through Docker (testcontainers).
 test:
-	$(PY) -m pytest --cov=app --cov-report=term-missing
+	$(PY) -m pytest --cov=app --cov-report=term-missing $(PYTEST_ARGS)
 
 test-unit:
 	$(PY) -m pytest -m "not integration"
