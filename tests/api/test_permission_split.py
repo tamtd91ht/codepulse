@@ -4,7 +4,7 @@ gates its own endpoints, and the projects list names the rights held there."""
 from typing import Any
 
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from app.models import PermissionSet, PermissionSetItem, TestCase, TestSuite, UserPermissionSet
@@ -244,3 +244,43 @@ def test_a_finished_review_and_one_past_the_line_limit_need_their_own_rights(
     _give(db_session, world.an.id, {"review.new_round": "all"})
     assert client.get(url, headers=an).json()["can_rerun"] is True
     assert client.post(f"{url}/rerun", json={"force": True}, headers=an).status_code == 202
+
+
+def test_dpi_suggest_finalize_and_runs_need_their_own_rights(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """§18, DPI: asking the AI for points and closing the month are split off dpi.assess;
+    recomputing the data and locking a scorecard off dpi.admin."""
+    from sqlalchemy import delete
+
+    lead_set = db_session.scalars(
+        select(PermissionSet).where(PermissionSet.auto_role == "lead")
+    ).one()
+    db_session.execute(
+        delete(PermissionSetItem).where(
+            PermissionSetItem.set_id == lead_set.id,
+            PermissionSetItem.permission.in_(("dpi.suggest", "dpi.finalize")),
+        )
+    )
+    db_session.commit()
+    lead = as_user(world.lead)
+    base = f"{API}/dpi/people/{world.an.id}/months/2026-10"
+    card = client.get(f"{API}/dpi/people/{world.an.id}?month=2026-10", headers=lead)
+    assert card.status_code == 200
+    # Still the person's assessor (dpi.assess over an): only the split-off parts are gone.
+    assert card.json()["can"]["suggest"] is False and card.json()["can"]["finalize"] is False
+    assert card.json()["can"]["assess"] is True
+    asked = client.post(f"{base}/suggest", headers=lead)
+    assert asked.status_code == 403 and "dpi.suggest" in asked.text
+    plan = {"one_on_one_at": "2026-11-03", "action_plan": "Viết test cho phần thanh toán."}
+    closed = client.post(f"{base}/finalize", json=plan, headers=lead)
+    assert closed.status_code == 403 and "dpi.finalize" in closed.text
+
+    _give(db_session, world.binh.id, {"dpi.admin": "flag"})
+    binh = as_user(world.binh)
+    rebuilt = client.post(f"{API}/dpi/rebuild", json={}, headers=binh)
+    assert rebuilt.status_code == 403 and "dpi.run" in rebuilt.text
+    locked = client.post(f"{base}/lock", headers=binh)
+    assert locked.status_code == 403 and "dpi.lock" in locked.text
+    settings = client.get(f"{API}/dpi/settings", headers=binh)
+    assert settings.status_code == 200 and settings.json()["can_admin"] is True

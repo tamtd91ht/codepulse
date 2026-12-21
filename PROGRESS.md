@@ -374,4 +374,5 @@
   Review (§18.3.2, migration `fc9bc693eb89`): `review.rerun` tách `review.new_round` (review lại kết quả đã xong) và `review.oversize` (vượt giới hạn dòng); view / request / author giữ nguyên.
   Đóng finding (§18.3.3, migration `feac6c2bf144`): `finding.close_decide` tách `finding.close_check` (chạy AI kiểm) và `finding.close_override` (đóng dù AI kết luận chưa đạt).
   Khiếu nại (§18.3.4): kiểm kê, không tách (raise / decide / ai_check mỗi quyền một loại việc).
-  Còn: tách quyền các module khác (DPI, Hồ sơ tháng, Jira…); các bộ tự tạo (Administrator, PM dự án, Testcase - …, Vận hành Task) admin tự sửa theo cảnh báo; integration test chạy trên CI.
+  DPI (§18.3.5, migration `ffe32e6aeef5`): `dpi.assess` tách `dpi.suggest`, `dpi.finalize`; `dpi.admin` tách `dpi.run`, `dpi.lock`.
+  Còn: tách quyền các module khác (Hồ sơ tháng, Jira, Tiền đề review…); các bộ tự tạo (Administrator, PM dự án, Testcase - …, Vận hành Task) admin tự sửa theo cảnh báo; integration test chạy trên CI.

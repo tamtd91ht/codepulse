@@ -348,14 +348,15 @@ function AiSuggestBar({
   onApplyAll,
 }: {
   s: ScorecardView["ai_suggestion"];
-  onAsk: () => void;
+  /** null: no dpi.suggest (docs/specs/21 §18), the suggestion shown is only read and applied. */
+  onAsk: (() => void) | null;
   onApplyAll: () => void;
 }) {
   const running = s?.status === "queued" || s?.status === "running";
   return (
     <div className="dpi-ai-bar">
       <div className="dpi-row">
-        <button type="button" className="sm" disabled={running} onClick={onAsk}>
+        <button type="button" className="sm" disabled={running || !onAsk} onClick={onAsk ?? undefined} title={onAsk ? undefined : "Cần quyền nhờ AI gợi ý điểm (dpi.suggest)"}>
           {running ? (
             <>
               <span className="spinner inline" aria-hidden="true" /> AI đang đọc bằng chứng…
@@ -566,10 +567,10 @@ function Cycle({
             ))}
           </ul>
         )}
-        {data.can.assess && (
+        {(data.can.assess || data.can.suggest) && (
           <AiSuggestBar
             s={data.ai_suggestion}
-            onAsk={() => run(() => api.post(`${base}/suggest`), "Đã nhờ AI gợi ý; kết quả hiện ở từng chỉ số sau ít phút.")}
+            onAsk={(data.can.suggest ?? data.can.assess) ? () => run(() => api.post(`${base}/suggest`), "Đã nhờ AI gợi ý; kết quả hiện ở từng chỉ số sau ít phút.") : null}
             onApplyAll={() => {
               const res = data.ai_suggestion?.result;
               if (!res) return;

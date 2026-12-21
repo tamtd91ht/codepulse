@@ -160,7 +160,8 @@ export interface ScorecardView {
     why: string;
   };
   manager_metrics: { key: string; label: string; max: number }[];
-  can: { self: boolean; dispute: boolean; assess: boolean; calibrate: boolean; finalize: boolean; lock: boolean; decide: boolean };
+  /** suggest: dpi.suggest (docs/specs/21 §18; absent on an older server: assess). */
+  can: { self: boolean; dispute: boolean; assess: boolean; suggest?: boolean; calibrate: boolean; finalize: boolean; lock: boolean; decide: boolean };
 }
 
 export interface OverviewRow {

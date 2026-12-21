@@ -121,8 +121,12 @@ def _sees(session: Session, principal: Principal, user_id: int, review: DpiRevie
     )
 
 
-def _assesses(session: Session, principal: Principal, user_id: int) -> bool:
-    return user_id != principal.user_id and covers_person(session, principal, "dpi.assess", user_id)
+def _assesses(
+    session: Session, principal: Principal, user_id: int, key: str = "dpi.assess"
+) -> bool:
+    """`key` over this person, never oneself: dpi.assess, or what was split off it (§18:
+    dpi.suggest, dpi.finalize)."""
+    return user_id != principal.user_id and covers_person(session, principal, key, user_id)
 
 
 def _calibrates(session: Session, principal: Principal, user_id: int) -> bool:
@@ -202,6 +206,9 @@ def _view(
         card = calc.card(review)
     trend = service.history(session, user.id, month, final_only=hr_only)
     assess = _assesses(session, principal, user.id)
+    # §18: split off dpi.assess (asking the AI, closing the month).
+    suggests = _assesses(session, principal, user.id, "dpi.suggest")
+    finalizes = _assesses(session, principal, user.id, "dpi.finalize")
     calibrate = _calibrates(session, principal, user.id)
     own = user.id == principal.user_id
     finished = _finished(month)
@@ -239,7 +246,7 @@ def _view(
         "rolling": service.rolling_of(trend, card.get("total")),
         "finished": finished,
         "ai_suggestion": None
-        if not assess or not review.id
+        if not (assess or suggests) or not review.id
         else {
             "status": "failed"
             if review.ai_suggestion_status in ("queued", "running") and _stale(review)
@@ -271,13 +278,15 @@ def _view(
             and principal.can("dpi.self"),
             "dispute": own and is_open and principal.can("dpi.dispute"),
             "assess": assess and is_open and lead_may_start,
+            # §18: asking the AI for the lead's points (LLM budget).
+            "suggest": suggests and is_open and lead_may_start,
             "calibrate": calibrate and is_open,
-            "finalize": assess
+            "finalize": finalizes
             and finished
             and review.status in ("lead_review", "calibration")
             and bool(review.id)
             and service.can_assess_complete(session, review, rubric),
-            "lock": principal.can("dpi.admin") and review.status == "finalized",
+            "lock": principal.can("dpi.lock") and review.status == "finalized",
             "decide": (assess or calibrate) and is_open,
         },
     }
@@ -359,8 +368,8 @@ def suggest_points(
     from app.admin_settings import monthly_budget_usd
     from app.workers.knowledge_jobs import month_spend_usd
 
-    if not _assesses(session, principal, user_id):
-        raise HTTPException(403, "chỉ người chấm điểm người này được nhờ AI gợi ý")
+    if not _assesses(session, principal, user_id, "dpi.suggest"):
+        raise HTTPException(403, "cần quyền nhờ AI gợi ý điểm (dpi.suggest) với người này")
     review = _acting_review(session, user_id, parse_month(month))
     if review.status not in service.OPEN:
         raise HTTPException(409, "kỳ đánh giá đã chốt")
@@ -501,8 +510,8 @@ def finalize(
     settings: SettingsDep,
 ) -> dict[str, Any]:
     """§5 finalized: after the 1:1, with the action plan for next month; a final snapshot."""
-    if not _assesses(session, principal, user_id):
-        raise HTTPException(403, "chỉ lead của người này được chốt")
+    if not _assesses(session, principal, user_id, "dpi.finalize"):
+        raise HTTPException(403, "cần quyền chốt kỳ đánh giá (dpi.finalize) với người này")
     review = _review(session, user_id, parse_month(month))
     if review.status not in ("lead_review", "calibration"):
         raise HTTPException(409, f"kỳ đánh giá đang ở bước {review.status}")
@@ -533,8 +542,8 @@ def lock(
     session: SessionDep,
     settings: SettingsDep,
 ) -> dict[str, Any]:
-    if not principal.can("dpi.admin"):
-        raise HTTPException(403, "chỉ admin DPI được khoá")
+    if not principal.can("dpi.lock"):
+        raise HTTPException(403, "cần quyền khoá scorecard (dpi.lock)")
     review = _review(session, user_id, parse_month(month))
     if review.status != "finalized":
         raise HTTPException(409, "chỉ khoá được kỳ đã chốt")
@@ -1076,8 +1085,8 @@ def run_now(
     month: str | None = None,
 ) -> dict[str, Any]:
     """Compute the month's scorecards now (the job of the 1st), in the background."""
-    if not principal.can("dpi.admin"):
-        raise HTTPException(403, "chỉ admin DPI")
+    if not principal.can("dpi.run"):
+        raise HTTPException(403, "cần quyền chạy dữ liệu DPI (dpi.run)")
     m = parse_month(month)
     queue.enqueue(
         "app.dpi.jobs.dpi_month_job",
@@ -1110,8 +1119,8 @@ def rebuild_status(
     principal: CurrentPrincipal, queue: Annotated[Enqueuer, Depends(get_queue)]
 ) -> dict[str, Any]:
     """The last "Chạy lại dữ liệu DPI": queued / started / finished / failed, and how far."""
-    if not principal.can("dpi.admin"):
-        raise HTTPException(403, "chỉ admin DPI")
+    if not principal.can("dpi.run"):
+        raise HTTPException(403, "cần quyền chạy dữ liệu DPI (dpi.run)")
     job = _rebuild_job(queue)
     if job is None:
         return {"status": "none"}
@@ -1138,8 +1147,8 @@ def rebuild(
     queue: Annotated[Enqueuer, Depends(get_queue)],
 ) -> dict[str, Any]:
     """Re-collect GitLab (optional) and compute the last months' scorecards, in the background."""
-    if not principal.can("dpi.admin"):
-        raise HTTPException(403, "chỉ admin DPI")
+    if not principal.can("dpi.run"):
+        raise HTTPException(403, "cần quyền chạy dữ liệu DPI (dpi.run)")
     from app.dpi.jobs import REBUILD_JOB_ID, REBUILD_TIMEOUT
 
     job = _rebuild_job(queue)

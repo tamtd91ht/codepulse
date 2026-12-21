@@ -28,7 +28,7 @@
       "role": "lead",
       "name": "Lead",
       "description": "Lead của một team: thấy và duyệt việc của người trong team mình.",
-      "count": 27
+      "count": 29
     },
     {
       "role": "manager",
@@ -639,7 +639,39 @@
         },
         {
           "key": "dpi.assess",
-          "label": "Chấm 30 điểm quản lý, duyệt tự khai",
+          "label": "Chấm 30 điểm quản lý, duyệt tự khai, xác nhận comment review",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "lead": "team"
+          }
+        },
+        {
+          "key": "dpi.suggest",
+          "label": "Nhờ AI gợi ý điểm quản lý (tốn LLM)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "lead": "team"
+          }
+        },
+        {
+          "key": "dpi.finalize",
+          "label": "Chốt kỳ đánh giá sau 1:1 (kèm kế hoạch tháng sau)",
           "scopes": [
             "team",
             "project",
@@ -715,7 +747,27 @@
         },
         {
           "key": "dpi.admin",
-          "label": "Cấu hình rubric, profile, level, cờ chạy thử",
+          "label": "Cấu hình rubric, profile, level, cờ chạy thử, nguồn task",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "dpi.run",
+          "label": "Chạy tính DPI tháng, chạy lại dữ liệu DPI",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "dpi.lock",
+          "label": "Khoá scorecard đã chốt (không mở lại được)",
           "scopes": [],
           "sensitive": false,
           "sensitive_from": null,

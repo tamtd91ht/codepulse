@@ -224,7 +224,7 @@ function OverviewTab({ month, me }: { month: string; me: Me }) {
         </span>
       </div>
       <ShadowBanner on={data.shadow} />
-      {can(me, "dpi.admin") && <Rebuild onDone={() => void mutate()} />}
+      {can(me, "dpi.run") && <Rebuild onDone={() => void mutate()} />}
       <Summary s={data.summary} />
       <div className="dpi-two">
         <Card title="Phân bổ xếp loại" collapsible={false} subtitle="Không xếp loại khi dữ liệu không đủ tin cậy">

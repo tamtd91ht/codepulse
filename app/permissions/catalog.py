@@ -200,12 +200,30 @@ CATALOG: tuple[Permission, ...] = (
     _p("dpi.view", "DPI", "Xem scorecard DPI", "own team project all", True),
     _p("dpi.self", "DPI", "Tự khai, gửi bước tự đánh giá", "own"),
     _p("dpi.dispute", "DPI", "Khiếu nại một chỉ số DPI của mình", "own"),
-    _p("dpi.assess", "DPI", "Chấm 30 điểm quản lý, duyệt tự khai", "team project all", True),
+    _p(
+        "dpi.assess",
+        "DPI",
+        "Chấm 30 điểm quản lý, duyệt tự khai, xác nhận comment review",
+        "team project all",
+        True,
+    ),
+    # §18 (2026-12-21): split off dpi.assess.
+    _p("dpi.suggest", "DPI", "Nhờ AI gợi ý điểm quản lý (tốn LLM)", "team project all", True),
+    _p(
+        "dpi.finalize",
+        "DPI",
+        "Chốt kỳ đánh giá sau 1:1 (kèm kế hoạch tháng sau)",
+        "team project all",
+        True,
+    ),
     _p("dpi.distribution", "DPI", "Xem phân phối điểm DPI (không theo từng người)", "team all"),
     _p("dpi.calibrate", "DPI", "Hiệu chỉnh điểm DPI từng người", "team project all", True),
     _p("dpi.final_view", "DPI", "Xem scorecard DPI đã chốt (HR)", sensitive=True),
     _p("dpi.defects", "DPI", "Xác nhận RCA lỗi production", "team project all"),
-    _p("dpi.admin", "DPI", "Cấu hình rubric, profile, level, cờ chạy thử"),
+    _p("dpi.admin", "DPI", "Cấu hình rubric, profile, level, cờ chạy thử, nguồn task"),
+    # §18 (2026-12-21): split off dpi.admin.
+    _p("dpi.run", "DPI", "Chạy tính DPI tháng, chạy lại dữ liệu DPI"),
+    _p("dpi.lock", "DPI", "Khoá scorecard đã chốt (không mở lại được)"),
     # 2026-12-18 audit: peer feedback had no right of its own (everyone, always).
     _p("dpi.peer", "DPI", "Gửi phản hồi đồng nghiệp (DPI)"),
     # docs/specs/27 §11: the Jira connection (URL, token), Jira projects, field mapping, the
@@ -652,6 +670,11 @@ SPLIT_FROM: dict[str, str] = {
     # Đóng finding (migration feac6c2bf144).
     "finding.close_check": "finding.close_decide",
     "finding.close_override": "finding.close_decide",
+    # DPI (migration ffe32e6aeef5).
+    "dpi.suggest": "dpi.assess",
+    "dpi.finalize": "dpi.assess",
+    "dpi.run": "dpi.admin",
+    "dpi.lock": "dpi.admin",
 }
 
 # §18.6: what granting a right costs beyond the data it shows, for the admin screen.
@@ -670,6 +693,8 @@ NOTES: dict[str, tuple[str, ...]] = {
     "review.new_round": (LLM,),
     "review.oversize": (LLM,),
     "finding.close_check": (LLM,),
+    "dpi.suggest": (LLM,),
+    "dpi.lock": (IRREVERSIBLE,),
     "assistant.use": (LLM,),
     "tests.delete": (IRREVERSIBLE,),
     "tests.run_delete": (IRREVERSIBLE,),
@@ -714,7 +739,7 @@ PROJECT_TEAM_KEYS: frozenset[str] = frozenset(
 # built on it). Never the system-wide rights (admin.*, criteria.manage, the shared .claude repo,
 # Stetho, Telegram, feedback), never a flag (it would hold in every dự án), never the right to
 # set the dự án up or to hand out rights in it (those stay the admin's to give).
-PROJECT_ASSIGNABLE: frozenset[str] = frozenset(
+_ASSIGNABLE_BASE: frozenset[str] = frozenset(
     {
         "evaluation.view",
         "report.member",
@@ -753,10 +778,13 @@ PROJECT_ASSIGNABLE: frozenset[str] = frozenset(
         "knowledge.edit",
         "criteria.assign",
         "project.criteria",
-        # §18: every scoped right split off one above (a flag would hold in every dự án).
-        *(k for k, parent in SPLIT_FROM.items() if parent != "docs.view"),
     }
 )
+# §18: and every right split off one above (never one split off a flag, e.g. dpi.admin: a flag
+# would hold in every dự án).
+PROJECT_ASSIGNABLE: frozenset[str] = _ASSIGNABLE_BASE | {
+    k for k, parent in SPLIT_FROM.items() if parent in _ASSIGNABLE_BASE
+}
 # The one scope a dự án's set holds a right at: the whole of that dự án.
 PROJECT_SCOPE = "project"
 
@@ -838,6 +866,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "evidence.lead": "team",
             "dpi.view": "team",
             "dpi.assess": "team",
+            "dpi.suggest": "team",
+            "dpi.finalize": "team",
             "dpi.defects": "team",
             # docs/specs/31 §20.0 (R1): the tasks of the people one leads or manages.
             "tasks.edit": "team",

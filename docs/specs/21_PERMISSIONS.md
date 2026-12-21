@@ -786,6 +786,25 @@ Mỗi quyền một loại việc (việc của mình / duyệt / tốn LLM) nê
 "duyệt" một quyết định có / không về cùng một khiếu nại; tách hai nút đó ra sẽ cho phép chỉ một chiều
 quyết định, không giảm rủi ro. Xem danh sách cần `review.view` (mọi bộ có sẵn giữ `dispute.decide` đều có).
 
+#### 18.3.5 DPI (2026-12-21, migration `ffe32e6aeef5`)
+
+Kiểm kê: `dpi.view`, `dpi.self`, `dpi.dispute`, `dpi.distribution`, `dpi.calibrate`, `dpi.final_view`,
+`dpi.defects`, `dpi.peer` mỗi quyền một loại việc, giữ nguyên. Hai quyền gộp việc khác mức nên tách,
+phạm vi như quyền cũ; migration chép sang quyền mới ở mọi bộ.
+
+| Quyền | Việc |
+|---|---|
+| `dpi.assess` (hẹp lại) | Chấm 30 điểm quản lý, duyệt / bác mục tự khai, xác nhận comment review (D1), trả lời khiếu nại DPI (cùng `dpi.calibrate`) |
+| `dpi.suggest` | Nhờ AI gợi ý điểm quản lý (tốn LLM) |
+| `dpi.finalize` | Chốt kỳ đánh giá sau 1:1, kèm kế hoạch tháng sau |
+| `dpi.admin` (hẹp lại) | Cấu hình rubric, profile, level từng người, cờ chạy thử, nguồn task |
+| `dpi.run` | Chạy tính DPI tháng, chạy lại dữ liệu DPI |
+| `dpi.lock` | Khoá scorecard đã chốt (không mở lại được) |
+
+Scorecard trả thêm `can.suggest`; `can.finalize`, `can.lock` theo quyền mới. Quyền con của một quyền dạng
+cờ (`dpi.run`, `dpi.lock`) không cấp theo dự án: `PROJECT_ASSIGNABLE` chỉ nhận quyền con khi quyền cha
+cấp được theo dự án.
+
 ### 18.4 Ẩn / hiện và kiểm ở server
 
 - Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403
