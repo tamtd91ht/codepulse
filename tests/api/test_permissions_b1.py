@@ -177,13 +177,12 @@ def test_closing_by_hand_can_be_given_and_a_project_manager_still_decides_nothin
     give(db_session, world.lead, {"finding.close_manual": "all"})
     assert client.post(close, json=body, headers=as_user(world.lead)).status_code == 200
 
-    # Managing a dự án gives "Quản lý dự án", whose dispute.decide at "project" reaches no
-    # further than "team" for now (app/api/access.TEAM_AT_MOST): as before spec 21.
+    # docs/specs/21 §18.5 (reverses §8.1): "Quản lý dự án" decides the disputes of its dự án.
     grant(db_session, world.outsider, world.project.business_project_id, "manage")
     dispute_id = raise_dispute(
         client, own_finding(db_session, world, world.binh).id, as_user(world.binh)
     )
-    assert decide(client, dispute_id, as_user(world.outsider)).status_code == 403
+    assert decide(client, dispute_id, as_user(world.outsider)).status_code == 200
 
 
 def test_a_decider_by_dự_án_scope_sees_the_request_in_the_todo(

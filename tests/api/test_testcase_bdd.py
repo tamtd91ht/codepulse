@@ -397,12 +397,11 @@ def test_permissions_and_isolation(
     _sample(db_session, world.outsider, "Guest")
     guest = as_user(world.outsider)
     assert _import(client, guest, suite["id"], FEATURE).status_code == 403
-    assert (
-        client.get(
-            f"{API}/testcases/export/feature", params={"suite_id": suite["id"]}, headers=guest
-        ).status_code
-        == 200
-    )
+    # docs/specs/21 §18.5: exporting needs tests.export, no longer in the member set.
+    export = f"{API}/testcases/export/feature"
+    assert client.get(export, params={"suite_id": suite["id"]}, headers=guest).status_code == 403
+    _sample(db_session, world.outsider, "Tester")
+    assert client.get(export, params={"suite_id": suite["id"]}, headers=guest).status_code == 200
     # Another dự án's suite: not found for someone who cannot see it.
     other = BusinessProject(name="Khác")
     db_session.add(other)

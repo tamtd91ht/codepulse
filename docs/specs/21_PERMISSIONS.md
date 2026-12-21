@@ -743,6 +743,8 @@ phải chỉ ra đúng các điểm này:
 2. **Quản lý dự án** nhận `dispute.decide`, `dispute.ai_check`, `finding.close_decide`,
    `finding.close_manual` ở `project`; **Quản lý tổng** ở `all`. Luật cứng §3 vẫn đứng trên: không tự
    duyệt việc của mình.
+   Điểm này **lật lại chốt §8.1** (2026-11-03: hai bộ này không duyệt), theo yêu cầu nâng cấp mục 3.2 của
+   người dùng; người giữ "Quản lý dự án" nay duyệt được khiếu nại / yêu cầu đóng trong dự án mình.
 3. **Tester** nhận `tests.manage`, `tests.milestones` ở `all` (tạo, sửa, đóng run / plan, milestone;
    không xoá run, không cấu hình), `tasks.delete: own`. Giữ `docstudio.use` và các quyền con (import,
    sinh BRD / SRS) như hiện tại (người dùng chọn giữ).

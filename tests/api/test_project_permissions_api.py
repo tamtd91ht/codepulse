@@ -43,10 +43,10 @@ def test_manager_du_an_makes_a_set_within_what_they_hold_and_gives_it(
     flat = {p["key"]: p for g in catalog["groups"] for p in g["permissions"]}
     assert "admin.people" not in flat and "project.permissions" not in flat
     assert flat["review.view"]["grantable"] is True  # Quản lý dự án: review.view at project
-    assert flat["dispute.decide"]["grantable"] is False  # nobody gave An that
+    assert flat["finding.lower_far"]["grantable"] is False  # nobody gave An that
 
     url = f"{API}/business-projects/{bp}/permission-sets"
-    beyond = client.post(url, json={"name": "QA", "permissions": ["dispute.decide"]}, headers=an)
+    beyond = client.post(url, json={"name": "QA", "permissions": ["finding.lower_far"]}, headers=an)
     assert beyond.status_code == 403
     off = client.post(url, json={"name": "QA", "permissions": ["admin.people"]}, headers=an)
     assert off.status_code == 422

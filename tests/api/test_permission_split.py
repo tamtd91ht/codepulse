@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models import PermissionSet, PermissionSetItem, TestSuite, UserPermissionSet
 from app.permissions.catalog import SPLIT_FROM
-from tests.api.conftest import World
+from tests.api.conftest import World, grant
 
 API = "/api/v1"
 
@@ -57,6 +57,8 @@ def test_each_split_right_gates_its_part(
     db_session.add(suite)
     db_session.flush()
     admin = as_user(world.admin)
+    for person in (world.an, world.binh):
+        grant(db_session, person, bp, "view")
     run = client.post(
         f"{API}/testcases/runs",
         json={"business_project_id": bp, "selection": {"suite_id": suite.id, "all": True}},

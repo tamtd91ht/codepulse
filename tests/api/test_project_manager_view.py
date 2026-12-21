@@ -80,14 +80,14 @@ def test_a_project_manager_sees_the_disputes_in_the_project(
     db_session.flush()
     mine = client.get("/api/v1/disputes", headers=as_user(world.outsider)).json()
     assert [d["raised_by"] for d in mine] == [world.an.id]
-    # Seeing is not deciding: that stays with the lead and admins.
+    # docs/specs/21 §18.5 (reverses §8.1): the project manager also decides them.
     dispute_id = mine[0]["id"]
     decided = client.post(
         f"/api/v1/disputes/{dispute_id}/decide",
         json={"decision": "accepted"},
         headers=as_user(world.outsider),
     )
-    assert decided.status_code == 403
+    assert decided.status_code == 200, decided.text
 
 
 def test_a_project_manager_sees_only_their_project_of_someone_working_in_two(
