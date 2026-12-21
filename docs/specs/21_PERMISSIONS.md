@@ -628,3 +628,148 @@ cùng một lỗi `forbidden` cho "không có người này" và "không có quy
 `/auth/me` bỏ hai cờ cũ `insights`, `members_page` (frontend đọc `can("insights.view")`, `can("members.view")`);
 giữ `command_runs`, `jira_tasks` (trạng thái máy chủ: bật chạy command, đã kết nối Jira) và `is_admin` (luật
 chỉ-admin).
+
+## 18. Quyền theo từng chức năng (người dùng 2026-12-21)
+
+> Yêu cầu: tài liệu "Yêu cầu nâng cấp hệ thống phân quyền CodePulse" (rà soát 21/12/2026), đối chiếu với
+> code, viết lại rồi làm luôn. Bản gốc đề xuất đổi toàn bộ key sang `module.đối_tượng.hành_động` và sửa
+> 10 "lỗi" của các bộ; bản này giữ những gì đúng, sửa chỗ lệch với code và với các quyết định trước.
+
+### 18.1 Mục tiêu
+
+1. Nhìn một bộ quyền là biết người đó làm được gì với từng chức năng: quyền nào đang gộp các việc có mức
+   rủi ro khác nhau (sửa / xoá / duyệt / xuất / tốn ngân sách LLM / cấu hình) thì tách.
+2. **Bật thì hiện, tắt thì ẩn**: nút, tab, menu gắn với đúng một quyền; thiếu quyền thì không hiện
+   (không hiện rồi báo lỗi). Có quyền nhưng bị chặn bởi trạng thái dữ liệu (run đã đóng) thì hiện mờ kèm lý do.
+3. **Tách không làm ai đổi quyền** (bước 1); các thay đổi quyền có chủ đích làm riêng (bước 2, §18.5) và
+   chỉ gồm những gì người dùng đã duyệt.
+
+### 18.2 Đối chiếu bản yêu cầu với code
+
+- Danh mục có **96 quyền, 24 nhóm** (không phải 119). `tests.delete`, `tests.approve`, `tests.run`,
+  `docs.archive` đã tách từ trước (spec 30 §15.9, §14): `tests.edit` không gồm xoá, duyệt.
+- Không phải lỗi mà là **quyết định đã ghi**, giữ nguyên trừ khi người dùng lật lại:
+  Thành viên xuất file ở `all` (§14.2 — nay được thu hẹp, §18.5); Manager chỉ xem số tổng hợp (Phase 0,
+  người dùng giữ 2026-12-21); Quản lý tổng không có `metrics.person` / `evidence.view` / `presence.view`
+  (§14.1); 12 quyền "không thuộc bộ nào" là quyền chỉ admin, admin cấp khi cần (§14.2, §17).
+- Là lỗ hổng thật: bộ Quản lý dự án / Quản lý tổng không có `dispute.decide`, `dispute.ai_check`,
+  `finding.close_decide`, `finding.close_manual` dù mô tả "xử lý việc của mọi người trong dự án"; tài
+  khoản bot được gán bộ Thành viên như người thật.
+- **Không đổi tên key** (§14.5): key cũ giữ nguyên, nghĩa hẹp lại còn phần cốt lõi; phần tách ra là key
+  mới, đặt tên theo kiểu sẵn có `nhóm.việc`. Lý do: key đã nằm trong `permission_set_items`, audit log,
+  snapshot, bộ quyền của dự án và quyền riêng từng người.
+- **Phạm vi của quyền con = phạm vi của quyền cũ.** Bản gốc cho nhiều quyền con chỉ `project/all` trong
+  khi `tests.edit` / `tests.manage` có `team`: người đang giữ ở `team` sẽ mất quyền. Quyền con tách từ
+  quyền dự án (`PROJECT_TEAM_KEYS`, `PROJECT_ASSIGNABLE`) kế thừa đúng bậc và cách đọc bậc của quyền cũ.
+- Hợp các bộ: Tester cũng giữ bộ Thành viên, nên cột "không được" của ma trận chỉ đúng khi bộ Thành viên
+  không cấp quyền đó.
+
+### 18.3 Quyền mới (bước 1: tách, không ai đổi quyền)
+
+Mỗi dòng: quyền con, lấy từ quyền cũ nào (migration chép mọi dòng của quyền cũ, cùng phạm vi, ở mọi bộ:
+bộ có sẵn, tự tạo, quyền riêng của một người, bộ của dự án).
+
+**Testcase** (bậc `team/project/all`, cách đọc như `tests.edit`):
+
+| key | Việc | Tách từ |
+|---|---|---|
+| `tests.edit` | Thêm, sửa testcase và bộ testcase; chia sẻ bộ cho dự án khác (giữ key, hẹp lại) | — |
+| `tests.import` | Nhập testcase từ Excel / CSV / file `.feature` | `tests.edit` |
+| `tests.sections` | Tạo, sửa, chuyển thư mục | `tests.edit` |
+| `tests.shared_steps` | Thêm, sửa, xoá bước dùng chung | `tests.edit` |
+| `tests.ai` | AI sinh / rà soát testcase (tốn ngân sách LLM); áp kết quả vẫn cần `tests.edit` | `tests.edit` |
+| `tests.manage` | Tạo, sửa, đóng test run / test plan; baseline; nhập kết quả CI; lịch gửi báo cáo (giữ key, hẹp lại) | — |
+| `tests.run_delete` | Xoá test run / test plan (không khôi phục được) | `tests.manage` |
+| `tests.milestones` | Thêm, sửa, xoá milestone | `tests.manage` |
+| `tests.config` | Cấu hình module của dự án: trường tuỳ biến, trạng thái kết quả, bộ cấu hình môi trường, cài đặt dự án | `tests.manage` |
+| `tests.mr_ai` | Phân tích ảnh hưởng của MR bằng AI (tốn ngân sách LLM) | `tests.manage` |
+| `tests.export_audit` (bậc `project/all`) | Xuất truy vết, nhật ký thay đổi | `tests.export` |
+
+**Tài liệu dự án** (bậc `project/all`):
+
+| key | Việc | Tách từ |
+|---|---|---|
+| `docs.edit` | Sửa nội dung, thông tin, khôi phục phiên bản, chia sẻ cho dự án khác, ảnh trong nội dung (giữ key) | — |
+| `docs.create` | Thêm tài liệu mới (soạn hoặc tải file) | `docs.edit` |
+| `docs.version` | Tải file làm phiên bản mới | `docs.edit` |
+| `docs.ai` | Tổng hợp tài liệu từ link bằng AI (tốn ngân sách LLM); áp bản nháp vẫn cần `docs.create` / `docs.edit` | `docs.edit` |
+
+**DocStudio** (bậc `project/all`, trừ cờ):
+
+| key | Việc | Tách từ |
+|---|---|---|
+| `docstudio.view` (cờ) | Xem kho nghiệp vụ và tài liệu đã sinh | `docs.view` |
+| `docstudio.use` | Import nghiệp vụ: tải nguồn, ảnh, sửa / gửi / huỷ bản import của mình (giữ key, hẹp lại) | — |
+| `docstudio.generate` | Sinh BRD / SRS (tốn ngân sách LLM) | `docstudio.use` |
+| `docstudio.generate_tests` | Sinh bộ test case và script automation (tốn ngân sách LLM) | `docstudio.use` |
+| `docstudio.draft` | Sửa, bình luận, huỷ bản nháp tài liệu | `docstudio.use` |
+| `docstudio.approve` | Duyệt / trả lại nghiệp vụ vào kho, sửa bản import của người khác (giữ key, hẹp lại) | — |
+| `docstudio.doc_approve` | Duyệt tài liệu đã sinh; huỷ tài liệu đã duyệt (sửa tài liệu đã duyệt là `docstudio.draft`: nó về nháp, cần duyệt lại) | `docstudio.approve` |
+| `docstudio.rollback` | Rollback kho nghiệp vụ về phiên bản cũ | `docstudio.approve` |
+| `docstudio.push_tests` | Đưa bộ test case đã duyệt vào Testcase (cần thêm `tests.edit`) | `docstudio.approve` |
+| `docstudio.mr` | Tạo merge request script automation | `docstudio.approve` |
+
+Nhập testcase (`tests.import`) gồm cả cập nhật testcase trùng mã và tạo thư mục, bộ testcase mà file
+cần; AI áp kết quả và nhập kết quả CI cũng tạo thư mục cần thiết. Đó là một phần của việc nhập, không
+cần `tests.sections` (review 2026-12-21).
+
+Bản gốc đề xuất tách bốn quyền sinh (BRD, SRS, test case, automation) và `docs.download`. Gộp thành hai
+quyền sinh vì cùng mức rủi ro, cùng người dùng. **Không làm `docs.download`**: xem tài liệu đã là gửi file
+về trình duyệt, cấm tải mà cho xem không chặn được gì. **Chưa làm bậc `own`** cho sửa / xoá testcase,
+tài liệu, bản nháp: cần định nghĩa "của mình" (người tạo hay người sửa cuối) và chưa ai yêu cầu cụ thể;
+ghi vào IDEAS.md. Ghi kết quả test được giao cho mình vốn đã không cần `tests.run`.
+
+Các module còn lại (Task, Review, Khiếu nại, DPI, Jira, Quản trị…) làm theo cùng cách ở đợt sau, mỗi
+module một commit: liệt kê endpoint ghi, tách quyền gộp việc rủi ro khác nhau (ứng viên đầu tiên:
+`tasks.manage`).
+
+### 18.4 Ẩn / hiện và kiểm ở server
+
+- Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403
+  kèm tên quyền thiếu.
+- Nút trên từng bản ghi đọc cờ `can_*` do server tính (đúng phạm vi, đúng dự án), không tự suy ở
+  frontend; nút cấp màn hình dùng `can()` / `canIn()`. Không điều kiện theo tên vai trò.
+- Dự án chưa bật module thì ẩn với mọi người (giữ như hiện tại). Đổi bộ quyền có hiệu lực ở lần tải trang
+  sau (`/auth/me` không cache), không cần đăng nhập lại.
+
+### 18.5 Bước 2: thay đổi quyền có chủ đích (người dùng duyệt 2026-12-21)
+
+Chỉ các điểm sau làm quyền hiệu lực khác trước; một migration dữ liệu riêng, `permissions-snapshot-diff`
+phải chỉ ra đúng các điểm này:
+
+1. **Thành viên** bỏ `tasks.export`, `tests.export` (phạm vi `all` trái mô tả "việc của chính mình").
+   Quản lý dự án nhận `project`, Quản lý tổng `all`, Tester `tests.export: all`. Lead và Thành viên mất
+   nút xuất; admin cấp lại bằng bộ tự tạo nếu cần.
+2. **Quản lý dự án** nhận `dispute.decide`, `dispute.ai_check`, `finding.close_decide`,
+   `finding.close_manual` ở `project`; **Quản lý tổng** ở `all`. Luật cứng §3 vẫn đứng trên: không tự
+   duyệt việc của mình.
+3. **Tester** nhận `tests.manage`, `tests.milestones` ở `all` (tạo, sửa, đóng run / plan, milestone;
+   không xoá run, không cấu hình), `tasks.delete: own`. Giữ `docstudio.use` và các quyền con (import,
+   sinh BRD / SRS) như hiện tại (người dùng chọn giữ).
+4. **Tài khoản bot**: cột `users.is_bot`; bot không tự nhận bộ Thành viên, migration gỡ bộ Thành viên khỏi
+   tài khoản đánh dấu bot. Màn Phân quyền hiện nhãn "Bot".
+
+Giữ nguyên (người dùng chọn 2026-12-21): `assistant.use` chỉ ở Manager; Manager chỉ xem số tổng hợp;
+`dpi.assess` và `dpi.calibrate` không đổi.
+
+Các bộ **tự tạo** (Administrator, PM dự án, năm bộ "Testcase - …", Vận hành Task) là dữ liệu của admin,
+không sửa bằng migration. Màn Phân quyền cảnh báo (§18.6) để admin tự sửa; danh sách việc cần làm nằm ở
+PROGRESS.md khi xong.
+
+### 18.6 Màn Phân quyền
+
+1. Quyền trong bộ nhóm theo chức năng, nhãn bằng lời người dùng, nhãn phụ cho quyền tốn ngân sách LLM,
+   không khôi phục được, nhạy cảm.
+2. Nút cả nhóm: *Chỉ xem / Thao tác / Toàn quyền* (đặt các quyền của nhóm theo mức).
+3. Cảnh báo khi lưu: mô tả có "của mình" / "được giao" / "dự án" mà chọn `all`; bộ chứa `admin.*`;
+   "Chưa cấp cho ai ngoài admin" liệt kê quyền không nằm trong bộ nào đang được gán.
+4. "Xem thử như người này": hiện menu và các quyền hiệu lực của một người (chỉ nhãn, không dữ liệu của họ),
+   cần `admin.permissions`, ghi audit. Tab **Quyền hiệu lực** đã cho biết quyền đến từ bộ nào (§9, explain).
+
+### 18.7 Nghiệm thu
+
+- Bước 1: `permissions-snapshot-diff` trước / sau không có ai mất hoặc bị thu hẹp quyền; mỗi quyền mới
+  xuất hiện ở đúng những người giữ quyền cũ.
+- Bước 2: diff chỉ gồm các điểm §18.5.
+- Test: mỗi endpoint đã tách trả 403 khi thiếu quyền con và chạy khi có; cờ `can_*` theo quyền con;
+  migration lên / xuống chạy lại được.
