@@ -19,6 +19,7 @@ import { TaskVersions } from "@/components/tasks/TaskVersions";
 import { useTaskSpaces } from "@/components/tasks/taskParts";
 import { EmptyState, Loading, PageHeader } from "@/components/ui";
 import { can, useApi } from "@/lib/api";
+import { canSetUp, spaceCan } from "@/lib/taskRights";
 import type { Me } from "@/lib/types";
 
 /*
@@ -133,11 +134,11 @@ function Tasks() {
 
   // Kanban (§19.6) has no Backlog tab: the Board already shows every open task.
   const tabs = TABS.filter((t) => t.key !== "backlog" || space?.board_mode !== "kanban");
-  const tab: Tab = (where.tab === "settings" ? !!space?.can_manage : tabs.some((t) => t.key === where.tab)) ? where.tab : "board";
+  const tab: Tab = (where.tab === "settings" ? canSetUp(space) : tabs.some((t) => t.key === where.tab)) ? where.tab : "board";
   const openTask = (key: string) => go({ task: key });
   // ⚙ (§3.2, §4.10): the dự án's settings and Tình trạng bật Task, both rarely used.
   const gear: FrameMenuItem[] = [
-    ...(space?.enabled && space.can_manage
+    ...(space?.enabled && canSetUp(space)
       ? [{ key: "settings", label: "Cài đặt Task của dự án", icon: "settings" as const, active: tab === "settings", run: () => go({ tab: "settings" }) }]
       : []),
     ...(can(me, "tasks.manage") || can(me, "admin.projects") ? [{ key: "adoption", label: "Tình trạng bật Task", icon: "pulse" as const, href: "/tasks/adoption" }] : []),
@@ -162,7 +163,7 @@ function Tasks() {
           Quản lý dự án bật Task cho dự án của mình tại đây.
         </EmptyState>
       ) : !space.enabled ? (
-        space.can_manage ? (
+        spaceCan(space, "tasks.config") ? (
           <EnableSpace key={space.business_project_id} space={space} onDone={() => go({ tab: "board" })} />
         ) : (
           <EmptyState icon="inbox" title={`${space.name} chưa bật Task`} />

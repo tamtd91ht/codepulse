@@ -2635,7 +2635,10 @@ export interface TaskSpace {
   statuses: TaskStatus[];
   /** The dự án's priorities, most urgent first (docs/specs/31 §18). */
   priorities?: TaskPriorityDef[];
+  /** tasks.manage: every right over the dự án's tasks. */
   can_manage: boolean;
+  /** docs/specs/21 §18: tasks.config, tasks.versions, tasks.automation, tasks.import held here. */
+  rights?: string[];
   can_create: boolean;
   /** tasks.sprint: plan, start, complete sprints. */
   can_sprint: boolean;

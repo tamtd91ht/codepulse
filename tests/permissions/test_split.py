@@ -16,13 +16,17 @@ from app.permissions.catalog import (
 SPLIT = pathlib.Path(__file__).parents[2] / "migrations/versions"
 
 
-def _migration() -> ModuleType:
-    path = next(SPLIT.glob("*_a1c5e7f9b3d2_permission_split.py"))
-    spec = importlib.util.spec_from_file_location("permission_split", path)
+def _migration(revision: str = "a1c5e7f9b3d2") -> ModuleType:
+    path = next(SPLIT.glob(f"*_{revision}_*.py"))
+    spec = importlib.util.spec_from_file_location(f"permission_{revision}", path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+# The migrations that split rights, oldest first (each copies its part of SPLIT_FROM).
+SPLITS = ("a1c5e7f9b3d2", "e8f0a2c4b6d1")
 
 
 def test_a_split_right_is_read_as_the_one_it_came_from() -> None:
@@ -42,20 +46,36 @@ def test_notes_name_known_rights() -> None:
     assert {"tests.ai", "tests.mr_ai", "docs.ai", "docstudio.generate"} <= set(NOTES)
 
 
-def test_the_migration_copies_the_catalog_and_its_builtin_sets_hold_both() -> None:
-    module = _migration()
-    assert dict(module.SPLIT) == SPLIT_FROM
-    for role, items in module.BUILTIN.items():
-        for key, parent in SPLIT_FROM.items():
-            assert items.get(key) == items.get(parent), (role, key)
+def test_the_migrations_copy_the_catalog_and_their_builtin_sets_hold_both() -> None:
+    copied: dict[str, str] = {}
+    for revision in SPLITS:
+        module = _migration(revision)
+        assert not set(dict(module.SPLIT)) & set(copied), revision
+        copied |= dict(module.SPLIT)
+        for role, items in module.BUILTIN.items():
+            for key, parent in module.SPLIT:
+                assert items.get(key) == items.get(parent), (role, key)
+    assert copied == SPLIT_FROM
+
+
+def test_the_task_split_changes_no_builtin_set_but_adds_the_parts() -> None:
+    """e8f0a2c4b6d1: each set holding tasks.manage gets its four parts, nothing else moves."""
+    before = _migration("b2d4f6a8c0e3").BUILTIN
+    after = _migration("e8f0a2c4b6d1").BUILTIN
+    parts = {k for k, _ in _migration("e8f0a2c4b6d1").SPLIT}
+    for role, items in after.items():
+        assert {k: v for k, v in items.items() if k not in parts} == before[role], role
+        assert {k: items[k] for k in parts if k in items} == (
+            {k: before[role]["tasks.manage"] for k in parts}
+            if "tasks.manage" in before[role]
+            else {}
+        ), role
 
 
 def test_step_two_changes_only_what_was_approved() -> None:
     """§18.5 (user 2026-12-21): the built-in sets after the split, changed on purpose."""
-    from app.permissions.catalog import BUILTIN_SETS
-
     split = {r: dict(i) for r, i in _migration().BUILTIN.items()}
-    now = {b.auto_role: dict(b.items) for b in BUILTIN_SETS}
+    now = {r: dict(i) for r, i in _migration("b2d4f6a8c0e3").BUILTIN.items()}
     changes = {
         (role, key, split[role].get(key), now[role].get(key))
         for role in now

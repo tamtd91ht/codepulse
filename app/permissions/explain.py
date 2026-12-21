@@ -130,7 +130,12 @@ def _project_reason(session: Session, p: Principal, key: str, bp_id: int, allowe
     scope = p.scope(key)
     if key.startswith("tasks.") and not p.can("tasks.view"):
         return "Bạn thiếu tasks.view nên không vào được Task của dự án nào."
-    if key.startswith("tasks.") and key != "tasks.manage" and tasks.can_manage_space(p, bp_id):
+    if (
+        key.startswith("tasks.")
+        and key != "tasks.manage"
+        and key not in tasks.SPACE_RIGHTS  # §18: no longer part of tasks.manage
+        and tasks.can_manage_space(p, bp_id)
+    ):
         return f"Bạn giữ tasks.manage ở dự án {name}: gồm mọi quyền Task ở đó."
     if key.startswith("tests.") and not p.can("tests.view"):
         return "Bạn thiếu tests.view nên không vào được Testcase của dự án nào."
@@ -209,6 +214,8 @@ def _task_reason(session: Session, p: Principal, right: str, task: Task, allowed
 def _project_allowed(p: Principal, key: str, bp_id: int) -> bool:
     if key == "tasks.manage":
         return tasks.can_manage_space(p, bp_id)
+    if key in tasks.SPACE_RIGHTS:
+        return tasks.may_space(p, key, bp_id)
     if key == "tasks.sprint":
         return tasks.can_sprint(p, bp_id)
     if key == "tasks.view":

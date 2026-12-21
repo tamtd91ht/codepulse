@@ -22,7 +22,9 @@ def _give(db: Session, user_id: int, items: dict[str, str]) -> None:
         [PermissionSetItem(set_id=row.id, permission=k, scope=v) for k, v in items.items()]
         + [UserPermissionSet(user_id=user_id, set_id=row.id)]
     )
-    db.flush()
+    # Committed (to the test's savepoint): a refused request that rolls its session back must
+    # not take the grant with it.
+    db.commit()
 
 
 def _rights(client: TestClient, headers: dict[str, str], bp: int) -> set[str]:
@@ -59,6 +61,7 @@ def test_each_split_right_gates_its_part(
     admin = as_user(world.admin)
     for person in (world.an, world.binh):
         grant(db_session, person, bp, "view")
+    db_session.commit()
     run = client.post(
         f"{API}/testcases/runs",
         json={"business_project_id": bp, "selection": {"suite_id": suite.id, "all": True}},
@@ -164,3 +167,42 @@ def test_preview_answers_what_auth_me_answers_that_person(
     perms = {p["key"]: p for g in catalog["groups"] for p in g["permissions"]}
     assert perms["tests.ai"]["notes"] == ["llm"] and perms["tests.ai"]["split_from"] == "tests.edit"
     assert perms["tests.run_delete"]["notes"] == ["irreversible"]
+
+
+def test_each_part_of_the_task_setup_has_its_own_right(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """§18, Task: tasks.config turns Task on and sets it up; versions, automation and the Jira
+    import each need their own right, and tasks.manage alone holds none of them."""
+    bp = world.project.business_project_id
+    assert bp is not None
+    grant(db_session, world.an, bp, "view")
+    grant(db_session, world.binh, bp, "view")
+    db_session.commit()
+    _give(db_session, world.an.id, {"tasks.config": "all"})
+    an = as_user(world.an)
+    on = client.put(f"{API}/tasks/spaces/{bp}", json={"key": "SPL"}, headers=an)
+    assert on.status_code == 200, on.text
+    row = next(
+        s
+        for s in client.get(f"{API}/tasks/spaces", headers=an).json()
+        if s["business_project_id"] == bp
+    )
+    assert row["rights"] == ["tasks.config"] and row["can_manage"] is False
+
+    version = client.post(f"{API}/tasks/spaces/{bp}/versions", json={"name": "1.0"}, headers=an)
+    assert version.status_code == 403 and "tasks.versions" in version.text
+    rules = client.put(f"{API}/tasks/spaces/{bp}/automation", json={}, headers=an)
+    assert rules.status_code == 403 and "tasks.automation" in rules.text
+    jira = client.get(f"{API}/tasks/spaces/{bp}/import/jira", headers=an)
+    assert jira.status_code == 403 and "tasks.import" in jira.text
+
+    _give(db_session, world.an.id, {"tasks.versions": "all"})
+    version = client.post(f"{API}/tasks/spaces/{bp}/versions", json={"name": "1.0"}, headers=an)
+    assert version.status_code == 201, version.text
+
+    # tasks.manage no longer sets the dự án up.
+    _give(db_session, world.binh.id, {"tasks.manage": "all"})
+    binh = as_user(world.binh)
+    refused = client.put(f"{API}/tasks/spaces/{bp}", json={"key": "SPL"}, headers=binh)
+    assert refused.status_code == 403 and "tasks.config" in refused.text

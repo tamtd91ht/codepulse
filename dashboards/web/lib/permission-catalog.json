@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 65
+      "count": 69
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 67
+      "count": 71
     },
     {
       "role": "project_admin",
@@ -1495,7 +1495,75 @@
         },
         {
           "key": "tasks.manage",
-          "label": "Quản trị Task của dự án (Administer projects): bật Task, trạng thái, luật git, phiên bản, trường tuỳ biến; giữ mọi quyền Task ở dự án đó",
+          "label": "Quản lý mọi task của dự án: giữ mọi quyền trên task ở đó (sửa, giao, xoá, nội dung của người khác, gỡ liên kết git tự động), lập sprint, xem Tình trạng bật Task",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.config",
+          "label": "Cấu hình Task của dự án: bật Task, mã và loại, trạng thái, ưu tiên, luật git, trường tuỳ biến, DoD, áp / lưu mẫu",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.versions",
+          "label": "Phiên bản: tạo, sửa, xoá, phát hành",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.automation",
+          "label": "Quy tắc tự động (automation): lưu, chạy thử",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.import",
+          "label": "Nhập issue từ Jira; ngừng dùng Jira cho dự án",
           "scopes": [
             "team",
             "project",

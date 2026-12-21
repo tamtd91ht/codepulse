@@ -1,5 +1,6 @@
 """Chuyển đổi (docs/specs/31 §21.6): old Jira keys still in use, "Ngừng dùng Jira", the Lead
-checklist and demo data. Everything here needs tasks.manage on the dự án.
+checklist and demo data. Everything here needs tasks.import on the dự án (docs/specs/21 §18.3.1);
+turning on the recommended rules also needs tasks.automation.
 
 Included before the tasks router (its paths all live under /tasks/spaces/{id}/...)."""
 
@@ -27,7 +28,7 @@ class RetireIn(BaseModel):
 
 def _managed(session: Session, principal: Principal, bp_id: int) -> TaskSpace:
     space = ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.import", bp_id)
     return space
 
 
@@ -96,6 +97,7 @@ def restore_jira(bp_id: int, principal: Viewer, session: SessionDep) -> dict[str
 def recommended_rules(bp_id: int, principal: Viewer, session: SessionDep) -> dict[str, Any]:
     """Turn on the five automation rules the checklist recommends (others keep their switch)."""
     space = _managed(session, principal, bp_id)
+    ts.require_space(principal, "tasks.automation", bp_id)
     sw.turn_on_recommended(space)
     audit(
         session,

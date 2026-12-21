@@ -723,6 +723,25 @@ Các module còn lại (Task, Review, Khiếu nại, DPI, Jira, Quản trị…)
 module một commit: liệt kê endpoint ghi, tách quyền gộp việc rủi ro khác nhau (ứng viên đầu tiên:
 `tasks.manage`).
 
+#### 18.3.1 Task (2026-12-21, migration `e8f0a2c4b6d1`)
+
+`tasks.manage` gộp cả cấu hình dự án lẫn quyền trên mọi task. Phần cấu hình tách thành bốn quyền, phạm vi
+`team / project / all` như `tasks.manage` (đọc theo dự án, `PROJECT_TEAM_KEYS`); migration chép
+`tasks.manage` sang cả bốn ở mọi bộ nên không ai đổi quyền. `tasks.manage` **không còn gồm** bốn quyền này.
+
+| Quyền mới | Màn / endpoint |
+|---|---|
+| `tasks.config` | Bật Task; Cài đặt › Mã và loại, Trạng thái, Ưu tiên, Luật git, Trường tuỳ biến, DoD; áp / lưu mẫu; danh sách người của dự án khi bật Task |
+| `tasks.versions` | Tab Phiên bản: tạo, sửa, xoá, phát hành |
+| `tasks.automation` | Cài đặt › Quy tắc tự động: lưu, chạy thử |
+| `tasks.import` | Cài đặt › Nhập từ Jira, Chuyển khỏi Jira (ngừng dùng Jira, danh sách kiểm, dữ liệu demo để tập huấn); "Bật quy tắc gợi ý" ở đó cần thêm `tasks.automation` |
+
+Xoá mẫu Task mình đã lưu cần `tasks.config` (như lưu mẫu); `tasks.templates` xoá mẫu của mọi người.
+`tasks.manage` giữ: mọi quyền trên task của dự án (sửa, giao, chuyển, xoá, nội dung của người khác),
+sprint, gỡ liên kết git tự động, xoá hàng loạt, "Tình trạng bật Task". Danh sách dự án trả `rights` (các
+quyền trên đang giữ ở dự án đó); tab ⚙ Cài đặt hiện khi có ít nhất một trong `config`, `automation`,
+`import`, mỗi mục chỉ hiện cho người có quyền của nó.
+
 ### 18.4 Ẩn / hiện và kiểm ở server
 
 - Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403

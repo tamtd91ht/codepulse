@@ -343,7 +343,7 @@ def summary(
 
 def may_delete(row: TaskSpaceTemplate, user_id: int, any_template: bool, own: bool) -> bool:
     """A saved template: anyone's with tasks.templates (`any_template`); one's own while one
-    still holds tasks.manage (`own`: saving needs it). Built-ins never."""
+    still holds tasks.config (`own`: saving needs it, docs/specs/21 §18.3.1). Built-ins never."""
     if row.builtin:
         return False
     return any_template or (own and row.created_by == user_id)

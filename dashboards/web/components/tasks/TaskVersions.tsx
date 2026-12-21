@@ -9,6 +9,7 @@ import { MoreMenu } from "@/components/MoreMenu";
 import { Drawer, EmptyState, Loading, Message, Pill, Segmented, copyText } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { date } from "@/lib/format";
+import { spaceCan } from "@/lib/taskRights";
 import type { TaskSpace, TaskVersion } from "@/lib/types";
 
 import { errorText, refreshTasks, useConfirm, useVersions } from "./taskParts";
@@ -41,7 +42,7 @@ export function TaskVersions({ space }: { space: TaskSpace }) {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<StatusFilter>("open");
   const [confirmEl, ask] = useConfirm();
-  const canManage = space.can_manage;
+  const canManage = spaceCan(space, "tasks.versions");
 
   // Releasing goes through the readiness check (docs/specs/31 §19.4).
   const [releasing, setReleasing] = useState<TaskVersion | null>(null);

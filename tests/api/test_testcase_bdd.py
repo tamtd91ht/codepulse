@@ -15,6 +15,7 @@ from app.models import (
     AuditLog,
     BusinessProject,
     PermissionSet,
+    PermissionSetItem,
     TestAiRun,
     TestBulkOp,
     TestCase,
@@ -400,7 +401,16 @@ def test_permissions_and_isolation(
     # docs/specs/21 §18.5: exporting needs tests.export, no longer in the member set.
     export = f"{API}/testcases/export/feature"
     assert client.get(export, params={"suite_id": suite["id"]}, headers=guest).status_code == 403
-    _sample(db_session, world.outsider, "Tester")
+    exporter = PermissionSet(name="Xuất testcase", builtin=False)
+    db_session.add(exporter)
+    db_session.flush()
+    db_session.add_all(
+        [
+            PermissionSetItem(set_id=exporter.id, permission="tests.export", scope="all"),
+            UserPermissionSet(user_id=world.outsider.id, set_id=exporter.id),
+        ]
+    )
+    db_session.flush()
     assert client.get(export, params={"suite_id": suite["id"]}, headers=guest).status_code == 200
     # Another dự án's suite: not found for someone who cannot see it.
     other = BusinessProject(name="Khác")

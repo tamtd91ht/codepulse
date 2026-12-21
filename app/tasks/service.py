@@ -232,6 +232,27 @@ def require_manage(p: Principal, bp_id: int) -> None:
         raise HTTPException(403, "cần quyền quản lý Task của dự án")
 
 
+# docs/specs/21 §18: the dự án's setup, split off tasks.manage one part at a time. Each is held
+# over the dự án as tasks.manage is (covers_project), and tasks.manage no longer implies them.
+SPACE_RIGHTS = ("tasks.config", "tasks.versions", "tasks.automation", "tasks.import")
+
+
+def may_space(p: Principal, key: str, bp_id: int) -> bool:
+    return p.can("tasks.view") and p.covers_project(key, bp_id)
+
+
+def require_space(p: Principal, key: str, bp_id: int) -> None:
+    if not may_space(p, key, bp_id):
+        from app.permissions.catalog import BY_KEY
+
+        label = BY_KEY[key].label if key in BY_KEY else key
+        raise HTTPException(403, f"cần quyền “{label}” ({key}) ở dự án này")
+
+
+def space_rights(p: Principal, bp_id: int) -> list[str]:
+    return [k for k in SPACE_RIGHTS if may_space(p, k, bp_id)]
+
+
 # -- spaces ---------------------------------------------------------------------------------------
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
@@ -666,6 +687,8 @@ def space_out(
         "statuses": [status_out(s) for s in statuses_of(session, bp.id)] if space else [],
         "priorities": [priority_out(x) for x in priorities_of(session, bp.id)] if space else [],
         "can_manage": can_manage_space(p, bp.id),
+        # §18: which parts of the dự án's setup this person changes (tasks.config, …).
+        "rights": space_rights(p, bp.id),
         "can_create": space is not None and can_create(p, bp.id),
         "can_sprint": space is not None and can_sprint(p, bp.id),
         "can_assign": space is not None and can_assign_new(p, bp.id),
@@ -691,7 +714,7 @@ def spaces(session: Session, p: Principal) -> list[dict[str, Any]]:
     return [
         space_out(session, p, bp, by_id.get(bp.id))
         for bp in rows
-        if by_id.get(bp.id) is not None or can_manage_space(p, bp.id)
+        if by_id.get(bp.id) is not None or may_space(p, "tasks.config", bp.id)
     ]
 
 

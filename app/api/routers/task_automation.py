@@ -24,7 +24,8 @@ NotifyAdmin = Annotated[Principal, require("admin.notifications")]
 def _answer(principal: Principal, space: TaskSpace) -> dict[str, Any]:
     return {
         "rules": automation.out(space),
-        "can_manage": ts.can_manage_space(principal, space.business_project_id),
+        # docs/specs/21 §18: tasks.automation (split off tasks.manage).
+        "can_manage": ts.may_space(principal, "tasks.automation", space.business_project_id),
     }
 
 
@@ -38,7 +39,7 @@ def put_automation(
     bp_id: int, body: dict[str, dict[str, Any]], principal: Viewer, session: SessionDep
 ) -> dict[str, Any]:
     ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.automation", bp_id)
     space = session.get(TaskSpace, bp_id, with_for_update=True, populate_existing=True)
     if space is None:
         raise HTTPException(404, "dự án chưa bật Task")
@@ -73,7 +74,7 @@ def dry_run_rule(bp_id: int, rule: str, principal: Viewer, session: SessionDep) 
     """What a scheduled rule would do now, on or off: nothing is changed or sent; one log row
     marked dry_run keeps the answer."""
     space = ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.automation", bp_id)
     plan = automation.dry_run(session, space, rule)
     session.commit()
     return {"rule": rule, "count": len(plan), "items": plan[: automation.DRY_RUN_KEEP]}

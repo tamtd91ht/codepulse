@@ -9,6 +9,7 @@ import { Card, Loading, Message } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 
 import type { TaskCategory, TaskField, TaskFieldKind, TaskPriorityColor, TaskPriorityLevel, TaskRules, TaskSpace, TaskType } from "@/lib/types";
+import { type TaskSpaceRight, spaceCan } from "@/lib/taskRights";
 
 import {
   CATEGORY_LABEL,
@@ -268,17 +269,18 @@ function TypeChecks({ value, onChange }: { value: TaskType[]; onChange: (v: Task
 }
 
 /** Sections of Cài đặt, in page order: the left table of contents and the save bar's order. */
-const SECTIONS = [
-  { id: "st-general", label: "Mã và loại" },
-  { id: "st-statuses", label: "Trạng thái" },
-  { id: "st-priorities", label: "Ưu tiên" },
-  { id: "st-rules", label: "Luật git" },
-  { id: "st-fields", label: "Trường tuỳ biến" },
-  { id: "st-dod", label: "DoD" },
-  { id: "st-jira", label: "Nhập từ Jira" },
-  { id: "st-automation", label: "Quy tắc tự động" },
-  { id: "st-switchover", label: "Chuyển khỏi Jira" },
-] as const;
+// docs/specs/21 §18: each section shows to whoever holds its part of the setup.
+const SECTIONS: readonly { id: string; label: string; need: TaskSpaceRight }[] = [
+  { id: "st-general", label: "Mã và loại", need: "tasks.config" },
+  { id: "st-statuses", label: "Trạng thái", need: "tasks.config" },
+  { id: "st-priorities", label: "Ưu tiên", need: "tasks.config" },
+  { id: "st-rules", label: "Luật git", need: "tasks.config" },
+  { id: "st-fields", label: "Trường tuỳ biến", need: "tasks.config" },
+  { id: "st-dod", label: "DoD", need: "tasks.config" },
+  { id: "st-jira", label: "Nhập từ Jira", need: "tasks.import" },
+  { id: "st-automation", label: "Quy tắc tự động", need: "tasks.automation" },
+  { id: "st-switchover", label: "Chuyển khỏi Jira", need: "tasks.import" },
+];
 
 /**
  * Cài đặt (§22.7): a sticky 200px table of contents on the left that marks the section in view,
@@ -288,7 +290,9 @@ const SECTIONS = [
 export function TaskSettings({ space }: { space: TaskSpace }) {
   const bp = space.business_project_id;
   const body = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<string>(SECTIONS[0].id);
+  const shown = useMemo(() => SECTIONS.filter((s) => spaceCan(space, s.need)), [space]);
+  const on = (id: string) => shown.some((s) => s.id === id);
+  const [active, setActive] = useState<string>(shown[0]?.id ?? "");
 
   // Scroll-spy: the last section whose top passed the upper quarter of the scroll box.
   useEffect(() => {
@@ -299,13 +303,13 @@ export function TaskSettings({ space }: { space: TaskSpace }) {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const edge = box.getBoundingClientRect().top + Math.min(120, box.clientHeight / 4);
-        let current: string = SECTIONS[0].id;
-        for (const s of SECTIONS) {
+        let current: string = shown[0]?.id ?? "";
+        for (const s of shown) {
           const el = document.getElementById(s.id);
           if (el && el.getBoundingClientRect().top <= edge) current = s.id;
         }
         // At the very bottom the last short sections can never reach the edge: mark the last one.
-        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) current = SECTIONS[SECTIONS.length - 1].id;
+        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) current = shown[shown.length - 1]?.id ?? current;
         setActive(current);
       });
     };
@@ -315,7 +319,7 @@ export function TaskSettings({ space }: { space: TaskSpace }) {
       cancelAnimationFrame(frame);
       box.removeEventListener("scroll", spy);
     };
-  }, []);
+  }, [shown]);
 
   const jump = (id: string) => {
     const el = document.getElementById(id);
@@ -330,7 +334,7 @@ export function TaskSettings({ space }: { space: TaskSpace }) {
     <div className="st">
       <nav className="st-toc" aria-label="Mục lục cài đặt">
         <ol>
-          {SECTIONS.map((s) => (
+          {shown.map((s) => (
             <li key={s.id}>
               <a
                 href={`#${s.id}`}
@@ -350,33 +354,51 @@ export function TaskSettings({ space }: { space: TaskSpace }) {
       <div className="st-body" ref={body}>
         <SettingsDrafts>
           <div className="tk-settings st-sections">
-            <section id="st-general" className="st-sec" tabIndex={-1} aria-label="Mã và loại">
-              <GeneralCard key={`g${bp}`} space={space} />
-            </section>
-            <section id="st-statuses" className="st-sec" tabIndex={-1} aria-label="Trạng thái">
-              <StatusesCard key={`s${bp}`} space={space} />
-            </section>
-            <section id="st-priorities" className="st-sec" tabIndex={-1} aria-label="Ưu tiên">
-              <PrioritiesCard key={`p${bp}`} space={space} />
-            </section>
-            <section id="st-rules" className="st-sec" tabIndex={-1} aria-label="Luật git">
-              <RulesCard key={`r${bp}`} space={space} />
-            </section>
-            <section id="st-fields" className="st-sec" tabIndex={-1} aria-label="Trường tuỳ biến">
-              <FieldsCard key={`f${bp}`} space={space} />
-            </section>
-            <section id="st-dod" className="st-sec" tabIndex={-1} aria-label="DoD">
-              <DodCard key={`d${bp}`} space={space} />
-            </section>
-            <section id="st-jira" className="st-sec" tabIndex={-1} aria-label="Nhập từ Jira">
-              <JiraImportCard key={`j${bp}`} space={space} />
-            </section>
-            <section id="st-automation" className="st-sec" tabIndex={-1} aria-label="Quy tắc tự động">
-              <TaskAutomation key={`a${bp}`} space={space} />
-            </section>
-            <section id="st-switchover" className="st-sec" tabIndex={-1} aria-label="Chuyển khỏi Jira">
-              <TaskSwitchover key={`sw${bp}`} space={space} />
-            </section>
+            {on("st-general") && (
+              <section id="st-general" className="st-sec" tabIndex={-1} aria-label="Mã và loại">
+                <GeneralCard key={`g${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-statuses") && (
+              <section id="st-statuses" className="st-sec" tabIndex={-1} aria-label="Trạng thái">
+                <StatusesCard key={`s${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-priorities") && (
+              <section id="st-priorities" className="st-sec" tabIndex={-1} aria-label="Ưu tiên">
+                <PrioritiesCard key={`p${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-rules") && (
+              <section id="st-rules" className="st-sec" tabIndex={-1} aria-label="Luật git">
+                <RulesCard key={`r${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-fields") && (
+              <section id="st-fields" className="st-sec" tabIndex={-1} aria-label="Trường tuỳ biến">
+                <FieldsCard key={`f${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-dod") && (
+              <section id="st-dod" className="st-sec" tabIndex={-1} aria-label="DoD">
+                <DodCard key={`d${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-jira") && (
+              <section id="st-jira" className="st-sec" tabIndex={-1} aria-label="Nhập từ Jira">
+                <JiraImportCard key={`j${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-automation") && (
+              <section id="st-automation" className="st-sec" tabIndex={-1} aria-label="Quy tắc tự động">
+                <TaskAutomation key={`a${bp}`} space={space} />
+              </section>
+            )}
+            {on("st-switchover") && (
+              <section id="st-switchover" className="st-sec" tabIndex={-1} aria-label="Chuyển khỏi Jira">
+                <TaskSwitchover key={`sw${bp}`} space={space} />
+              </section>
+            )}
           </div>
         </SettingsDrafts>
       </div>

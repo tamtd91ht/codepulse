@@ -8,6 +8,7 @@ import { Icon } from "@/components/icons";
 import { Alert, Card, Loading, Message, Pill } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { dateTime, relative } from "@/lib/format";
+import { spaceCan } from "@/lib/taskRights";
 import type { TaskAliasUse, TaskChecklistItem, TaskDemoCreated, TaskDemoDeleted, TaskSpace, TaskSwitchoverState } from "@/lib/types";
 
 import { Popover } from "./FilterBar";
@@ -22,7 +23,7 @@ const path = (bp: number) => `/tasks/spaces/${bp}/switchover`;
 
 /** Whether the dự án stopped using Jira (the Jira import card hides importing). Managers only. */
 export function useJiraRetired(space: TaskSpace): boolean {
-  const got = useApi<TaskSwitchoverState>(space.enabled && space.can_manage ? path(space.business_project_id) : null);
+  const got = useApi<TaskSwitchoverState>(space.enabled && spaceCan(space, "tasks.import") ? path(space.business_project_id) : null);
   return !!got.data?.jira_retired_at;
 }
 
@@ -107,7 +108,7 @@ function ChecklistCard({ space, state, onChange }: { space: TaskSpace; state: Ta
         items={checklist.items}
         fix={(item) => (
                 <span className="sw-check-fix">
-                  {item.key === "automation" && (
+                  {item.key === "automation" && spaceCan(space, "tasks.automation") && (
                     <button type="button" className="ghost sm" disabled={busy} onClick={() => void recommended()}>
                       Bật 5 quy tắc gợi ý
                     </button>
@@ -198,7 +199,7 @@ export function SwitchoverChip({ space }: { space: TaskSpace }) {
       setHidden(false);
     }
   }, [storeKey]);
-  const got = useApi<TaskSwitchoverState>(space.can_manage && !hidden ? path(bp) : null);
+  const got = useApi<TaskSwitchoverState>(spaceCan(space, "tasks.import") && !hidden ? path(bp) : null);
   const list = got.data?.checklist;
   if (hidden || !list || list.complete) return null;
   const hide = () => {

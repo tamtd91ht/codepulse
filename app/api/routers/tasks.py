@@ -289,7 +289,7 @@ def put_space(bp_id: int, body: SpaceIn, principal: Viewer, session: SessionDep)
     bp = session.get(BusinessProject, bp_id)
     if bp is None or not principal.can_view_project(bp_id):
         raise HTTPException(404, "dự án not found")
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     types: list[str] | None = list(body.types) if body.types is not None else None
     try:
         space = ts.enable_space(
@@ -315,7 +315,7 @@ def put_statuses(
     bp_id: int, body: StatusesIn, principal: Viewer, session: SessionDep
 ) -> list[dict[str, Any]]:
     ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     out = ts.set_statuses(session, bp_id, [s.model_dump() for s in body.statuses], dict(body.move))
     audit(session, principal.user_id, "task.statuses", f"business_project:{bp_id}", n=len(out))
     _reproject(session, select(Task.id).where(Task.business_project_id == bp_id))
@@ -348,7 +348,7 @@ def put_priorities(
 ) -> list[dict[str, Any]]:
     """The dự án's priorities, as Jira's priority scheme (docs/specs/31 §18)."""
     ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     if bad := [x.color for x in body.priorities if x.color not in PRIORITY_COLORS]:
         raise HTTPException(422, f"màu không hợp lệ: {bad}")
     out = ts.set_priorities(
@@ -371,7 +371,7 @@ def put_fields(
     bp_id: int, body: FieldsIn, principal: Viewer, session: SessionDep
 ) -> list[dict[str, Any]]:
     ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     current = {f.id: f for f in _fields(session, bp_id, archived=True)}
     kept: set[int] = set()
     for i, item in enumerate(body.fields):
@@ -1157,7 +1157,7 @@ def jira_import_sources(bp_id: int, principal: Viewer, session: SessionDep) -> d
     from app.tasks import importer
 
     ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.import", bp_id)
     return {
         "sources": importer.sources(session, bp_id),
         "imported": importer.imported_count(session, bp_id),
@@ -1172,7 +1172,7 @@ def jira_import(
     from app.tasks import importer
 
     space = ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.import", bp_id)
     out = importer.run(
         session,
         space,
@@ -1220,7 +1220,7 @@ def create_version(
     bp_id: int, body: VersionIn, principal: Viewer, session: SessionDep
 ) -> dict[str, Any]:
     ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.versions", bp_id)
     if session.scalars(
         select(TaskVersion).where(
             TaskVersion.business_project_id == bp_id, TaskVersion.name == body.name.strip()
@@ -1243,7 +1243,7 @@ def update_version(
     version_id: int, body: VersionIn, principal: Viewer, session: SessionDep
 ) -> dict[str, Any]:
     v = _version(session, principal, version_id)
-    ts.require_manage(principal, v.business_project_id)
+    ts.require_space(principal, "tasks.versions", v.business_project_id)
     v.name, v.description, v.release_date = body.name.strip(), body.description, body.release_date
     session.commit()
     return _version_out(session, v)
@@ -1252,7 +1252,7 @@ def update_version(
 @router.delete("/tasks/versions/{version_id}", status_code=204)
 def delete_version(version_id: int, principal: Viewer, session: SessionDep) -> None:
     v = _version(session, principal, version_id)
-    ts.require_manage(principal, v.business_project_id)
+    ts.require_space(principal, "tasks.versions", v.business_project_id)
     session.delete(v)
     session.commit()
 
@@ -1282,7 +1282,7 @@ def release_version(
     from app.tasks import quality
 
     v = _version(session, principal, version_id)
-    ts.require_manage(principal, v.business_project_id)
+    ts.require_space(principal, "tasks.versions", v.business_project_id)
     body = body or ReleaseIn()
     details: dict[str, Any] = {}
     if not v.released_at:

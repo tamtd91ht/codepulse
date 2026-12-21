@@ -68,7 +68,7 @@ def list_templates(principal: Viewer, session: SessionDep) -> list[dict[str, Any
         session,
         principal.user_id,
         principal.can("tasks.templates"),
-        principal.can("tasks.manage"),
+        principal.can("tasks.config"),
     )
 
 
@@ -77,7 +77,7 @@ def save_template(
     bp_id: int, body: SaveIn, principal: Viewer, session: SessionDep
 ) -> dict[str, Any]:
     space = ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     row = tpl.save(session, space, body.name, body.description, principal.user_id)
     audit(
         session,
@@ -96,11 +96,12 @@ def delete_template(template_id: int, principal: Viewer, session: SessionDep) ->
     if row is None or row.builtin:
         raise HTTPException(404, "không thấy mẫu")
     if not tpl.may_delete(
-        row, principal.user_id, principal.can("tasks.templates"), principal.can("tasks.manage")
+        row, principal.user_id, principal.can("tasks.templates"), principal.can("tasks.config")
     ):
         raise HTTPException(
             403,
-            "chỉ người tạo mẫu (còn quyền quản lý Task) hoặc người có quyền quản lý thư viện mẫu"
+            "chỉ người tạo mẫu (còn quyền cấu hình Task, tasks.config) hoặc người có quyền"
+            " quản lý thư viện mẫu"
             " xoá được",
         )
     audit(
@@ -116,7 +117,7 @@ def apply_template(
 ) -> dict[str, Any]:
     bp = _bp_or_404(session, principal, bp_id)
     space = ts.space_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     result = tpl.apply(session, space, body.key, types=body.types, board_mode=body.board_mode)
     audit(
         session,
@@ -140,7 +141,7 @@ def space_members(bp_id: int, principal: Viewer, session: SessionDep) -> dict[st
     90 days without access: the people a manager may want to grant `view` before Task starts.
     Granting itself goes through PUT /business-projects/{id}/grants (docs/specs/21 §10)."""
     _bp_or_404(session, principal, bp_id)
-    ts.require_manage(principal, bp_id)
+    ts.require_space(principal, "tasks.config", bp_id)
     members = [
         {
             "user_id": user.id,

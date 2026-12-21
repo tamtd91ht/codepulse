@@ -426,8 +426,38 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "tasks.manage",
         "Task",
-        "Quản trị Task của dự án (Administer projects): bật Task, trạng thái, luật git, "
-        "phiên bản, trường tuỳ biến; giữ mọi quyền Task ở dự án đó",
+        "Quản lý mọi task của dự án: giữ mọi quyền trên task ở đó (sửa, giao, xoá, nội dung của "
+        "người khác, gỡ liên kết git tự động), lập sprint, xem Tình trạng bật Task",
+        "team project all",
+        managed_team=True,
+    ),
+    # §18 (2026-12-21): split off tasks.manage, the dự án's setup one part at a time.
+    _p(
+        "tasks.config",
+        "Task",
+        "Cấu hình Task của dự án: bật Task, mã và loại, trạng thái, ưu tiên, luật git, trường "
+        "tuỳ biến, DoD, áp / lưu mẫu",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tasks.versions",
+        "Task",
+        "Phiên bản: tạo, sửa, xoá, phát hành",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tasks.automation",
+        "Task",
+        "Quy tắc tự động (automation): lưu, chạy thử",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tasks.import",
+        "Task",
+        "Nhập issue từ Jira; ngừng dùng Jira cho dự án",
         "team project all",
         managed_team=True,
     ),
@@ -578,6 +608,11 @@ SPLIT_FROM: dict[str, str] = {
     "docstudio.rollback": "docstudio.approve",
     "docstudio.push_tests": "docstudio.approve",
     "docstudio.mr": "docstudio.approve",
+    # Task (migration e8f0a2c4b6d1).
+    "tasks.config": "tasks.manage",
+    "tasks.versions": "tasks.manage",
+    "tasks.automation": "tasks.manage",
+    "tasks.import": "tasks.manage",
 }
 
 # §18.6: what granting a right costs beyond the data it shows, for the admin screen.
@@ -623,6 +658,10 @@ PROJECT_TEAM_KEYS: frozenset[str] = frozenset(
         "tests.milestones",
         "tests.config",
         "tests.mr_ai",
+        "tasks.config",
+        "tasks.versions",
+        "tasks.automation",
+        "tasks.import",
     }
 )
 
@@ -854,6 +893,10 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "tasks.moderate": "project",
             "tasks.sprint": "project",
             "tasks.manage": "project",
+            "tasks.config": "project",
+            "tasks.versions": "project",
+            "tasks.automation": "project",
+            "tasks.import": "project",
         },
     ),
     BuiltinSet(
@@ -929,6 +972,10 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "tasks.moderate": "all",
             "tasks.sprint": "all",
             "tasks.manage": "all",
+            "tasks.config": "all",
+            "tasks.versions": "all",
+            "tasks.automation": "all",
+            "tasks.import": "all",
         },
     ),
     # docs/specs/21 §10: the Lead / Manager of a dự án (project_grants.admin_role) sets it up.
