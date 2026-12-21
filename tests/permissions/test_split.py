@@ -26,7 +26,14 @@ def _migration(revision: str = "a1c5e7f9b3d2") -> ModuleType:
 
 
 # The migrations that split rights, oldest first (each copies its part of SPLIT_FROM).
-SPLITS = ("a1c5e7f9b3d2", "e8f0a2c4b6d1", "fc9bc693eb89", "feac6c2bf144", "ffe32e6aeef5")
+SPLITS = (
+    "a1c5e7f9b3d2",
+    "e8f0a2c4b6d1",
+    "fc9bc693eb89",
+    "feac6c2bf144",
+    "ffe32e6aeef5",
+    "ffebf49b0943",
+)
 
 
 def test_a_split_right_is_read_as_the_one_it_came_from() -> None:
@@ -151,6 +158,18 @@ def test_the_dpi_split_changes_no_builtin_set_but_adds_the_parts() -> None:
     before = _migration("feac6c2bf144").BUILTIN
     after = _migration("ffe32e6aeef5").BUILTIN
     split = dict(_migration("ffe32e6aeef5").SPLIT)
+    for role, items in after.items():
+        assert {k: v for k, v in items.items() if k not in split} == before[role], role
+        assert {k: items[k] for k in split if k in items} == {
+            k: before[role][parent] for k, parent in split.items() if parent in before[role]
+        }, role
+
+
+def test_the_evidence_split_changes_no_builtin_set_but_adds_the_parts() -> None:
+    """ffebf49b0943: evidence.close, evidence.ai_draft wherever evidence.lead was."""
+    before = _migration("ffe32e6aeef5").BUILTIN
+    after = _migration("ffebf49b0943").BUILTIN
+    split = dict(_migration("ffebf49b0943").SPLIT)
     for role, items in after.items():
         assert {k: v for k, v in items.items() if k not in split} == before[role], role
         assert {k: items[k] for k in split if k in items} == {

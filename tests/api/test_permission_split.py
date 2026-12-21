@@ -3,6 +3,7 @@ gates its own endpoints, and the projects list names the rights held there."""
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
@@ -284,3 +285,44 @@ def test_dpi_suggest_finalize_and_runs_need_their_own_rights(
     assert locked.status_code == 403 and "dpi.lock" in locked.text
     settings = client.get(f"{API}/dpi/settings", headers=binh)
     assert settings.status_code == 200 and settings.json()["can_admin"] is True
+
+
+def test_evidence_close_and_ai_draft_need_their_own_rights(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§18, Hồ sơ tháng: sending back / closing / sharing a pack and the AI's draft of the
+    lead's note are split off evidence.lead."""
+    from datetime import date
+
+    from sqlalchemy import delete
+
+    monkeypatch.setattr("app.api.routers.evidence.today", lambda settings: date(2026, 11, 3))
+
+    lead_set = db_session.scalars(
+        select(PermissionSet).where(PermissionSet.auto_role == "lead")
+    ).one()
+    db_session.execute(
+        delete(PermissionSetItem).where(
+            PermissionSetItem.set_id == lead_set.id,
+            PermissionSetItem.permission.in_(("evidence.close", "evidence.ai_draft")),
+        )
+    )
+    db_session.commit()
+    lead = as_user(world.lead)
+    path = f"{API}/evidence/{world.an.id}/2026-10"
+    assert client.post(f"{path}/submit", headers=as_user(world.an)).status_code == 200
+    pack = client.get(path, headers=lead)
+    assert pack.status_code == 200
+    can = pack.json()["can"]
+    # Still the lead (evidence.lead): only the split-off parts are gone.
+    assert can["edit_lead_notes"] is True
+    assert can["review"] is False and can["return"] is False and can["ai_draft"] is False
+    for action in ("return", "review", "share"):
+        res = client.post(f"{path}/{action}", headers=lead)
+        assert res.status_code == 403 and "evidence.close" in res.text, action
+    drafted = client.post(f"{path}/ai-draft", headers=lead)
+    assert drafted.status_code == 403 and "evidence.ai_draft" in drafted.text

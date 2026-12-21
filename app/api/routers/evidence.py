@@ -38,7 +38,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 # docs/specs/21: seeing a pack (every endpoint here; what one may change in it then follows
 # `Role` and the state machine), and the lead's AI draft.
 EvidenceViewer = Annotated[Principal, require("evidence.view")]
-EvidenceLead = Annotated[Principal, require("evidence.lead")]
+EvidenceAiDraft = Annotated[Principal, require("evidence.ai_draft")]
 MAX_MONTHS_BACK = 24
 NOTE_MAX = 10_000
 PERIOD = re.compile(r"\d{4}-\d{2}")
@@ -61,8 +61,12 @@ class Role:
     machine of §6.2b (`_can`) stays as it is whatever the sets say."""
 
     self_: bool  # the person, writing their own part
-    lead: bool  # their lead now, or an admin; never yourself
+    lead: bool  # their lead now, or an admin; never yourself (evidence.lead: the lead's part)
     me: bool = False  # the viewer is the pack's person (not audited, shown as "self")
+    # docs/specs/21 §18, split off evidence.lead (never yourself either): send back, close and
+    # share the pack (evidence.close); ask the AI for the lead's note (evidence.ai_draft).
+    close: bool = False
+    ai: bool = False
 
 
 def _leads(session: Session, principal: Principal, user_id: int, day: date) -> bool:
@@ -92,10 +96,16 @@ def _person(
     direct = not me and _leads(session, principal, user_id, today(settings))
     if not covers_person(session, principal, "evidence.view", user_id, leads=direct):
         raise HTTPException(403, "only the person, their lead or an admin sees evidence packs")
+
+    def leads_with(key: str) -> bool:
+        return not me and covers_person(session, principal, key, user_id, leads=direct)
+
     role = Role(
         self_=me and principal.can("evidence.edit_self"),
-        lead=not me and covers_person(session, principal, "evidence.lead", user_id, leads=direct),
+        lead=leads_with("evidence.lead"),
         me=me,
+        close=leads_with("evidence.close"),
+        ai=leads_with("evidence.ai_draft"),
     )
     user = session.get(User, user_id)
     if user is None:
@@ -186,11 +196,11 @@ def _can(role: Role, status: str | None) -> dict[str, bool]:
         "add_item": (role.self_ and st == "draft")
         or (role.lead and st in ("submitted", "reviewed")),
         "refresh": role.self_ and st == "draft",
-        "ai_draft": role.lead and st in ("submitted", "reviewed"),
+        "ai_draft": role.ai and st in ("submitted", "reviewed"),
         "submit": role.self_ and st == "draft",
-        "return": role.lead and st == "submitted",
-        "review": role.lead and st == "submitted",
-        "share": role.lead and st == "reviewed",
+        "return": role.close and st == "submitted",
+        "review": role.close and st == "submitted",
+        "share": role.close and st == "reviewed",
     }
 
 
@@ -243,8 +253,8 @@ def _out(
         "lead_notes": pack.lead_notes if pack and not lead_hidden else None,
         "goals_next": pack.goals_next if pack else None,
         # §6.4: the AI draft is the lead's working material only.
-        "ai_draft": pack.ai_draft if pack and role.lead else None,
-        "ai_draft_running": bool(pack and role.lead and _drafting(pack)),
+        "ai_draft": pack.ai_draft if pack and (role.lead or role.ai) else None,
+        "ai_draft_running": bool(pack and (role.lead or role.ai) and _drafting(pack)),
         "submitted_at": pack.submitted_at.isoformat() if pack and pack.submitted_at else None,
         "reviewed_at": pack.reviewed_at.isoformat() if pack and pack.reviewed_at else None,
         "reviewed_by_name": names.get(pack.reviewed_by) if pack and pack.reviewed_by else None,
@@ -473,22 +483,23 @@ def delete_item(
 def ai_draft(
     user_id: int,
     period: str,
-    principal: EvidenceLead,
+    principal: EvidenceAiDraft,
     session: SessionDep,
     settings: SettingsDep,
     box: Annotated[SecretBox, Depends(get_secret_box)],
     queue: Annotated[Enqueuer, Depends(get_queue)],
 ) -> dict[str, Any]:
     """§6.4 (9.11): queue a draft of the lead's note from the frozen snapshot (never code;
-    every bullet cites the snapshot). Lead or admin only, once the pack is submitted; one at a
+    every bullet cites the snapshot). evidence.ai_draft over the person (§18), once the pack is
+    submitted; one at a
     time per pack; within the month's LLM budget; never when a repo the pack draws on refuses
     external LLMs. The pack's `ai_draft_running` turns false when the draft is in."""
     from app.admin_settings import monthly_budget_usd
     from app.workers.knowledge_jobs import month_spend_usd  # lazy: the worker module is heavy
 
     user, role = _person(session, principal, user_id, settings)
-    if not role.lead:
-        raise HTTPException(403, "only the lead or an admin drafts the lead's note")
+    if not role.ai:
+        raise HTTPException(403, "cần quyền nhờ AI nháp nhận xét (evidence.ai_draft) với người này")
     start = _period(period, settings)
     pack = _stored(session, user.id, start, lock=True)
     if pack is None or not _can(role, pack.status)["ai_draft"]:
@@ -546,6 +557,9 @@ def act(
     settings: SettingsDep,
 ) -> dict[str, Any]:
     user, role = _person(session, principal, user_id, settings)
+    # The pack's own person is never its lead: their close actions stay a 409 from `_can`.
+    if action in ("return", "review", "share") and not role.close and not role.me:
+        raise HTTPException(403, "cần quyền trả lại / chốt / chia sẻ hồ sơ (evidence.close)")
     start = _period(period, settings)
     # Locked: a concurrent action waits here and then sees the state this one leaves.
     pack = _stored(session, user.id, start, lock=True)

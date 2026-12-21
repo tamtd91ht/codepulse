@@ -516,7 +516,7 @@ function AiDraft({
   return (
     <div className="card" style={{ background: "var(--surface-2)" }}>
       <div className="toolbar" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-        <strong>Bản nháp AI (chỉ lead thấy)</strong>
+        <strong>Bản nháp AI (người được đánh giá không thấy)</strong>
         <span className="toolbar">
           {canRun && (
             <button

@@ -805,6 +805,21 @@ Scorecard trả thêm `can.suggest`; `can.finalize`, `can.lock` theo quyền m�
 cờ (`dpi.run`, `dpi.lock`) không cấp theo dự án: `PROJECT_ASSIGNABLE` chỉ nhận quyền con khi quyền cha
 cấp được theo dự án.
 
+#### 18.3.6 Hồ sơ tháng (2026-12-21, migration `ffebf49b0943`)
+
+Kiểm kê: `evidence.view` (xem) và `evidence.edit_self` (phần của mình) mỗi quyền một loại việc, giữ
+nguyên. `evidence.lead` gộp ba việc khác mức nên tách, phạm vi như quyền cũ (chỉ lead trực tiếp ở
+phạm vi team, §20 D4); migration chép sang quyền mới ở mọi bộ.
+
+| Quyền | Việc |
+|---|---|
+| `evidence.lead` (hẹp lại) | Viết nhận xét của lead, thêm bằng chứng, sửa mục tiêu |
+| `evidence.close` | Trả lại, chốt ("Đã xem"), chia sẻ hồ sơ cho người được đánh giá |
+| `evidence.ai_draft` | Nhờ AI nháp nhận xét (tốn LLM); xem bản nháp cần quyền này hoặc `evidence.lead` |
+
+Hồ sơ trả `can.return` / `can.review` / `can.share` theo `evidence.close`, `can.ai_draft` theo
+`evidence.ai_draft`; các nút đã theo `can` nên giao diện không đổi.
+
 ### 18.4 Ẩn / hiện và kiểm ở server
 
 - Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403

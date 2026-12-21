@@ -110,14 +110,18 @@ def test_managing_a_team_never_opens_per_person_rows(
 def test_evidence_lead_follows_the_set(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
-    """The lead's part of a pack is `evidence.lead`; the pack stays visible by `evidence.view`."""
+    """The lead's part of a pack is `evidence.lead` (and its parts, docs/specs/21 §18:
+    `evidence.close`, `evidence.ai_draft`); the pack stays visible by `evidence.view`."""
     path = f"/api/v1/evidence/{world.an.id}/2026-10"
     lead_set = db_session.scalars(
         select(PermissionSet).where(PermissionSet.auto_role == "lead")
     ).one()
     db_session.execute(
         delete(PermissionSetItem).where(
-            PermissionSetItem.set_id == lead_set.id, PermissionSetItem.permission == "evidence.lead"
+            PermissionSetItem.set_id == lead_set.id,
+            PermissionSetItem.permission.in_(
+                ("evidence.lead", "evidence.close", "evidence.ai_draft")
+            ),
         )
     )
     db_session.flush()

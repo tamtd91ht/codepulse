@@ -192,7 +192,22 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "evidence.lead",
         "Hồ sơ tháng",
-        "Nhận xét, chốt, bản nháp AI của hồ sơ",
+        "Viết nhận xét, thêm bằng chứng, mục tiêu trong hồ sơ của người khác",
+        "team project all",
+        True,
+    ),
+    # §18 (2026-12-21): split off evidence.lead.
+    _p(
+        "evidence.close",
+        "Hồ sơ tháng",
+        "Trả lại, chốt (đã xem) và chia sẻ hồ sơ cho người được đánh giá",
+        "team project all",
+        True,
+    ),
+    _p(
+        "evidence.ai_draft",
+        "Hồ sơ tháng",
+        "Nhờ AI nháp nhận xét hồ sơ (tốn LLM)",
         "team project all",
         True,
     ),
@@ -675,6 +690,9 @@ SPLIT_FROM: dict[str, str] = {
     "dpi.finalize": "dpi.assess",
     "dpi.run": "dpi.admin",
     "dpi.lock": "dpi.admin",
+    # Hồ sơ tháng (migration ffebf49b0943).
+    "evidence.close": "evidence.lead",
+    "evidence.ai_draft": "evidence.lead",
 }
 
 # §18.6: what granting a right costs beyond the data it shows, for the admin screen.
@@ -694,6 +712,7 @@ NOTES: dict[str, tuple[str, ...]] = {
     "review.oversize": (LLM,),
     "finding.close_check": (LLM,),
     "dpi.suggest": (LLM,),
+    "evidence.ai_draft": (LLM,),
     "dpi.lock": (IRREVERSIBLE,),
     "assistant.use": (LLM,),
     "tests.delete": (IRREVERSIBLE,),
@@ -864,6 +883,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "dispute.ai_check": "team",
             "evidence.view": "team",
             "evidence.lead": "team",
+            "evidence.close": "team",
+            "evidence.ai_draft": "team",
             "dpi.view": "team",
             "dpi.assess": "team",
             "dpi.suggest": "team",

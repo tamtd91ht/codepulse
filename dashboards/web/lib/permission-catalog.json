@@ -28,7 +28,7 @@
       "role": "lead",
       "name": "Lead",
       "description": "Lead của một team: thấy và duyệt việc của người trong team mình.",
-      "count": 29
+      "count": 31
     },
     {
       "role": "manager",
@@ -570,7 +570,39 @@
         },
         {
           "key": "evidence.lead",
-          "label": "Nhận xét, chốt, bản nháp AI của hồ sơ",
+          "label": "Viết nhận xét, thêm bằng chứng, mục tiêu trong hồ sơ của người khác",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "lead": "team"
+          }
+        },
+        {
+          "key": "evidence.close",
+          "label": "Trả lại, chốt (đã xem) và chia sẻ hồ sơ cho người được đánh giá",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": true,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "lead": "team"
+          }
+        },
+        {
+          "key": "evidence.ai_draft",
+          "label": "Nhờ AI nháp nhận xét hồ sơ (tốn LLM)",
           "scopes": [
             "team",
             "project",
