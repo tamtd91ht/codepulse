@@ -372,4 +372,5 @@
   Màn Phân quyền §18.6: nhãn tác động, mức nhanh Chỉ xem / Thao tác / Toàn quyền, cảnh báo khi lưu, "Chưa cấp cho ai ngoài admin", "Xem thử như người này" (`GET /admin/users/{id}/preview`, menu dùng chung `navItems`).
   Task (§18.3.1, migration `e8f0a2c4b6d1`): `tasks.manage` tách `tasks.config` / `versions` / `automation` / `import`; cài đặt, phiên bản, automation, Jira theo quyền con.
   Review (§18.3.2, migration `fc9bc693eb89`): `review.rerun` tách `review.new_round` (review lại kết quả đã xong) và `review.oversize` (vượt giới hạn dòng); view / request / author giữ nguyên.
-  Còn: tách quyền các module khác (Đóng finding, Khiếu nại, DPI…); các bộ tự tạo (Administrator, PM dự án, Testcase - …, Vận hành Task) admin tự sửa theo cảnh báo; integration test chạy trên CI.
+  Đóng finding (§18.3.3, migration `feac6c2bf144`): `finding.close_decide` tách `finding.close_check` (chạy AI kiểm) và `finding.close_override` (đóng dù AI kết luận chưa đạt).
+  Còn: tách quyền các module khác (Khiếu nại, DPI…); các bộ tự tạo (Administrator, PM dự án, Testcase - …, Vận hành Task) admin tự sửa theo cảnh báo; integration test chạy trên CI.

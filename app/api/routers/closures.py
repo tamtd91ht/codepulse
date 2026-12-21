@@ -101,6 +101,10 @@ PAGE = 50
 ViewPrincipal = Annotated[Principal, require("review.view")]
 RequestPrincipal = Annotated[Principal, require("finding.close_request")]
 DeciderPrincipal = Annotated[Principal, require("finding.close_decide")]
+# docs/specs/21 §18: running the check and closing against it, split off close_decide.
+CheckPrincipal = Annotated[Principal, require("finding.close_check")]
+OverridePrincipal = Annotated[Principal, require("finding.close_override")]
+DECIDE_KEYS = ("finding.close_check", "finding.close_decide", "finding.close_override")
 ManualPrincipal = Annotated[Principal, require("finding.close_manual")]
 
 
@@ -108,8 +112,17 @@ def _lists_closings(principal: CurrentPrincipal) -> Principal:
     """The closings page (list, facets): who sees reviews, or who decides close requests (the
     built-in Manager set decides without `review.view`, docs/specs/21 §17); `_visible` then
     picks the rows."""
-    if not (principal.can("review.view") or principal.can("finding.close_decide")):
-        raise HTTPException(403, "thiếu quyền review.view hoặc finding.close_decide")
+    # §18: any of the three deciding rights (DECIDE_KEYS below) opens the list.
+    if not (
+        principal.can("review.view")
+        or any(
+            principal.can(k)
+            for k in ("finding.close_check", "finding.close_decide", "finding.close_override")
+        )
+    ):
+        raise HTTPException(
+            403, "thiếu quyền review.view hoặc một quyền duyệt yêu cầu đóng (finding.close_*)"
+        )
     return principal
 
 
@@ -239,7 +252,10 @@ class ClosureOut(ORM):
     via: str = "web"
     meta: dict[str, Any] | None = None
     # What the viewer may do with it (the review page's buttons).
-    can_decide: bool = False
+    can_decide: bool = False  # any of the three below (one of its deciders)
+    can_check: bool = False  # finding.close_check: run the AI check
+    can_settle: bool = False  # finding.close_decide: refuse, confirm
+    can_override: bool = False  # finding.close_override: close one the check found unmet
     can_cancel: bool = False
     # May lower a critical straight to low (a manager of the author's team, or an admin).
     can_lower_far: bool = False
@@ -250,30 +266,57 @@ class ClosureOut(ORM):
 
 
 def _managed_members(principal: Principal) -> set[int]:
-    """People whose requests this person decides (`finding.close_decide`, docs/specs/21): in a
+    """People whose requests this person acts on (any of DECIDE_KEYS, docs/specs/21): in a
     team they manage (sub-teams included) or lead (the same people who decide disputes, user
     request 2026-11-03). Admins: everyone, see `_may_decide`."""
-    return team_reach(principal, "finding.close_decide")
+    return set().union(*(team_reach(principal, k) for k in DECIDE_KEYS))
 
 
 def _decides_where(principal: Principal) -> list[ColumnElement[bool]]:
-    """`_may_decide` as filters on `reviews` (the "Chờ duyệt" tab and its count): every scope
-    of `finding.close_decide` (team, a dự án one manages, every dự án one sees), not only the
+    """`_may_act(...)["any"]` as filters on `reviews` (the "Chờ duyệt" tab and its count): every
+    scope of any of DECIDE_KEYS (team, a dự án one manages, every dự án one sees), not only the
     teams one leads or manages, and never one's own work."""
     where: list[ColumnElement[bool]] = [Review.author_user_id != principal.user_id]
-    scope = work_scope(principal, "finding.close_decide")
-    if scope is not None:
-        where.append(scope)
+    # §18: a request is to do for whoever may act on it at all (check, decide or override).
+    scopes = [work_scope(principal, k) for k in DECIDE_KEYS]
+    if all(s is not None for s in scopes):
+        where.append(or_(*[s for s in scopes if s is not None]))
     return where
 
 
-def _may_decide(principal: Principal, author_id: int | None, bp_id: int | None) -> bool:
+def _may_decide(
+    principal: Principal,
+    author_id: int | None,
+    bp_id: int | None,
+    key: str = "finding.close_decide",
+) -> bool:
     """`finding.close_decide` over the author's work in a dự án one is granted (docs/specs/09:
     one without a grant does not exist for them); never the author themselves (docs/specs/21
     §3, whatever the permission sets)."""
     if author_id == principal.user_id:
         return False
-    return covers_work(principal, "finding.close_decide", author_id, bp_id)
+    return covers_work(principal, key, author_id, bp_id)
+
+
+def _may_act(principal: Principal, author_id: int | None, bp_id: int | None) -> dict[str, bool]:
+    """docs/specs/21 §18: what this person may do on a request of this work: `check` (run the
+    AI check), `settle` (refuse, confirm, close a decided one), `override` (close an unmet one);
+    `any` of them makes them one of its deciders."""
+    out = {
+        "check": _may_decide(principal, author_id, bp_id, "finding.close_check"),
+        "settle": _may_decide(principal, author_id, bp_id),
+        "override": _may_decide(principal, author_id, bp_id, "finding.close_override"),
+    }
+    return {**out, "any": any(out.values())}
+
+
+def _can(may: dict[str, bool], open_request: bool) -> dict[str, bool]:
+    """The per-button flags of a request (§18): run the check, refuse / confirm, override."""
+    return {
+        "can_check": open_request and may["check"],
+        "can_settle": open_request and may["settle"],
+        "can_override": open_request and may["override"],
+    }
 
 
 def _finding(
@@ -379,11 +422,18 @@ def _owner(session: Session, closure: FindingClosure) -> tuple[int | None, int |
     return (row[0], row[1]) if row else (None, None)
 
 
-def _decider(session: Session, principal: Principal, closure: FindingClosure) -> None:
+def _decider(
+    session: Session,
+    principal: Principal,
+    closure: FindingClosure,
+    key: str = "finding.close_decide",
+) -> None:
     author, bp_id = _owner(session, closure)
-    if not _may_decide(principal, author, bp_id):
+    if not _may_decide(principal, author, bp_id, key):
         raise HTTPException(
-            403, "chỉ lead, manager của team tác giả hoặc admin được duyệt yêu cầu này"
+            403,
+            f"cần quyền “{BY_KEY[key].label}” ({key}) với việc của tác giả này "
+            "(lead, manager của team tác giả hoặc admin)",
         )
 
 
@@ -626,13 +676,13 @@ def cancel_close_request(
 @router.post("/close-requests/{closure_id}/run", response_model=ClosureOut, status_code=202)
 def run_request(
     closure_id: int,
-    principal: DeciderPrincipal,
+    principal: CheckPrincipal,
     session: SessionDep,
     queue: Annotated[Any, Depends(get_queue)],
 ) -> FindingClosure:
     """ "Chạy review": check the commits now (a failed or unmet check may be run again)."""
     closure = _request(session, closure_id)
-    _decider(session, principal, closure)
+    _decider(session, principal, closure, "finding.close_check")
     start_check(session, closure, queue, principal.user_id)
     return closure
 
@@ -654,7 +704,7 @@ class RunManyOut(BaseModel):
 @router.post("/close-requests/run", response_model=RunManyOut, status_code=202)
 def run_requests(
     body: RunManyIn,
-    principal: DeciderPrincipal,
+    principal: CheckPrincipal,
     session: SessionDep,
     queue: Annotated[Any, Depends(get_queue)],
 ) -> dict[str, Any]:
@@ -666,7 +716,7 @@ def run_requests(
     for closure_id in dict.fromkeys(body.ids):
         try:
             closure = _request(session, closure_id)
-            _decider(session, principal, closure)
+            _decider(session, principal, closure, "finding.close_check")
             start_check(session, closure, queue, principal.user_id)
         except HTTPException as exc:
             session.rollback()  # each started one is committed already
@@ -788,7 +838,7 @@ def reject_request(
 def close_unmet(
     closure_id: int,
     body: OverrideIn,
-    principal: DeciderPrincipal,
+    principal: OverridePrincipal,
     session: SessionDep,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> FindingClosure:
@@ -797,7 +847,7 @@ def close_unmet(
     being mandatory: as fixed by the request's commits (severity and score kept), or accepting
     the risk at medium/low (re-scored), or as wrong (false_positive)."""
     closure = _request(session, closure_id)
-    _decider(session, principal, closure)
+    _decider(session, principal, closure, "finding.close_override")
     if closure.status != "unmet":
         raise HTTPException(409, "chỉ đóng được yêu cầu kiểm chưa đạt; tải lại trang")
     finding = session.get(ReviewFinding, closure.finding_id)
@@ -1158,7 +1208,8 @@ def review_closures(
             session.refresh(row)
     project = review_repo(session, review)
     bp_id = project.business_project_id if project else None
-    decides = _may_decide(principal, review.author_user_id, bp_id)
+    may = _may_act(principal, review.author_user_id, bp_id)
+    decides = may["any"]
     far = decides and _lowers_far(principal, review.author_user_id, bp_id)
     severity = {
         int(i): str(sev)
@@ -1172,6 +1223,7 @@ def review_closures(
         {
             **ClosureOut.model_validate(row).model_dump(),
             "can_decide": decides and row.kind == "request" and row.status in TO_DECIDE,
+            **_can(may, row.kind == "request" and row.status in TO_DECIDE),
             "can_cancel": row.status in ("pending", "unmet")
             and row.requested_by == principal.user_id,
             "can_lower_far": far,
@@ -1202,7 +1254,7 @@ def _visible(principal: Principal, repo: Any) -> ColumnElement[bool]:
     # Every closing in a dự án where review.view or finding.close_decide covers everyone's
     # work (a "project" / "all" scope, or a set of that dự án), from the sets (§17).
     whole = (whole_projects(principal, "review.view") or set()) | (
-        whole_projects(principal, "finding.close_decide") or set()
+        set().union(*(whole_projects(principal, k) or set() for k in DECIDE_KEYS))
     )
     if whole:
         seen.append(
@@ -1333,12 +1385,11 @@ def list_closures(
     urls = _repo_web_urls(session, [r[3] for r in rows[:PAGE]])
     for closure, finding, review, project, bp, who, asker, judge in rows[:PAGE]:
         bp_id = project.business_project_id if project else None
-        decides = (
-            closure.kind == "request"
-            and closure.status in TO_DECIDE
-            and finding.status == "open"
-            and _may_decide(principal, review.author_user_id, bp_id)
+        open_request = (
+            closure.kind == "request" and closure.status in TO_DECIDE and finding.status == "open"
         )
+        may = _may_act(principal, review.author_user_id, bp_id)
+        decides = open_request and may["any"]
         items.append(
             {
                 **ClosureOut.model_validate(closure).model_dump(),
@@ -1373,6 +1424,7 @@ def list_closures(
                 "requested_by_name": (asker.full_name or asker.primary_email) if asker else None,
                 "decided_by_name": (judge.full_name or judge.primary_email) if judge else None,
                 "can_decide": decides,
+                **_can(may, open_request),
                 "can_lower_far": decides and _lowers_far(principal, review.author_user_id, bp_id),
                 "finding_severity": finding.severity,
                 "can_cancel": closure.status in ("pending", "unmet")
@@ -1446,5 +1498,5 @@ def closure_facets(principal: ClosingsPrincipal, session: SessionDep) -> dict[st
         "todo": session.scalar(todo) or 0,
         "can_decide": principal.is_admin
         or bool(_managed_members(principal))
-        or bool(whole_projects(principal, "finding.close_decide")),
+        or any(whole_projects(principal, k) for k in DECIDE_KEYS),
     }

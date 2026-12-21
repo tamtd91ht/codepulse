@@ -350,7 +350,12 @@ def test_rerun_past_the_loc_limit_is_passed_to_the_job_and_audited(
     assert kwargs["ignore_loc_limit"] is True and kwargs["job_id"].endswith("-nolimit")
     assert kwargs["retry"] is None  # a paid oversized run is repeated only by a person
     logged = db_session.scalars(select(AuditLog).where(AuditLog.action == "review.rerun")).one()
-    assert logged.details == {"force": False, "ignore_loc_limit": True, "loc": 26758}
+    assert logged.details == {
+        "right": "review.oversize",
+        "force": False,
+        "ignore_loc_limit": True,
+        "loc": 26758,
+    }
 
 
 def test_forced_rerun_makes_a_new_round_only_for_an_open_mr_at_its_head(

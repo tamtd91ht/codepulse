@@ -28,25 +28,25 @@
       "role": "lead",
       "name": "Lead",
       "description": "Lead của một team: thấy và duyệt việc của người trong team mình.",
-      "count": 25
+      "count": 27
     },
     {
       "role": "manager",
       "name": "Manager",
       "description": "Manager của team (và team con): chỉ số tổng hợp của team, duyệt yêu cầu đóng finding.",
-      "count": 8
+      "count": 10
     },
     {
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 71
+      "count": 73
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 73
+      "count": 75
     },
     {
       "role": "project_admin",
@@ -389,7 +389,45 @@
         },
         {
           "key": "finding.close_decide",
-          "label": "Chạy review / từ chối / xác nhận yêu cầu đóng",
+          "label": "Từ chối / xác nhận yêu cầu đóng; đóng finding đã xác định không phải lỗi",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "lead": "team",
+            "manager": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "finding.close_check",
+          "label": "Chạy AI review kiểm tra yêu cầu đóng (tốn ngân sách LLM)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "lead": "team",
+            "manager": "team",
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "finding.close_override",
+          "label": "Vẫn đóng finding khi AI kiểm tra kết luận chưa đạt (ghi lý do)",
           "scopes": [
             "team",
             "project",

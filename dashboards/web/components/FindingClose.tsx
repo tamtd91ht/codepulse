@@ -291,7 +291,10 @@ function DecideBar({ closure, onDone }: { closure: FindingClosure; onDone: () =>
   const [refusing, setRefusing] = useState(false);
   const [closing, setClosing] = useState(false);
   const [note, setNote] = useState("");
-  const unmet = closure.can_decide && closure.status === "unmet";
+  // docs/specs/21 §18: each button by its own right (an older server: can_decide for all).
+  const unmet = !!(closure.can_override ?? closure.can_decide) && closure.status === "unmet";
+  const runs = !!(closure.can_check ?? closure.can_decide) && ["pending", "failed", "unmet"].includes(closure.status);
+  const settles = !!(closure.can_settle ?? closure.can_decide);
   const act = async (path: string, body: unknown, ok: string) => {
     setBusy(true);
     setError(null);
@@ -309,7 +312,7 @@ function DecideBar({ closure, onDone }: { closure: FindingClosure; onDone: () =>
   if (!closure.can_decide && !closure.can_cancel) return null;
   return (
     <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
-      {closure.can_decide && closure.status === "proposed" && !refusing && (
+      {settles && closure.status === "proposed" && !refusing && (
         <ConfirmSettle
           closure={closure}
           severity={closure.finding_severity}
@@ -339,7 +342,7 @@ function DecideBar({ closure, onDone }: { closure: FindingClosure; onDone: () =>
             Đóng finding
           </button>
         )}
-        {closure.can_decide && ["pending", "failed", "unmet"].includes(closure.status) && !closing && (
+        {runs && !closing && (
           <button
             className={closure.status === "unmet" ? "sm" : "primary sm"}
             disabled={busy}
@@ -349,7 +352,7 @@ function DecideBar({ closure, onDone }: { closure: FindingClosure; onDone: () =>
             {closure.status === "pending" ? "Chạy review" : "Chạy review lại"}
           </button>
         )}
-        {closure.can_decide && !refusing && !closing && (
+        {settles && !refusing && !closing && (
           <button className="sm" disabled={busy} onClick={() => setRefusing(true)}>
             Từ chối
           </button>

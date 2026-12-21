@@ -47,7 +47,7 @@
 - [x] **Chạy AI review nhiều yêu cầu một lần** (user 2026-11-19): tab **Chờ duyệt** có cột checkbox cho các yêu cầu
   người xem được duyệt và chạy được (`pending`, `failed`, `unmet`), hàng chọn ở đầu danh sách ("Đã chọn N / M" ·
   Bỏ chọn · **Chạy AI review N**, hỏi xác nhận vì tốn ngân sách LLM). `POST /close-requests/run {ids (1–100)}`
-  (`finding.close_decide`) → 202 `{started, failed: [{id, error}]}`: mỗi yêu cầu theo đúng luật của
+  (`finding.close_check`, docs/specs/21 §18.3.3) → 202 `{started, failed: [{id, error}]}`: mỗi yêu cầu theo đúng luật của
   `/close-requests/{id}/run`; yêu cầu không chạy được (không có quyền, đã được người khác duyệt, finding đã đóng,
   hàng đợi lỗi) báo kèm lý do, không chặn các yêu cầu khác.
 

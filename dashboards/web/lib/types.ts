@@ -755,8 +755,14 @@ export interface Page<T> {
 export interface FindingClosure {
   id: number;
   finding_id: number;
-  /** The viewer may run the check, refuse, or confirm (lead/manager of the author, or admin). */
+  /** Any of the three below: one of this request's deciders (docs/specs/21 §18). */
   can_decide?: boolean;
+  /** finding.close_check: run the AI check. */
+  can_check?: boolean;
+  /** finding.close_decide: refuse or confirm. */
+  can_settle?: boolean;
+  /** finding.close_override: close one the check found not good enough. */
+  can_override?: boolean;
   /** The viewer sent it and it still waits. */
   can_cancel?: boolean;
   /** May lower a critical straight to low (a manager of the author's team, or an admin). */

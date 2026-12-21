@@ -92,7 +92,7 @@ const KIND: Record<string, string> = {
 
 /** A request the decider may send to the check ("Chạy review", or again after a miss). */
 function runnable(c: ClosureListItem): boolean {
-  return !!c.can_decide && (c.status === "pending" || c.status === "failed" || c.status === "unmet");
+  return !!(c.can_check ?? c.can_decide) && (c.status === "pending" || c.status === "failed" || c.status === "unmet");
 }
 
 interface RunManyOut {
@@ -546,10 +546,14 @@ function Detail({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
-  const decidable = c.can_decide && (c.status === "pending" || c.status === "failed" || c.status === "unmet");
+  // docs/specs/21 §18: each button by its own right (an older server: can_decide for all).
+  const waiting = c.status === "pending" || c.status === "failed" || c.status === "unmet";
+  const runs = !!(c.can_check ?? c.can_decide) && waiting;
+  const refuses = !!(c.can_settle ?? c.can_decide) && waiting;
   // The check found it not good enough: the decider may still close the finding, with a reason.
-  const overridable = c.can_decide && c.status === "unmet";
-  const confirmable = c.can_decide && c.status === "proposed";
+  const overridable = !!(c.can_override ?? c.can_decide) && c.status === "unmet";
+  const confirmable = !!(c.can_settle ?? c.can_decide) && c.status === "proposed";
+  const decidable = runs || refuses || overridable;
   const refusedByPerson = c.status === "rejected" && (c.reason ?? "").startsWith("Từ chối:");
   // Refused after the check found it not good enough (the API keeps the check's reason after this).
   const refusedAfterCheck = refusedByPerson && (c.reason ?? "").includes("\nKết quả kiểm:");
@@ -719,7 +723,7 @@ function Detail({
               Đóng finding
             </button>
           )}
-          {decidable && (
+          {runs && (
             <button
               className={overridable ? undefined : "primary"}
               disabled={busy}
@@ -728,7 +732,7 @@ function Detail({
               {c.status === "pending" ? "Chạy review" : "Chạy review lại"}
             </button>
           )}
-          {(decidable || confirmable) && !refusing && (
+          {(refuses || confirmable) && !refusing && (
             <button disabled={busy} onClick={() => setRefusing(true)}>
               Từ chối
             </button>

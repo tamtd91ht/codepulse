@@ -542,7 +542,8 @@ def require(key: str) -> Any:
 
     def dependency(principal: CurrentPrincipal) -> Principal:
         if not principal.can(key):
-            raise HTTPException(403, f"thiếu quyền {BY_KEY[key].label.lower()}")
+            # The key too (docs/specs/21 §18): what to ask the admin for, by its catalog name.
+            raise HTTPException(403, f"thiếu quyền {BY_KEY[key].label.lower()} ({key})")
         return principal
 
     return Depends(dependency)

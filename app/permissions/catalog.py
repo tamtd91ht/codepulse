@@ -156,7 +156,22 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "finding.close_decide",
         "Đóng finding",
-        "Chạy review / từ chối / xác nhận yêu cầu đóng",
+        "Từ chối / xác nhận yêu cầu đóng; đóng finding đã xác định không phải lỗi",
+        "team project all",
+        managed_team=True,
+    ),
+    # §18 (2026-12-21): split off finding.close_decide.
+    _p(
+        "finding.close_check",
+        "Đóng finding",
+        "Chạy AI review kiểm tra yêu cầu đóng (tốn ngân sách LLM)",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "finding.close_override",
+        "Đóng finding",
+        "Vẫn đóng finding khi AI kiểm tra kết luận chưa đạt (ghi lý do)",
         "team project all",
         managed_team=True,
     ),
@@ -634,6 +649,9 @@ SPLIT_FROM: dict[str, str] = {
     # Review (migration fc9bc693eb89).
     "review.new_round": "review.rerun",
     "review.oversize": "review.rerun",
+    # Đóng finding (migration feac6c2bf144).
+    "finding.close_check": "finding.close_decide",
+    "finding.close_override": "finding.close_decide",
 }
 
 # §18.6: what granting a right costs beyond the data it shows, for the admin screen.
@@ -651,6 +669,7 @@ NOTES: dict[str, tuple[str, ...]] = {
     "review.rerun": (LLM,),
     "review.new_round": (LLM,),
     "review.oversize": (LLM,),
+    "finding.close_check": (LLM,),
     "assistant.use": (LLM,),
     "tests.delete": (IRREVERSIBLE,),
     "tests.run_delete": (IRREVERSIBLE,),
@@ -811,6 +830,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "metrics.team": "team",
             "review.view": "team",
             "finding.close_decide": "team",
+            "finding.close_check": "team",
+            "finding.close_override": "team",
             "dispute.decide": "team",
             "dispute.ai_check": "team",
             "evidence.view": "team",
@@ -838,6 +859,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "members.view": FLAG,
             "metrics.team": "team",
             "finding.close_decide": "team",
+            "finding.close_check": "team",
+            "finding.close_override": "team",
             "finding.lower_far": "team",
             "assistant.use": FLAG,
             "dpi.distribution": "team",
@@ -854,6 +877,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "dispute.decide": "project",
             "dispute.ai_check": "project",
             "finding.close_decide": "project",
+            "finding.close_check": "project",
+            "finding.close_override": "project",
             "finding.close_manual": "project",
             "tasks.export": "project",
             "tests.export": "project",
@@ -933,6 +958,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "dispute.decide": "all",
             "dispute.ai_check": "all",
             "finding.close_decide": "all",
+            "finding.close_check": "all",
+            "finding.close_override": "all",
             "finding.close_manual": "all",
             "tasks.export": "all",
             "tests.export": "all",

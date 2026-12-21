@@ -24,7 +24,7 @@ type Draft = Record<string, string>;
 /** docs/specs/21 §18.6: the actions a "Thao tác" level leaves out (decide, configure, remove,
  * hand out, administer): the last word of the key. */
 const NOT_OPERATE = new Set([
-  "approve", "doc_approve", "decide", "close_decide", "close_manual", "lower_far", "config", "rollback", "permissions",
+  "approve", "doc_approve", "decide", "close_decide", "close_override", "close_manual", "lower_far", "config", "rollback", "permissions",
   "purge", "calibrate", "moderate", "templates", "delete", "run_delete", "archive", "export_audit", "members", "setup",
   "system", "access", "commands", "admin", "push_tests", "mr", "manage", "sprint", "criteria", "people", "projects",
 ]);

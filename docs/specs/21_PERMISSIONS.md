@@ -75,7 +75,7 @@ Trong cột Mặc định: **TV** = Thành viên, **L** = Lead, **M** = Manager,
 | `review.rerun` | Chạy lại review (tốn ngân sách LLM) | project/all | QLDA project; QLT all |
 | `review.author` | Gắn tác giả cho review | project/all | QLDA project; QLT all |
 | `finding.close_request` | Gửi yêu cầu đóng finding của mình | own | TV |
-| `finding.close_decide` | Chạy review / từ chối / xác nhận yêu cầu đóng | team/project/all · team gồm cả team manage | L team; M team |
+| `finding.close_decide` | Từ chối / xác nhận yêu cầu đóng (chạy AI kiểm: `finding.close_check`, đóng dù chưa đạt: `finding.close_override`, §18.3.3) | team/project/all · team gồm cả team manage | L team; M team |
 | `finding.lower_far` | Hạ critical thẳng xuống low | team/project/all · team gồm cả team manage | M team |
 | `finding.close_manual` | Đóng / mở lại finding thủ công | all | (chỉ admin) |
 | `dispute.raise` | Khiếu nại finding của mình | own | TV |
@@ -159,7 +159,7 @@ Giai đoạn B tìm thấy những chỗ bản 1 của §4 vượt quá hành vi
 2. **Chạy lại review** luôn cần quản lý dự án, vì tốn ngân sách LLM. Phạm vi hợp lệ chỉ còn project/all. Danh sách "có thể chạy lại" vẫn mở cho mọi người, mỗi review tự trả lời có chạy được hay không.
 3. **Phạm vi "team" cho từng quyền** (cờ `managed_team` trong danh mục):
    - Phạm vi "team" mặc định chỉ gồm người mình **lead**.
-   - Chỉ những quyền manager vốn đã có mới tính cả người của team mình **manage**: `finding.close_decide`, `finding.lower_far`, `metrics.team`.
+   - Chỉ những quyền manager vốn đã có mới tính cả người của team mình **manage**: `finding.close_decide` (và `close_check`, `close_override` tách từ nó, §18.3.3), `finding.lower_far`, `metrics.team`.
    - Nhờ vậy, người vừa là lead vừa là manager không thấy dữ liệu cá nhân của team mình chỉ manage (Phase 0).
    - Muốn một manager duyệt khiếu nại thì cấp phạm vi `all`, tức trong các dự án họ được xem.
 4. **Thành viên** xem được chỉ số tổng hợp của chính team mình (`metrics.team` = own). Bảng xếp hạng và báo cáo tuần cần phạm vi team trở lên.
@@ -756,6 +756,23 @@ Kiểm kê: `review.view` (xem kết quả, Critical Board), `review.request` (y
 
 Danh sách "có thể chạy lại" và cờ `can_rerun` theo trạng thái: đã xong → `review.new_round`, còn lại →
 `review.rerun`; chi tiết review có thêm `can_oversize`.
+
+#### 18.3.3 Đóng finding (2026-12-21, migration `feac6c2bf144`)
+
+Kiểm kê: `finding.close_request` (gửi, rút yêu cầu của mình), `finding.lower_far` (hạ critical xuống
+low), `finding.close_manual` (đóng / mở lại tay) mỗi quyền một loại việc, giữ nguyên.
+`finding.close_decide` gộp chạy AI (tốn LLM), từ chối / xác nhận, và đóng ngược kết luận của AI nên
+tách; phạm vi `team / project / all` (`managed_team`) như cũ, migration chép sang hai quyền mới ở mọi bộ.
+
+| Quyền | Việc |
+|---|---|
+| `finding.close_check` | "Chạy review" / "Chạy review lại" yêu cầu đóng, từng cái hoặc hàng loạt |
+| `finding.close_decide` (hẹp lại) | Từ chối, xác nhận đề xuất; đóng finding đã xác định không phải lỗi |
+| `finding.close_override` | "Đóng finding" khi AI kết luận chưa đạt (ghi lý do) |
+
+Tab "Chờ duyệt", số đếm và quyền thấy yêu cầu tính theo bất kỳ quyền nào trong ba; mỗi yêu cầu trả
+`can_check`, `can_settle`, `can_override` (`can_decide` = có ít nhất một). Luật cứng §3 giữ nguyên:
+không ai xử lý yêu cầu về việc của chính mình. Lỗi 403 từ `require` nay ghi cả key quyền thiếu.
 
 ### 18.4 Ẩn / hiện và kiểm ở server
 

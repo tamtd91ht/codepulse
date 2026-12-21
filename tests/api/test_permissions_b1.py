@@ -211,3 +211,48 @@ def test_a_decider_by_dự_án_scope_sees_the_request_in_the_todo(
     # The author never sees their own request as one to decide.
     own = client.get("/api/v1/close-requests?view=todo", headers=as_user(world.an)).json()
     assert own["items"] == []
+
+
+def test_running_the_check_and_overriding_it_need_their_own_rights(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/21 §18: finding.close_decide refuses and confirms; running the AI check needs
+    finding.close_check, closing one the check found unmet finding.close_override."""
+    from app.models import FindingClosure
+
+    made = client.post(
+        f"/api/v1/findings/{world.an_finding.id}/close-requests",
+        json={"commits": ["d" * 40]},
+        headers=as_user(world.an),
+    )
+    assert made.status_code == 201, made.text
+    closure_id = made.json()["id"]
+    take(db_session, "lead", "finding.close_check")
+    take(db_session, "lead", "finding.close_override")
+    db_session.commit()
+    lead = as_user(world.lead)
+    todo = client.get("/api/v1/close-requests?view=todo", headers=lead).json()["items"]
+    row = next(i for i in todo if i["id"] == closure_id)
+    assert (row["can_decide"], row["can_check"], row["can_settle"], row["can_override"]) == (
+        True,
+        False,
+        True,
+        False,
+    )
+    run = client.post(f"/api/v1/close-requests/{closure_id}/run", headers=lead)
+    assert run.status_code == 403 and "finding.close_check" in run.text
+
+    closure = db_session.get(FindingClosure, closure_id)
+    assert closure is not None
+    closure.status = "unmet"
+    db_session.commit()
+    body = {"note": "Đã xem, chấp nhận rủi ro.", "outcome": "low"}
+    override = client.post(f"/api/v1/close-requests/{closure_id}/close", json=body, headers=lead)
+    assert override.status_code == 403 and "finding.close_override" in override.text
+    note = {"note": "Chưa sửa hết chỗ này."}
+    assert (
+        client.post(
+            f"/api/v1/close-requests/{closure_id}/reject", json=note, headers=lead
+        ).status_code
+        == 200
+    )
