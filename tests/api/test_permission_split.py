@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from app.models import PermissionSet, PermissionSetItem, TestSuite, UserPermissionSet
+from app.models import PermissionSet, PermissionSetItem, TestCase, TestSuite, UserPermissionSet
 from app.permissions.catalog import SPLIT_FROM
 from tests.api.conftest import World, grant
 
@@ -58,15 +58,18 @@ def test_each_split_right_gates_its_part(
     suite = TestSuite(business_project_id=bp, name="Tách quyền", position=1)
     db_session.add(suite)
     db_session.flush()
+    db_session.add(TestCase(suite_id=suite.id, title="Đăng nhập đúng", position=1))
     admin = as_user(world.admin)
     for person in (world.an, world.binh):
         grant(db_session, person, bp, "view")
     db_session.commit()
-    run = client.post(
+    made = client.post(
         f"{API}/testcases/runs",
-        json={"business_project_id": bp, "selection": {"suite_id": suite.id, "all": True}},
+        json={"business_project_id": bp, "selection": {"suite_id": suite.id}},
         headers=admin,
-    ).json()
+    )
+    assert made.status_code == 201, made.text
+    run = made.json()
 
     # tests.edit alone: cases, but no folders, imports, AI.
     _give(db_session, world.an.id, {"tests.edit": "all"})
