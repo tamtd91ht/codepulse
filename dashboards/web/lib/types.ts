@@ -50,6 +50,10 @@ export interface CatalogPermission {
   sensitive: boolean;
   /** docs/specs/21 §14: sensitive from this scope up only (null: at every scope). */
   sensitive_from?: PermissionScope | null;
+  /** §18.6: "llm" spends the LLM budget, "irreversible" removes what cannot be brought back. */
+  notes?: string[];
+  /** §18.3: the right this one was split off. */
+  split_from?: string | null;
 }
 
 export interface PermissionCatalog {

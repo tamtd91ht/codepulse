@@ -142,3 +142,23 @@ def test_a_bot_gets_no_member_set_and_marking_one_takes_it(
     assert marked.status_code == 200 and marked.json()["is_bot"] is True
     db_session.expire_all()
     assert member_sets(person.id) == 0
+
+
+def test_preview_answers_what_auth_me_answers_that_person(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """§18.6 "Xem thử như người này": the person's own /auth/me, for admin.permissions only,
+    audited; the catalog names what granting a right costs."""
+    admin = as_user(world.admin)
+    own = client.get(f"{API}/auth/me", headers=as_user(world.an)).json()
+    seen = client.get(f"{API}/admin/users/{world.an.id}/preview", headers=admin)
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["permissions"] == own["permissions"] and seen.json()["id"] == world.an.id
+    assert seen.json()["is_admin"] is False
+    refused = client.get(f"{API}/admin/users/{world.an.id}/preview", headers=as_user(world.binh))
+    assert refused.status_code == 403
+
+    catalog = client.get(f"{API}/admin/permissions/catalog", headers=admin).json()
+    perms = {p["key"]: p for g in catalog["groups"] for p in g["permissions"]}
+    assert perms["tests.ai"]["notes"] == ["llm"] and perms["tests.ai"]["split_from"] == "tests.edit"
+    assert perms["tests.run_delete"]["notes"] == ["irreversible"]

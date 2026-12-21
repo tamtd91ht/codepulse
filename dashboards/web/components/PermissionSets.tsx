@@ -5,9 +5,10 @@ import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } 
 import { type SubNav, SubPanel, type SubTab, SubTabs, pickSub } from "@/components/AdminTabs";
 import { Icon, IconButton } from "@/components/icons";
 import { Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
+import { navItems } from "@/components/navItems";
 import { ProfilePermissions } from "@/components/ProfilePermissions";
-import { ApiError, api, sensitiveAt, useApi } from "@/lib/api";
-import type { CatalogPermission, Person, PermissionCatalog, PermissionItem, PermissionSetRow, UserPermissions } from "@/lib/types";
+import { ApiError, adminTabs, api, sensitiveAt, useApi } from "@/lib/api";
+import type { CatalogPermission, Me, Person, PermissionCatalog, PermissionItem, PermissionSetRow, UserPermissions } from "@/lib/types";
 
 const RANK: Record<string, number> = { own: 1, team: 2, project: 3, all: 4, flag: 4 };
 const ROLE_LABEL: Record<string, string> = {
@@ -19,6 +20,41 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 type Draft = Record<string, string>;
+
+/** docs/specs/21 §18.6: the actions a "Thao tác" level leaves out (decide, configure, remove,
+ * hand out, administer): the last word of the key. */
+const NOT_OPERATE = new Set([
+  "approve", "doc_approve", "decide", "close_decide", "close_manual", "lower_far", "config", "rollback", "permissions",
+  "purge", "calibrate", "moderate", "templates", "delete", "run_delete", "archive", "export_audit", "members", "setup",
+  "system", "access", "commands", "admin", "push_tests", "mr", "manage", "sprint", "criteria", "people", "projects",
+]);
+type Level = "view" | "operate" | "full";
+const LEVEL_LABEL: Record<Level, string> = { view: "Chỉ xem", operate: "Thao tác", full: "Toàn quyền" };
+const action = (key: string) => key.slice(key.indexOf(".") + 1);
+const isView = (key: string) => /(^|_)view$/.test(action(key));
+/** The permissions of a group a level holds; each at its widest scope (narrow it after). */
+function levelDraft(perms: CatalogPermission[], level: Level): Draft {
+  const on = (p: CatalogPermission) =>
+    level === "full" || isView(p.key) || (level === "operate" && !NOT_OPERATE.has(action(p.key)) && !(p.notes ?? []).includes("irreversible"));
+  return Object.fromEntries(perms.map((p) => [p.key, on(p) ? (p.flag ? "flag" : p.scopes[p.scopes.length - 1]) : ""]));
+}
+const NOTE_LABEL: Record<string, { text: string; title: string }> = {
+  llm: { text: "Tốn LLM", title: "Mỗi lần dùng tốn ngân sách LLM của tháng" },
+  irreversible: { text: "Không khôi phục", title: "Thứ bị xoá / ghi đè không lấy lại được" },
+};
+
+/** §18.6: what to look at again before saving a set. */
+function saveWarnings(description: string, draft: Draft, byKey: Record<string, CatalogPermission>): string[] {
+  const out: string[] = [];
+  const all = Object.keys(draft).filter((k) => draft[k] === "all");
+  if (all.length && /của mình|chính mình|được giao|dự án của|dự án mình/i.test(description))
+    out.push(`Mô tả nói phạm vi hẹp ("${description.trim()}") nhưng ${all.length} quyền đang ở phạm vi Tất cả: ${all.slice(0, 5).map((k) => byKey[k]?.label ?? k).join("; ")}${all.length > 5 ? "…" : ""}.`);
+  const admin = Object.keys(draft).filter((k) => draft[k] && k.startsWith("admin."));
+  if (admin.length) out.push(`Bộ có quyền quản trị (${admin.join(", ")}): người giữ bộ vào được màn Admin${admin.includes("admin.permissions") ? ", và tự cấp quyền cho người khác" : ""}.`);
+  const llm = Object.keys(draft).filter((k) => draft[k] && (byKey[k]?.notes ?? []).includes("llm"));
+  if (llm.length) out.push(`${llm.length} quyền tốn ngân sách LLM: ${llm.map((k) => byKey[k]?.label ?? k).join("; ")}.`);
+  return out;
+}
 const toDraft = (items: PermissionItem[]): Draft => Object.fromEntries(items.map((i) => [i.permission, i.scope]));
 const toItems = (draft: Draft): PermissionItem[] =>
   Object.entries(draft)
@@ -179,6 +215,7 @@ function SetsView() {
               )}
             </div>
           </Card>
+          <Unassigned sets={everySet} catalog={catalog.data} />
         </div>
         <div style={{ flex: "3 1 520px", maxWidth: "100%", minWidth: 0 }}>
           {current ? (
@@ -264,7 +301,9 @@ function SetEditor({
     else go(false);
   }
 
-  const save = () =>
+  const save = () => {
+    const warnings = saveWarnings(description, Object.fromEntries(widened(original, draft).map((k) => [k, draft[k]])), byKey);
+    if (warnings.length && !window.confirm(`Kiểm tra trước khi lưu "${name.trim() || set.name}":\n\n- ${warnings.join("\n- ")}\n\nVẫn lưu?`)) return;
     withConfirm(widened(original, draft), draft, (confirmed) => {
       setConfirming(null);
       void act(async () => {
@@ -277,6 +316,7 @@ function SetEditor({
         await onSaved();
       }, `Đã lưu bộ quyền "${name.trim() || set.name}".`);
     });
+  };
 
   const q = query.trim().toLowerCase();
   const held = Object.values(draft).filter(Boolean).length;
@@ -512,19 +552,24 @@ function SetEditor({
               <div className="perm-panel-head small" style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                 <strong>{q ? `Kết quả tìm "${query.trim()}"` : current?.name}</strong>
                 {!q && current && current.permissions.length > 1 && (
-                  <span style={{ display: "flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="sm ghost"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          ...Object.fromEntries(current.permissions.map((p) => [p.key, p.flag ? "flag" : p.scopes[p.scopes.length - 1]])),
-                        })
-                      }
-                    >
-                      Chọn hết nhóm
-                    </button>
+                  <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }} role="group" aria-label="Mức nhanh cho cả nhóm">
+                    {(["view", "operate", "full"] as Level[]).map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        className="sm ghost"
+                        title={
+                          level === "view"
+                            ? "Chỉ các quyền xem của nhóm"
+                            : level === "operate"
+                              ? "Xem và làm việc hằng ngày; không duyệt, xoá, cấu hình, quản trị"
+                              : "Mọi quyền của nhóm"
+                        }
+                        onClick={() => setDraft({ ...draft, ...levelDraft(current.permissions, level) })}
+                      >
+                        {LEVEL_LABEL[level]}
+                      </button>
+                    ))}
                     <button
                       type="button"
                       className="sm ghost"
@@ -554,10 +599,18 @@ function SetEditor({
                                 Nhạy cảm
                               </Pill>
                             )}
+                            {(p.notes ?? []).map((n) =>
+                              NOTE_LABEL[n] ? (
+                                <Pill key={n} tone={n === "irreversible" ? "bad" : "info"} title={NOTE_LABEL[n].title}>
+                                  {NOTE_LABEL[n].text}
+                                </Pill>
+                              ) : null,
+                            )}
                           </label>
                           <span className="small muted">
                             {q ? `${p.group} · ` : ""}
                             <code>{p.key}</code>
+                            {p.split_from && <> · tách từ “{byKey[p.split_from]?.label ?? p.split_from}”</>}
                           </span>
                         </div>
                         {p.flag ? (
@@ -596,6 +649,54 @@ function SetEditor({
         </p>
       </Card>
     </>
+  );
+}
+
+/** docs/specs/21 §18.6: the rights no set that is given to someone (or a team) holds: only an
+ * admin has them. A dự án's own sets and a person's ticked rights are not counted here. */
+function Unassigned({ sets, catalog }: { sets: PermissionSetRow[]; catalog: PermissionCatalog }) {
+  const given = new Set(sets.filter((s) => s.member_count > 0 || (s.teams?.length ?? 0) > 0).flatMap((s) => s.items.map((i) => i.permission)));
+  const missing = catalog.groups.flatMap((g) => g.permissions.filter((p) => !given.has(p.key)).map((p) => ({ ...p, group: g.name })));
+  if (!missing.length) return null;
+  return (
+    <Card title="Chưa cấp cho ai ngoài admin" subtitle="Không bộ nào đang được gán chứa các quyền này (trừ bộ của dự án và quyền tick riêng)." collapsible defaultCollapsed>
+      <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+        {missing.map((p) => (
+          <li key={p.key}>
+            {p.label} <span className="muted">· {p.group} · <code>{p.key}</code></span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** docs/specs/21 §18.6 "Xem thử như người này": the menus and Admin tabs a person sees, from the
+ * server's /auth/me answer for them (labels only, none of their data). */
+function Preview({ userId }: { userId: number }) {
+  const preview = useApi<Me>(`/admin/users/${userId}/preview`);
+  if (!preview.data) return <Loading error={preview.error} rows={2} />;
+  const me = preview.data;
+  const { primary, secondary } = navItems(me);
+  const tabs = adminTabs(me);
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <p className="small muted" style={{ margin: 0 }}>
+        Menu người này thấy khi đăng nhập (tính ở máy chủ, giống hệt màn của họ). Nút trong từng màn hiện theo các quyền bên dưới.
+      </p>
+      <div className="chips" style={{ margin: 0 }}>
+        {[...primary, ...secondary].map((i) => (
+          <span key={i.href} className="pill">
+            {i.label}
+          </span>
+        ))}
+      </div>
+      {tabs.length > 0 && (
+        <p className="small" style={{ margin: 0 }}>
+          Tab Admin: {tabs.join(", ")}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -833,6 +934,7 @@ function TeamAssignDrawer({
 function EffectiveView() {
   const users = useApi<Person[]>("/users");
   const [userId, setUserId] = useState<number | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const preview = useApi<UserPermissions>(userId ? `/admin/users/${userId}/permissions` : null);
   const { catalog, byKey, scopeLabel } = useCatalog();
   const data = preview.data;
@@ -849,7 +951,10 @@ function EffectiveView() {
         <select
           className="compact"
           value={userId ?? ""}
-          onChange={(e) => setUserId(e.target.value ? Number(e.target.value) : null)}
+          onChange={(e) => {
+            setUserId(e.target.value ? Number(e.target.value) : null);
+            setPreviewing(false);
+          }}
           aria-label="Chọn người"
           disabled={!users.data}
         >
@@ -879,6 +984,17 @@ function EffectiveView() {
           </span>
         )}
       </div>
+      {userId && (
+        <div className="adm-pad" style={{ paddingTop: 0 }}>
+          {previewing ? (
+            <Preview userId={userId} />
+          ) : (
+            <button type="button" className="sm" onClick={() => setPreviewing(true)}>
+              <Icon name="user" size={14} /> Xem thử như người này
+            </button>
+          )}
+        </div>
+      )}
       {!userId ? (
         <EmptyState icon="user" title="Chọn một người để xem và tick quyền" />
       ) : (

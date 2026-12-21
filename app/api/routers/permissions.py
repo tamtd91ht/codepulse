@@ -40,8 +40,10 @@ from app.permissions.catalog import (
     AUTO_ROLES,
     BY_KEY,
     CATALOG,
+    NOTES,
     RANK,
     SCOPES,
+    SPLIT_FROM,
     everything,
     merge,
     valid_item,
@@ -140,6 +142,10 @@ class PermissionOut(BaseModel):
     sensitive: bool
     # docs/specs/21 §14: sensitive from this scope up only (None: at every scope).
     sensitive_from: str | None = None
+    # §18.6: what granting it costs ("llm": spends the LLM budget; "irreversible": what it
+    # removes cannot be brought back), and the right it was split off (§18.3).
+    notes: list[str] = []
+    split_from: str | None = None
 
 
 class GroupOut(BaseModel):
@@ -480,6 +486,8 @@ def permission_catalog(principal: PermissionsAdmin) -> CatalogOut:
                 flag=p.is_flag,
                 sensitive=p.sensitive,
                 sensitive_from=p.sensitive_from,
+                notes=list(NOTES.get(p.key, ())),
+                split_from=SPLIT_FROM.get(p.key),
             )
         )
     return CatalogOut(
@@ -807,6 +815,26 @@ def user_permissions(
     if user is None:
         raise HTTPException(404, "user not found")
     return _effective(session, settings, user)
+
+
+@router.get("/admin/users/{user_id}/preview")
+def preview_user(
+    user_id: int, principal: PermissionsAdmin, session: SessionDep, settings: SettingsDep
+) -> dict[str, Any]:
+    """docs/specs/21 §18.6 "Xem thử như người này": what /auth/me answers that person (their
+    menus, tabs and rights), without signing in as them and without any of their data."""
+    from app.api.auth import me_out
+
+    user = session.get(User, user_id)
+    if user is None:
+        raise HTTPException(404, "user not found")
+    if user.active is False:
+        raise HTTPException(409, "tài khoản đã tắt: không đăng nhập được, không có gì để xem thử")
+    held = load_principal(session, user.id, settings)
+    out = me_out(user, held, session, settings)
+    audit(session, principal.user_id, "permission.preview", f"user:{user.id}")
+    session.commit()
+    return out
 
 
 @router.get("/me/permissions")

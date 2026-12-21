@@ -18,6 +18,7 @@ from app.api.deps import get_session
 from app.api.security import (
     SESSION_COOKIE,
     CurrentPrincipal,
+    Principal,
     issue_token,
     public_user,
 )
@@ -234,6 +235,14 @@ def me(
     user = session.get(User, principal.user_id)
     if user is None:
         raise HTTPException(401, "user is not active")
+    return me_out(user, principal, session, settings)
+
+
+def me_out(
+    user: User, principal: Principal, session: Session, settings: Settings
+) -> dict[str, Any]:
+    """What /auth/me answers for `user` (also docs/specs/21 §18.6 "xem thử": the same answer for
+    another person, so the preview is exactly what they see)."""
     return {
         **public_user(user),
         "avatar_url": avatar_url(user.id, user.avatar_file, user.updated_at),

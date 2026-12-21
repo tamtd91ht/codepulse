@@ -766,6 +766,16 @@ PROGRESS.md khi xong.
 4. "Xem thử như người này": hiện menu và các quyền hiệu lực của một người (chỉ nhãn, không dữ liệu của họ),
    cần `admin.permissions`, ghi audit. Tab **Quyền hiệu lực** đã cho biết quyền đến từ bộ nào (§9, explain).
 
+**Đã làm (2026-12-21).** Danh mục trả `notes` (`llm`, `irreversible`; catalog `NOTES`) và `split_from`;
+màn hiện nhãn "Tốn LLM", "Không khôi phục", "tách từ …". Mức nhanh theo nhóm, mỗi quyền ở phạm vi rộng
+nhất (admin thu hẹp sau): *Chỉ xem* = quyền `*view`; *Thao tác* = thêm mọi quyền trừ duyệt, xoá, cấu hình,
+quản trị, quyền không khôi phục được (danh sách `NOT_OPERATE` ở `PermissionSets.tsx`); *Toàn quyền* = cả
+nhóm. Cảnh báo khi lưu chỉ xét quyền vừa thêm / nới: mô tả hẹp mà phạm vi Tất cả, `admin.*`, quyền tốn LLM.
+"Xem thử": `GET /admin/users/{id}/preview` (cần `admin.permissions`, audit `permission.preview`) trả đúng
+câu trả lời `/auth/me` của người đó (`app/api/auth.me_out`); màn dựng menu bằng cùng hàm với thanh bên
+(`components/navItems.ts`), nên menu xem thử là menu thật. Thẻ "Chưa cấp cho ai ngoài admin" tính từ các
+bộ đang gán cho người hoặc team.
+
 ### 18.7 Nghiệm thu
 
 - Bước 1: `permissions-snapshot-diff` trước / sau không có ai mất hoặc bị thu hẹp quyền; mỗi quyền mới
