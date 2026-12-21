@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 69
+      "count": 71
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 71
+      "count": 73
     },
     {
       "role": "project_admin",
@@ -306,7 +306,39 @@
         },
         {
           "key": "review.rerun",
-          "label": "Chạy lại review (tốn ngân sách LLM)",
+          "label": "Chạy lại review lỗi, bị bỏ qua hoặc bị treo (tốn ngân sách LLM)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "review.new_round",
+          "label": "Review lại review đã xong thành vòng mới: kết quả cũ bị thay, điểm có thể đổi (tốn LLM)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "review.oversize",
+          "label": "Review thay đổi vượt giới hạn số dòng (tốn nhiều ngân sách LLM)",
           "scopes": [
             "project",
             "all"

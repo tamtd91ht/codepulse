@@ -734,6 +734,7 @@ class ReviewDetail(ReviewOut):
     web_url: str | None
     history: list[ReviewRound] = []  # every review of this MR / commit, oldest first
     can_rerun: bool = False  # a deliberate new round is possible (commit, or MR still open)
+    can_oversize: bool = False  # docs/specs/21 §18 review.oversize: past the line limit
     # docs/specs/22 §6: the score under each criteria set, the dự án's primary first.
     criteria_scores: list[CriteriaScoreOut] = []
     # docs/specs/27 §17: an MR review's Jira issues; None for a commit review.

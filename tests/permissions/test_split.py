@@ -26,7 +26,7 @@ def _migration(revision: str = "a1c5e7f9b3d2") -> ModuleType:
 
 
 # The migrations that split rights, oldest first (each copies its part of SPLIT_FROM).
-SPLITS = ("a1c5e7f9b3d2", "e8f0a2c4b6d1")
+SPLITS = ("a1c5e7f9b3d2", "e8f0a2c4b6d1", "fc9bc693eb89")
 
 
 def test_a_split_right_is_read_as_the_one_it_came_from() -> None:
@@ -115,3 +115,17 @@ def test_step_two_changes_only_what_was_approved() -> None:
         ("tester", "tests.export", None, "all"),
         ("tester", "tasks.delete", None, "own"),
     }
+
+
+def test_the_review_split_changes_no_builtin_set_but_adds_the_parts() -> None:
+    """fc9bc693eb89: each set holding review.rerun gets review.new_round and review.oversize."""
+    before = _migration("e8f0a2c4b6d1").BUILTIN
+    after = _migration("fc9bc693eb89").BUILTIN
+    parts = {k for k, _ in _migration("fc9bc693eb89").SPLIT}
+    for role, items in after.items():
+        assert {k: v for k, v in items.items() if k not in parts} == before[role], role
+        assert {k: items[k] for k in parts if k in items} == (
+            {k: before[role]["review.rerun"] for k in parts}
+            if "review.rerun" in before[role]
+            else {}
+        ), role

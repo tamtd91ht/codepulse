@@ -356,7 +356,7 @@ def _state(
     elif (
         review is not None
         and review.status == "done"
-        and may_rerun(principal, user_id, project.business_project_id)
+        and may_rerun(principal, user_id, project.business_project_id, "review.new_round")
     ):
         again = True  # pickable, as a new round: the page warns before it is sent
     elif review is not None and review.status in TAKEN:
@@ -625,9 +625,11 @@ def queue_commit(
         if existing.id is not None:
             outcome.review_ids[commit.sha] = existing.id
         return
-    if redo and not may_rerun(principal, author_user, project.business_project_id):
+    if redo and not may_rerun(
+        principal, author_user, project.business_project_id, "review.new_round"
+    ):
         outcome.skipped.append(
-            {"sha": commit.sha, "reason": "chỉ quản lý dự án hoặc admin được review lại"}
+            {"sha": commit.sha, "reason": "cần quyền review lại thành vòng mới (review.new_round)"}
         )
         return
     converter.commit(commit, only_if_missing=True)

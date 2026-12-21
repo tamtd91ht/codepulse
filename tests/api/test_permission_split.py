@@ -209,3 +209,38 @@ def test_each_part_of_the_task_setup_has_its_own_right(
     binh = as_user(world.binh)
     refused = client.put(f"{API}/tasks/spaces/{bp}", json={"key": "SPL"}, headers=binh)
     assert refused.status_code == 403 and "tasks.config" in refused.text
+
+
+def test_a_finished_review_and_one_past_the_line_limit_need_their_own_rights(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """§18, Review: review.rerun runs a failed one again; a finished one as a new round needs
+    review.new_round, one skipped as too large review.oversize."""
+    bp = world.project.business_project_id
+    assert bp is not None
+    grant(db_session, world.an, bp, "view")
+    db_session.commit()
+    _give(db_session, world.an.id, {"review.view": "all", "review.rerun": "all"})
+    an = as_user(world.an)
+    review = world.binh_review
+    url = f"{API}/reviews/{review.id}"
+
+    assert client.get(url, headers=an).json()["can_rerun"] is True  # failed
+    assert client.post(f"{url}/rerun", headers=an).status_code == 202
+
+    review.status, review.error = "skipped", "MR quá lớn: 9000 dòng"
+    db_session.commit()
+    detail = client.get(url, headers=an).json()
+    assert detail["can_rerun"] is True and detail["can_oversize"] is False
+    big = client.post(f"{url}/rerun", json={"ignore_loc_limit": True}, headers=an)
+    assert big.status_code == 403 and "review.oversize" in big.text
+
+    review.status, review.error = "done", None
+    db_session.commit()
+    assert client.get(url, headers=an).json()["can_rerun"] is False
+    again = client.post(f"{url}/rerun", json={"force": True}, headers=an)
+    assert again.status_code == 403 and "review.new_round" in again.text
+
+    _give(db_session, world.an.id, {"review.new_round": "all"})
+    assert client.get(url, headers=an).json()["can_rerun"] is True
+    assert client.post(f"{url}/rerun", json={"force": True}, headers=an).status_code == 202

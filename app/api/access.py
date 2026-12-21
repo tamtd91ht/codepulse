@@ -72,11 +72,18 @@ def may_request_review(principal: Principal, author_user_id: int | None, bp_id: 
     return principal.covers("review.request", None, bp_id)
 
 
-def may_rerun(principal: Principal, author_user_id: int | None, bp_id: int | None) -> bool:
-    """`review.rerun` (and "review again" from Yêu cầu review): it spends LLM budget, so its
-    scopes are "project" (a dự án one manages, the built-in Quản lý dự án) and "all"."""
+def may_rerun(
+    principal: Principal,
+    author_user_id: int | None,
+    bp_id: int | None,
+    key: str = "review.rerun",
+) -> bool:
+    """`review.rerun` (a failed, skipped or stuck review), `review.new_round` (a finished one
+    again, also "review again" from Yêu cầu review) or `review.oversize` (past the line limit),
+    docs/specs/21 §18: they spend LLM budget, so their scopes are "project" (a dự án one
+    manages, the built-in Quản lý dự án) and "all"."""
     # Not exempt for one's own work: a rerun spends the dự án's LLM budget (§8.2).
-    return principal.covers("review.rerun", None, bp_id)
+    return principal.covers(key, None, bp_id)
 
 
 def team_reach(principal: Principal, key: str) -> set[int]:

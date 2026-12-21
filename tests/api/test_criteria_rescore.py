@@ -287,9 +287,10 @@ def test_rereview_needs_the_rerun_right_and_one_run_at_a_time(
 
     setup(client, world, as_user, db_session)
     url = f"{API}/business-projects/{bp(world)}/criteria-rescore"
-    # Without review.rerun anywhere, criteria.assign alone does not re-review.
+    # Without review.new_round anywhere (docs/specs/21 §18), criteria.assign alone does not
+    # re-review.
     db_session.execute(
-        delete(PermissionSetItem).where(PermissionSetItem.permission == "review.rerun")
+        delete(PermissionSetItem).where(PermissionSetItem.permission == "review.new_round")
     )
     grant(db_session, world.manager, bp(world), "manage")
     db_session.flush()

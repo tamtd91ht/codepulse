@@ -6,7 +6,8 @@ the web (the review page, the in-app notification of a finished review) and back
 `request_review` follows the dashboard's "Yêu cầu review" rules exactly (the shared
 `app.api.routers.commits.queue_commit`): permission `review.request` over the author, a tracked
 repo with review on, no merge commit, no second review of a commit already reviewed or queued
-unless `again` (then `review.rerun`). On top, as for close requests (§8): every commit must
+unless `again` (then `review.new_round`, docs/specs/21 §18). On top, as for close requests
+(§8): every commit must
 already be on GitLab in that repo (the full SHA GitLab returns must start with what was sent),
 GitLab is asked with no DB transaction open and within a deadline, and a person may ask for at
 most `mcp_reviews_per_day` reviews in 24 hours through MCP (Admin > Cấu hình). Reviews it queues

@@ -823,8 +823,9 @@ class BotService:
         return may_request_review(me, None, self._bot.business_project_id)
 
     def _reruns(self, me: Principal) -> bool:
-        """`review.rerun` in the bot's dự án: a new round of finished work (again=1)."""
-        return may_rerun(me, None, self._bot.business_project_id)
+        """`review.new_round` in the bot's dự án: a new round of finished work (again=1,
+        docs/specs/21 §18)."""
+        return may_rerun(me, None, self._bot.business_project_id, "review.new_round")
 
     def _may_review_author(self, author_user_id: int | None, me: Principal, what: str) -> None:
         if may_request_review(me, author_user_id, self._bot.business_project_id):
@@ -851,7 +852,7 @@ class BotService:
         if isinstance(parsed, str):
             return esc(parsed)
         if parsed.again and not self._reruns(me):
-            # A new round re-rolls a score and spends budget: `review.rerun` only.
+            # A new round re-rolls a score and spends budget: `review.new_round` only.
             return "Bạn chưa có quyền chạy lại review (again=1) ở dự án này."
         if not self._limiter.allow(f"user:{me.user_id}"):
             return "Bạn gửi quá nhiều lệnh review trong 10 phút; thử lại sau ít phút."

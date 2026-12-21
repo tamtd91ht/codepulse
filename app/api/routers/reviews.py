@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Date, Select, exists, func, or_, select, tuple_
+from sqlalchemy import Date, Select, and_, exists, func, or_, select, tuple_
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -67,6 +67,7 @@ from app.models import (
     User,
 )
 from app.models.review import CHANGE_TIME_UNKNOWN
+from app.permissions.catalog import BY_KEY
 from app.review.rubric import RUBRIC_VERSION
 from app.review.service import TOO_LARGE
 from app.scoring.criteria_store import review_scores
@@ -340,26 +341,38 @@ def rerunnable_reviews(
         session.commit()
     # `may_rerun`: the dự án where review.rerun covers everyone's work (a "project" scope on
     # the dự án one manages, "all", or a set of that dự án, docs/specs/21 §13), from the sets.
-    managed = whole_projects(principal, "review.rerun")
-    if managed is not None and not managed:
+    # §18: review.new_round for a finished review, review.rerun for a failed / skipped one,
+    # each over its own dự án (None: every one).
+    rerun, again = (whole_projects(principal, k) for k in ("review.rerun", "review.new_round"))
+    if rerun is not None and not rerun and again is not None and not again:
         return {"ids": [], "done": 0, "truncated": False}
-    # _can_rerun and the manage check in SQL, so the scan stops after RERUNNABLE_MAX + 1 rows.
-    # Keep this a subset of _can_rerun (still checked per row): the list's can_rerun is the rule.
-    repos = select(Project.id).where(Project.tracked, Project.review_enabled.is_(True))
-    if managed is not None:
-        repos = repos.where(Project.business_project_id.in_(managed))
-    open_head = exists().where(
-        MergeRequest.id == Review.mr_id,
-        MergeRequest.project_id.in_(repos),
-        MergeRequest.state == "opened",
-        MergeRequest.head_sha == Review.reviewed_sha,
-    )
-    commit_in_repo = Review.commit_sha.in_(select(Commit.sha).where(Commit.project_id.in_(repos)))
+
+    def runnable_in(bps: set[int] | None) -> Any:
+        """Its target still in a tracked repo with review on, of these dự án (MR: open, at
+        this head). The SQL side of _can_rerun, so the scan stops after RERUNNABLE_MAX + 1."""
+        repos = select(Project.id).where(Project.tracked, Project.review_enabled.is_(True))
+        if bps is not None:
+            repos = repos.where(Project.business_project_id.in_(bps))
+        open_head = exists().where(
+            MergeRequest.id == Review.mr_id,
+            MergeRequest.project_id.in_(repos),
+            MergeRequest.state == "opened",
+            MergeRequest.head_sha == Review.reviewed_sha,
+        )
+        in_repo = Review.commit_sha.in_(select(Commit.sha).where(Commit.project_id.in_(repos)))
+        return or_(open_head, Review.mr_id.is_(None) & in_repo)
+
+    # A superset of the per-row check below (_can_rerun and _reruns), split by status so rows
+    # one may not run do not use up the RERUNNABLE_MAX window.
+    sides = []
+    if again is None or again:
+        sides.append(and_(Review.status == "done", runnable_in(again)))
+    if rerun is None or rerun:
+        sides.append(and_(Review.status.in_(("failed", "skipped")), runnable_in(rerun)))
     query = query.where(
-        Review.status.in_(("done", "failed", "skipped")),
         Review.superseded_by.is_(None),
         Review.rubric_version == RUBRIC_VERSION,
-        or_(open_head, Review.mr_id.is_(None) & commit_in_repo),
+        or_(*sides),
     )
     rows = session.scalars(
         query.order_by(Review.changed_at.desc(), Review.id.desc()).limit(RERUNNABLE_MAX + 1)
@@ -445,6 +458,11 @@ def get_review(
         "web_url": url,
         "history": _history(session, review),
         "can_rerun": _can_rerun(session, review, project) and _reruns(principal, review, project),
+        # §18: past the line limit (a review skipped as too large) needs review.oversize.
+        "can_oversize": review.status == "skipped"
+        and (review.error or "").startswith(TOO_LARGE)
+        and _can_rerun(session, review, project)
+        and _reruns(principal, review, project, "review.oversize"),
         # docs/specs/22 §5: who sees the review sees its criteria scores.
         "criteria_scores": review_scores(
             session, review.id, project.business_project_id if project else None
@@ -481,9 +499,20 @@ def _history(session: Session, review: Review) -> list[dict[str, Any]]:
     ]
 
 
-def _reruns(principal: Principal, review: Review, project: Project | None) -> bool:
+def _rerun_key(review: Review) -> str:
+    """docs/specs/21 §18: a finished review runs again as a new round (`review.new_round`, its
+    result replaced); a failed, skipped or stuck one in place (`review.rerun`)."""
+    return "review.new_round" if review.status == "done" else "review.rerun"
+
+
+def _reruns(
+    principal: Principal, review: Review, project: Project | None, key: str | None = None
+) -> bool:
     return may_rerun(
-        principal, review.author_user_id, project.business_project_id if project else None
+        principal,
+        review.author_user_id,
+        project.business_project_id if project else None,
+        key or _rerun_key(review),
     )
 
 
@@ -609,7 +638,12 @@ def _queue_rerun(
     Nothing is changed before every check passed, so a refused one leaves the review as it was."""
     repo = review_repo(session, review)
     if not _reruns(principal, review, repo):
-        raise HTTPException(403, "only a manager of this dự án or an admin can do this")
+        key = _rerun_key(review)
+        raise HTTPException(403, f"cần quyền “{BY_KEY[key].label}” ({key}) ở dự án này")
+    if ignore_loc_limit and not _reruns(principal, review, repo, "review.oversize"):
+        raise HTTPException(
+            403, f"cần quyền “{BY_KEY['review.oversize'].label}” (review.oversize) ở dự án này"
+        )
     stuck = review.status in ("queued", "running")
     if stuck:
         _check_stuck(session, queue, review)
@@ -617,6 +651,9 @@ def _queue_rerun(
         raise HTTPException(
             409, f"review is {review.status}; only failed or skipped can be re-run (force for done)"
         )
+    # Only a finished review runs as a new round: a stuck one that finishes before the worker
+    # takes this job must not become one under review.rerun (§18).
+    force = force and review.status == "done"
     if review.superseded_by is not None:
         raise HTTPException(409, "a newer round of this review exists already")
     if review.rubric_version != RUBRIC_VERSION:
@@ -686,6 +723,7 @@ def _queue_rerun(
         principal.user_id,
         "review.rerun",
         f"review:{review.id}",
+        right="review.oversize" if ignore_loc_limit else _rerun_key(review),
         force=force,
         ignore_loc_limit=ignore_loc_limit or None,
         loc=loc if ignore_loc_limit else None,

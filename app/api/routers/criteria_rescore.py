@@ -125,7 +125,7 @@ def preview(
         raise HTTPException(422, str(exc)) from None
     return {
         **result,
-        "may_rereview": principal.covers("review.rerun", None, bp_id),
+        "may_rereview": principal.covers("review.new_round", None, bp_id),
     }
 
 
@@ -140,8 +140,8 @@ def start(
 ) -> dict[str, Any]:
     _business(session, principal, bp_id)
     _may_assign(principal, bp_id)
-    if body.rereview_thin and not principal.covers("review.rerun", None, bp_id):
-        raise HTTPException(403, "review lại cần quyền chạy lại review trong dự án này")
+    if body.rereview_thin and not principal.covers("review.new_round", None, bp_id):
+        raise HTTPException(403, "review lại cần quyền review.new_round trong dự án này")
     scope, versions = _scope(session, settings, bp_id, body)
     if count_reviews(session, scope) > MAX_REVIEWS:
         raise HTTPException(

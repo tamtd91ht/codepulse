@@ -172,7 +172,7 @@ function RerunBar({
               : "Lần review này lỗi hoặc bị bỏ qua: chạy lại được."}
       </span>
       <span className="spacer" />
-      {review.can_rerun && tooLarge && (
+      {review.can_rerun && (review.can_oversize ?? true) && tooLarge && (
         <button
           type="button"
           className="primary ink"

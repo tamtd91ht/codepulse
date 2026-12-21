@@ -433,8 +433,9 @@ def commit_summaries(
                 "manual": bool(link.manual),
                 "linked_by": linkers.get(int(link.linked_by)) if link.linked_by else None,
                 "review": reviews.get(c.sha),
-                # "Review lại": the review's own rule (review.rerun, a dự án one manages).
-                "can_rerun": bool(reviews.get(c.sha)) and may_rerun(principal, None, bp),
+                # "Review lại" (always a new round): review.new_round on the dự án (§18).
+                "can_rerun": bool(reviews.get(c.sha))
+                and may_rerun(principal, None, bp, "review.new_round"),
             }
         )
     return out

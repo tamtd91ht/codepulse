@@ -545,6 +545,8 @@ export interface ReviewDetail extends Review {
   web_url: string | null;
   history: ReviewRound[];
   can_rerun: boolean;
+  /** docs/specs/21 §18 review.oversize: may run it again past the line limit. */
+  can_oversize?: boolean;
   /** docs/specs/22 §6: one score per criteria set of the review's dự án (absent before 22.2). */
   criteria_scores?: ReviewCriteriaScore[];
   /** docs/specs/27 §17: the Jira issues an MR names; null for a commit review. */
@@ -2516,7 +2518,7 @@ export interface JiraTaskCommit {
   /** Linked by hand on Task Jira (§20), and by whom. */
   manual?: boolean;
   linked_by?: string | null;
-  /** "Review lại" allowed (review.rerun on its dự án). */
+  /** "Review lại" allowed (review.new_round on its dự án, docs/specs/21 §18). */
   can_rerun?: boolean;
   review: JiraMrReview | null;
 }

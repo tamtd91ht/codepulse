@@ -742,6 +742,21 @@ sprint, gỡ liên kết git tự động, xoá hàng loạt, "Tình trạng b�
 quyền trên đang giữ ở dự án đó); tab ⚙ Cài đặt hiện khi có ít nhất một trong `config`, `automation`,
 `import`, mỗi mục chỉ hiện cho người có quyền của nó.
 
+#### 18.3.2 Review (2026-12-21, migration `fc9bc693eb89`)
+
+Kiểm kê: `review.view` (xem kết quả, Critical Board), `review.request` (yêu cầu review), `review.author`
+(gắn tác giả) mỗi quyền một loại việc, giữ nguyên. `review.rerun` gộp ba việc khác mức nên tách; phạm vi
+`project / all` như cũ, migration chép `review.rerun` sang hai quyền mới ở mọi bộ.
+
+| Quyền | Việc |
+|---|---|
+| `review.rerun` (hẹp lại) | Chạy lại review lỗi, bị bỏ qua, bị treo (khôi phục, kết quả chưa có) |
+| `review.new_round` | Review lại review đã xong thành vòng mới (kết quả cũ bị thay, điểm có thể đổi): nút "Review lại", chọn hàng loạt ở Kết quả review, "review lại" ở Yêu cầu review, MCP và bot Telegram (`again`), nút "Review lại" ở Task Jira, review lại kết quả sơ sài khi chấm lại theo bộ tiêu chí |
+| `review.oversize` | Chạy lại review bị bỏ qua vì vượt giới hạn số dòng, bỏ qua giới hạn (tốn nhiều LLM) |
+
+Danh sách "có thể chạy lại" và cờ `can_rerun` theo trạng thái: đã xong → `review.new_round`, còn lại →
+`review.rerun`; chi tiết review có thêm `can_oversize`.
+
 ### 18.4 Ẩn / hiện và kiểm ở server
 
 - Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403

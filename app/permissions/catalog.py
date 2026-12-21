@@ -132,7 +132,25 @@ CATALOG: tuple[Permission, ...] = (
         sensitive_from="team",
     ),
     _p("review.request", "Review", "Yêu cầu review commit/MR", "own project all"),
-    _p("review.rerun", "Review", "Chạy lại review (tốn ngân sách LLM)", "project all"),
+    _p(
+        "review.rerun",
+        "Review",
+        "Chạy lại review lỗi, bị bỏ qua hoặc bị treo (tốn ngân sách LLM)",
+        "project all",
+    ),
+    # §18 (2026-12-21): split off review.rerun.
+    _p(
+        "review.new_round",
+        "Review",
+        "Review lại review đã xong thành vòng mới: kết quả cũ bị thay, điểm có thể đổi (tốn LLM)",
+        "project all",
+    ),
+    _p(
+        "review.oversize",
+        "Review",
+        "Review thay đổi vượt giới hạn số dòng (tốn nhiều ngân sách LLM)",
+        "project all",
+    ),
     _p("review.author", "Review", "Gắn tác giả cho review", "project all"),
     _p("finding.close_request", "Đóng finding", "Gửi yêu cầu đóng finding của mình", "own"),
     _p(
@@ -613,6 +631,9 @@ SPLIT_FROM: dict[str, str] = {
     "tasks.versions": "tasks.manage",
     "tasks.automation": "tasks.manage",
     "tasks.import": "tasks.manage",
+    # Review (migration fc9bc693eb89).
+    "review.new_round": "review.rerun",
+    "review.oversize": "review.rerun",
 }
 
 # §18.6: what granting a right costs beyond the data it shows, for the admin screen.
@@ -628,6 +649,8 @@ NOTES: dict[str, tuple[str, ...]] = {
     "dispute.ai_check": (LLM,),
     "review.request": (LLM,),
     "review.rerun": (LLM,),
+    "review.new_round": (LLM,),
+    "review.oversize": (LLM,),
     "assistant.use": (LLM,),
     "tests.delete": (IRREVERSIBLE,),
     "tests.run_delete": (IRREVERSIBLE,),
@@ -844,6 +867,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "review.view": "project",
             "review.request": "project",
             "review.rerun": "project",
+            "review.new_round": "project",
+            "review.oversize": "project",
             "review.author": "project",
             "knowledge.edit": "project",
             "criteria.assign": "project",
@@ -921,6 +946,8 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "review.view": "all",
             "review.request": "all",
             "review.rerun": "all",
+            "review.new_round": "all",
+            "review.oversize": "all",
             "review.author": "all",
             "knowledge.edit": "all",
             "criteria.assign": "all",
