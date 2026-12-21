@@ -774,6 +774,18 @@ Tab "Chờ duyệt", số đếm và quyền thấy yêu cầu tính theo bất 
 `can_check`, `can_settle`, `can_override` (`can_decide` = có ít nhất một). Luật cứng §3 giữ nguyên:
 không ai xử lý yêu cầu về việc của chính mình. Lỗi 403 từ `require` nay ghi cả key quyền thiếu.
 
+#### 18.3.4 Khiếu nại (kiểm kê 2026-12-21: không tách)
+
+| Quyền | Endpoint | Việc |
+|---|---|---|
+| `dispute.raise` (own) | `POST /findings/{id}/dispute`, `PATCH /disputes/{id}`, `POST /disputes/{id}/withdraw` | Gửi, sửa / thêm phản biện, rút khiếu nại của mình |
+| `dispute.decide` | `POST /disputes/{id}/decide` | Chấp nhận hoặc từ chối (từ chối bắt buộc lý do) |
+| `dispute.ai_check` | `POST /disputes/{id}/ai-check` | Nhờ AI phân tích (tốn LLM) |
+
+Mỗi quyền một loại việc (việc của mình / duyệt / tốn LLM) nên không tách. Chấp nhận và từ chối cùng là
+"duyệt" một quyết định có / không về cùng một khiếu nại; tách hai nút đó ra sẽ cho phép chỉ một chiều
+quyết định, không giảm rủi ro. Xem danh sách cần `review.view` (mọi bộ có sẵn giữ `dispute.decide` đều có).
+
 ### 18.4 Ẩn / hiện và kiểm ở server
 
 - Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403
