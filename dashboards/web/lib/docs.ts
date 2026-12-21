@@ -69,6 +69,9 @@ export interface DocList {
   business_project_id: number;
   business_project: string;
   can_edit: boolean;
+  /** docs/specs/21 §18: docs.create, docs.ai over the dự án. */
+  can_create?: boolean;
+  can_ai?: boolean;
   docs: DocItem[];
   categories: CategoryCount[];
   coverage: number;
@@ -80,6 +83,8 @@ export interface DocProject {
   name: string;
   docs: number;
   can_edit: boolean;
+  /** docs/specs/21 §18: docs.create. */
+  can_create?: boolean;
 }
 
 export interface DocVersion {
@@ -119,6 +124,9 @@ export interface DocDetail extends DocItem {
   can_delete: boolean;
   /** docs.archive (docs/specs/21 §14). */
   can_archive?: boolean;
+  /** docs/specs/21 §18: docs.version (a file as a new version), docs.ai (AI from links). */
+  can_version?: boolean;
+  can_ai?: boolean;
   shared: DocSharedProject[];
   hidden_projects: number;
 }

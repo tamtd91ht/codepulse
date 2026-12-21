@@ -95,8 +95,7 @@ def _status_for(session: Session, principal: Principal, status_id: int) -> TestS
     row = session.get(TestStatus, status_id)
     if row is None or not tc.may_view(principal, row.business_project_id):
         raise HTTPException(404, "trạng thái không tồn tại")
-    if not tc.may_manage(principal, row.business_project_id):
-        raise HTTPException(403, "bạn không có quyền quản lý test run của dự án này")
+    tc.require(principal, "tests.config", row.business_project_id)  # docs/specs/21 §18
     return row
 
 
@@ -121,12 +120,14 @@ def list_statuses(
     principal: CurrentPrincipal, session: SessionDep, business_project_id: int
 ) -> StatusesOut:
     bp = tc.project_for(session, principal, business_project_id)
-    return StatusesOut(items=_outs(session, bp.id), can_edit=tc.may_manage(principal, bp.id))
+    return StatusesOut(
+        items=_outs(session, bp.id), can_edit=tc.may(principal, "tests.config", bp.id)
+    )
 
 
 @router.post("/testcases/statuses", response_model=StatusesOut, status_code=201)
 def create_status(body: StatusIn, principal: CurrentPrincipal, session: SessionDep) -> StatusesOut:
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.config")
     name = _name(body.name)
     key = (body.key or "").strip().lower() or tst.slug(name)
     if not key or not tst.KEY_RE.match(key):

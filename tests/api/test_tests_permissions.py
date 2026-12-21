@@ -110,7 +110,8 @@ def test_each_permission_gives_its_part(
         == 403
     )
 
-    # tests.edit: designs cases and shared steps, but runs are not theirs.
+    # tests.edit: designs cases, but runs are not theirs; shared steps are tests.shared_steps
+    # since docs/specs/21 §18.
     _give(db_session, world.an.id, {"tests.edit": "all"})
     assert (
         client.post(
@@ -118,15 +119,15 @@ def test_each_permission_gives_its_part(
         ).status_code
         == 201
     )
-    shared = client.post(
-        f"{API}/testcases/shared-steps",
-        json={
-            "business_project_id": bp,
-            "title": "Đăng nhập",
-            "steps": [{"content": "a", "expected": "b"}],
-        },
-        headers=an,
-    )
+    shared_in = {
+        "business_project_id": bp,
+        "title": "Đăng nhập",
+        "steps": [{"content": "a", "expected": "b"}],
+    }
+    shared = client.post(f"{API}/testcases/shared-steps", json=shared_in, headers=an)
+    assert shared.status_code == 403 and "tests.shared_steps" in shared.text
+    _give(db_session, world.an.id, {"tests.shared_steps": "all"})
+    shared = client.post(f"{API}/testcases/shared-steps", json=shared_in, headers=an)
     assert shared.status_code == 201, shared.text
     assert (
         client.post(
@@ -145,9 +146,18 @@ def test_each_permission_gives_its_part(
         == 403
     )
 
-    # tests.manage: runs, milestones, configurations.
+    # tests.manage: runs; milestones are tests.milestones since §18.
     _give(db_session, world.outsider.id, {"tests.manage": "all"})
     outsider = as_user(world.outsider)
+    assert (
+        client.post(
+            f"{API}/testcases/milestones",
+            json={"business_project_id": bp, "name": "R2"},
+            headers=outsider,
+        ).status_code
+        == 403
+    )
+    _give(db_session, world.outsider.id, {"tests.milestones": "all"})
     assert (
         client.post(
             f"{API}/testcases/milestones",

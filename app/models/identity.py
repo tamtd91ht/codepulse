@@ -39,6 +39,9 @@ class User(TimestampMixin, Base):
     # docs/specs/31 §21.0 (R2): a tester (as are members of a QA team). A role: since 21 §16 it
     # gives no permission set, the "Tester" set is given to the person or the team.
     is_tester: Mapped[bool] = mapped_column(server_default=false(), default=False)
+    # docs/specs/21 §18.5: a bot or service account (GitLab project / group bots, ghost, CI…),
+    # not a person: it gets no "Thành viên" set and the admin screens label it.
+    is_bot: Mapped[bool] = mapped_column(server_default=false(), default=False)
     # docs/specs/33 §14: the session tokens that count carry this number; an admin's
     # "sign out" adds one, and every token issued before it stops working.
     session_epoch: Mapped[int] = mapped_column(server_default="0", default=0)

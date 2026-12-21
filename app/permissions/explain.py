@@ -227,10 +227,15 @@ def _project_allowed(p: Principal, key: str, bp_id: int) -> bool:
         return approval.may_delete(p, bp_id)
     if key == "tests.approve":
         return approval.may_approve(p, bp_id)
+    if key in tc.PROJECT_RIGHTS:  # docs/specs/21 §18: the rights split off the ones above
+        return tc.may(p, key, bp_id)
     if p.holds_in(key, bp_id):
         return True
     if key in PROJECT_TEAM_KEYS:
         return p.covers_project(key, bp_id)
+    perm = BY_KEY.get(key)
+    if perm is not None and not perm.is_flag and key.startswith(("docs.", "docstudio.")):
+        return p.covers_project(key, bp_id)  # §18: over the whole dự án, as the endpoints read it
     return p.is_admin or key in p.perms
 
 

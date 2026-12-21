@@ -1,16 +1,20 @@
 """Migration f9b1d3e5a7c0 (docs/specs/30 §15.9): the five sample sets exist with their items, and
-splitting tests.delete / tests.approve off left nobody with less than before."""
+splitting tests.delete / tests.approve off left nobody with less than before; so did the split of
+docs/specs/21 §18 (migration a1c5e7f9b3d2)."""
 
 import pytest
 from sqlalchemy import Engine, bindparam, text
 
 pytestmark = pytest.mark.integration
 
-ALL = {"tests.view", "tests.edit", "tests.delete", "tests.approve", "tests.run", "tests.manage"}
+# docs/specs/21 §18 (migration a1c5e7f9b3d2): the rights split off tests.edit / tests.manage.
+EDIT = {"tests.edit", "tests.import", "tests.sections", "tests.shared_steps", "tests.ai"}
+MANAGE = {"tests.manage", "tests.run_delete", "tests.milestones", "tests.config", "tests.mr_ai"}
+ALL = {"tests.view", "tests.delete", "tests.approve", "tests.run"} | EDIT | MANAGE
 SAMPLES = {
     "Testcase - Admin dự án": ALL,
     "Testcase - Lead": ALL,
-    "Testcase - Tester": {"tests.view", "tests.edit", "tests.run"},
+    "Testcase - Tester": {"tests.view", "tests.run"} | EDIT,
     "Testcase - Developer": {"tests.view", "tests.run"},
     "Testcase - Guest": {"tests.view"},
 }

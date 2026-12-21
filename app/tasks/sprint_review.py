@@ -302,7 +302,9 @@ def review(
     committed = float(sprint.committed_points) if sprint.committed_points is not None else None
     done_points = round(sum(reports.points(t) for t in done), 1)
     can_retro = bool(
-        principal is not None and docs.may_view(principal, bp) and docs.may_edit(principal, bp)
+        principal is not None
+        and docs.may_view(principal, bp)
+        and docs.may(principal, "docs.create", bp)
     )
     out: dict[str, Any] = {
         "sprint": {

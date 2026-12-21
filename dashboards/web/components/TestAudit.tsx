@@ -146,7 +146,7 @@ export function AuditView({ projectId }: { projectId: number }) {
     }
   };
 
-  const mayExport = useCanIn("tests.export", projectId);
+  const mayExport = useCanIn("tests.export_audit", projectId);
   const exportHref = (format: "xlsx" | "csv") => `/api/v1/testcases/audit/export${qs({ ...params, format })}`;
   const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS) || term.trim() !== "";
   const toggle = (id: number) =>

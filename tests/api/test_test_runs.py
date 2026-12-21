@@ -376,7 +376,8 @@ def test_results_permissions_close_and_history(
     assert kept_test["case_id"] is None and kept_test["title"] == "Đăng xuất"
 
     # Export opens.
-    xlsx = client.get(f"{API}/testcases/runs/{run['id']}/export", headers=an)
+    # docs/specs/21 §18.5: members no longer export.
+    xlsx = client.get(f"{API}/testcases/runs/{run['id']}/export", headers=admin)
     assert xlsx.status_code == 200
     book = load_workbook(io.BytesIO(xlsx.content))
     ws = book.active

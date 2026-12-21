@@ -323,7 +323,10 @@ def test_mr_impact_and_release_list(
     assert {c["case"]["id"] for c in release["cases"]} == {by_jira["id"], by_glob["id"]}
     assert release["cases"][0]["reasons"][0].startswith("!7: ")
     sheet = client.get(
-        f"{API}/testcases/regression/export", params={"business_project_id": bp}, headers=an
+        # docs/specs/21 §18.5: members no longer export.
+        f"{API}/testcases/regression/export",
+        params={"business_project_id": bp},
+        headers=admin,
     )
     ws = load_workbook(io.BytesIO(sheet.content)).worksheets[0]
     assert "Lý do cần test lại" in [c.value for c in ws[1]] and ws.max_row == 3
@@ -659,7 +662,12 @@ def test_impact_analysis_is_tests_manage_alone(
     admin = as_user(world.admin)
     suite = _suite(client, admin, bp, "Thanh toán")
     _merged_mr(db_session, world, ["src/payment/refund.ts"])
-    give(db_session, world, world.binh, {"tests.view": "flag", "tests.manage": "all"})
+    give(
+        db_session,
+        world,
+        world.binh,
+        {"tests.view": "flag", "tests.manage": "all", "tests.mr_ai": "all"},
+    )
     binh = as_user(world.binh)
     made = client.post(
         f"{API}/testcases/ai",

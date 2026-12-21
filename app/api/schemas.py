@@ -381,6 +381,7 @@ class UserPatch(BaseModel):
     active: bool | None = None
     manage_all: bool | None = None  # manages every dự án without a grant (below admin)
     is_tester: bool | None = None  # a role (docs/specs/31 §21.0); gives no set since 21 §16
+    is_bot: bool | None = None  # docs/specs/21 §18.5: a bot / service account, not a person
 
 
 class AdminUserOut(UserOut):
@@ -388,6 +389,7 @@ class AdminUserOut(UserOut):
 
     manage_all: bool = False
     is_tester: bool = False
+    is_bot: bool = False
     is_admin: bool = False  # ADMIN_EMAILS: has every right already, manage_all does nothing
 
 

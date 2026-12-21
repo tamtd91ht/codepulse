@@ -593,7 +593,7 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
                   ]
                 : []),
               ...(editable ? [{ icon: "checkCircle" as const, label: "Đóng run", run: () => setDialog("close") }] : []),
-              ...(r.can_edit ? [{ icon: "remove" as const, label: "Xoá run", danger: true, run: () => setDialog("delete") }] : []),
+              ...((r.can_delete ?? r.can_edit) ? [{ icon: "remove" as const, label: "Xoá run", danger: true, run: () => setDialog("delete") }] : []),
             ]}
           />
         </div>

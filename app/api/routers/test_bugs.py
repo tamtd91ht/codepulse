@@ -229,7 +229,7 @@ def _settings_out(
         jira_configured=conn.configured,
         jira_write_enabled=conn.write_enabled,
         jira_base_url=conn.base_url or None,
-        can_edit=tc.may_manage(principal, row.business_project_id),
+        can_edit=tc.may(principal, "tests.config", row.business_project_id),
     )
 
 
@@ -695,7 +695,7 @@ def put_project_settings(
     settings: SettingsDep,
     box: BoxDep,
 ) -> ProjectSettingsOut:
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.config")
     row = session.get(TestProjectSettings, bp.id)
     if row is None:
         row = bugs.project_settings(session, bp.id)

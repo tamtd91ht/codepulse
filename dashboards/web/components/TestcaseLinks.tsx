@@ -274,7 +274,7 @@ const TRACE_PAGE = 100;
 
 /** "Ma trận truy vết": Jira issue → testcase → latest result → bug, with filters and CSV. */
 export function TraceView({ projectId, canEdit, onAsked }: { projectId: number; canEdit: boolean; onAsked?: (run: AiRun) => void }) {
-  const mayExport = useCanIn("tests.export", projectId);
+  const mayExport = useCanIn("tests.export_audit", projectId); // docs/specs/21 §18
   const suiteList = useApi<Suite[]>(canEdit ? `/testcases/suites?business_project_id=${projectId}` : null);
   const suites = (suiteList.data ?? []).filter((s) => s.can_edit);
   const [q, setQ] = useState("");

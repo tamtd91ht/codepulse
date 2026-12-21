@@ -28,6 +28,7 @@ from app.models import (
     ProjectDocumentLink,
     ProjectDocumentVersion,
 )
+from app.permissions.catalog import BY_KEY
 
 MAX_FILE_MB = 20
 MAX_BODY_CHARS = 400_000
@@ -89,6 +90,18 @@ def may_edit(principal: Principal, bp_id: int | None) -> bool:
     return principal.covers_project("docs.edit", bp_id)
 
 
+def may(principal: Principal, key: str, bp_id: int | None) -> bool:
+    """docs/specs/21 §18: a right split off docs.edit (docs.create, docs.version, docs.ai) over
+    dự án `bp_id`, read as docs.edit is."""
+    return principal.can("docs.view") and principal.covers_project(key, bp_id)
+
+
+def denied(key: str) -> HTTPException:
+    perm = BY_KEY.get(key)
+    what = perm.label[0].lower() + perm.label[1:] if perm else key
+    return HTTPException(403, f"bạn không có quyền {what} ({key}) ở dự án này")
+
+
 def may_archive(principal: Principal, bp_id: int | None) -> bool:
     """docs/specs/21 §14: archiving and bringing back, a right apart from editing."""
     return principal.can("docs.view") and principal.covers_project("docs.archive", bp_id)
@@ -105,13 +118,21 @@ def viewable_projects(session: Session, principal: Principal) -> list[BusinessPr
 
 
 def project_for(
-    session: Session, principal: Principal, bp_id: int, edit: bool = False
+    session: Session,
+    principal: Principal,
+    bp_id: int,
+    edit: bool = False,
+    *,
+    need: str | None = None,
 ) -> BusinessProject:
+    """The dự án, 404 when unseen; 403 without docs.edit (`edit`) or `need` (§18) there."""
     bp = session.get(BusinessProject, bp_id)
     if bp is None or not may_view(principal, bp.id):
         raise HTTPException(404, "dự án not found")
     if edit and not may_edit(principal, bp.id):
         raise HTTPException(403, "bạn không có quyền sửa tài liệu của dự án này")
+    if need is not None and not may(principal, need, bp.id):
+        raise denied(need)
     return bp
 
 
@@ -166,6 +187,11 @@ def may_edit_doc(session: Session, principal: Principal, doc: ProjectDocument) -
     return any(may_edit(principal, bp) for bp in projects_of(session, doc))
 
 
+def may_doc(session: Session, principal: Principal, key: str, doc: ProjectDocument) -> bool:
+    """§18: `key` in any of the document's dự án (as `may_edit_doc` reads docs.edit)."""
+    return any(may(principal, key, bp) for bp in projects_of(session, doc))
+
+
 def may_archive_doc(session: Session, principal: Principal, doc: ProjectDocument) -> bool:
     return any(may_archive(principal, bp) for bp in projects_of(session, doc))
 
@@ -178,13 +204,20 @@ def may_delete_doc(principal: Principal, doc: ProjectDocument) -> bool:
 
 
 def document_for(
-    session: Session, principal: Principal, doc_id: int, edit: bool = False
+    session: Session,
+    principal: Principal,
+    doc_id: int,
+    edit: bool = False,
+    *,
+    need: str | None = None,
 ) -> ProjectDocument:
     doc = session.get(ProjectDocument, doc_id)
     if doc is None or not may_view_doc(session, principal, doc):
         raise HTTPException(404, "document not found")
     if edit and not may_edit_doc(session, principal, doc):
         raise HTTPException(403, "bạn không có quyền sửa tài liệu của dự án này")
+    if need is not None and not may_doc(session, principal, need, doc):
+        raise denied(need)
     return doc
 
 

@@ -27,6 +27,7 @@ export function ProfileDrawer({ userId, onClose, onChanged }: { userId: number; 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [tester, setTester] = useState(false);
+  const [bot, setBot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -39,6 +40,7 @@ export function ProfileDrawer({ userId, onClose, onChanged }: { userId: number; 
       setName(person.full_name ?? "");
       setEmail(person.primary_email ?? "");
       setTester(!!person.is_tester);
+      setBot(!!person.is_bot);
     }
   }, [person]);
 
@@ -53,7 +55,8 @@ export function ProfileDrawer({ userId, onClose, onChanged }: { userId: number; 
 
   const emailChanged = !!person && email.trim().toLowerCase() !== (person.primary_email ?? "").toLowerCase();
   const testerChanged = !!person && tester !== !!person.is_tester;
-  const dirty = !!person && (name.trim() !== (person.full_name ?? "") || emailChanged || testerChanged);
+  const botChanged = !!person && bot !== !!person.is_bot;
+  const dirty = !!person && (name.trim() !== (person.full_name ?? "") || emailChanged || testerChanged || botChanged);
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -65,16 +68,19 @@ export function ProfileDrawer({ userId, onClose, onChanged }: { userId: number; 
       )
     )
       return;
+    if (botChanged && bot && !window.confirm(`Đánh dấu "${person.full_name ?? person.primary_email}" là tài khoản bot? Tài khoản bị gỡ bộ quyền "Thành viên".`)) return;
     setBusy(true);
     try {
       const body: Record<string, string | boolean> = {};
       if (name.trim() !== (person.full_name ?? "")) body.full_name = name.trim();
       if (emailChanged) body.primary_email = email.trim();
       if (testerChanged) body.is_tester = tester;
+      if (botChanged) body.is_bot = bot;
       const saved = await api.patch<Person>(`/users/${person.id}`, body);
       setName(saved.full_name ?? "");
       setEmail(saved.primary_email ?? "");
       setTester(!!saved.is_tester);
+      setBot(!!saved.is_bot);
       await done("Đã lưu hồ sơ.", saved);
     } catch (err) {
       fail(err);
@@ -138,6 +144,7 @@ export function ProfileDrawer({ userId, onClose, onChanged }: { userId: number; 
                 {person.is_admin && <> · Admin</>}
                 {person.manage_all && <> · Quản lý tổng</>}
                 {person.is_tester && <> · Tester</>}
+                {person.is_bot && <> · Bot</>}
               </div>
               <div className="toolbar" style={{ marginTop: 8 }}>
                 <input
@@ -191,6 +198,12 @@ export function ProfileDrawer({ userId, onClose, onChanged }: { userId: number; 
               >
                 <input type="checkbox" checked={tester} onChange={(e) => setTester(e.target.checked)} />
                 Tester
+              </label>
+            )}
+            {me?.is_admin && !person.is_admin && (
+              <label className="inline-check" title="Tài khoản bot / dịch vụ (bot của project GitLab, ghost, CI…), không phải người: không nhận bộ quyền Thành viên.">
+                <input type="checkbox" checked={bot} onChange={(e) => setBot(e.target.checked)} />
+                Tài khoản bot
               </label>
             )}
             {emailChanged && (

@@ -86,6 +86,8 @@ class ProjectRights(BaseModel):
     name: str
     can_use: bool
     can_approve: bool
+    # docs/specs/21 §18: every DocStudio right held over this dự án (docstudio.generate…).
+    rights: list[str] = []
     version: int | None
     item_count: int
 
@@ -597,22 +599,23 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
             }
             for c in comments
         ],
-        can_edit=doc.status in ("draft", "approved") and ds.may_use(principal, bp),
-        can_approve=doc.status == "draft" and ds.may_approve(principal, bp),
+        can_edit=doc.status in ("draft", "approved") and ds.may(principal, "docstudio.draft", bp),
+        can_approve=doc.status == "draft" and ds.may(principal, "docstudio.doc_approve", bp),
         can_push=doc.kind == "testcases"
         and doc.status == "approved"
         and not doc.case_ids
-        and ds.may_approve(principal, bp)
+        and ds.may(principal, "docstudio.push_tests", bp)
         and tc.may_edit(principal, bp),
         can_mr=doc.kind == "automation"
         and doc.status == "approved"
         and not doc.mr_url
-        and ds.may_approve(principal, bp),
-        can_regenerate=doc.status in ("draft", "approved", "failed") and ds.may_use(principal, bp),
-        can_discard=ds.may_use(principal, bp)
+        and ds.may(principal, "docstudio.mr", bp),
+        can_regenerate=doc.status in ("draft", "approved", "failed")
+        and ds.may(principal, _generate_right(doc.kind), bp),
+        can_discard=ds.may(principal, "docstudio.draft", bp)
         and doc.status != "discarded"
         and not _in_progress(doc)
-        and (doc.status != "approved" or ds.may_approve(principal, bp)),
+        and (doc.status != "approved" or ds.may(principal, "docstudio.doc_approve", bp)),
         model=doc.model,
         cost_usd=float(doc.cost_usd) if doc.cost_usd is not None else None,
     )
@@ -651,6 +654,7 @@ def projects(principal: CurrentPrincipal, session: SessionDep) -> ProjectsOut:
                 name=bp.name,
                 can_use=ds.may_use(principal, bp.id),
                 can_approve=ds.may_approve(principal, bp.id),
+                rights=ds.rights_in(principal, bp.id),
                 version=heads.get(bp.id, (None, 0))[0],
                 item_count=heads.get(bp.id, (None, 0))[1],
             )
@@ -740,7 +744,7 @@ def rollback(
     bp_id: int, body: RollbackIn, principal: CurrentPrincipal, session: SessionDep
 ) -> VersionOut:
     """§3: a rollback is a new version holding an older one's items (history kept)."""
-    ds.project_for(session, principal, bp_id, approve=True)
+    ds.project_for(session, principal, bp_id, need="docstudio.rollback")
     ds.lock(session, bp_id)
     old = kb.version(session, bp_id, body.version)
     if old is None:
@@ -1400,6 +1404,12 @@ def _start_automation(
         raise HTTPException(503, "the job queue is not reachable") from None
 
 
+def _generate_right(kind: str) -> str:
+    """docs/specs/21 §18: writing a BRD / SRS is docstudio.generate; test cases and automation
+    scripts docstudio.generate_tests."""
+    return "docstudio.generate" if kind in ("brd", "srs") else "docstudio.generate_tests"
+
+
 @router.post("/docstudio/{bp_id}/docs", response_model=DocOut, status_code=201)
 def create_doc(
     bp_id: int,
@@ -1410,7 +1420,9 @@ def create_doc(
     queue: QueueDep,
     command_queue: CommandQueueDep,
 ) -> DocOut:
-    ds.project_for(session, principal, bp_id, use=True)
+    # docs/specs/21 §18: BRD / SRS are docstudio.generate, test cases and scripts
+    # docstudio.generate_tests.
+    ds.project_for(session, principal, bp_id, need=_generate_right(body.kind))
     items = kb.current_items(session, bp_id)
     keys = kb.by_key(items)
     scope = list(dict.fromkeys(k for k in body.scope if k in keys))
@@ -1500,8 +1512,8 @@ def get_doc(
 def _editable(session: Session, principal: Principal, doc_id: int) -> BizDoc:
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
-    if not ds.may_use(principal, doc.business_project_id):
-        raise HTTPException(403, "bạn không có quyền dùng DocStudio ở dự án này")
+    if not ds.may(principal, "docstudio.draft", doc.business_project_id):
+        raise ds.denied("docstudio.draft")
     return doc
 
 
@@ -1581,7 +1593,9 @@ def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -
     """A draft or a failed run is dropped (kept as `discarded`, never deleted); an approved
     document needs the approver."""
     doc = _editable(session, principal, doc_id)
-    if doc.status == "approved" and not ds.may_approve(principal, doc.business_project_id):
+    if doc.status == "approved" and not ds.may(
+        principal, "docstudio.doc_approve", doc.business_project_id
+    ):
         raise HTTPException(403, "tài liệu đã duyệt: cần người duyệt để bỏ")
     if _in_progress(doc):
         raise HTTPException(409, "tài liệu đang được sinh; đợi xong rồi bỏ")
@@ -1610,8 +1624,8 @@ def approve_doc(
     """The approver approves what they read: a change since (`content_hash`) is refused."""
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
-    if not ds.may_approve(principal, doc.business_project_id):
-        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if not ds.may(principal, "docstudio.doc_approve", doc.business_project_id):
+        raise ds.denied("docstudio.doc_approve")
     if doc.status != "draft":
         raise HTTPException(409, "chỉ duyệt được bản nháp")
     if body.content_hash != content_hash(doc):
@@ -1665,7 +1679,9 @@ def comment_doc(
 ) -> DocOut:
     doc = _doc_for(session, principal, doc_id)
     bp = doc.business_project_id
-    if not (ds.may_use(principal, bp) or ds.may_approve(principal, bp)):
+    if not (
+        ds.may(principal, "docstudio.draft", bp) or ds.may(principal, "docstudio.doc_approve", bp)
+    ):
         raise HTTPException(403, "bạn không có quyền góp ý tài liệu này")
     session.add(BizDocComment(doc_id=doc.id, user_id=principal.user_id, body=body.body.strip()))
     session.commit()
@@ -1736,8 +1752,8 @@ def push_testcases(
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
     bp = doc.business_project_id
-    if not ds.may_approve(principal, bp):
-        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if not ds.may(principal, "docstudio.push_tests", bp):
+        raise ds.denied("docstudio.push_tests")
     if doc.kind != "testcases" or doc.status != "approved":
         raise HTTPException(409, "chỉ đưa được bộ test case đã duyệt")
     if doc.case_ids:
@@ -1817,8 +1833,8 @@ def merge_request(
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
     bp = doc.business_project_id
-    if not ds.may_approve(principal, bp):
-        raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if not ds.may(principal, "docstudio.mr", bp):
+        raise ds.denied("docstudio.mr")
     if doc.kind != "automation" or doc.status != "approved":
         raise HTTPException(409, "chỉ tạo MR được cho script automation đã duyệt")
     if doc.mr_url:

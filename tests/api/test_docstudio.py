@@ -143,7 +143,17 @@ def approve_all(
 def qa(db_session: Session, world: World) -> Any:
     bp = world.project.business_project_id
     grant(db_session, world.an, bp)
-    give(db_session, world.an, {"docstudio.use": "all"})
+    # docstudio.use as it was before docs/specs/21 §18 split generating and drafts off it.
+    give(
+        db_session,
+        world.an,
+        {
+            "docstudio.use": "all",
+            "docstudio.generate": "all",
+            "docstudio.generate_tests": "all",
+            "docstudio.draft": "all",
+        },
+    )
     return world.an
 
 

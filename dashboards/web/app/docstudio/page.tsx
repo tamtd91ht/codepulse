@@ -46,6 +46,8 @@ import {
   type Template,
   type Trace,
   type TraceCell,
+  generateRight,
+  studioHolds,
 } from "@/lib/docstudio";
 import { dateTime } from "@/lib/format";
 
@@ -265,7 +267,7 @@ function KbTab({ project }: { project: StudioProject }) {
                             So với bản trước
                           </button>
                         )}
-                        {i > 0 && project.can_approve && (
+                        {i > 0 && studioHolds(project, "docstudio.rollback") && (
                           <button type="button" className="ghost sm" disabled={busy} onClick={() => rollback(v.number)}>
                             Rollback
                           </button>
@@ -848,7 +850,9 @@ function ProposalRow({
 function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBrief[]; onMade: (id: number) => void }) {
   const kb = useApi<Kb>(`/docstudio/${project.id}/kb`);
   const targets = useApi<Target[]>(`/docstudio/targets?business_project_id=${project.id}`);
-  const [kind, setKind] = useState<DocKind>("brd");
+  // docs/specs/21 §18: only the kinds this person may generate.
+  const kinds = (Object.keys(DOC_KIND) as DocKind[]).filter((k) => studioHolds(project, generateRight(k)));
+  const [kind, setKind] = useState<DocKind>(kinds[0] ?? "brd");
   const [scope, setScope] = useState<string[]>([]);
   const [parent, setParent] = useState<number | null>(null);
   const [target, setTarget] = useState<number | null>(null);
@@ -900,7 +904,7 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
             setKind(k);
             setParent(null);
           }}
-          options={(Object.keys(DOC_KIND) as DocKind[]).map((k) => ({ value: k, label: DOC_KIND[k] }))}
+          options={kinds.map((k) => ({ value: k, label: DOC_KIND[k] }))}
         />
         {kind !== "automation" && (
           <label className="adm-field">
@@ -977,7 +981,7 @@ function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: 
   const [open, setOpen] = useState<number | null>(initialDoc);
   return (
     <>
-      {project.can_use && (
+      {(studioHolds(project, "docstudio.generate") || studioHolds(project, "docstudio.generate_tests")) && (
         <NewDoc
           project={project}
           docs={docs.data ?? []}

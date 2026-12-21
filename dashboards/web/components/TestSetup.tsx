@@ -398,12 +398,13 @@ function Configurations({ projectId, canEdit }: { projectId: number; canEdit: bo
   );
 }
 
-export function SetupTab({ projectId, canEdit, canManage }: { projectId: number; canEdit: boolean; canManage: boolean }) {
+/** docs/specs/21 §18: shared steps are tests.shared_steps, the rest tests.config. */
+export function SetupTab({ projectId, canSharedSteps, canConfig }: { projectId: number; canSharedSteps: boolean; canConfig: boolean }) {
   return (
     <div className="tr-tab">
-      <SharedSteps projectId={projectId} canEdit={canEdit} />
-      <Configurations projectId={projectId} canEdit={canManage} />
-      <FieldsCard projectId={projectId} canEdit={canManage} />
+      <SharedSteps projectId={projectId} canEdit={canSharedSteps} />
+      <Configurations projectId={projectId} canEdit={canConfig} />
+      <FieldsCard projectId={projectId} canEdit={canConfig} />
       <ResultStatusesCard projectId={projectId} />
       <ProjectSettingsCard projectId={projectId} />
     </div>

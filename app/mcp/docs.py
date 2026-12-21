@@ -770,7 +770,7 @@ def create_doc_work(
             "invalid_argument", f"category là một trong: {', '.join(DOC_CATEGORIES)}"
         )
     bp = resolve_project(session, caller, project)
-    docs.project_for(session, caller.principal, bp.id, edit=True)
+    docs.project_for(session, caller.principal, bp.id, need="docs.create")
     others = [resolve_project(session, caller, p).id for p in (also_projects or [])[:50]]
     doc, linked = docs.new_document(
         session,

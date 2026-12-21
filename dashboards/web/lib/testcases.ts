@@ -28,6 +28,27 @@ export interface TcProject {
   can_delete?: boolean;
   /** §15.9 tests.approve (absent on older servers: tests.manage decides). */
   can_approve?: boolean;
+  /** docs/specs/21 §18: every Testcase right held over this dự án (tests.import, tests.config…). */
+  rights?: string[];
+}
+
+/** docs/specs/21 §18: the right each split one was part of, for a server without `rights`. */
+const SPLIT_FROM: Record<string, "can_edit" | "can_manage"> = {
+  "tests.import": "can_edit",
+  "tests.sections": "can_edit",
+  "tests.shared_steps": "can_edit",
+  "tests.ai": "can_edit",
+  "tests.run_delete": "can_manage",
+  "tests.milestones": "can_manage",
+  "tests.config": "can_manage",
+  "tests.mr_ai": "can_manage",
+};
+
+/** Holds the Testcase right `key` over the dự án of `p`: a button shows only then (§18.4). */
+export function holds(p: TcProject, key: string): boolean {
+  if (p.rights) return p.rights.includes(key);
+  const parent = SPLIT_FROM[key];
+  return parent ? p[parent] : false;
 }
 
 export interface Suite {

@@ -22,7 +22,7 @@
       "role": "member",
       "name": "Thành viên",
       "description": "Mọi người đang hoạt động: việc của chính mình.",
-      "count": 36
+      "count": 35
     },
     {
       "role": "lead",
@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 39
+      "count": 65
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 41
+      "count": 67
     },
     {
       "role": "project_admin",
@@ -58,7 +58,7 @@
       "role": "tester",
       "name": "Tester",
       "description": "Người có cờ tester hoặc ở team QA: viết và chạy testcase, báo bug thành task.",
-      "count": 15
+      "count": 27
     }
   ],
   "groups": [
@@ -369,7 +369,9 @@
           "project_set": true,
           "defaults": {
             "lead": "team",
-            "manager": "team"
+            "manager": "team",
+            "project_manager": "project",
+            "manage_all": "all"
           }
         },
         {
@@ -399,7 +401,10 @@
           "sensitive_from": null,
           "managed_team": false,
           "project_set": false,
-          "defaults": {}
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
         }
       ]
     },
@@ -433,7 +438,9 @@
           "managed_team": false,
           "project_set": true,
           "defaults": {
-            "lead": "team"
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
           }
         },
         {
@@ -449,7 +456,9 @@
           "managed_team": false,
           "project_set": true,
           "defaults": {
-            "lead": "team"
+            "lead": "team",
+            "project_manager": "project",
+            "manage_all": "all"
           }
         }
       ]
@@ -721,7 +730,55 @@
         },
         {
           "key": "docs.edit",
-          "label": "Thêm, sửa, tải phiên bản mới tài liệu dự án",
+          "label": "Sửa nội dung, thông tin tài liệu; khôi phục phiên bản; chia sẻ cho dự án khác",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docs.create",
+          "label": "Thêm tài liệu mới (soạn hoặc tải file)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docs.version",
+          "label": "Tải file làm phiên bản mới của tài liệu",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docs.ai",
+          "label": "Tổng hợp tài liệu từ link bằng AI",
           "scopes": [
             "project",
             "all"
@@ -757,8 +814,74 @@
       "name": "DocStudio",
       "permissions": [
         {
+          "key": "docstudio.view",
+          "label": "Xem kho nghiệp vụ và tài liệu đã sinh",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {
+            "member": "flag",
+            "project_manager": "flag",
+            "manage_all": "flag",
+            "tester": "flag"
+          }
+        },
+        {
           "key": "docstudio.use",
-          "label": "Import nghiệp vụ, sinh BRD / SRS / test case / script automation, sửa bản nháp",
+          "label": "Import nghiệp vụ: tải nguồn, ảnh; sửa, gửi duyệt, huỷ bản import của mình",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.generate",
+          "label": "Sinh BRD / SRS",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.generate_tests",
+          "label": "Sinh bộ test case và script automation",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.draft",
+          "label": "Sửa, bình luận, huỷ bản nháp tài liệu",
           "scopes": [
             "project",
             "all"
@@ -775,7 +898,71 @@
         },
         {
           "key": "docstudio.approve",
-          "label": "Duyệt nghiệp vụ vào kho, rollback kho, duyệt tài liệu, đưa test case vào Testcase, tạo MR",
+          "label": "Duyệt / trả lại nghiệp vụ vào kho; sửa bản import của người khác",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docstudio.doc_approve",
+          "label": "Duyệt tài liệu đã sinh; huỷ tài liệu đã duyệt",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docstudio.rollback",
+          "label": "Rollback kho nghiệp vụ về phiên bản cũ",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docstudio.push_tests",
+          "label": "Đưa bộ test case đã duyệt vào Testcase",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docstudio.mr",
+          "label": "Tạo merge request script automation",
           "scopes": [
             "project",
             "all"
@@ -821,7 +1008,79 @@
         },
         {
           "key": "tests.edit",
-          "label": "Thiết kế testcase: thêm, sửa, nhập, thư mục, bước dùng chung, AI sinh / rà soát",
+          "label": "Thêm, sửa testcase và bộ testcase; chia sẻ bộ cho dự án khác",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.import",
+          "label": "Nhập testcase từ Excel / CSV / file .feature",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.sections",
+          "label": "Tạo, sửa, chuyển thư mục testcase",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.shared_steps",
+          "label": "Thêm, sửa, xoá bước dùng chung",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.ai",
+          "label": "AI sinh / rà soát testcase",
           "scopes": [
             "team",
             "project",
@@ -892,7 +1151,77 @@
         },
         {
           "key": "tests.manage",
-          "label": "Tạo, sửa, đóng, xoá test run / test plan, milestone, cấu hình; phân tích MR bằng AI",
+          "label": "Tạo, sửa, đóng test run / test plan; baseline; nhập kết quả CI; lịch gửi báo cáo",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.run_delete",
+          "label": "Xoá test run / test plan",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.milestones",
+          "label": "Thêm, sửa, xoá milestone",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.config",
+          "label": "Cấu hình module của dự án: trường tuỳ biến, trạng thái kết quả, cấu hình môi trường, cài đặt dự án",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.mr_ai",
+          "label": "Phân tích ảnh hưởng của merge request bằng AI",
           "scopes": [
             "team",
             "project",
@@ -909,7 +1238,7 @@
         },
         {
           "key": "tests.export",
-          "label": "Xuất testcase, test run, báo cáo test, truy vết, nhật ký thay đổi (Excel / CSV)",
+          "label": "Xuất testcase, test run, báo cáo test (Excel / CSV)",
           "scopes": [
             "project",
             "all"
@@ -919,7 +1248,25 @@
           "managed_team": false,
           "project_set": true,
           "defaults": {
-            "member": "all"
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.export_audit",
+          "label": "Xuất truy vết và nhật ký thay đổi testcase",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
           }
         }
       ]
@@ -1035,7 +1382,8 @@
           "project_set": true,
           "defaults": {
             "project_manager": "project",
-            "manage_all": "all"
+            "manage_all": "all",
+            "tester": "own"
           }
         },
         {
@@ -1174,7 +1522,8 @@
           "managed_team": false,
           "project_set": true,
           "defaults": {
-            "member": "all"
+            "project_manager": "project",
+            "manage_all": "all"
           }
         },
         {

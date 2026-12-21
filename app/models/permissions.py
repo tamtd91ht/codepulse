@@ -116,7 +116,10 @@ class TeamPermissionSet(TimestampMixin, Base):
 @event.listens_for(User, "after_insert")
 def _give_member_set(_mapper: Any, connection: Connection, target: User) -> None:
     """docs/specs/21 §16: a new account starts with the "Thành viên" set, given like any set
-    (so it can be taken away); whichever code path makes the account."""
+    (so it can be taken away); whichever code path makes the account. A bot account gets none
+    (§18.5)."""
+    if target.is_bot:
+        return
     connection.execute(
         insert(UserPermissionSet).from_select(
             ["user_id", "set_id"],

@@ -97,8 +97,7 @@ def _field_for(session: Session, principal: Principal, field_id: int) -> TestFie
     row = session.get(TestField, field_id)
     if row is None or not tc.may_view(principal, row.business_project_id):
         raise HTTPException(404, "trường không tồn tại")
-    if not tc.may_manage(principal, row.business_project_id):
-        raise HTTPException(403, "bạn không có quyền quản lý trường tuỳ biến của dự án này")
+    tc.require(principal, "tests.config", row.business_project_id)  # docs/specs/21 §18
     return row
 
 
@@ -151,7 +150,7 @@ def list_fields(
 
 @router.post("/testcases/fields", response_model=FieldOut, status_code=201)
 def create_field(body: FieldIn, principal: CurrentPrincipal, session: SessionDep) -> FieldOut:
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.config")
     existing = tf.rows(session, bp.id, body.entity, archived=None)
     if len(existing) >= tf.FIELDS_MAX:
         raise HTTPException(422, f"một dự án có tối đa {tf.FIELDS_MAX} trường cho mỗi loại")
@@ -261,7 +260,7 @@ def restore_field(field_id: int, principal: CurrentPrincipal, session: SessionDe
 @router.put("/testcases/fields/order", response_model=list[FieldOut])
 def order_fields(body: OrderIn, principal: CurrentPrincipal, session: SessionDep) -> list[FieldOut]:
     """`ids` first in that order, the fields not listed after them as they were."""
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.config")
     rows = tf.rows(session, bp.id, body.entity, archived=None)
     by_id = {r.id: r for r in rows}
     wanted = list(dict.fromkeys(body.ids))

@@ -198,24 +198,51 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "docs.edit",
         "Tài liệu dự án",
-        "Thêm, sửa, tải phiên bản mới tài liệu dự án",
+        "Sửa nội dung, thông tin tài liệu; khôi phục phiên bản; chia sẻ cho dự án khác",
         "project all",
     ),
+    # §18: the parts of the old docs.edit with a risk of their own.
+    _p("docs.create", "Tài liệu dự án", "Thêm tài liệu mới (soạn hoặc tải file)", "project all"),
+    _p("docs.version", "Tài liệu dự án", "Tải file làm phiên bản mới của tài liệu", "project all"),
+    _p("docs.ai", "Tài liệu dự án", "Tổng hợp tài liệu từ link bằng AI", "project all"),
     # §14: taking a document out of everyone's list (and bringing it back) is its own right.
     _p("docs.archive", "Tài liệu dự án", "Lưu trữ / khôi phục tài liệu dự án", "project all"),
     # docs/specs/35 §2: DocStudio. QA imports and generates; Lead / BA approve; admin sets up.
+    _p("docstudio.view", "DocStudio", "Xem kho nghiệp vụ và tài liệu đã sinh"),
     _p(
         "docstudio.use",
         "DocStudio",
-        "Import nghiệp vụ, sinh BRD / SRS / test case / script automation, sửa bản nháp",
+        "Import nghiệp vụ: tải nguồn, ảnh; sửa, gửi duyệt, huỷ bản import của mình",
         "project all",
     ),
+    _p("docstudio.generate", "DocStudio", "Sinh BRD / SRS", "project all"),
+    _p(
+        "docstudio.generate_tests",
+        "DocStudio",
+        "Sinh bộ test case và script automation",
+        "project all",
+    ),
+    _p("docstudio.draft", "DocStudio", "Sửa, bình luận, huỷ bản nháp tài liệu", "project all"),
     _p(
         "docstudio.approve",
         "DocStudio",
-        "Duyệt nghiệp vụ vào kho, rollback kho, duyệt tài liệu, đưa test case vào Testcase, tạo MR",
+        "Duyệt / trả lại nghiệp vụ vào kho; sửa bản import của người khác",
         "project all",
     ),
+    _p(
+        "docstudio.doc_approve",
+        "DocStudio",
+        "Duyệt tài liệu đã sinh; huỷ tài liệu đã duyệt",
+        "project all",
+    ),
+    _p("docstudio.rollback", "DocStudio", "Rollback kho nghiệp vụ về phiên bản cũ", "project all"),
+    _p(
+        "docstudio.push_tests",
+        "DocStudio",
+        "Đưa bộ test case đã duyệt vào Testcase",
+        "project all",
+    ),
+    _p("docstudio.mr", "DocStudio", "Tạo merge request script automation", "project all"),
     _p("docstudio.config", "DocStudio", "Cấu hình mẫu BRD / SRS và repo automation"),
     # docs/specs/30 §2 (user 2026-11-12: "bổ sung module testcase vào bộ quyền"), roles as in
     # TestRail: who designs cases, who runs tests, who leads the testing.
@@ -223,7 +250,36 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "tests.edit",
         "Testcase",
-        "Thiết kế testcase: thêm, sửa, nhập, thư mục, bước dùng chung, AI sinh / rà soát",
+        "Thêm, sửa testcase và bộ testcase; chia sẻ bộ cho dự án khác",
+        "team project all",
+        managed_team=True,
+    ),
+    # §18: the parts of the old tests.edit with a risk of their own, read as tests.edit is.
+    _p(
+        "tests.import",
+        "Testcase",
+        "Nhập testcase từ Excel / CSV / file .feature",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tests.sections",
+        "Testcase",
+        "Tạo, sửa, chuyển thư mục testcase",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tests.shared_steps",
+        "Testcase",
+        "Thêm, sửa, xoá bước dùng chung",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tests.ai",
+        "Testcase",
+        "AI sinh / rà soát testcase",
         "team project all",
         managed_team=True,
     ),
@@ -253,7 +309,37 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "tests.manage",
         "Testcase",
-        "Tạo, sửa, đóng, xoá test run / test plan, milestone, cấu hình; phân tích MR bằng AI",
+        "Tạo, sửa, đóng test run / test plan; baseline; nhập kết quả CI; lịch gửi báo cáo",
+        "team project all",
+        managed_team=True,
+    ),
+    # §18: the parts of the old tests.manage with a risk of their own, read as tests.manage is.
+    _p(
+        "tests.run_delete",
+        "Testcase",
+        "Xoá test run / test plan",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tests.milestones",
+        "Testcase",
+        "Thêm, sửa, xoá milestone",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tests.config",
+        "Testcase",
+        "Cấu hình module của dự án: trường tuỳ biến, trạng thái kết quả, cấu hình môi trường, "
+        "cài đặt dự án",
+        "team project all",
+        managed_team=True,
+    ),
+    _p(
+        "tests.mr_ai",
+        "Testcase",
+        "Phân tích ảnh hưởng của merge request bằng AI",
         "team project all",
         managed_team=True,
     ),
@@ -262,7 +348,13 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "tests.export",
         "Testcase",
-        "Xuất testcase, test run, báo cáo test, truy vết, nhật ký thay đổi (Excel / CSV)",
+        "Xuất testcase, test run, báo cáo test (Excel / CSV)",
+        "project all",
+    ),
+    _p(
+        "tests.export_audit",
+        "Testcase",
+        "Xuất truy vết và nhật ký thay đổi testcase",
         "project all",
     ),
     # docs/specs/31 §4.1: CodePulse's own task tracker (Task), its rights split as Jira's
@@ -461,6 +553,54 @@ CATALOG: tuple[Permission, ...] = (
 )
 BY_KEY: dict[str, Permission] = {p.key: p for p in CATALOG}
 
+# docs/specs/21 §18: each right split off an older one, and the one it came from. Whoever held
+# the older right at a scope holds the new one at the same scope (migration 20261221), so the
+# split changes nobody's rights; a set that grants the older right later should grant these too
+# to keep today's meaning (the admin screen offers them together).
+SPLIT_FROM: dict[str, str] = {
+    "tests.import": "tests.edit",
+    "tests.sections": "tests.edit",
+    "tests.shared_steps": "tests.edit",
+    "tests.ai": "tests.edit",
+    "tests.run_delete": "tests.manage",
+    "tests.milestones": "tests.manage",
+    "tests.config": "tests.manage",
+    "tests.mr_ai": "tests.manage",
+    "tests.export_audit": "tests.export",
+    "docs.create": "docs.edit",
+    "docs.version": "docs.edit",
+    "docs.ai": "docs.edit",
+    "docstudio.view": "docs.view",
+    "docstudio.generate": "docstudio.use",
+    "docstudio.generate_tests": "docstudio.use",
+    "docstudio.draft": "docstudio.use",
+    "docstudio.doc_approve": "docstudio.approve",
+    "docstudio.rollback": "docstudio.approve",
+    "docstudio.push_tests": "docstudio.approve",
+    "docstudio.mr": "docstudio.approve",
+}
+
+# §18.6: what granting a right costs beyond the data it shows, for the admin screen.
+LLM = "llm"  # each use spends the month's LLM budget
+IRREVERSIBLE = "irreversible"  # what it removes cannot be brought back
+NOTES: dict[str, tuple[str, ...]] = {
+    "tests.ai": (LLM,),
+    "tests.mr_ai": (LLM,),
+    "docs.ai": (LLM,),
+    "docstudio.use": (LLM,),
+    "docstudio.generate": (LLM,),
+    "docstudio.generate_tests": (LLM,),
+    "dispute.ai_check": (LLM,),
+    "review.request": (LLM,),
+    "review.rerun": (LLM,),
+    "assistant.use": (LLM,),
+    "tests.delete": (IRREVERSIBLE,),
+    "tests.run_delete": (IRREVERSIBLE,),
+    "tasks.delete": (IRREVERSIBLE,),
+    "admin.purge": (IRREVERSIBLE,),
+    "docstudio.rollback": (IRREVERSIBLE,),
+}
+
 # docs/specs/31 §21.5 (R1b): the permissions held over a whole dự án, not over one person's work.
 # Their "team" scope reaches the dự án where someone of a team one leads (or manages: catalog
 # `managed_team`) holds a project grant, among the dự án one sees; "project" reaches those too
@@ -474,6 +614,15 @@ PROJECT_TEAM_KEYS: frozenset[str] = frozenset(
         "tests.delete",
         "tasks.sprint",
         "tasks.manage",
+        # §18: split off tests.edit / tests.manage, read the same way.
+        "tests.import",
+        "tests.sections",
+        "tests.shared_steps",
+        "tests.ai",
+        "tests.run_delete",
+        "tests.milestones",
+        "tests.config",
+        "tests.mr_ai",
     }
 )
 
@@ -523,6 +672,8 @@ PROJECT_ASSIGNABLE: frozenset[str] = frozenset(
         "knowledge.edit",
         "criteria.assign",
         "project.criteria",
+        # §18: every scoped right split off one above (a flag would hold in every dự án).
+        *(k for k, parent in SPLIT_FROM.items() if parent != "docs.view"),
     }
 )
 # The one scope a dự án's set holds a right at: the whole of that dự án.
@@ -563,6 +714,7 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "knowledge.view": FLAG,
             "telegram.self": FLAG,
             "docs.view": FLAG,
+            "docstudio.view": FLAG,
             "tests.view": FLAG,
             "tasks.view": FLAG,
             "tasks.create": FLAG,
@@ -578,8 +730,6 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             # §14: what everyone could do before these were rights of their own.
             "jira.view": FLAG,
             "mcp.self": FLAG,
-            "tasks.export": "all",
-            "tests.export": "all",
             # 2026-12-18: everyone could always send peer feedback.
             "dpi.peer": FLAG,
         },
@@ -637,6 +787,15 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
         "Quản lý dự án",
         "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
         {
+            # docs/specs/21 §18.5 (user 2026-12-21): disputes and closing findings of the dự án,
+            # and its exports (no longer every member's).
+            "dispute.decide": "project",
+            "dispute.ai_check": "project",
+            "finding.close_decide": "project",
+            "finding.close_manual": "project",
+            "tasks.export": "project",
+            "tests.export": "project",
+            "tests.export_audit": "project",
             "insights.view": FLAG,
             "members.view": FLAG,
             "evaluation.view": "project",
@@ -654,15 +813,34 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "jira.sync": "project",
             "docs.archive": "project",
             "docs.view": FLAG,
+            "docstudio.view": FLAG,
             "docs.edit": "project",
+            "docs.create": "project",
+            "docs.version": "project",
+            "docs.ai": "project",
             "docstudio.use": "project",
+            "docstudio.generate": "project",
+            "docstudio.generate_tests": "project",
+            "docstudio.draft": "project",
             "docstudio.approve": "project",
+            "docstudio.doc_approve": "project",
+            "docstudio.rollback": "project",
+            "docstudio.push_tests": "project",
+            "docstudio.mr": "project",
             "tests.view": FLAG,
             "tests.edit": "project",
+            "tests.import": "project",
+            "tests.sections": "project",
+            "tests.shared_steps": "project",
+            "tests.ai": "project",
             "tests.delete": "project",
             "tests.approve": "project",
             "tests.run": "project",
             "tests.manage": "project",
+            "tests.run_delete": "project",
+            "tests.milestones": "project",
+            "tests.config": "project",
+            "tests.mr_ai": "project",
             "tasks.view": FLAG,
             "tasks.create": FLAG,
             "tasks.edit": "project",
@@ -683,6 +861,14 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
         "Quản lý tổng",
         "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
         {
+            # docs/specs/21 §18.5 (user 2026-12-21).
+            "dispute.decide": "all",
+            "dispute.ai_check": "all",
+            "finding.close_decide": "all",
+            "finding.close_manual": "all",
+            "tasks.export": "all",
+            "tests.export": "all",
+            "tests.export_audit": "all",
             "insights.view": FLAG,
             "members.view": FLAG,
             "evaluation.view": "all",
@@ -702,15 +888,34 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "jira.sync": "all",
             "docs.archive": "all",
             "docs.view": FLAG,
+            "docstudio.view": FLAG,
             "docs.edit": "all",
+            "docs.create": "all",
+            "docs.version": "all",
+            "docs.ai": "all",
             "docstudio.use": "all",
+            "docstudio.generate": "all",
+            "docstudio.generate_tests": "all",
+            "docstudio.draft": "all",
             "docstudio.approve": "all",
+            "docstudio.doc_approve": "all",
+            "docstudio.rollback": "all",
+            "docstudio.push_tests": "all",
+            "docstudio.mr": "all",
             "tests.view": FLAG,
             "tests.edit": "all",
+            "tests.import": "all",
+            "tests.sections": "all",
+            "tests.shared_steps": "all",
+            "tests.ai": "all",
             "tests.delete": "all",
             "tests.approve": "all",
             "tests.run": "all",
             "tests.manage": "all",
+            "tests.run_delete": "all",
+            "tests.milestones": "all",
+            "tests.config": "all",
+            "tests.mr_ai": "all",
             "tasks.view": FLAG,
             "tasks.create": FLAG,
             "tasks.edit": "all",
@@ -745,9 +950,19 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
         "Tester",
         "Người có cờ tester hoặc ở team QA: viết và chạy testcase, báo bug thành task.",
         {
+            # docs/specs/21 §18.5 (user 2026-12-21): runs, plans and milestones (not deleting
+            # runs, not the configuration), the test reports as files, deleting one's own task.
+            "tests.manage": "all",
+            "tests.milestones": "all",
+            "tests.export": "all",
+            "tasks.delete": "own",
             "overview.view": FLAG,
             "tests.view": FLAG,
             "tests.edit": "all",
+            "tests.import": "all",
+            "tests.sections": "all",
+            "tests.shared_steps": "all",
+            "tests.ai": "all",
             "tests.run": "all",
             "tasks.view": FLAG,
             "tasks.create": FLAG,
@@ -759,7 +974,11 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "tasks.worklog": "own",
             "tasks.link": "own",
             "docs.view": FLAG,
+            "docstudio.view": FLAG,
             "docstudio.use": "all",
+            "docstudio.generate": "all",
+            "docstudio.generate_tests": "all",
+            "docstudio.draft": "all",
         },
     ),
 )

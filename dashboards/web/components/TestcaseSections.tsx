@@ -73,6 +73,8 @@ export function SectionTree({
   selected,
   onSelect,
   canEdit,
+  canSections = canEdit,
+  canDelete = canEdit,
   onChanged,
   onMoveCases,
   onCreateRun,
@@ -83,7 +85,12 @@ export function SectionTree({
   error?: Error;
   selected: number | null;
   onSelect: (id: number | null) => void;
+  /** tests.edit: drop cases into a section. */
   canEdit: boolean;
+  /** docs/specs/21 §18 tests.sections: add, rename, move, drag sections. */
+  canSections?: boolean;
+  /** §15.9 tests.delete: a section with its cases. */
+  canDelete?: boolean;
   onChanged: () => void | Promise<void>;
   onMoveCases: (ids: number[], sectionId: number | null) => void;
   onCreateRun?: (sectionId: number) => void;
@@ -130,7 +137,7 @@ export function SectionTree({
         const types = [...e.dataTransfer.types];
         const caseDrag = types.includes(CASE_DRAG_TYPE);
         const sectionDrag = types.includes(SECTION_DRAG_TYPE) && dragging !== null && (target === null || !blocked.has(target));
-        if (!canEdit || (!caseDrag && !sectionDrag)) return;
+        if (!(caseDrag && canEdit) && !(sectionDrag && canSections)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
         setOver(key);
@@ -163,7 +170,7 @@ export function SectionTree({
     <div className="tc-sec" aria-label={`Thư mục của bộ ${suite.name}`} role="group">
       <div className="tc-nav-head">
         <strong>Thư mục</strong>
-        {canEdit && (
+        {canSections && (
           <span className="tc-nav-actions">
             <IconButton icon="plus" label="Thêm thư mục" onClick={() => setModal({ kind: "add", parent: null })} />
           </span>
@@ -185,14 +192,14 @@ export function SectionTree({
             const open = !collapsed.has(s.id);
             const menu = [
               ...(onCreateRun && s.total ? [{ icon: "clipboardCheck" as const, label: "Tạo test run từ thư mục", run: () => onCreateRun(s.id) }] : []),
-              ...(canEdit
+              ...(canSections
                 ? [
                     { icon: "plus" as const, label: "Thêm thư mục con", run: () => setModal({ kind: "add", parent: s }) },
                     { icon: "edit" as const, label: "Đổi tên", run: () => setModal({ kind: "rename", section: s }) },
                     { icon: "folder" as const, label: "Chuyển vào thư mục…", run: () => setModal({ kind: "move", section: s }) },
-                    { icon: "remove" as const, label: "Xoá thư mục", danger: true, run: () => setModal({ kind: "delete", section: s }) },
                   ]
                 : []),
+              ...(canDelete ? [{ icon: "remove" as const, label: "Xoá thư mục", danger: true, run: () => setModal({ kind: "delete", section: s }) }] : []),
             ];
             return (
               <li key={s.id} className="tc-sec-row" style={{ paddingLeft: `${Math.min(s.depth, 8) * 14}px` }} data-dragging={dragging === s.id ? "" : undefined} {...dropProps(s.id)}>
@@ -208,7 +215,7 @@ export function SectionTree({
                   className={`tc-sec-name${selected === s.id ? " active" : ""}`}
                   aria-current={selected === s.id ? "true" : undefined}
                   title={s.description ? `${s.path}\n${s.description}` : s.path}
-                  draggable={canEdit}
+                  draggable={canSections}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = "move";
                     e.dataTransfer.setData(SECTION_DRAG_TYPE, String(s.id));
@@ -227,7 +234,7 @@ export function SectionTree({
               </li>
             );
           })}
-          {!list.length && <li className="small muted tc-empty-nav">{canEdit ? "Chưa có thư mục. Thêm thư mục để chia testcase theo chức năng / màn hình." : "Bộ chưa chia thư mục."}</li>}
+          {!list.length && <li className="small muted tc-empty-nav">{canSections ? "Chưa có thư mục. Thêm thư mục để chia testcase theo chức năng / màn hình." : "Bộ chưa chia thư mục."}</li>}
         </ul>
       )}
       {canEdit && list.length > 0 && <p className="small muted tc-sec-hint">Kéo testcase hoặc thư mục thả vào một thư mục để chuyển.</p>}

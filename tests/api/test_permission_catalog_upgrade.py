@@ -209,10 +209,7 @@ def test_exports_need_their_own_right(
     an = as_user(world.an)
     tasks_csv = f"{API}/tasks/search/export.csv"
     cases = f"{API}/testcases/export"
-    assert client.get(tasks_csv, headers=an).status_code == 200
-    assert client.get(cases, params={"business_project_id": bp}, headers=an).status_code == 200
-    drop(db_session, "member", "tasks.export")
-    drop(db_session, "member", "tests.export")
+    # docs/specs/21 §18.5: the "Thành viên" set no longer exports.
     assert client.get(tasks_csv, headers=an).status_code == 403
     assert client.get(cases, params={"business_project_id": bp}, headers=an).status_code == 403
     assert (

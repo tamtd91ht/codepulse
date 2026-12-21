@@ -32,6 +32,7 @@ from app.models import (
     TestSuiteLink,
 )
 from app.models.testcases import CASE_KINDS, CASE_STATUSES, CASE_TYPES, PRIORITIES, TEMPLATES
+from app.permissions.catalog import BY_KEY
 from app.testcases import content, gherkin
 from app.testcases import params as tparams
 
@@ -130,15 +131,50 @@ def may_manage(principal: Principal, bp_id: int | None) -> bool:
     return may_view(principal, bp_id) and _scoped(principal, "tests.manage", bp_id)
 
 
-def may_export(principal: Principal, bp_id: int | None) -> bool:
-    """docs/specs/21 §14: cases, runs, reports and the trail as a file."""
-    return may_view(principal, bp_id) and principal.covers_project("tests.export", bp_id)
+def may(principal: Principal, key: str, bp_id: int | None) -> bool:
+    """docs/specs/21 §18: the dự án-wide Testcase right `key` (tests.import, tests.config…) over
+    dự án `bp_id`, read as `_scoped` reads tests.edit / tests.manage."""
+    return may_view(principal, bp_id) and _scoped(principal, key, bp_id)
 
 
-def guard_export(principal: Principal, bp_ids: Iterable[int | None]) -> None:
-    """403 unless `tests.export` covers one of these dự án (a shared suite: any of its)."""
-    if not any(may_export(principal, bp) for bp in bp_ids):
-        raise HTTPException(403, "thiếu quyền xuất dữ liệu test (tests.export) ở dự án này")
+def denied(key: str) -> HTTPException:
+    """403 naming the missing right, so the person knows what to ask the admin for."""
+    perm = BY_KEY.get(key)
+    what = perm.label[0].lower() + perm.label[1:] if perm else key
+    return HTTPException(403, f"bạn không có quyền {what} ({key}) ở dự án này")
+
+
+# §18: the Testcase rights held over a whole dự án (not tests.view, a flag; tests.run at "team"
+# is per test and reaches no dự án, as may_run reads it).
+PROJECT_RIGHTS: tuple[str, ...] = tuple(
+    k for k in BY_KEY if k.startswith("tests.") and k != "tests.view"
+)
+
+
+def rights_in(principal: Principal, bp_id: int | None) -> list[str]:
+    """The Testcase rights `principal` holds over dự án `bp_id`, for the screen's buttons."""
+    if not may_view(principal, bp_id):
+        return []
+    return [k for k in PROJECT_RIGHTS if principal.covers_project(k, bp_id)]
+
+
+def require(principal: Principal, key: str, bp_id: int | None) -> None:
+    if not may(principal, key, bp_id):
+        raise denied(key)
+
+
+def may_export(principal: Principal, bp_id: int | None, key: str = "tests.export") -> bool:
+    """docs/specs/21 §14: cases, runs and reports as a file; the trail and change log are
+    tests.export_audit (§18)."""
+    return may_view(principal, bp_id) and principal.covers_project(key, bp_id)
+
+
+def guard_export(
+    principal: Principal, bp_ids: Iterable[int | None], key: str = "tests.export"
+) -> None:
+    """403 unless `key` covers one of these dự án (a shared suite: any of its)."""
+    if not any(may_export(principal, bp, key) for bp in bp_ids):
+        raise HTTPException(403, f"thiếu quyền xuất dữ liệu test ({key}) ở dự án này")
 
 
 def viewable_projects(session: Session, principal: Principal) -> list[BusinessProject]:
@@ -158,7 +194,10 @@ def project_for(
     edit: bool = False,
     *,
     manage: bool = False,
+    need: str | None = None,
 ) -> BusinessProject:
+    """The dự án, 404 when unseen; 403 without tests.edit (`edit`), tests.manage (`manage`) or
+    the right `need` (§18) there."""
     bp = session.get(BusinessProject, bp_id)
     if bp is None or not may_view(principal, bp.id):
         raise HTTPException(404, "dự án not found")
@@ -166,6 +205,8 @@ def project_for(
         raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này")
     if manage and not may_manage(principal, bp.id):
         raise HTTPException(403, "bạn không có quyền quản lý test run của dự án này")
+    if need is not None:
+        require(principal, need, bp.id)
     return bp
 
 
@@ -203,14 +244,27 @@ def may_edit_suite(session: Session, principal: Principal, suite: TestSuite) -> 
     return any(may_edit(principal, bp) for bp in projects_of(session, suite))
 
 
+def may_suite(session: Session, principal: Principal, key: str, suite: TestSuite) -> bool:
+    """§18: `key` over one of the dự án of a suite (its home, or one it is shared with), as
+    `may_edit_suite` reads tests.edit."""
+    return any(may(principal, key, bp) for bp in projects_of(session, suite))
+
+
 def suite_for(
-    session: Session, principal: Principal, suite_id: int, *, edit: bool = False
+    session: Session,
+    principal: Principal,
+    suite_id: int,
+    *,
+    edit: bool = False,
+    need: str | None = None,
 ) -> TestSuite:
     suite = session.get(TestSuite, suite_id)
     if suite is None or not may_view_suite(session, principal, suite):
         raise HTTPException(404, "bộ testcase không tồn tại")
     if edit and not may_edit_suite(session, principal, suite):
         raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này")
+    if need is not None and not may_suite(session, principal, need, suite):
+        raise denied(need)
     return suite
 
 

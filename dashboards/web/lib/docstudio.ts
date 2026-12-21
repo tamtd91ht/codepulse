@@ -21,9 +21,34 @@ export interface StudioProject {
   name: string;
   can_use: boolean;
   can_approve: boolean;
+  /** docs/specs/21 §18: every DocStudio right held over this dự án (docstudio.generate…). */
+  rights?: string[];
   version: number | null;
   item_count: number;
 }
+
+/** docs/specs/21 §18: the right each split one was part of, for a server without `rights`. */
+const SPLIT_FROM: Record<string, "can_use" | "can_approve"> = {
+  "docstudio.generate": "can_use",
+  "docstudio.generate_tests": "can_use",
+  "docstudio.draft": "can_use",
+  "docstudio.doc_approve": "can_approve",
+  "docstudio.rollback": "can_approve",
+  "docstudio.push_tests": "can_approve",
+  "docstudio.mr": "can_approve",
+};
+
+/** Holds the DocStudio right `key` over the dự án: a button shows only then (§18.4). */
+export function studioHolds(p: StudioProject, key: string): boolean {
+  if (p.rights) return p.rights.includes(key);
+  if (key === "docstudio.use") return p.can_use;
+  if (key === "docstudio.approve") return p.can_approve;
+  const parent = SPLIT_FROM[key];
+  return parent ? p[parent] : false;
+}
+
+/** The right that writes a document of this kind. */
+export const generateRight = (kind: DocKind): string => (kind === "brd" || kind === "srs" ? "docstudio.generate" : "docstudio.generate_tests");
 
 export interface StudioProjects {
   projects: StudioProject[];

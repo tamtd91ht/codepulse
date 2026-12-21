@@ -550,7 +550,11 @@ def test_turning_approval_off_needs_an_approver(
     """2026-12-18: tests.manage turns "bắt buộc duyệt" on; turning it off (anyone who edits may
     then set Đã duyệt) also needs tests.approve over the dự án."""
     bp = _bp(world)
-    _give(db_session, world.binh.id, {"tests.view": "flag", "tests.manage": "all"})
+    _give(
+        db_session,
+        world.binh.id,
+        {"tests.view": "flag", "tests.manage": "all", "tests.config": "all"},
+    )
     runner = as_user(world.binh)
     assert _project(client, runner, bp, require_approval=True)["require_approval"] is True
     refused = client.put(

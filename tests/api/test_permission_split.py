@@ -1,0 +1,144 @@
+"""docs/specs/21 §18 step 1, Testcase: each right split off tests.edit / tests.manage / tests.export
+gates its own endpoints, and the projects list names the rights held there."""
+
+from typing import Any
+
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
+
+from app.models import PermissionSet, PermissionSetItem, TestSuite, UserPermissionSet
+from app.permissions.catalog import SPLIT_FROM
+from tests.api.conftest import World
+
+API = "/api/v1"
+
+
+def _give(db: Session, user_id: int, items: dict[str, str]) -> None:
+    row = PermissionSet(name=f"split {user_id} {'-'.join(sorted(items))}", builtin=False)
+    db.add(row)
+    db.flush()
+    db.add_all(
+        [PermissionSetItem(set_id=row.id, permission=k, scope=v) for k, v in items.items()]
+        + [UserPermissionSet(user_id=user_id, set_id=row.id)]
+    )
+    db.flush()
+
+
+def _rights(client: TestClient, headers: dict[str, str], bp: int) -> set[str]:
+    rows = client.get(f"{API}/testcases/projects", headers=headers).json()
+    return set(next(r for r in rows if r["id"] == bp)["rights"])
+
+
+def test_every_set_holds_the_split_rights_where_it_held_the_old(migrated_engine: Engine) -> None:
+    """Custom, personal and dự án sets: the new right at the old one's scope. Built-in sets were
+    changed on purpose afterwards (§18.5), so they are left to tests/permissions/test_catalog."""
+    with migrated_engine.connect() as conn:
+        for key, parent in SPLIT_FROM.items():
+            missing = conn.execute(
+                text(
+                    "SELECT s.id FROM permission_set_items old "
+                    "JOIN permission_sets s ON s.id = old.set_id AND s.auto_role IS NULL "
+                    "LEFT JOIN permission_set_items new ON new.set_id = old.set_id "
+                    "AND new.permission = :key AND new.scope = old.scope "
+                    "WHERE old.permission = :parent AND new.set_id IS NULL"
+                ),
+                {"key": key, "parent": parent},
+            ).all()
+            assert missing == [], key
+
+
+def test_each_split_right_gates_its_part(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    suite = TestSuite(business_project_id=bp, name="Tách quyền", position=1)
+    db_session.add(suite)
+    db_session.flush()
+    admin = as_user(world.admin)
+    run = client.post(
+        f"{API}/testcases/runs",
+        json={"business_project_id": bp, "selection": {"suite_id": suite.id, "all": True}},
+        headers=admin,
+    ).json()
+
+    # tests.edit alone: cases, but no folders, imports, AI.
+    _give(db_session, world.an.id, {"tests.edit": "all"})
+    an = as_user(world.an)
+    assert _rights(client, an, bp) >= {"tests.edit"}
+    assert not _rights(client, an, bp) & {"tests.sections", "tests.import", "tests.ai"}
+    section = {"suite_id": suite.id, "name": "Đăng nhập"}
+    created = client.post(f"{API}/testcases/sections", json=section, headers=an)
+    assert created.status_code == 403 and "tests.sections" in created.text
+    read = client.post(
+        f"{API}/testcases/import/read",
+        json={"business_project_id": bp, "url": "https://docs.google.com/x"},
+        headers=an,
+    )
+    assert read.status_code == 403 and "tests.import" in read.text
+    ai = client.post(
+        f"{API}/testcases/ai",
+        json={"business_project_id": bp, "kind": "audit", "suite_id": suite.id},
+        headers=an,
+    )
+    assert ai.status_code == 403 and "tests.ai" in ai.text
+
+    _give(db_session, world.an.id, {"tests.sections": "all"})
+    assert "tests.sections" in _rights(client, an, bp)
+    assert client.post(f"{API}/testcases/sections", json=section, headers=an).status_code == 201
+
+    # tests.manage alone: closes a run, but does not delete it or touch the configuration.
+    _give(db_session, world.binh.id, {"tests.manage": "all"})
+    binh = as_user(world.binh)
+    runs = client.get(
+        f"{API}/testcases/runs", params={"business_project_id": bp}, headers=binh
+    ).json()
+    mine = next(r for r in runs if r["id"] == run["id"])
+    assert mine["can_edit"] is True and mine["can_delete"] is False
+    status = {"business_project_id": bp, "name": "Chờ môi trường"}
+    added = client.post(f"{API}/testcases/statuses", json=status, headers=binh)
+    assert added.status_code == 403 and "tests.config" in added.text
+    gone = client.delete(f"{API}/testcases/runs/{run['id']}", headers=binh)
+    assert gone.status_code == 403 and "tests.run_delete" in gone.text
+
+    _give(db_session, world.binh.id, {"tests.run_delete": "all", "tests.config": "all"})
+    assert client.post(f"{API}/testcases/statuses", json=status, headers=binh).status_code == 201
+    assert client.delete(f"{API}/testcases/runs/{run['id']}", headers=binh).status_code == 204
+
+
+def test_a_bot_gets_no_member_set_and_marking_one_takes_it(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """§18.5: a bot account is not a person."""
+    from sqlalchemy import select
+
+    from app.models import User
+
+    def member_sets(user_id: int) -> int:
+        return len(
+            db_session.scalars(
+                select(UserPermissionSet.set_id)
+                .join(PermissionSet, PermissionSet.id == UserPermissionSet.set_id)
+                .where(UserPermissionSet.user_id == user_id, PermissionSet.auto_role == "member")
+            ).all()
+        )
+
+    bot = User(full_name="project_232_bot", active=False, is_bot=True)
+    person = User(full_name="Người mới", primary_email="moi@x.vn")
+    db_session.add_all([bot, person])
+    db_session.flush()
+    assert member_sets(bot.id) == 0 and member_sets(person.id) == 1
+
+    # Only an admin marks a bot; marking takes the "Thành viên" set away, and is audited.
+    _give(db_session, world.binh.id, {"admin.people": "flag"})
+    refused = client.patch(
+        f"{API}/users/{person.id}", json={"is_bot": True}, headers=as_user(world.binh)
+    )
+    assert refused.status_code == 403
+    marked = client.patch(
+        f"{API}/users/{person.id}", json={"is_bot": True}, headers=as_user(world.admin)
+    )
+    assert marked.status_code == 200 and marked.json()["is_bot"] is True
+    db_session.expire_all()
+    assert member_sets(person.id) == 0

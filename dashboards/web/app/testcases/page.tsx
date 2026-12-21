@@ -15,7 +15,7 @@ import { AuditView } from "@/components/TestAudit";
 import { BaselinesTab } from "@/components/TestBaselines";
 import { EmptyState, Loading, PageHeader } from "@/components/ui";
 import { can, useApi } from "@/lib/api";
-import type { TcProject } from "@/lib/testcases";
+import { holds, type TcProject } from "@/lib/testcases";
 import type { Me } from "@/lib/types";
 
 /*
@@ -165,7 +165,7 @@ export default function TestcasesPage() {
           <RunsTab projectId={project.id} canEdit={project.can_manage} onOpenRun={(id) => go({ run: id, plan: null })} onOpenPlan={(id) => go({ plan: id, run: null })} />
         )
       ) : where.tab === "milestones" ? (
-        <MilestonesTab projectId={project.id} canEdit={project.can_manage} onOpenRun={(id) => go({ tab: "runs", run: id, plan: null })} />
+        <MilestonesTab projectId={project.id} canEdit={holds(project, "tests.milestones")} onOpenRun={(id) => go({ tab: "runs", run: id, plan: null })} />
       ) : where.tab === "baselines" ? (
         <BaselinesTab key={project.id} projectId={project.id} canManage={project.can_manage} onOpenRun={(id) => go({ tab: "runs", run: id, plan: null })} />
       ) : where.tab === "audit" ? (
@@ -177,9 +177,9 @@ export default function TestcasesPage() {
       ) : where.tab === "reports" ? (
         <TestcaseReports key={project.id} projectId={project.id} />
       ) : where.tab === "setup" ? (
-        <SetupTab projectId={project.id} canEdit={project.can_edit} canManage={project.can_manage} />
+        <SetupTab projectId={project.id} canSharedSteps={holds(project, "tests.shared_steps")} canConfig={holds(project, "tests.config")} />
       ) : where.tab === "trace" ? (
-        <TraceView projectId={project.id} canEdit={project.can_edit} />
+        <TraceView projectId={project.id} canEdit={project.can_edit && holds(project, "tests.ai")} />
       ) : where.tab === "regression" ? (
         <RegressionView projectId={project.id} canEdit={project.can_manage} onRunCreated={(id) => go({ tab: "runs", run: id, plan: null })} />
       ) : (

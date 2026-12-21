@@ -149,9 +149,12 @@ def _out(session: Session, run: TestAiRun, now: datetime) -> RunOut:
 
 
 def _may_use(principal: Principal, kind: str, bp_id: int) -> bool:
-    """AI on testcases is tests.edit; the impact analysis of a merge request (§15.3) is
-    tests.manage on its own (it picks the tests to run, it designs no case)."""
-    return tc.may_edit(principal, bp_id) or (kind == "impact" and tc.may_manage(principal, bp_id))
+    """AI on testcases is tests.ai; the impact analysis of a merge request (§15.3) is tests.mr_ai
+    on its own (it picks the tests to run, it designs no case). docs/specs/21 §18: both were
+    split off tests.edit / tests.manage. Applying what the AI wrote still needs tests.edit."""
+    if kind == "impact":
+        return tc.may(principal, "tests.mr_ai", bp_id)
+    return tc.may(principal, "tests.ai", bp_id)
 
 
 def _run(session: Session, principal: Principal, run_id: int, *, lock: bool = False) -> TestAiRun:
@@ -234,9 +237,9 @@ def list_runs(
     suite_id: int | None = None,
 ) -> RunList:
     bp = tc.project_for(session, principal, business_project_id)
-    editor = tc.may_edit(principal, bp.id)
-    if not editor and not (kind in (None, "impact") and tc.may_manage(principal, bp.id)):
-        raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này")
+    editor = tc.may(principal, "tests.ai", bp.id)
+    if not editor and not (kind in (None, "impact") and tc.may(principal, "tests.mr_ai", bp.id)):
+        raise tc.denied("tests.ai")
     now = datetime.now(UTC)
     query = (
         select(TestAiRun)
@@ -253,7 +256,7 @@ def list_runs(
     )
     if kind:
         query = query.where(TestAiRun.kind == kind)
-    if not editor:  # tests.manage alone: the impact analyses only
+    if not editor:  # tests.mr_ai alone: the impact analyses only
         query = query.where(TestAiRun.kind == "impact")
     if suite_id is not None:
         query = query.where(TestAiRun.suite_id == suite_id)
@@ -274,14 +277,19 @@ def create_run(
     settings: SettingsDep,
     queue: QueueDep,
 ) -> RunOut:
-    # Impact (§15.3) is tests.manage on its own (checked below); every other kind is tests.edit.
-    bp = tc.project_for(session, principal, body.business_project_id, edit=body.kind != "impact")
+    # Impact (§15.3) is tests.mr_ai on its own (checked below); every other kind is tests.ai.
+    bp = tc.project_for(
+        session,
+        principal,
+        body.business_project_id,
+        need=None if body.kind == "impact" else "tests.ai",
+    )
     data: dict[str, Any] = {"instruction": (body.instruction or "").strip() or None}
     suite_id = mr_id = None
     if body.kind in ("generate", "audit", "links", "duplicates", "convert"):
         if body.suite_id is None:
             raise HTTPException(422, "chọn bộ testcase")
-        suite = tc.suite_for(session, principal, body.suite_id, edit=True)
+        suite = tc.suite_for(session, principal, body.suite_id, need="tests.ai")
         if bp.id not in tc.projects_of(session, suite):
             raise HTTPException(422, "bộ testcase không thuộc dự án này")
         suite_id = suite.id
@@ -346,8 +354,7 @@ def create_run(
             "count": body.count,
         }
     if body.kind == "impact":
-        if not tc.may_manage(principal, bp.id):
-            raise HTTPException(403, "bạn không có quyền quản lý test run của dự án này")
+        tc.require(principal, "tests.mr_ai", bp.id)
         mr = session.get(MergeRequest, body.merge_request_id) if body.merge_request_id else None
         repo = session.get(Project, mr.project_id) if mr and mr.project_id else None
         if mr is None or repo is None or repo.business_project_id != bp.id:

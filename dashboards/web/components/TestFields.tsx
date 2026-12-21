@@ -368,7 +368,7 @@ export function FieldsCard({ projectId, canEdit }: { projectId: number; canEdit:
           ))}
         </ul>
       )}
-      {!canEdit && list.data && <p className="small muted">Cần quyền “Quản lý test” để thêm hoặc sửa trường.</p>}
+      {!canEdit && list.data && <p className="small muted">Cần quyền cấu hình Testcase (tests.config) để thêm hoặc sửa trường.</p>}
       {editing && (
         <FieldModal
           projectId={projectId}

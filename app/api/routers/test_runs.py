@@ -240,6 +240,7 @@ class RunOut(BaseModel):
     created_by: Person | None
     counts: Counts
     can_edit: bool
+    can_delete: bool = False  # docs/specs/21 §18: tests.run_delete
     # §15 G6: time spent (sum of the results' elapsed) and left (estimates of tests not done).
     elapsed_total_s: int = 0
     remaining_estimate_s: int = 0
@@ -407,6 +408,7 @@ class PlanOut(BaseModel):
     counts: Counts
     runs: int
     can_edit: bool
+    can_delete: bool = False  # docs/specs/21 §18: tests.run_delete
 
 
 class PlanDetail(BaseModel):
@@ -422,6 +424,7 @@ class PlanDetail(BaseModel):
     counts: Counts
     runs: list[RunOut]
     can_edit: bool
+    can_delete: bool = False  # docs/specs/21 §18: tests.run_delete
 
 
 # -- helpers ---------------------------------------------------------------------------------------
@@ -479,15 +482,14 @@ def _milestone(session: Session, bp_id: int, milestone_id: int | None) -> int | 
     return m.id
 
 
-def _edit(principal: Principal, bp_id: int) -> None:
-    if not tc.may_manage(principal, bp_id):
-        raise HTTPException(403, "bạn không có quyền quản lý test run của dự án này")
-
-
-def _design(principal: Principal, bp_id: int) -> None:
-    """Shared steps are part of the cases' design (`tests.edit`)."""
-    if not tc.may_edit(principal, bp_id):
-        raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này")
+def _edit(principal: Principal, bp_id: int, need: str = "tests.manage") -> None:
+    """403 without `need` over the dự án: tests.manage for runs and plans, or the right split off
+    it (docs/specs/21 §18: tests.run_delete, tests.milestones, tests.config)."""
+    if need == "tests.manage":
+        if not tc.may_manage(principal, bp_id):
+            raise HTTPException(403, "bạn không có quyền quản lý test run của dự án này")
+        return
+    tc.require(principal, need, bp_id)
 
 
 def _view(principal: Principal, bp_id: int, missing: str) -> None:
@@ -512,12 +514,13 @@ def _run_for(
     edit: bool = False,
     lock: bool = False,
     open_only: bool = False,
+    need: str = "tests.manage",
 ) -> TestRun:
     run = _lock(session, TestRun, run_id) if lock else session.get(TestRun, run_id)
     if run is None or not tc.may_view(principal, run.business_project_id):
         raise HTTPException(404, "test run không tồn tại")
     if edit:
-        _edit(principal, run.business_project_id)
+        _edit(principal, run.business_project_id, need)
     if open_only and run.completed_at is not None:
         raise HTTPException(409, CLOSED_RUN)
     return run
@@ -576,6 +579,7 @@ def _run_outs(session: Session, principal: Principal, runs: list[TestRun]) -> li
             created_by=people.get(r.created_by) if r.created_by else None,
             counts=_counts(counts.get(r.id)),
             can_edit=tc.may_manage(principal, r.business_project_id),
+            can_delete=tc.may(principal, "tests.run_delete", r.business_project_id),
             elapsed_total_s=times[r.id].elapsed_total_s,
             remaining_estimate_s=times[r.id].remaining_estimate_s,
             assigned_only=only[r.business_project_id],
@@ -772,7 +776,7 @@ def _milestone_outs(
             completed_at=_iso(m.completed_at),
             runs=runs.get(m.id, 0),
             counts=_counts(counts.get(m.id)),
-            can_edit=tc.may_manage(principal, m.business_project_id),
+            can_edit=tc.may(principal, "tests.milestones", m.business_project_id),
         )
         for m in items
     ]
@@ -785,7 +789,7 @@ def _milestone_for(
     if m is None or not tc.may_view(principal, m.business_project_id):
         raise HTTPException(404, "milestone không tồn tại")
     if edit:
-        _edit(principal, m.business_project_id)
+        _edit(principal, m.business_project_id, "tests.milestones")
     return m
 
 
@@ -812,7 +816,7 @@ def list_milestones(
 def create_milestone(
     body: MilestoneIn, principal: CurrentPrincipal, session: SessionDep
 ) -> MilestoneOut:
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.milestones")
     m = TestMilestone(
         business_project_id=bp.id,
         name=_name(body.name),
@@ -869,7 +873,7 @@ def _group_for(
     if g is None or not tc.may_view(principal, g.business_project_id):
         raise HTTPException(404, "nhóm cấu hình không tồn tại")
     if edit:
-        _edit(principal, g.business_project_id)
+        _edit(principal, g.business_project_id, "tests.config")
     return g
 
 
@@ -910,7 +914,7 @@ def list_configs(
 def create_config_group(
     body: ConfigGroupIn, principal: CurrentPrincipal, session: SessionDep
 ) -> ConfigGroupOut:
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.config")
     top = session.scalar(
         select(func.max(TestConfigGroup.position)).where(
             TestConfigGroup.business_project_id == bp.id
@@ -1038,7 +1042,7 @@ def _shared_outs(
             ],
             used_by=used.get(s.id, 0),
             updated_at=_iso(s.updated_at),
-            can_edit=tc.may_edit(principal, s.business_project_id),
+            can_edit=tc.may(principal, "tests.shared_steps", s.business_project_id),
         )
         for s in items
     ]
@@ -1051,7 +1055,7 @@ def _shared_for(
     if s is None or not tc.may_view(principal, s.business_project_id):
         raise HTTPException(404, "bước dùng chung không tồn tại")
     if edit:
-        _design(principal, s.business_project_id)
+        tc.require(principal, "tests.shared_steps", s.business_project_id)
     return s
 
 
@@ -1074,7 +1078,7 @@ def list_shared_steps(
 def create_shared_step(
     body: SharedIn, principal: CurrentPrincipal, session: SessionDep
 ) -> SharedOut:
-    bp = tc.project_for(session, principal, body.business_project_id, edit=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.shared_steps")
     s = TestSharedStep(
         business_project_id=bp.id,
         title=_name(body.title),
@@ -1316,7 +1320,7 @@ def close_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> 
 @busy_as_409(BUSY)
 def delete_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     short_lock_wait(session)
-    run = _run_for(session, principal, run_id, edit=True, lock=True)
+    run = _run_for(session, principal, run_id, edit=True, lock=True, need="tests.run_delete")
     audit(
         session,
         principal.user_id,
@@ -1672,12 +1676,13 @@ def _plan_for(
     *,
     edit: bool = False,
     lock: bool = False,
+    need: str = "tests.manage",
 ) -> TestPlan:
     plan = _lock(session, TestPlan, plan_id) if lock else session.get(TestPlan, plan_id)
     if plan is None or not tc.may_view(principal, plan.business_project_id):
         raise HTTPException(404, "test plan không tồn tại")
     if edit:
-        _edit(principal, plan.business_project_id)
+        _edit(principal, plan.business_project_id, need)
     return plan
 
 
@@ -1704,6 +1709,7 @@ def _plan_outs(session: Session, principal: Principal, plans: list[TestPlan]) ->
             counts=_counts(counts.get(p.id)),
             runs=runs.get(p.id, 0),
             can_edit=tc.may_manage(principal, p.business_project_id),
+            can_delete=tc.may(principal, "tests.run_delete", p.business_project_id),
         )
         for p in plans
     ]
@@ -1869,7 +1875,7 @@ def close_plan(plan_id: int, principal: CurrentPrincipal, session: SessionDep) -
 @busy_as_409(BUSY)
 def delete_plan(plan_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     short_lock_wait(session)
-    plan = _plan_for(session, principal, plan_id, edit=True, lock=True)
+    plan = _plan_for(session, principal, plan_id, edit=True, lock=True, need="tests.run_delete")
     audit(session, principal.user_id, "testplan.delete", f"test_plan:{plan.id}", name=plan.name)
     session.delete(plan)
     session.commit()

@@ -171,6 +171,8 @@ export interface Person {
   manage_all?: boolean;
   /** Admin › Người & Team only: holds the built-in Tester set (docs/specs/31 §21.0). */
   is_tester?: boolean;
+  /** Admin › Người & Team only: a bot / service account, not a person (docs/specs/21 §18.5). */
+  is_bot?: boolean;
   /** Admin › Người & Team only: in ADMIN_EMAILS (has every right already). */
   is_admin?: boolean;
   /** The uploaded avatar (Admin › Người & Team); null: initials. */

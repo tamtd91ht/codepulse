@@ -91,6 +91,9 @@ class ProjectRow(BaseModel):
     can_manage: bool  # tests.manage: runs, plans, milestones, configurations
     can_delete: bool = False  # §15.9 tests.delete: cases, suites, sections
     can_approve: bool = False  # §15.9 tests.approve
+    # docs/specs/21 §18: every Testcase right held over this dự án (tests.import, tests.config…):
+    # the screen shows a button only when its right is here.
+    rights: list[str] = []
 
 
 class SuiteIn(BaseModel):
@@ -641,6 +644,7 @@ def projects(principal: CurrentPrincipal, session: SessionDep) -> list[ProjectRo
             can_manage=tc.may_manage(principal, bp.id),
             can_delete=approval.may_delete(principal, bp.id),
             can_approve=approval.may_approve(principal, bp.id),
+            rights=tc.rights_in(principal, bp.id),
         )
         for bp in seen
     ]
@@ -1010,11 +1014,14 @@ def restore_case(
 def _section_for(
     session: Session, principal: Principal, section_id: int, *, edit: bool = False
 ) -> tuple[TestSection, TestSuite]:
+    """The section; with `edit`, 403 without tests.sections (§18) over its suite."""
     section = session.get(TestSection, section_id)
     if section is None:
         raise HTTPException(404, "thư mục không tồn tại")
     try:
-        suite = tc.suite_for(session, principal, section.suite_id, edit=edit)
+        suite = tc.suite_for(
+            session, principal, section.suite_id, need="tests.sections" if edit else None
+        )
     except HTTPException as exc:
         if exc.status_code == 404:
             raise HTTPException(404, "thư mục không tồn tại") from None
@@ -1056,7 +1063,7 @@ def list_sections(
 
 @router.post("/testcases/sections", response_model=SectionOut, status_code=201)
 def create_section(body: SectionIn, principal: CurrentPrincipal, session: SessionDep) -> SectionOut:
-    suite = tc.suite_for(session, principal, body.suite_id, edit=True)
+    suite = tc.suite_for(session, principal, body.suite_id, need="tests.sections")
     session.refresh(suite, with_for_update=True)  # one tree change at a time
     try:
         section = tc.create_section(
@@ -1208,7 +1215,7 @@ def read_url(
     body: UrlIn, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
 ) -> ReadOut:
     """The tabs of a Google Sheet shared publicly, with the guessed columns. Nothing kept."""
-    bp = tc.project_for(session, principal, body.business_project_id, edit=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.import")
     custom = _custom_columns(session, bp.id)
     session.commit()  # nothing held while the sheet downloads
     try:
@@ -1229,7 +1236,9 @@ async def read_file(
     filename: Annotated[str, Query(min_length=1, max_length=255)],
 ) -> ReadOut:
     """The tabs of an uploaded .xlsx / .csv (raw bytes as the body). Nothing kept."""
-    await run_in_threadpool(tc.project_for, session, principal, business_project_id, True)
+    await run_in_threadpool(
+        lambda: tc.project_for(session, principal, business_project_id, need="tests.import")
+    )
     custom = await run_in_threadpool(_custom_columns, session, business_project_id)
     await run_in_threadpool(session.commit)
     limit = sheets.MAX_FILE_BYTES
@@ -1264,7 +1273,7 @@ def _key(path: str, title: str) -> str:
 def import_sheets(body: ImportIn, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
     """Each chosen tab into a suite (new, or one of the dự án): a case with the same code (or,
     without a code, the same section and title) is updated, a new one added; none is removed."""
-    bp = tc.project_for(session, principal, body.business_project_id, edit=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.import")
     cells = sum(len(r) for s in body.sheets for r in s.rows)
     chars = sum(len(c) for s in body.sheets for r in s.rows for c in r)
     if cells > MAX_IMPORT_CELLS or chars > MAX_IMPORT_CHARS:
@@ -1286,7 +1295,7 @@ def import_sheets(body: ImportIn, principal: CurrentPrincipal, session: SessionD
         except sheets.SheetError as exc:
             raise HTTPException(422, f"{sheet.name}: {exc}") from None
         if sheet.suite_id is not None:
-            suite = tc.suite_for(session, principal, sheet.suite_id, edit=True)
+            suite = tc.suite_for(session, principal, sheet.suite_id, need="tests.import")
             if bp.id not in tc.projects_of(session, suite):
                 raise HTTPException(422, "bộ testcase không thuộc dự án này")
             session.refresh(suite, with_for_update=True)
@@ -1627,8 +1636,8 @@ def mr_impact(mr_id: int, principal: CurrentPrincipal, session: SessionDep) -> M
         review_id=_review_ids(session, principal, [mr.id], bp_id).get(mr.id),
         cases=_impact_cases(session, item, cases, suites),
         ai=_ai_brief(latest),
-        # Analysing the MR with the AI is a test lead's (tests.manage).
-        can_edit=tc.may_manage(principal, bp_id),
+        # Analysing the MR with the AI: tests.mr_ai (docs/specs/21 §18, split off tests.manage).
+        can_edit=tc.may(principal, "tests.mr_ai", bp_id),
         ai_allowed=repo.allow_external_llm is not False,
     )
 

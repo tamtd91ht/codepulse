@@ -113,7 +113,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         // Tài liệu dự án (docs/specs/29): everyone holding docs.view (every member by default).
         ...(can(me, "docs.view") ? [{ href: "/docs", label: "Tài liệu dự án", icon: "file" } as Item] : []),
         // DocStudio (docs/specs/35): readers of documents and whoever works in DocStudio.
-        ...(can(me, "docs.view") || can(me, "docstudio.use") || can(me, "docstudio.approve") || can(me, "docstudio.config")
+        // docs/specs/21 §18: docstudio.view, or any DocStudio right.
+        ...(Object.keys(me?.permissions ?? {}).some((k) => k.startsWith("docstudio.")) || Object.values(me?.project_permissions ?? {}).some((ks) => ks.some((k) => k.startsWith("docstudio."))) || me?.is_admin
           ? [{ href: "/docstudio", label: "DocStudio", icon: "book" } as Item]
           : []),
         // docs/specs/30: the test cases use the documents' permissions.

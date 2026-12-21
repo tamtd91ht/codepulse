@@ -459,7 +459,10 @@ def test_traceability_matrix(
     ).json()
     assert none["rows"] == []
     csv = client.get(
-        f"{API}/testcases/traceability/export", params={"business_project_id": bp}, headers=an
+        # docs/specs/21 §18.5: members no longer export.
+        f"{API}/testcases/traceability/export",
+        params={"business_project_id": bp},
+        headers=admin,
     )
     assert csv.status_code == 200 and "OMX-99" in csv.content.decode("utf-8-sig")
     # Cells starting with a tab or CR are guarded like "=" (sheets._safe).

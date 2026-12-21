@@ -131,6 +131,8 @@ export interface RunOut {
   created_by: Person | null;
   counts: Counts;
   can_edit: boolean;
+  /** docs/specs/21 §18: tests.run_delete (absent on older servers: can_edit decides). */
+  can_delete?: boolean;
   /** §15 G6: time spent (sum of the results' elapsed) and left (estimates of tests not done). */
   elapsed_total_s?: number;
   remaining_estimate_s?: number;
@@ -304,6 +306,8 @@ export interface PlanOut {
   /** A count in the list; the runs themselves in PlanDetail. */
   runs: number | RunOut[];
   can_edit: boolean;
+  /** docs/specs/21 §18: tests.run_delete (absent on older servers: can_edit decides). */
+  can_delete?: boolean;
 }
 
 export interface PlanDetail extends Omit<PlanOut, "runs"> {

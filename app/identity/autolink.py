@@ -96,7 +96,9 @@ def autolink(
 
     # Bots first: they get an inactive user so reports can exclude them.
     for account in [a for a in unlinked if is_bot(a)]:
-        bot = User(full_name=account.display_name or account.external_key, active=False)
+        bot = User(
+            full_name=account.display_name or account.external_key, active=False, is_bot=True
+        )
         session.add(bot)
         session.flush()
         account.user_id = bot.id

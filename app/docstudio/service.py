@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.security import Principal
 from app.docstudio import jobs
 from app.models import AuditLog, BizDoc, BizImport, BusinessProject
+from app.permissions.catalog import BY_KEY
 
 
 def may_use(principal: Principal, bp_id: int | None) -> bool:
@@ -19,12 +20,35 @@ def may_approve(principal: Principal, bp_id: int | None) -> bool:
     return principal.covers_project("docstudio.approve", bp_id)
 
 
+def may(principal: Principal, key: str, bp_id: int | None) -> bool:
+    """docs/specs/21 §18: a DocStudio right (docstudio.generate, docstudio.rollback…) over the
+    whole of dự án `bp_id`."""
+    return principal.covers_project(key, bp_id)
+
+
+def denied(key: str) -> HTTPException:
+    perm = BY_KEY.get(key)
+    what = perm.label[0].lower() + perm.label[1:] if perm else key
+    return HTTPException(403, f"bạn không có quyền {what} ({key}) ở dự án này")
+
+
+# The DocStudio rights over a dự án (all but the flags docstudio.view and docstudio.config).
+PROJECT_RIGHTS: tuple[str, ...] = tuple(
+    k for k, p in BY_KEY.items() if k.startswith("docstudio.") and not p.is_flag
+)
+
+
+def rights_in(principal: Principal, bp_id: int | None) -> list[str]:
+    """The DocStudio rights held over dự án `bp_id`, for the screen's buttons."""
+    return [k for k in PROJECT_RIGHTS if may(principal, k, bp_id)]
+
+
 def may_view(principal: Principal, bp_id: int | None) -> bool:
-    """Reading a dự án's knowledge and documents: whoever reads its documents, or works in
-    DocStudio there."""
+    """Reading a dự án's knowledge and documents: docstudio.view (§18: given to whoever read the
+    project documents), or any DocStudio right there."""
     if not principal.can_view_project(bp_id):
         return False
-    return principal.can("docs.view") or may_use(principal, bp_id) or may_approve(principal, bp_id)
+    return principal.can("docstudio.view") or any(may(principal, k, bp_id) for k in PROJECT_RIGHTS)
 
 
 def may_config(principal: Principal) -> bool:
@@ -38,6 +62,7 @@ def project_for(
     *,
     use: bool = False,
     approve: bool = False,
+    need: str | None = None,
 ) -> BusinessProject:
     bp = session.get(BusinessProject, bp_id)
     if bp is None or not may_view(principal, bp.id):
@@ -46,6 +71,8 @@ def project_for(
         raise HTTPException(403, "bạn không có quyền dùng DocStudio ở dự án này")
     if approve and not may_approve(principal, bp.id):
         raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
+    if need is not None and not may(principal, need, bp.id):
+        raise denied(need)
     return bp
 
 

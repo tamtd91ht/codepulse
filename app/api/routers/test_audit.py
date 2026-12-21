@@ -414,18 +414,18 @@ def audit_export(
     """The filtered trail, newest first, at most 50 000 rows; every cell is text. Read from the
     database a chunk at a time and written to a spooled temporary file (memory up to
     SPOOL_MAX, then disk), which the response streams."""
-    # docs/specs/21 §14: only the dự án `tests.export` covers leave as a file.
+    # docs/specs/21 §14, §18: only the dự án `tests.export_audit` covers leave as a file.
     extra: list[ColumnElement[bool]] = []
     if business_project_id is not None:
         tc.project_for(session, principal, business_project_id, manage=True)
-        tc.guard_export(principal, [business_project_id])
+        tc.guard_export(principal, [business_project_id], "tests.export_audit")
     elif not (principal.is_admin and principal.token_project is None):
         allowed = [
             bp.id
             for bp in tc.viewable_projects(session, principal)
-            if tc.may_export(principal, bp.id)
+            if tc.may_export(principal, bp.id, "tests.export_audit")
         ]
-        tc.guard_export(principal, allowed)
+        tc.guard_export(principal, allowed, "tests.export_audit")
         extra.append(AuditLog.business_project_id.in_(allowed))
     conds = extra + _filters(
         session,

@@ -1435,6 +1435,12 @@ def update_user(
     # The tester flag (docs/specs/31 §21.0): a role, never one's own (it gives no set, 21 §16).
     if "is_tester" in changes and changes["is_tester"] != bool(user.is_tester):
         _guard_self(principal, user.id, "tester flag")
+    # docs/specs/21 §18.5: marking a bot takes its "Thành viên" set away, so it is an admin's.
+    becomes_bot = "is_bot" in changes and changes["is_bot"] != bool(user.is_bot)
+    if becomes_bot and not principal.is_admin:
+        raise HTTPException(403, "chỉ admin đánh dấu tài khoản bot")
+    if becomes_bot and changes["is_bot"]:
+        _guard_self(principal, user.id, "bot flag")
     if "full_name" in changes:
         changes["full_name"] = changes["full_name"].strip()
     if "primary_email" in changes:
@@ -1466,6 +1472,8 @@ def update_user(
     before = {key: getattr(user, key) for key in changes}
     for key, value in changes.items():
         setattr(user, key, value)
+    if becomes_bot and changes["is_bot"]:
+        _drop_member_set(session, principal.user_id, user.id)
     try:
         session.flush()
     except IntegrityError:
@@ -1482,6 +1490,34 @@ def update_user(
     session.commit()
     session.refresh(user)
     return _admin_user(user, settings)
+
+
+def _drop_member_set(session: Session, actor_id: int, user_id: int) -> None:
+    """A bot is not a person (docs/specs/21 §18.5): it loses the "Thành viên" set it was given
+    when its account was made. Other sets an admin gave it stay."""
+    from app.models import PermissionSet, UserPermissionSet
+
+    member = session.execute(
+        select(PermissionSet.id, PermissionSet.name).where(PermissionSet.auto_role == "member")
+    ).first()
+    if member is None:
+        return
+    gone = session.execute(
+        delete(UserPermissionSet).where(
+            UserPermissionSet.user_id == user_id, UserPermissionSet.set_id == member.id
+        )
+    )
+    if gone.rowcount:  # type: ignore[attr-defined]
+        audit(
+            session,
+            actor_id,
+            "permission_set.assign",
+            f"permission_set:{member.id}",
+            name=member.name,
+            added=[],
+            removed=[user_id],
+            reason="bot",
+        )
 
 
 @router.put("/users/{user_id}/avatar", response_model=AdminUserOut)

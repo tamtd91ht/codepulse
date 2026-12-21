@@ -134,7 +134,10 @@ export default function DocsPage() {
   const old = useApi<DocVersion>(where.doc && where.v && detail.data && where.v !== detail.data.version ? `/docs/${where.doc}/versions/${where.v}` : null);
   const project = projects.data?.find((p) => p.id === projectId) ?? null;
   const canEdit = Boolean(list.data?.can_edit ?? project?.can_edit);
-  const drafts = useDrafts(projectId, canEdit);
+  // docs/specs/21 §18: adding a document is docs.create, writing from links docs.ai.
+  const canCreate = Boolean(list.data?.can_create ?? project?.can_create ?? canEdit);
+  const canAi = Boolean(list.data?.can_ai ?? canEdit);
+  const drafts = useDrafts(projectId, canAi);
 
   const refresh = async (doc?: DocDetail) => {
     await Promise.all([list.mutate(), projects.mutate(), doc ? detail.mutate(doc, false) : detail.mutate()]);
@@ -156,14 +159,18 @@ export default function DocsPage() {
         title="Tài liệu dự án"
         subtitle="Tài liệu hệ thống của từng dự án: tổng quan, kiến trúc, cài đặt, API, triển khai, vận hành, quy ước."
         actions={
-          canEdit && projectId ? (
+          (canCreate || canAi) && projectId ? (
             <>
-              <button type="button" onClick={() => setAdding("link")}>
-                <Icon name="sparkle" size={14} /> Tổng hợp bằng AI
-              </button>
-              <button type="button" className="primary" onClick={() => setAdding("upload")}>
-                <Icon name="plus" size={14} /> Thêm tài liệu
-              </button>
+              {canAi && (
+                <button type="button" onClick={() => setAdding("link")}>
+                  <Icon name="sparkle" size={14} /> Tổng hợp bằng AI
+                </button>
+              )}
+              {canCreate && (
+                <button type="button" className="primary" onClick={() => setAdding("upload")}>
+                  <Icon name="plus" size={14} /> Thêm tài liệu
+                </button>
+              )}
             </>
           ) : undefined
         }
@@ -229,11 +236,11 @@ export default function DocsPage() {
                 list={list.data}
                 loading={!list.data && !list.error}
                 meta={meta.data}
-                canEdit={canEdit}
+                canEdit={canCreate}
                 onOpen={(id) => go({ doc: id, v: null })}
                 onTemplate={(t) => projectId && setEditor({ kind: "new", projectId, projectName: project?.name, title: t.title, category: t.category, body: t.body, template: t.key, summary: t.summary })}
                 onAdd={() => setAdding("upload")}
-                drafts={canEdit ? drafts.data : undefined}
+                drafts={canAi ? drafts.data : undefined}
                 onDraft={setReview}
                 onLinks={() => setAdding("link")}
               />
@@ -264,7 +271,7 @@ export default function DocsPage() {
                   setMessage(`Đã xoá vĩnh viễn “${title}”.`);
                 }}
                 onVersion={(v) => go({ v })}
-                drafts={canEdit ? drafts.data : undefined}
+                drafts={canAi ? drafts.data : undefined}
                 onDraft={(id) => {
                   void drafts.mutate();
                   setReview(id);
@@ -686,7 +693,7 @@ function ProjectHome({
         </div>
       </div>
 
-      {canEdit && <DraftsCard drafts={drafts} onOpen={onDraft} onNew={onLinks} />}
+      {drafts && <DraftsCard drafts={drafts} onOpen={onDraft} onNew={onLinks} />}
 
       {docs.length === 0 ? (
         <div className="card docs-doc">
@@ -914,10 +921,12 @@ function DocView({
             {doc.can_edit && !doc.archived && (
               <>
                 <IconButton icon="pin" label={doc.pinned ? "Bỏ ghim" : "Ghim lên đầu"} aria-pressed={doc.pinned} disabled={busy} onClick={() => void act(() => api.patch(`/docs/${doc.id}`, { pinned: !doc.pinned }))} />
-                <UploadButton disabled={busy} onFiles={(f) => void newVersion(f)} />
-                <button type="button" className="sm" onClick={() => setFromLinks("merge")} disabled={busy || Boolean(old)} title="AI đọc link / file và bổ sung / nâng cấp tài liệu này; bạn duyệt trước khi lưu">
-                  <Icon name="sparkle" size={14} /> Bổ sung bằng AI
-                </button>
+                {(doc.can_version ?? true) && <UploadButton disabled={busy} onFiles={(f) => void newVersion(f)} />}
+                {(doc.can_ai ?? true) && (
+                  <button type="button" className="sm" onClick={() => setFromLinks("merge")} disabled={busy || Boolean(old)} title="AI đọc link / file và bổ sung / nâng cấp tài liệu này; bạn duyệt trước khi lưu">
+                    <Icon name="sparkle" size={14} /> Bổ sung bằng AI
+                  </button>
+                )}
                 <button type="button" className="sm" onClick={onEdit} disabled={busy || Boolean(old)}>
                   <Icon name="edit" size={14} /> Sửa
                 </button>

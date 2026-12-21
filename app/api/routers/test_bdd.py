@@ -166,7 +166,7 @@ def import_feature(
     `section_id` (or the suite's root), made when a new case needs it; each scenario a BDD case
     titled by its name, its Background written first. A `@C<id>` tag naming a case of this suite
     updates that case (it stays in its section); other tags (the Feature's too) become tags."""
-    suite = tc.suite_for(session, principal, suite_id, edit=True)
+    suite = tc.suite_for(session, principal, suite_id, need="tests.import")
     data = file.file.read(FEATURE_MAX_BYTES + 1)
     if len(data) > FEATURE_MAX_BYTES:
         raise HTTPException(413, f"file lớn hơn {FEATURE_MAX_BYTES // (1024 * 1024)} MB")

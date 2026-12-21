@@ -112,6 +112,9 @@ class DocListOut(BaseModel):
     business_project: str
     can_edit: bool
     can_archive: bool = False
+    # docs/specs/21 §18: the rights split off docs.edit, over this dự án.
+    can_create: bool = False  # docs.create
+    can_ai: bool = False  # docs.ai
     docs: list[DocItem]
     categories: list[CategoryCount]
     coverage: float  # share of CORE_CATEGORIES with at least one active document
@@ -123,6 +126,7 @@ class ProjectRow(BaseModel):
     name: str
     docs: int
     can_edit: bool
+    can_create: bool = False  # docs/specs/21 §18 docs.create
 
 
 class VersionOut(BaseModel):
@@ -164,6 +168,8 @@ class DocDetail(DocItem):
     can_edit: bool
     can_archive: bool = False  # docs.archive (docs/specs/21 §14)
     can_delete: bool = False  # only its home's editors (§17)
+    can_version: bool = False  # docs.version (docs/specs/21 §18): a file as a new version
+    can_ai: bool = False  # docs.ai (docs/specs/21 §18): AI adds to it from links
     # The dự án it belongs to that the reader sees (home first), and how many others.
     shared: list[DocProject] = []
     hidden_projects: int = 0
@@ -368,6 +374,8 @@ def _detail(session: Session, principal: Principal, doc: ProjectDocument) -> Doc
         can_edit=docs.may_edit_doc(session, principal, doc),
         can_archive=docs.may_archive_doc(session, principal, doc),
         can_delete=docs.may_delete_doc(principal, doc),
+        can_version=docs.may_doc(session, principal, "docs.version", doc),
+        can_ai=docs.may_doc(session, principal, "docs.ai", doc),
         shared=[
             DocProject(
                 id=bp,
@@ -511,6 +519,7 @@ def doc_projects(principal: CurrentPrincipal, session: SessionDep) -> list[Proje
             name=p.name,
             docs=int(counts.get(p.id, 0)),
             can_edit=docs.may_edit(principal, p.id),
+            can_create=docs.may(principal, "docs.create", p.id),
         )
         for p in projects
     ]
@@ -634,6 +643,8 @@ def list_docs(
         business_project=bp.name,
         can_edit=docs.may_edit(principal, bp.id),
         can_archive=docs.may_archive(principal, bp.id),
+        can_create=docs.may(principal, "docs.create", bp.id),
+        can_ai=docs.may(principal, "docs.ai", bp.id),
         docs=[item(d) for d in rows],
         categories=_categories({k: int(v) for k, v in active.items()}),
         coverage=covered / len(docs.CORE_CATEGORIES),
@@ -756,7 +767,7 @@ _next_position = docs.next_position
 @router.post("/docs", response_model=DocDetail, status_code=201)
 def create_doc(body: DocCreateIn, principal: CurrentPrincipal, session: SessionDep) -> DocDetail:
     """A document written on the screen (blank or from a template)."""
-    bp = docs.project_for(session, principal, body.business_project_id, edit=True)
+    bp = docs.project_for(session, principal, body.business_project_id, need="docs.create")
     if body.template is not None and body.template not in BY_KEY:
         raise HTTPException(422, "mẫu không tồn tại")
     doc, others = docs.new_document(
@@ -808,7 +819,7 @@ async def upload_doc(
 
     def allowed() -> None:
         """Refused before the file is read (checked again when it is stored)."""
-        bp = docs.project_for(session, principal, business_project_id, edit=True)
+        bp = docs.project_for(session, principal, business_project_id, need="docs.create")
         docs.extra_projects(session, principal, bp.id, project_ids)
         _facts(session, code, doc_types, tags)
 
@@ -816,7 +827,7 @@ async def upload_doc(
     data = await _read_body(request, session)
 
     def store() -> DocDetail:
-        bp = docs.project_for(session, principal, business_project_id, edit=True)
+        bp = docs.project_for(session, principal, business_project_id, need="docs.create")
         others = docs.extra_projects(session, principal, bp.id, project_ids)
         kept_code, kinds, labels = _facts(session, code, doc_types, tags)
         text, meta = _convert(name, kind, data)
@@ -873,11 +884,13 @@ async def upload_version(
 ) -> DocDetail:
     """A new version of a document from a file (the title and place stay)."""
     name, kind = _file_name(filename)
-    await run_in_threadpool(docs.document_for, session, principal, doc_id, True)
+    await run_in_threadpool(
+        lambda: docs.document_for(session, principal, doc_id, need="docs.version")
+    )
     data = await _read_body(request, session)
 
     def store() -> DocDetail:
-        doc = docs.document_for(session, principal, doc_id, edit=True)
+        doc = docs.document_for(session, principal, doc_id, need="docs.version")
         session.refresh(doc, with_for_update=True)
         text, meta = _convert(name, kind, data)
         version = docs.add_version(

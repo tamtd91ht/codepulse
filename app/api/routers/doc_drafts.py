@@ -213,8 +213,8 @@ def _draft(
     draft = session.scalars(query.options(undefer(ProjectDocumentDraft.body))).first()
     if draft is None or not docs.may_view(principal, draft.business_project_id):
         raise HTTPException(404, "draft not found")
-    if not docs.may_edit(principal, draft.business_project_id):
-        raise HTTPException(403, "bạn không có quyền sửa tài liệu của dự án này")
+    if not docs.may(principal, "docs.ai", draft.business_project_id):  # docs/specs/21 §18
+        raise docs.denied("docs.ai")
     return draft
 
 
@@ -285,7 +285,7 @@ def list_drafts(
 ) -> DraftList:
     """The dự án's drafts (editors only): being written, ready, failed; applied or dropped ones
     for LIST_DAYS."""
-    bp = docs.project_for(session, principal, business_project_id, edit=True)
+    bp = docs.project_for(session, principal, business_project_id, need="docs.ai")
     now = datetime.now(UTC)
     query = (
         select(ProjectDocumentDraft)
@@ -325,7 +325,9 @@ async def extract_file(
     """The text of one uploaded file (raw bytes as the body), to be sent with POST /docs/drafts
     as a source. Nothing is stored: the file is read and dropped."""
     name, kind = _file_name(filename)
-    await run_in_threadpool(docs.project_for, session, principal, business_project_id, True)
+    await run_in_threadpool(
+        lambda: docs.project_for(session, principal, business_project_id, need="docs.ai")
+    )
     data = await _read_body(request, session)
 
     def convert() -> FileOut:
@@ -354,7 +356,7 @@ def create_draft(
     settings: SettingsDep,
     queue: QueueDep,
 ) -> DraftOut:
-    bp = docs.project_for(session, principal, body.business_project_id, edit=True)
+    bp = docs.project_for(session, principal, body.business_project_id, need="docs.ai")
     try:
         urls = synthesis.clean_urls(body.urls, files=len(body.files) + len(body.image_ids))
     except synthesis.LinkError as exc:
@@ -500,7 +502,7 @@ def apply_draft(
     )
     note = body.note or f"{synthesis.MODE_LABEL[draft.mode]} từ {what or 'nguồn'}"
     if draft.mode == "new":
-        bp = docs.project_for(session, principal, draft.business_project_id, edit=True)
+        bp = docs.project_for(session, principal, draft.business_project_id, need="docs.create")
         doc, shared = docs.new_document(
             session,
             principal,
@@ -523,7 +525,7 @@ def apply_draft(
         shared = []
         if draft.document_id is None:
             raise HTTPException(409, "tài liệu không còn")
-        doc = docs.document_for(session, principal, draft.document_id, edit=True)
+        doc = docs.document_for(session, principal, draft.document_id, edit=True)  # apply
         session.refresh(doc, with_for_update=True)
         if doc.archived_at is not None:
             raise HTTPException(409, "tài liệu đã lưu trữ: đưa trở lại trước khi lưu bản nháp")
@@ -613,8 +615,8 @@ def _image(session: Session, principal: Principal, image_id: int) -> ProjectDocu
     row = session.get(ProjectDocumentDraftImage, image_id)
     if row is None or not docs.may_view(principal, row.business_project_id):
         raise HTTPException(404, "image not found")
-    if not docs.may_edit(principal, row.business_project_id):
-        raise HTTPException(403, "bạn không có quyền sửa tài liệu của dự án này")
+    if not docs.may(principal, "docs.ai", row.business_project_id):  # docs/specs/21 §18
+        raise docs.denied("docs.ai")
     if row.draft_id is None and row.uploaded_by != principal.user_id:
         raise HTTPException(404, "image not found")  # another person's, not sent yet
     return row
@@ -630,7 +632,9 @@ async def upload_image(
 ) -> ImageOut:
     """A screenshot (raw bytes as the body: PNG, JPEG, WebP, GIF ≤ 5 MB), kept until it is sent
     with a draft (a day at most) and then until that draft is applied or dropped."""
-    await run_in_threadpool(docs.project_for, session, principal, business_project_id, True)
+    await run_in_threadpool(
+        lambda: docs.project_for(session, principal, business_project_id, need="docs.ai")
+    )
     limit = synthesis.IMAGE_MAX_BYTES
     await run_in_threadpool(session.commit)
     declared = request.headers.get("content-length")
@@ -646,7 +650,7 @@ async def upload_image(
         raise HTTPException(422, "chỉ nhận ảnh PNG, JPEG, WebP, GIF")
 
     def store() -> ImageOut:
-        docs.project_for(session, principal, business_project_id, edit=True)
+        docs.project_for(session, principal, business_project_id, need="docs.ai")
         now = datetime.now(UTC)
         session.get(User, principal.user_id, with_for_update=True)
         # One's own images never sent with a draft go after a day.

@@ -53,6 +53,7 @@ import {
   TYPE_LABEL,
   caseKey,
   fieldText,
+  holds,
 } from "@/lib/testcases";
 
 /*
@@ -110,7 +111,11 @@ export function CasesTab({
   const sections = useApi<Section[]>(suite ? `/testcases/sections?suite_id=${suite.id}` : null);
   const milestones = useApi<CaseMilestone[]>(`/testcases/milestones?business_project_id=${project.id}`);
   const stats = useApi<Stats>(`/testcases/stats?business_project_id=${project.id}`);
-  const runs = useApi<RunList>(project.can_edit ? `/testcases/ai?business_project_id=${project.id}` : null, {
+  // docs/specs/21 §18: AI on cases is tests.ai, importing tests.import, folders tests.sections.
+  const canAi = holds(project, "tests.ai");
+  const canImport = holds(project, "tests.import");
+  const canSections = holds(project, "tests.sections");
+  const runs = useApi<RunList>(canAi ? `/testcases/ai?business_project_id=${project.id}` : null, {
     refreshInterval: (latest) => (latest?.runs.some((r) => AI_ACTIVE.includes(r.status)) ? 4000 : 0),
   });
 
@@ -305,12 +310,12 @@ export function CasesTab({
         ...(suite.total && project.can_manage ? [{ icon: "clipboardCheck" as const, label: "Tạo test run cho bộ", run: () => setTestRun({ suite_id: suite.id }) }] : []),
         ...(suite.can_edit ? [{ icon: "edit" as const, label: "Đổi tên", run: () => setModal("rename") }] : []),
         ...(suite.can_edit ? [{ icon: "link" as const, label: "Dự án dùng chung", run: () => setModal("share") }] : []),
-        ...(suite.can_edit && suite.source_url ? [{ icon: "sync" as const, label: "Nhập lại từ Google Sheet", run: () => setModal("import") }] : []),
-        ...(suite.can_edit && suite.total ? [{ icon: "sparkle" as const, label: "Rà soát bằng AI", run: () => setModal("audit") }] : []),
-        ...(suite.can_edit && suite.total ? [{ icon: "link" as const, label: "Gợi ý Jira / vùng code bằng AI", run: () => void suggestLinks(suite.id) }] : []),
-        ...(suite.can_edit && suite.total > 1 ? [{ icon: "sparkle" as const, label: "Tìm trùng lặp bằng AI", run: () => void findDuplicates(suite.id) }] : []),
+        ...(suite.can_edit && canImport && suite.source_url ? [{ icon: "sync" as const, label: "Nhập lại từ Google Sheet", run: () => setModal("import") }] : []),
+        ...(suite.can_edit && canAi && suite.total ? [{ icon: "sparkle" as const, label: "Rà soát bằng AI", run: () => setModal("audit") }] : []),
+        ...(suite.can_edit && canAi && suite.total ? [{ icon: "link" as const, label: "Gợi ý Jira / vùng code bằng AI", run: () => void suggestLinks(suite.id) }] : []),
+        ...(suite.can_edit && canAi && suite.total > 1 ? [{ icon: "sparkle" as const, label: "Tìm trùng lặp bằng AI", run: () => void findDuplicates(suite.id) }] : []),
         ...(suite.can_edit && !suite.archived && suite.total ? [{ icon: "search" as const, label: "Tìm & thay", run: () => setModal("replace") }] : []),
-        ...(suite.can_edit && !suite.archived ? [{ icon: "upload" as const, label: "Nhập .feature", run: () => setModal("feature") }] : []),
+        ...(suite.can_edit && canImport && !suite.archived ? [{ icon: "upload" as const, label: "Nhập .feature", run: () => setModal("feature") }] : []),
         ...(suite.total && mayExport
           ? [
               {
@@ -413,14 +418,18 @@ export function CasesTab({
       <aside className="card tc-nav" aria-label="Bộ testcase">
         <div className="tc-nav-head">
           <strong>Bộ testcase</strong>
-          {canEdit && (
+          {(canEdit || canImport) && (
             <span className="tc-nav-actions">
-              <button className="icon-btn" aria-label="Nhập từ Google Sheet / Excel" data-tip="Nhập từ Google Sheet / Excel" onClick={() => setModal("import")}>
-                <Icon name="upload" size={16} />
-              </button>
-              <button className="icon-btn" aria-label="Thêm bộ testcase" data-tip="Thêm bộ testcase" onClick={() => setModal("suite")}>
-                <Icon name="plus" size={16} />
-              </button>
+              {canImport && (
+                <button className="icon-btn" aria-label="Nhập từ Google Sheet / Excel" data-tip="Nhập từ Google Sheet / Excel" onClick={() => setModal("import")}>
+                  <Icon name="upload" size={16} />
+                </button>
+              )}
+              {canEdit && (
+                <button className="icon-btn" aria-label="Thêm bộ testcase" data-tip="Thêm bộ testcase" onClick={() => setModal("suite")}>
+                  <Icon name="plus" size={16} />
+                </button>
+              )}
             </span>
           )}
         </div>
@@ -471,6 +480,8 @@ export function CasesTab({
             selected={sectionId}
             onSelect={setSectionId}
             canEdit={suite.can_edit && !suite.archived}
+            canSections={suite.can_edit && canSections && !suite.archived}
+            canDelete={canDelete && !suite.archived}
             onChanged={() => refresh()}
             onMoveCases={moveCases}
             onCreateRun={project.can_manage ? (id) => setTestRun({ suite_id: suite.id, section_ids: [id] }) : undefined}
@@ -482,7 +493,7 @@ export function CasesTab({
       <section className="tc-main">
         <Message text={message} onClose={() => setMessage(null)} />
         <UndoNotice note={note} onClose={() => setNote(null)} onUndone={() => void refresh()} />
-        <CoverageStrip stats={stats.data} error={stats.error} onGenerate={canEdit && (suites.data ?? []).some((s) => s.can_edit) ? setFromIssue : undefined} />
+        <CoverageStrip stats={stats.data} error={stats.error} onGenerate={canAi && (suites.data ?? []).some((s) => s.can_edit) ? setFromIssue : undefined} />
 
         <div className="tc-head">
           <div className="tc-title">
@@ -503,7 +514,7 @@ export function CasesTab({
           <div className="tc-actions">
             <ColumnChooser fields={suiteFields} value={columnKeys} onChange={setColumnKeys} />
             {mayExport && <ExportMenu href={exportHref} />}
-            {suite?.can_edit && (
+            {suite?.can_edit && canAi && (
               <button className="sm" onClick={() => setModal("generate")}>
                 <Icon name="sparkle" size={14} /> Sinh bằng AI
               </button>
@@ -712,7 +723,7 @@ export function CasesTab({
           </>
         )}
 
-        {canEdit && runs.data && <RunsCard runs={runs.data.runs} onOpen={setRun} />}
+        {canAi && runs.data && <RunsCard runs={runs.data.runs} onOpen={setRun} />}
       </section>
 
       {open !== null && (

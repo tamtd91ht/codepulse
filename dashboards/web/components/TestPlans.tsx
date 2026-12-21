@@ -359,7 +359,7 @@ export function PlanView({ planId, projectId, onBack, onOpenRun }: { planId: num
           <MoreMenu
             items={[
               ...(editable ? [{ icon: "checkCircle" as const, label: "Đóng plan", run: () => setDialog("close") }] : []),
-              ...(p.can_edit ? [{ icon: "remove" as const, label: "Xoá plan", danger: true, run: () => setDialog("delete") }] : []),
+              ...((p.can_delete ?? p.can_edit) ? [{ icon: "remove" as const, label: "Xoá plan", danger: true, run: () => setDialog("delete") }] : []),
             ]}
           />
         </div>
