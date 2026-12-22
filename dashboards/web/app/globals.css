@@ -23657,6 +23657,14 @@ button.doc-label-x:hover:not(:disabled) {
   margin: 0;
   padding: 0;
 }
+/* A long URL or file name breaks rather than widening the page. */
+.studio-kb,
+.studio-tree,
+.studio-change,
+.studio-body,
+.studio-proposal {
+  overflow-wrap: anywhere;
+}
 .studio-tree li + li {
   border-top: 1px solid var(--border);
 }
@@ -23801,6 +23809,10 @@ button.doc-label-x:hover:not(:disabled) {
   border-radius: var(--radius);
 }
 .studio-proposal,
+/* The version history scrolls inside its card on a phone rather than breaking words apart. */
+.studio-versions table {
+  min-width: 520px;
+}
 .studio-change {
   border: 1px solid var(--border);
   border-radius: var(--radius);

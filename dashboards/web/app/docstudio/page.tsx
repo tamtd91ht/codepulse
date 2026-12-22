@@ -229,7 +229,7 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
   }
 
   return (
-    <div className="grid two">
+    <div className="grid two studio-kb">
       <Card
         title={kb.data?.version ? `Phiên bản ${kb.data.version}${kb.data.version === kb.data.current ? " (hiện hành)" : ""}` : "Kho nghiệp vụ"}
         subtitle={kb.data?.note ?? undefined}
@@ -253,7 +253,7 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
         ) : versions.data.length === 0 ? (
           <p className="muted small">Chưa có phiên bản nào.</p>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap studio-versions">
             <table>
               <thead>
                 <tr>
