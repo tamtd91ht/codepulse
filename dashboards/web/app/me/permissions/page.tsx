@@ -10,7 +10,7 @@ const SCOPE_LABEL: Record<string, string> = {
   flag: "Có",
   own: "Của mình",
   team: "Team",
-  project: "Dự án",
+  project: "Dự án mình quản lý",
   all: "Tất cả",
 };
 const VIA_LABEL: Record<string, string> = {

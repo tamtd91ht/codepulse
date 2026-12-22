@@ -4,7 +4,7 @@ import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } 
 
 import { type SubNav, SubPanel, type SubTab, SubTabs, pickSub } from "@/components/AdminTabs";
 import { Icon, IconButton } from "@/components/icons";
-import { Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
+import { Alert, Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
 import { navItems } from "@/components/navItems";
 import { ProfilePermissions } from "@/components/ProfilePermissions";
 import { ApiError, adminTabs, api, sensitiveAt, useApi } from "@/lib/api";
@@ -43,9 +43,19 @@ const NOTE_LABEL: Record<string, { text: string; title: string }> = {
   irreversible: { text: "Không khôi phục", title: "Thứ bị xoá / ghi đè không lấy lại được" },
 };
 
-/** §18.6: what to look at again before saving a set. */
-function saveWarnings(description: string, draft: Draft, byKey: Record<string, CatalogPermission>): string[] {
+/** §18.6: the "project" scope reaches only the dự án one manages; with a view grant it reaches
+ * nothing. Said wherever a set at that scope meets someone who manages no dự án. */
+const PROJECT_SCOPE_FIX =
+  "Muốn họ dùng được ở mọi dự án họ xem được: chọn Tất cả. Chỉ ở một dự án: dùng bộ quyền riêng của dự án đó (Quản trị dự án).";
+const nameList = (names: string[]) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` và ${names.length - 5} người khác` : ""}`;
+
+/** §18.6: what to look at again before saving a set. `idle`: the people given the set who
+ * manage no dự án. */
+function saveWarnings(description: string, draft: Draft, byKey: Record<string, CatalogPermission>, idle: string[] = []): string[] {
   const out: string[] = [];
+  const managed = Object.keys(draft).filter((k) => draft[k] === "project");
+  if (managed.length && idle.length)
+    out.push(`${managed.length} quyền ở phạm vi Dự án mình quản lý chưa có hiệu lực với ${nameList(idle)}: họ không quản lý dự án nào. ${PROJECT_SCOPE_FIX}`);
   const all = Object.keys(draft).filter((k) => draft[k] === "all");
   if (all.length && /của mình|chính mình|được giao|dự án của|dự án mình/i.test(description))
     out.push(`Mô tả nói phạm vi hẹp ("${description.trim()}") nhưng ${all.length} quyền đang ở phạm vi Tất cả: ${all.slice(0, 5).map((k) => byKey[k]?.label ?? k).join("; ")}${all.length > 5 ? "…" : ""}.`);
@@ -301,8 +311,16 @@ function SetEditor({
     else go(false);
   }
 
+  // §18.6: the people given the set for whom its "project" rights reach nothing (as saved; the
+  // draft's scopes, so the note follows the select being changed).
+  const idleIds = new Set(set.no_manage ?? []);
+  const idle = set.members.filter((m) => idleIds.has(m.id)).map(personName);
+  // Before the first "project" right is saved the server has not looked: say what the scope means.
+  const managedKeys = Object.keys(draft).filter((k) => draft[k] === "project");
+  const managedSaved = set.items.some((i) => i.scope === "project");
+
   const save = () => {
-    const warnings = saveWarnings(description, Object.fromEntries(widened(original, draft).map((k) => [k, draft[k]])), byKey);
+    const warnings = saveWarnings(description, Object.fromEntries(widened(original, draft).map((k) => [k, draft[k]])), byKey, idle);
     if (warnings.length && !window.confirm(`Kiểm tra trước khi lưu "${name.trim() || set.name}":\n\n- ${warnings.join("\n- ")}\n\nVẫn lưu?`)) return;
     withConfirm(widened(original, draft), draft, (confirmed) => {
       setConfirming(null);
@@ -491,6 +509,18 @@ function SetEditor({
               {set.members.length > 12 && <span className="pill">+{set.members.length - 12}</span>}
             </div>
           )}
+          {managedKeys.length > 0 && idle.length > 0 && (
+            <Alert tone="warning">
+              {managedKeys.length} quyền ở phạm vi <strong>Dự án mình quản lý</strong> chưa có hiệu lực với {nameList(idle)}: họ không quản
+              lý dự án nào (chỉ có quyền xem). {PROJECT_SCOPE_FIX}
+            </Alert>
+          )}
+          {managedKeys.length > 0 && !managedSaved && set.members.length > 0 && (
+            <Alert tone="info">
+              Phạm vi <strong>Dự án mình quản lý</strong> chỉ áp ở dự án người giữ bộ có quyền manage; người chỉ có quyền xem dự án sẽ
+              không dùng được. {PROJECT_SCOPE_FIX}
+            </Alert>
+          )}
           <div className="toolbar" style={{ margin: 0 }}>
             <input
               className="compact"
@@ -644,8 +674,8 @@ function SetEditor({
           </div>
         </div>
         <p className="adm-foot muted small">
-          Phạm vi: Của mình ⊂ Team (người mình lead/manage) ⊂ Dự án (dự án mình manage) ⊂ Tất cả (mọi dự án mình truy cập
-          được). Quyền hiệu lực là hợp các bộ, lấy phạm vi rộng nhất. Admin luôn có mọi quyền.
+          Phạm vi: Của mình ⊂ Team (người mình lead/manage) ⊂ Dự án mình quản lý (chỉ dự án mình có quyền manage, không gồm dự án
+          chỉ được xem) ⊂ Tất cả (mọi dự án mình truy cập được). Quyền hiệu lực là hợp các bộ, lấy phạm vi rộng nhất. Admin luôn có mọi quyền.
         </p>
       </Card>
     </>

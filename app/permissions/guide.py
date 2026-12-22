@@ -17,7 +17,7 @@ from app.permissions.catalog import BUILTIN_SETS, CATALOG, PROJECT_ASSIGNABLE
 SCOPE_LABELS: dict[str, str] = {
     "own": "Của mình",
     "team": "Team",
-    "project": "Dự án",
+    "project": "Dự án mình quản lý",
     "all": "Tất cả",
 }
 

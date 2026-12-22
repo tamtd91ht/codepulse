@@ -377,3 +377,5 @@
   DPI (§18.3.5, migration `ffe32e6aeef5`): `dpi.assess` tách `dpi.suggest`, `dpi.finalize`; `dpi.admin` tách `dpi.run`, `dpi.lock`.
   Hồ sơ tháng (§18.3.6, migration `ffebf49b0943`): `evidence.lead` tách `evidence.close`, `evidence.ai_draft`.
   Còn: tách quyền các module khác (Jira, Tiền đề review…); các bộ tự tạo (Administrator, PM dự án, Testcase - …, Vận hành Task) admin tự sửa theo cảnh báo; integration test chạy trên CI.
+- 2026-12-22 Phân quyền, phạm vi "Dự án mình quản lý" (21 §18.6): quyền DocStudio cấp ở `project` cho người chỉ có grant xem không có hiệu lực (đúng §2, nhưng nhãn "Dự án" gây hiểu nhầm). Giữ nghĩa (người dùng chọn), đổi nhãn, thêm `SetOut.no_manage` và cảnh báo nêu tên ở màn sửa bộ quyền.
+  Còn: người giữ bộ qua team chưa được tính trong cảnh báo; integration test chạy trên CI.

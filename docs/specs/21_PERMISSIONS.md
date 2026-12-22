@@ -875,6 +875,14 @@ câu trả lời `/auth/me` của người đó (`app/api/auth.me_out`); màn d�
 (`components/navItems.ts`), nên menu xem thử là menu thật. Thẻ "Chưa cấp cho ai ngoài admin" tính từ các
 bộ đang gán cho người hoặc team.
 
+**Phạm vi "Dự án mình quản lý" (2026-12-22).** Người dùng cấp quyền DocStudio ở phạm vi `project` cho
+người chỉ có grant xem: menu hiện, vào được, không nút nào dùng được. Nghĩa của phạm vi giữ nguyên (§2: chỉ
+dự án mình có grant manage; người dùng chọn giữ), chỉ làm rõ giao diện: nhãn `project` đổi từ "Dự án" thành
+"Dự án mình quản lý" (màn Phân quyền, Quyền của tôi, trang Hướng dẫn); `SetOut.no_manage` liệt kê người
+đang hoạt động được gán bộ mà không quản lý dự án nào (không phải admin, không Quản lý tổng, không grant
+manage), chỉ tính khi bộ có quyền ở `project`; màn sửa bộ hiện cảnh báo nêu tên họ và cách sửa (chọn Tất cả,
+hoặc bộ quyền riêng của dự án, §13), và nhắc lại khi lưu. Người giữ bộ qua team chưa được tính.
+
 ### 18.7 Nghiệm thu
 
 - Bước 1: `permissions-snapshot-diff` trước / sau không có ai mất hoặc bị thu hẹp quyền; mỗi quyền mới

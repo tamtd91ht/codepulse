@@ -83,6 +83,9 @@ export interface PermissionSetRow {
   teams?: { id: number; name: string }[];
   /** docs/specs/21 §14: put away: out of the default list, given to nobody new. */
   archived?: boolean;
+  /** §18.6: the active people given the set who manage no dự án: its rights at "project" reach
+   * nothing for them. Empty when the set holds nothing at "project". */
+  no_manage?: number[];
 }
 
 export interface UserPermissions {

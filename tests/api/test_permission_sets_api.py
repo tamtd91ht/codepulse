@@ -7,7 +7,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, PermissionSet, PermissionSetItem, UserPermissionSet
+from app.models import (
+    AuditLog,
+    PermissionSet,
+    PermissionSetItem,
+    ProjectGrant,
+    UserPermissionSet,
+)
 from app.permissions.catalog import BUILTIN_SETS, BY_KEY, CATALOG
 from tests.api.conftest import World
 
@@ -67,7 +73,48 @@ def test_catalog_groups_every_permission(client: TestClient, world: World, as_us
     assert flat["overview.view"]["flag"] is True and flat["overview.view"]["scopes"] == []
     assert flat["evaluation.view"]["sensitive"] is True
     assert flat["review.request"]["scopes"] == ["own", "project", "all"]
-    assert [s["label"] for s in body["scopes"]] == ["Của mình", "Team", "Dự án", "Tất cả"]
+    # "Dự án mình quản lý", never just "Dự án": it reaches the dự án one manages only.
+    assert [s["label"] for s in body["scopes"]] == [
+        "Của mình",
+        "Team",
+        "Dự án mình quản lý",
+        "Tất cả",
+    ]
+
+
+def test_set_names_who_its_project_scope_does_not_reach(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/21 §18.6: a right at "project" reaches only the dự án one manages; the set
+    lists the people given it who manage none (a view grant: the right does nothing for them)."""
+    admin = as_user(world.admin)
+    row = give(db_session, world, world.an, {"docstudio.use": "project"})  # An: a view grant
+    db_session.add(UserPermissionSet(user_id=world.admin.id, set_id=row.id))  # admins hold all
+    db_session.commit()
+    mine = next(r for r in sets(client, admin) if r["id"] == row.id)
+    assert mine["no_manage"] == [world.an.id]
+
+    # At "all" the scope reaches every dự án one sees: nobody to warn about.
+    saved = client.patch(
+        f"{BASE}/{row.id}",
+        json={"items": [{"permission": "docstudio.use", "scope": "all"}]},
+        headers=admin,
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["no_manage"] == []
+
+    # Back at "project", with a manage grant on a dự án: reached.
+    back = client.patch(
+        f"{BASE}/{row.id}",
+        json={"items": [{"permission": "docstudio.use", "scope": "project"}]},
+        headers=admin,
+    )
+    assert back.json()["no_manage"] == [world.an.id]
+    grant = db_session.scalar(select(ProjectGrant).where(ProjectGrant.user_id == world.an.id))
+    assert grant is not None
+    grant.role = "manage"
+    db_session.commit()
+    assert next(r for r in sets(client, admin) if r["id"] == row.id)["no_manage"] == []
 
 
 def test_builtin_sets_count_the_people_given_them(

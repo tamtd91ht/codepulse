@@ -30,6 +30,7 @@ from app.models import (
     BusinessProject,
     PermissionSet,
     PermissionSetItem,
+    ProjectGrant,
     Team,
     TeamMember,
     TeamPermissionSet,
@@ -59,7 +60,8 @@ PermissionsAdmin = Annotated[Principal, require("admin.permissions")]
 SCOPE_LABELS: dict[str, str] = {
     "own": "Của mình",
     "team": "Team",
-    "project": "Dự án",
+    # Never just "Dự án": the scope reaches the dự án one manages, not those one only sees.
+    "project": "Dự án mình quản lý",
     "all": "Tất cả",
 }
 ROLE_LABELS: dict[str, str] = {
@@ -184,6 +186,9 @@ class SetOut(BaseModel):
     teams: list[TeamRefOut] = []
     # §14: put away: hidden from the default list, given to nobody new.
     archived: bool = False
+    # §18.6: the active people given the set who manage no dự án: what the set holds at
+    # "project" reaches nothing for them (the screen warns).
+    no_manage: list[int] = []
 
 
 class SourceOut(BaseModel):
@@ -428,11 +433,36 @@ def _holds(principal: Principal, row: PermissionSet, session: Session) -> bool:
     )
 
 
-def _set_out(session: Session, row: PermissionSet, people: dict[int, User]) -> SetOut:
+def _no_manage(session: Session, settings: Settings, users: list[User]) -> list[int]:
+    """Who among `users` manages no dự án (as `Principal.can_manage_project` reads it: not an
+    admin, not Quản lý tổng, no "manage" grant): the "project" scope reaches nothing for them."""
+    plain = [u for u in users if not _is_admin(u, settings) and not u.manage_all]
+    if not plain:
+        return []
+    managers = set(
+        session.scalars(
+            select(ProjectGrant.user_id).where(
+                ProjectGrant.user_id.in_(sorted(u.id for u in plain)),
+                ProjectGrant.role == "manage",
+            )
+        )
+    )
+    return sorted(u.id for u in plain if u.id not in managers)
+
+
+def _set_out(
+    session: Session, settings: Settings, row: PermissionSet, people: dict[int, User]
+) -> SetOut:
     items = _items(session, row.id)
     given = sorted(uid for uid in _given(session, row.id) if uid in people)
     members = [_person(people[uid]) for uid in given]
     count = sum(1 for uid in given if people[uid].active is not False)
+    # Only when it matters: a set holding nothing at "project" warns about nobody.
+    no_manage = (
+        _no_manage(session, settings, [people[u] for u in given if people[u].active is not False])
+        if "project" in items.values()
+        else []
+    )
     return SetOut(
         id=row.id,
         name=row.name,
@@ -444,12 +474,13 @@ def _set_out(session: Session, row: PermissionSet, people: dict[int, User]) -> S
         members=members,
         teams=_teams_of(session, row.id),
         archived=row.archived_at is not None,
+        no_manage=no_manage,
     )
 
 
-def _one_out(session: Session, row: PermissionSet) -> SetOut:
+def _one_out(session: Session, settings: Settings, row: PermissionSet) -> SetOut:
     people = {u.id: u for u in session.scalars(select(User))}
-    return _set_out(session, row, people)
+    return _set_out(session, settings, row, people)
 
 
 def _write_items(session: Session, set_id: int, items: dict[str, str]) -> None:
@@ -514,7 +545,7 @@ def list_permission_sets(
         ),
         key=lambda s: (not s.builtin, order.get(s.auto_role or "", 99), s.name.lower()),
     )
-    return [_set_out(session, row, people) for row in rows]
+    return [_set_out(session, settings, row, people) for row in rows]
 
 
 @router.post("/admin/permission-sets", status_code=201)
@@ -557,7 +588,7 @@ def create_permission_set(
         from_set_id=body.from_set_id,
     )
     session.commit()
-    return _one_out(session, row)
+    return _one_out(session, settings, row)
 
 
 @router.patch("/admin/permission-sets/{set_id}")
@@ -616,7 +647,7 @@ def update_permission_set(
             **changes,
         )
     session.commit()
-    return _one_out(session, row)
+    return _one_out(session, settings, row)
 
 
 @router.delete("/admin/permission-sets/{set_id}", status_code=204)
@@ -677,7 +708,7 @@ def archive_permission_set(
             name=row.name,
         )
         session.commit()
-    return _one_out(session, row)
+    return _one_out(session, settings, row)
 
 
 def _not_archived(row: PermissionSet) -> None:
@@ -738,7 +769,7 @@ def set_permission_set_users(
             removed=sorted(removed),
         )
     session.commit()
-    return _one_out(session, row)
+    return _one_out(session, settings, row)
 
 
 @router.put("/admin/permission-sets/{set_id}/teams")
@@ -803,7 +834,7 @@ def set_permission_set_teams(
             removed=sorted(removed),
         )
     session.commit()
-    return _one_out(session, row)
+    return _one_out(session, settings, row)
 
 
 @router.get("/admin/users/{user_id}/permissions")
