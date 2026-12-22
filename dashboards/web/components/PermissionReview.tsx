@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 
 import { Alert, Card, EmptyState, Loading, Message } from "@/components/ui";
 import { ApiError, api, sensitiveAt, useApi } from "@/lib/api";
-import type { CatalogPermission, PermissionCatalog, PermissionReview as Review, PermissionReviewRow, PermissionSetRow } from "@/lib/types";
+import type { CatalogPermission, PermissionCatalog, PermissionReview as Review, PermissionReviewRow, PermissionSetRow, UserPermissions } from "@/lib/types";
 
 const personName = (p: { full_name: string | null; email: string | null }) => p.full_name ?? p.email ?? "?";
 
@@ -27,24 +27,39 @@ export function PermissionReview({ onOpenPerson }: { onOpenPerson: (userId: numb
   const labels = (keys: string[]) => keys.map((k) => byKey[k]?.label ?? k).join("; ");
   const total = data.role_gaps.length + data.unreached.length + data.no_project.length + data.no_set.length;
 
-  /** Give one more person a set: the people given it now, and them. */
+  /** Give one person one more set: the sets given to them now (read again, never a cached list:
+   * sending a stale one would take a set from whoever got it since), and this one. */
   async function give(setId: number, person: PermissionReviewRow["user"]) {
     const set = sets.data?.find((s) => s.id === setId);
-    if (!set) return;
+    if (!set) {
+      setMessage("Lỗi: bộ quyền này không còn trong danh sách. Tải lại trang rồi thử lại.");
+      return;
+    }
     const sensitive = set.items.filter((i) => sensitiveAt(byKey[i.permission], i.scope)).map((i) => byKey[i.permission]?.label ?? i.permission);
     const ask = `Gán bộ "${set.name}" (${set.items.length} quyền) cho ${personName(person)}?${sensitive.length ? `\n\nBộ có quyền nhạy cảm (dữ liệu từng người): ${sensitive.join("; ")}.` : ""}`;
     if (!window.confirm(ask)) return;
     setBusy(true);
     setMessage(null);
     try {
-      await api.put(`/admin/permission-sets/${set.id}/users`, {
-        user_ids: [...new Set([...set.members.map((m) => m.id), person.id])],
-        confirm_sensitive: sensitive.length > 0,
-      });
+      const held = await api.get<UserPermissions>(`/admin/users/${person.id}/permissions`);
+      const given = held.sets.filter((s) => s.via === "given").map((s) => s.id);
+      if (!given.includes(set.id))
+        await api.put(`/admin/users/${person.id}/permission-sets`, {
+          set_ids: [...given, set.id],
+          // The set may have gained a sensitive right since the list was read: the question
+          // above named what it held then, so only what was asked is confirmed.
+          confirm_sensitive: sensitive.length > 0,
+        });
       setMessage(`Đã gán bộ "${set.name}" cho ${personName(person)}.`);
       await Promise.all([review.mutate(), sets.mutate()]);
     } catch (e) {
-      setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
+      const text = e instanceof ApiError ? e.message : String(e);
+      setMessage(
+        text.includes("confirm_sensitive")
+          ? "Lỗi: bộ quyền vừa được thêm quyền nhạy cảm. Bấm gán lại để xem và xác nhận."
+          : `Lỗi: ${text}`,
+      );
+      await sets.mutate();
     } finally {
       setBusy(false);
     }
@@ -66,7 +81,8 @@ export function PermissionReview({ onOpenPerson }: { onOpenPerson: (userId: numb
         </EmptyState>
       ) : (
         <Alert tone="info">
-          {total} việc cần xem. Danh sách chỉ gồm người đang hoạt động, không tính admin (admin có mọi quyền).
+          {total} dòng cần xem. Danh sách chỉ gồm người đang hoạt động, không tính admin (admin có mọi quyền). Dòng nào bạn cố ý để
+          vậy thì cứ để: màn này chỉ nêu, không tự sửa.
         </Alert>
       )}
       <Section
@@ -100,7 +116,7 @@ export function PermissionReview({ onOpenPerson }: { onOpenPerson: (userId: numb
       />
       <Section
         title="Có quyền nhưng không vào được dự án nào"
-        subtitle="Quyền chỉ dùng được trong dự án mình vào được. Sửa: thêm người này vào dự án ở tab Quyền truy cập của dự án."
+        subtitle="Gần như mọi màn chỉ hiện việc trong dự án mình vào được. Sửa: thêm người này vào dự án ở tab Quyền truy cập của dự án."
         rows={data.no_project}
         what={() => "Chưa được thêm vào dự án nào"}
         action={() => (
@@ -111,7 +127,7 @@ export function PermissionReview({ onOpenPerson }: { onOpenPerson: (userId: numb
       />
       <Section
         title="Không có bộ quyền nào"
-        subtitle="Không xem được cả việc của chính mình. Tài khoản bot không tính."
+        subtitle="Không được gán bộ nào (trực tiếp, qua team hay trong một dự án): không xem được cả việc của chính mình. Tài khoản bot không tính."
         rows={data.no_set}
         what={() => "Chưa được gán bộ quyền nào"}
         action={(row) =>

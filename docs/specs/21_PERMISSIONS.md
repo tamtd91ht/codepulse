@@ -912,12 +912,16 @@ Manager dự án chứ không chỉ grant manage; quyền người đó đã có
 | Có vai trò nhưng chưa có bộ của vai trò đó | như `permissions-role-gaps` (§17; lệnh nay đọc cùng hàm) | nút "Gán bộ …" |
 | Quyền ở "Dự án mình quản lý" nhưng không quản lý dự án nào | `dead`: quyền trong `PROJECT_ONLY`; `narrowed`: quyền còn tới việc của mình / team mình lead (§18.6) | mở quyền của người đó |
 | Có quyền nhưng không vào được dự án nào | không có grant nào | mở Dự án & Repo |
-| Không có bộ quyền nào | không quyền toàn hệ thống, không quyền theo dự án | nút "Gán bộ Thành viên" |
+| Không có bộ quyền nào | không được gán bộ nào: trực tiếp, qua team, hay bộ của dự án | nút "Gán bộ Thành viên" |
 
 - Tài khoản bot không tính ở "không có bộ quyền nào" và không bị coi là thiếu bộ Thành viên (§18.5).
 - Quyền trên cả dự án cũng được cấp ở `team` (`team_granted`) thì không tính là không với tới.
-- Nút gán dùng `PUT /admin/permission-sets/{id}/users` (người đang được gán + người này), hỏi lại trước khi
-  gán và nêu quyền nhạy cảm của bộ; mọi luật §7, §8.8 giữ nguyên. Không endpoint ghi mới.
+- Nút gán đọc lại các bộ đang gán cho người đó rồi gọi `PUT /admin/users/{id}/permission-sets` (các bộ đó +
+  bộ này), hỏi lại trước khi gán và nêu quyền nhạy cảm của bộ; mọi luật §7, §8.8 giữ nguyên. Không endpoint
+  ghi mới. Không gửi danh sách người của bộ: danh sách đang hiện có thể cũ, gửi lại sẽ gỡ bộ của người vừa
+  được gán (review 2026-12-22).
+- Quản lý tổng không bao giờ tính là "không quản lý dự án nào" hay "không vào được dự án nào".
+- Dòng cố ý để vậy (không gán bộ Lead cho một lead) chưa ẩn được: ghi ở IDEAS.md.
 - Chưa tính: quyền người đó đã có qua bộ riêng của dự án (§13) khi xét "không với tới"; `project.permissions`
   / `project.members` cần vai trò Manager dự án.
 

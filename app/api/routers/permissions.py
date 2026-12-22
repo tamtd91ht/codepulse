@@ -50,7 +50,7 @@ from app.permissions.catalog import (
     merge,
     valid_item,
 )
-from app.permissions.checkup import checkup
+from app.permissions.checkup import checkup, roles_of
 from app.permissions.explain import explain as explain_check
 from app.permissions.explain import scope_meaning
 
@@ -242,12 +242,18 @@ class UserPermissionsOut(BaseModel):
     no_manage: bool = False
 
 
+class MissingSetOut(BaseModel):
+    role: str
+    id: int
+    name: str
+
+
 class ReviewRowOut(BaseModel):
     """One person on Rà soát phân quyền (§19) and what is wrong, by the list they are in."""
 
     user: PersonOut
     # role_gaps: the built-in sets their roles suggest and they do not hold.
-    missing: list[dict[str, Any]] = []
+    missing: list[MissingSetOut] = []
     # unreached: rights at "project" worth nothing / left with their own or their team's work.
     dead: list[str] = []
     narrowed: list[str] = []
@@ -301,20 +307,7 @@ def _person(user: User) -> PersonOut:
 def _auto_roles(principal: Principal) -> list[str]:
     """A person's roles (as load_principal reads them): what each built-in set is made for. They
     shape what a scope reaches; since docs/specs/21 §16 they give no set."""
-    roles = ["member"]
-    if principal.lead_teams:
-        roles.append("lead")
-    if principal.managed_teams:
-        roles.append("manager")
-    if not principal.manages_all and "manage" in principal.project_roles.values():
-        roles.append("project_manager")
-    if principal.manages_all:
-        roles.append("manage_all")
-    if principal.project_admin:
-        roles.append("project_admin")
-    if principal.is_tester:
-        roles.append("tester")
-    return roles
+    return roles_of(principal)
 
 
 def _items(session: Session, set_id: int) -> dict[str, str]:

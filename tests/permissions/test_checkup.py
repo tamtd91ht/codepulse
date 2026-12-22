@@ -34,8 +34,19 @@ def test_a_right_also_given_at_team_keeps_the_teams_projects() -> None:
         project_roles={3: "view"},
         perms={"tests.edit": "project", "tests.manage": "project"},
         team_granted={"tests.edit"},
+        lead_member_projects={3},
     )
     assert unreached(p) == (["tests.manage"], [])
+    # Given at "team" too, but leading nobody: no dự án of a team to keep.
+    alone = person(
+        project_roles={3: "view"}, perms={"tests.edit": "project"}, team_granted={"tests.edit"}
+    )
+    assert unreached(alone) == (["tests.edit"], [])
+
+
+def test_quan_ly_tong_manages_every_project_even_while_there_is_none() -> None:
+    boss = person(manages_all=True, perms={"docstudio.use": "project"})
+    assert unreached(boss) == ([], [])
 
 
 def test_an_admin_is_never_listed() -> None:

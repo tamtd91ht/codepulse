@@ -42,3 +42,4 @@
 - (2026-12-18, phản ánh #5) Giới hạn số lần khiếu nại một finding (vd. 3) để tránh khiếu nại lặp sau mỗi lần bị từ chối; thông báo cho người gửi khi khiếu nại chờ quá N ngày.
 - (2026-12-18, review phản ánh #5, để sau) Danh sách khiếu nại trả lịch sử đầy đủ (bản cũ đến 6000 ký tự × tối đa 20 lần sửa): chuyển `body` sang endpoint từng khiếu nại nếu trang chậm; huỷ phân tích AI còn đang xếp hàng khi khiếu nại bị rút.
 - Phân quyền bậc `own` cho sửa / xoá testcase, tài liệu, bản nháp DocStudio (spec 21 §18.3): cần chốt "của mình" là người tạo hay người sửa cuối.
+- Rà soát phân quyền (21 §19): cho admin đánh dấu "cố ý để vậy" một dòng (lead không nhận bộ Lead, người dùng bản sao của bộ có sẵn) để dòng đó thôi hiện; tải gộp membership / grant khi số người lớn (hiện mỗi người một lượt `load_principal`).

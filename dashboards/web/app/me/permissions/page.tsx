@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { Alert, Card, Loading, PageHeader, Pill } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -71,10 +71,10 @@ export default function MyPermissionsPage() {
 
   // A screen that hides its buttons links here with the right and the dự án it needs
   // (?check=docstudio.use&project=3, docs/specs/21 §19): asked at once.
-  const [linked, setLinked] = useState(false);
+  const linked = useRef(false);
   useEffect(() => {
-    if (linked) return;
-    setLinked(true);
+    if (linked.current) return;
+    linked.current = true;
     const q = new URLSearchParams(window.location.search);
     const wanted = q.get("check");
     const bp = q.get("project");
@@ -83,7 +83,9 @@ export default function MyPermissionsPage() {
     setOn("project");
     setProject(bp);
     void explain(wanted, "project", "", bp);
-  }, [linked]);
+    // Once, on arrival: `explain` reads nothing but its arguments.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const ask = async (e: FormEvent) => {
     e.preventDefault();
