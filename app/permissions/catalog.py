@@ -751,6 +751,15 @@ PROJECT_TEAM_KEYS: frozenset[str] = frozenset(
     }
 )
 
+# §18.6: the rights over a whole dự án: at "project" they do nothing for someone who manages none
+# (the others still reach one's own or one's team's work there). dpi.defects reads "project" as
+# the dự án one manages too (`dpi._defect_projects`), whoever the defect is about.
+PROJECT_ONLY: frozenset[str] = (
+    frozenset(p.key for p in CATALOG if p.scopes[:1] == ("project",))
+    | PROJECT_TEAM_KEYS
+    | {"dpi.defects"}
+)
+
 
 # docs/specs/21 §13: what a dự án's own set may hold. Rights over the work done in one dự án
 # (its reviews, findings, disputes, tasks, tests, documents, criteria, and the people working in

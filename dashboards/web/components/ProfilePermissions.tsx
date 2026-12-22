@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { SubPanel, type SubTab, SubTabs } from "@/components/AdminTabs";
-import { Pill } from "@/components/ui";
+import { Alert, Pill } from "@/components/ui";
 import { ApiError, api, sensitiveAt, useApi } from "@/lib/api";
+import { PROJECT_SCOPE_FIX, projectScopeNotes, widest } from "@/lib/projectScope";
 import type { CatalogPermission, PermissionCatalog, PermissionSetRow, UserPermissions } from "@/lib/types";
 
 const RANK: Record<string, number> = { own: 1, team: 2, project: 3, all: 4, flag: 4 };
@@ -139,6 +140,24 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
   // And the other way: a role's set still held after the role went (taking it is a choice).
   const stale = custom.filter((s) => s.auto_role && s.auto_role !== "member" && !roles.has(s.auto_role) && given.has(s.id));
 
+  // §18.6: someone who manages no dự án: what the rights at "project" are worth to them, over the
+  // ticks and the sets as chosen now (unsaved ones too), each right at its widest scope.
+  const heldSets = new Set([...chosen, ...h.sets.filter((s) => s.teams?.length).map((s) => s.id)]);
+  const heldItems = [
+    ...Object.entries(draft).map(([permission, scope]) => ({ permission, scope })),
+    ...sets.data.filter((s) => heldSets.has(s.id)).flatMap((s) => s.items),
+  ];
+  const effective = widest(heldItems);
+  // A dự án-wide right also held at "team" keeps the team's dự án (the server's `team_granted`).
+  const byTeam = new Set(heldItems.filter((i) => i.scope === "team" && byKey[i.permission]?.project_only).map((i) => i.permission));
+  const projectNotes = h.no_manage
+    ? projectScopeNotes(
+        Object.keys(effective).filter((k) => effective[k] === "project" && !byTeam.has(k)),
+        byKey,
+        [h.user.full_name ?? h.user.email ?? "người này"],
+      )
+    : [];
+
   const tabs: SubTab<"perms" | "sets">[] = [
     { key: "perms", label: "Quyền theo chức năng", count: h.permissions.length, hint: "Tick quyền cho riêng người này" },
     { key: "sets", label: "Bộ quyền", count: h.sets.length, hint: "Bộ gán cho người này và bộ có qua team" },
@@ -147,6 +166,11 @@ export function ProfilePermissions({ userId, onChanged }: { userId: number; onCh
   return (
     <div style={{ display: "grid", gap: 10 }}>
       <SubTabs id={`pp-${userId}`} label="Phân quyền" variant="mini" tabs={tabs} value={tab} onChange={(t) => setTab(t)} />
+      {projectNotes.length > 0 && (
+        <Alert tone="warning">
+          {projectNotes.join(" ")} {PROJECT_SCOPE_FIX}
+        </Alert>
+      )}
       <SubPanel id={`pp-${userId}`} tab={tab}>
         {tab === "perms" ? (
           <div className="perm-split">

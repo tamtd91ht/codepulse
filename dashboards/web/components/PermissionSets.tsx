@@ -8,6 +8,7 @@ import { Alert, Card, Drawer, EmptyState, Loading, Message, Pill } from "@/compo
 import { navItems } from "@/components/navItems";
 import { ProfilePermissions } from "@/components/ProfilePermissions";
 import { ApiError, adminTabs, api, sensitiveAt, useApi } from "@/lib/api";
+import { PROJECT_SCOPE_FIX, projectScopeNotes } from "@/lib/projectScope";
 import type { CatalogPermission, Me, Person, PermissionCatalog, PermissionItem, PermissionSetRow, UserPermissions } from "@/lib/types";
 
 const RANK: Record<string, number> = { own: 1, team: 2, project: 3, all: 4, flag: 4 };
@@ -43,28 +44,8 @@ const NOTE_LABEL: Record<string, { text: string; title: string }> = {
   irreversible: { text: "Không khôi phục", title: "Thứ bị xoá / ghi đè không lấy lại được" },
 };
 
-/** §18.6: the "project" scope reaches only the dự án one manages; with a view grant it reaches
- * nothing. Said wherever a set at that scope meets someone who manages no dự án. */
-const PROJECT_SCOPE_FIX =
-  "Muốn họ dùng được ở mọi dự án họ xem được: chọn Tất cả. Chỉ ở một dự án: dùng bộ quyền riêng của dự án đó (Quản trị dự án).";
-const nameList = (names: string[]) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` và ${names.length - 5} người khác` : ""}`;
-
-/** What the rights `keys`, held at "project", are worth to people who manage no dự án: nothing
- * for a right whose narrowest scope is "project" (DocStudio, documents); one's own work and
- * one's team's for a right that also has those scopes. Empty: nothing to say. */
-function projectScopeNotes(keys: string[], byKey: Record<string, CatalogPermission>, idle: string[]): string[] {
-  if (!keys.length || !idle.length) return [];
-  const none = keys.filter((k) => byKey[k]?.scopes[0] === "project");
-  const narrow = keys.length - none.length;
-  const who = `${nameList(idle)} không quản lý dự án nào (chỉ có quyền xem)`;
-  return [
-    ...(none.length ? [`${none.length} quyền ở phạm vi Dự án mình quản lý chưa có hiệu lực với họ: ${who}.`] : []),
-    ...(narrow ? [`${narrow} quyền ở phạm vi Dự án mình quản lý chỉ tới việc của chính họ và team họ lead: ${who}.`] : []),
-  ];
-}
-
 /** §18.6: what to look at again before saving a set. `project`: the rights the save puts at
- * "project" (wider or narrower than before); `idle`: the people given the set who manage no
+ * "project" (wider or narrower than before); `idle`: the people holding the set who manage no
  * dự án. */
 function saveWarnings(
   description: string,
@@ -331,10 +312,9 @@ function SetEditor({
     else go(false);
   }
 
-  // §18.6: the people given the set for whom a "project" right reaches no dự án, against the
+  // §18.6: the people holding the set (through a team too) for whom a "project" right reaches no dự án, against the
   // draft's scopes, so the note follows the select being changed.
-  const idleIds = new Set(set.no_manage ?? []);
-  const idle = set.members.filter((m) => idleIds.has(m.id)).map(personName);
+  const idle = (set.no_manage ?? []).map(personName);
   const managedKeys = Object.keys(draft).filter((k) => draft[k] === "project");
   const projectNotes = projectScopeNotes(managedKeys, byKey, idle);
 

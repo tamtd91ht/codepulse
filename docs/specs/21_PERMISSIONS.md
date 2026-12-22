@@ -882,10 +882,13 @@ dự án mình có grant manage; người dùng chọn giữ), chỉ làm rõ gi
 đang hoạt động được gán bộ mà không quản lý dự án nào (không phải admin, không Quản lý tổng, không grant
 manage); màn sửa bộ hiện cảnh báo nêu tên họ ngay khi một quyền được đặt ở `project` (chưa cần lưu) kèm cách
 sửa (chọn Tất cả, hoặc bộ quyền riêng của dự án, §13), và nhắc lại khi lưu, kể cả khi thu từ `all` về
-`project`. Quyền chỉ có bậc `project/all` (DocStudio, Tài liệu) thì "chưa có hiệu lực"; quyền có cả bậc
-`own`/`team` thì "chỉ tới việc của chính họ và team họ lead" (`Principal.covers`). Trang Hướng dẫn gọi tắt là
-"bậc Dự án". Chưa tính: người giữ bộ qua team; `project.permissions` / `project.members` ở `project` cần là
-Manager dự án chứ không chỉ grant manage.
+`project`. Quyền trên cả dự án (`PROJECT_ONLY` ở catalog: chỉ có bậc `project/all` như DocStudio, Tài liệu;
+`PROJECT_TEAM_KEYS` như Testcase, cấu hình Task; `dpi.defects`) thì "chưa có hiệu lực"; quyền trên việc của từng
+người thì nói phần còn lại theo bậc nó có: việc của chính họ, và / hoặc của người trong team họ lead. `no_manage` gồm cả người giữ
+bộ qua team. Màn quyền của một người (tick riêng và gán bộ, §9) cảnh báo cùng lời, theo `no_manage` của
+`/admin/users/{id}/permissions`, tính trên phạm vi rộng nhất của quyền đang tick và các bộ đang chọn. Trang
+Hướng dẫn gọi tắt là "bậc Dự án". Chưa tính: `project.permissions` / `project.members` ở `project` cần là
+Manager dự án chứ không chỉ grant manage; quyền người đó đã có qua bộ riêng của dự án (§13).
 
 ### 18.7 Nghiệm thu
 

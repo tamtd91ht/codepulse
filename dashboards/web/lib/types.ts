@@ -54,6 +54,8 @@ export interface CatalogPermission {
   notes?: string[];
   /** §18.3: the right this one was split off. */
   split_from?: string | null;
+  /** §18.6: over a whole dự án: at "project" worth nothing to someone who manages none. */
+  project_only?: boolean;
 }
 
 export interface PermissionCatalog {
@@ -83,9 +85,9 @@ export interface PermissionSetRow {
   teams?: { id: number; name: string }[];
   /** docs/specs/21 §14: put away: out of the default list, given to nobody new. */
   archived?: boolean;
-  /** §18.6: the active people given the set who manage no dự án: a right at "project" reaches
-   * no dự án for them. */
-  no_manage?: number[];
+  /** §18.6: the active people holding the set (by hand or through a team) who manage no dự án:
+   * a right at "project" reaches no dự án for them. */
+  no_manage?: { id: number; full_name: string | null; email: string | null }[];
 }
 
 export interface UserPermissions {
@@ -103,6 +105,8 @@ export interface UserPermissions {
     label?: string | null;
     meaning?: string | null;
   }[];
+  /** §18.6: manages no dự án: a right at "project" reaches no dự án for them. */
+  no_manage?: boolean;
 }
 
 /** "May I, and why" for one permission (GET /me/permissions?check=…, docs/specs/31 §21.5). */

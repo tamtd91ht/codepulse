@@ -12,6 +12,7 @@ from app.models import (
     PermissionSet,
     PermissionSetItem,
     ProjectGrant,
+    TeamPermissionSet,
     UserPermissionSet,
 )
 from app.permissions.catalog import BUILTIN_SETS, BY_KEY, CATALOG
@@ -73,6 +74,10 @@ def test_catalog_groups_every_permission(client: TestClient, world: World, as_us
     assert flat["overview.view"]["flag"] is True and flat["overview.view"]["scopes"] == []
     assert flat["evaluation.view"]["sensitive"] is True
     assert flat["review.request"]["scopes"] == ["own", "project", "all"]
+    # §18.6: over a whole dự án, or over people's work.
+    assert flat["docstudio.use"]["project_only"] and flat["tests.edit"]["project_only"]
+    assert flat["dpi.defects"]["project_only"] and not flat["dispute.decide"]["project_only"]
+    assert not flat["review.request"]["project_only"] and not flat["overview.view"]["project_only"]
     # "Dự án mình quản lý", never just "Dự án": it reaches the dự án one manages only.
     assert [s["label"] for s in body["scopes"]] == [
         "Của mình",
@@ -86,13 +91,17 @@ def test_set_names_who_its_project_scope_does_not_reach(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
     """docs/specs/21 §18.6: a right at "project" reaches only the dự án one manages; the set
-    lists the people given it who manage none (a view grant: the right does nothing for them)."""
+    lists the people holding it who manage none (a view grant: the right does nothing for them)."""
     admin = as_user(world.admin)
+
+    def unreached() -> set[int]:
+        mine = next(r for r in sets(client, admin) if r["id"] == row.id)
+        return {p["id"] for p in mine["no_manage"]}
+
     row = give(db_session, world, world.an, {"docstudio.use": "project"})  # An: a view grant
     db_session.add(UserPermissionSet(user_id=world.admin.id, set_id=row.id))  # admins hold all
     db_session.commit()
-    mine = next(r for r in sets(client, admin) if r["id"] == row.id)
-    assert mine["no_manage"] == [world.an.id]
+    assert unreached() == {world.an.id}
 
     # Whatever the set holds: the screen warns the moment a right is put at "project", unsaved.
     saved = client.patch(
@@ -101,7 +110,7 @@ def test_set_names_who_its_project_scope_does_not_reach(
         headers=admin,
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["no_manage"] == [world.an.id]
+    assert [p["id"] for p in saved.json()["no_manage"]] == [world.an.id]
 
     # Not someone inactive (they hold nothing), nor Quản lý tổng (manages every dự án).
     db_session.add_all(
@@ -110,14 +119,41 @@ def test_set_names_who_its_project_scope_does_not_reach(
     world.binh.active = False
     world.lead.manage_all = True
     db_session.commit()
-    assert next(r for r in sets(client, admin) if r["id"] == row.id)["no_manage"] == [world.an.id]
+    assert unreached() == {world.an.id}
+
+    # Those holding it through a team as well (outsider is in Mobile).
+    db_session.add(TeamPermissionSet(team_id=world.mobile.id, set_id=row.id))
+    db_session.commit()
+    assert unreached() == {world.an.id, world.outsider.id}
 
     # With a manage grant on a dự án: reached.
     grant = db_session.scalar(select(ProjectGrant).where(ProjectGrant.user_id == world.an.id))
     assert grant is not None
     grant.role = "manage"
     db_session.commit()
-    assert next(r for r in sets(client, admin) if r["id"] == row.id)["no_manage"] == []
+    assert unreached() == {world.outsider.id}
+
+
+def test_one_person_says_whether_the_project_scope_reaches_anything(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/21 §18.6: for the warning beside the rights ticked for one person."""
+    admin = as_user(world.admin)
+
+    def no_manage(user: Any) -> bool:
+        res = client.get(f"/api/v1/admin/users/{user.id}/permissions", headers=admin)
+        assert res.status_code == 200, res.text
+        return bool(res.json()["no_manage"])
+
+    assert no_manage(world.an) is True  # a view grant
+    assert no_manage(world.admin) is False
+    grant = db_session.scalar(select(ProjectGrant).where(ProjectGrant.user_id == world.an.id))
+    assert grant is not None
+    grant.role = "manage"
+    world.binh.manage_all = True
+    db_session.commit()
+    assert no_manage(world.an) is False
+    assert no_manage(world.binh) is False
 
 
 def test_builtin_sets_count_the_people_given_them(

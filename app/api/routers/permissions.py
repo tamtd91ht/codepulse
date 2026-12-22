@@ -42,6 +42,7 @@ from app.permissions.catalog import (
     BY_KEY,
     CATALOG,
     NOTES,
+    PROJECT_ONLY,
     RANK,
     SCOPES,
     SPLIT_FROM,
@@ -148,6 +149,9 @@ class PermissionOut(BaseModel):
     # removes cannot be brought back), and the right it was split off (§18.3).
     notes: list[str] = []
     split_from: str | None = None
+    # §18.6: a right over a whole dự án: at "project" it does nothing for someone who manages
+    # none (the others still reach one's own and one's team's work there).
+    project_only: bool = False
 
 
 class GroupOut(BaseModel):
@@ -186,9 +190,10 @@ class SetOut(BaseModel):
     teams: list[TeamRefOut] = []
     # §14: put away: hidden from the default list, given to nobody new.
     archived: bool = False
-    # §18.6: the active people given the set who manage no dự án: what the set holds, or is
-    # about to hold, at "project" reaches no dự án for them (the screen warns).
-    no_manage: list[int] = []
+    # §18.6: the active people holding the set, by hand or through a team, who manage no dự án:
+    # what it holds, or is about to hold, at "project" reaches no dự án for them (the screen
+    # warns).
+    no_manage: list[PersonOut] = []
 
 
 class SourceOut(BaseModel):
@@ -232,6 +237,8 @@ class UserPermissionsOut(BaseModel):
     sets: list[HeldSetOut]
     permissions: list[EffectiveOut]
     project_permissions: list[ProjectPermsOut] = []
+    # §18.6: manages no dự án: a right held at "project" reaches no dự án for them.
+    no_manage: bool = False
 
 
 class CheckOut(BaseModel):
@@ -433,9 +440,9 @@ def _holds(principal: Principal, row: PermissionSet, session: Session) -> bool:
     )
 
 
-def _no_manage(session: Session, settings: Settings, users: list[User]) -> list[int]:
+def _no_manage(session: Session, settings: Settings, users: list[User]) -> list[User]:
     """Who among `users` manages no dự án (as `Principal.can_manage_project` reads it: not an
-    admin, not Quản lý tổng, no "manage" grant): the "project" scope reaches nothing for them."""
+    admin, not Quản lý tổng, no "manage" grant): the "project" scope reaches no dự án for them."""
     plain = [u for u in users if not _is_admin(u, settings) and not u.manage_all]
     if not plain:
         return []
@@ -447,7 +454,7 @@ def _no_manage(session: Session, settings: Settings, users: list[User]) -> list[
             )
         )
     )
-    return sorted(u.id for u in plain if u.id not in managers)
+    return [u for u in plain if u.id not in managers]
 
 
 def _set_out(
@@ -455,13 +462,17 @@ def _set_out(
 ) -> SetOut:
     items = _items(session, row.id)
     given = sorted(uid for uid in _given(session, row.id) if uid in people)
+    teams = _teams_of(session, row.id)
     members = [_person(people[uid]) for uid in given]
     count = sum(1 for uid in given if people[uid].active is not False)
     # Whatever the set holds now: the screen warns as soon as a right is put at "project",
     # before it is saved.
-    no_manage = _no_manage(
-        session, settings, [people[u] for u in given if people[u].active is not False]
-    )
+    holders = [
+        people[uid]
+        for uid in sorted(set(given) | _team_members(session, {t.id for t in teams}))
+        if uid in people and people[uid].active is not False
+    ]
+    no_manage = [_person(u) for u in _no_manage(session, settings, holders)]
     return SetOut(
         id=row.id,
         name=row.name,
@@ -471,7 +482,7 @@ def _set_out(
         items=[ItemIO(permission=k, scope=v) for k, v in items.items()],
         member_count=count,
         members=members,
-        teams=_teams_of(session, row.id),
+        teams=teams,
         archived=row.archived_at is not None,
         no_manage=no_manage,
     )
@@ -518,6 +529,7 @@ def permission_catalog(principal: PermissionsAdmin) -> CatalogOut:
                 sensitive_from=p.sensitive_from,
                 notes=list(NOTES.get(p.key, ())),
                 split_from=SPLIT_FROM.get(p.key),
+                project_only=p.key in PROJECT_ONLY,
             )
         )
     return CatalogOut(
@@ -969,6 +981,7 @@ def _effective(session: Session, settings: Settings, user: User) -> UserPermissi
         is_admin=False,
         active=True,
         roles=roles,
+        no_manage=held.managed_projects() == set(),
         sets=[
             HeldSetOut(
                 id=s.id,
