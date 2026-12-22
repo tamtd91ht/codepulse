@@ -1,3 +1,5 @@
+import type { CaseSource } from "./testcaseSources";
+
 /* Testcase (docs/specs/30): the API's shapes and the labels shown. */
 
 export type Priority = "critical" | "high" | "medium" | "low";
@@ -311,6 +313,8 @@ export interface TestCase {
   /** §15.15 G13. */
   params?: ParamTable | null;
   source: "manual" | "import" | "ai";
+  /** §16: a source it was written from has changed. */
+  needs_check?: boolean;
   revision: number;
   problems: string[];
   updated_at: string | null;
@@ -330,6 +334,8 @@ export interface Revision {
 }
 
 export interface CaseDetail extends TestCase {
+  /** §16: what it was written from. */
+  sources?: CaseSource[];
   can_edit: boolean;
   /** §15.9 tests.delete (absent on older servers: can_edit decides). */
   can_delete?: boolean;
@@ -405,6 +411,9 @@ export interface Proposal {
   priority: Priority;
   tags?: string[];
   jira_keys?: string[];
+  /** §16: the numbers (`n`) of the run's sources it rests on, and the business items it tests. */
+  sources?: number[];
+  refs?: string[];
 }
 
 export interface AiIssue {
@@ -425,7 +434,7 @@ export interface AiRun {
   running: boolean;
   error: string | null;
   input: { direction?: ConvertDirection; case_ids?: number[]; instruction?: string | null; doc_ids?: number[]; jira_keys?: string[]; urls?: string[]; files?: { name: string; kind: string }[]; count?: number };
-  sources: { url?: string | null; name?: string | null; title?: string | null; via: string; chars: number; error: string | null }[] | null;
+  sources: { url?: string | null; name?: string | null; title?: string | null; n?: number; via: string; chars: number; error: string | null }[] | null;
   result: {
     summary?: string;
     cases?: Proposal[] | { id: number; reason: string; confidence: string }[];

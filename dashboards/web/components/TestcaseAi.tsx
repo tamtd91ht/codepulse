@@ -8,6 +8,7 @@ import { type UndoNote, UndoNotice, bulkNote } from "@/components/TestcaseBulk";
 import { ConvertReview } from "@/components/TestcaseBdd";
 import { LinksReview } from "@/components/TestcaseLinks";
 import { PriorityPill, StepsTable, errorText } from "@/components/TestcaseParts";
+import { StudioPicker } from "@/components/TestcaseSources";
 import { Alert, Card, Drawer, Loading, Pill } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import type { DocList, ExtractedFile } from "@/lib/docs";
@@ -28,6 +29,7 @@ import {
   caseKey,
   splitList,
 } from "@/lib/testcases";
+import { NO_PICKS, type StudioPicks, picksCount } from "@/lib/testcaseSources";
 
 /*
  * AI on test cases (docs/specs/30 §6–§8.2): ask (cases from sources, a review of a suite), follow
@@ -55,6 +57,7 @@ export function AiModal({
 }) {
   const docs = useApi<DocList>(kind === "generate" ? `/docs?business_project_id=${projectId}` : null);
   const [docIds, setDocIds] = useState<Set<number>>(new Set());
+  const [studio, setStudio] = useState<StudioPicks>(NO_PICKS);
   const [jira, setJira] = useState("");
   const [links, setLinks] = useState("");
   const [paste, setPaste] = useState("");
@@ -64,7 +67,7 @@ export function AiModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const max = limits?.max_sources ?? 5;
-  const used = docIds.size + splitList(links).length + files.length + (paste.trim() ? 1 : 0) + (splitList(jira).length ? 1 : 0);
+  const used = docIds.size + picksCount(studio) + splitList(links).length + files.length + (paste.trim() ? 1 : 0) + (splitList(jira).length ? 1 : 0);
 
   const addFile = async (f: File) => {
     setBusy(true);
@@ -89,6 +92,8 @@ export function AiModal({
         business_project_id: projectId,
         suite_id: suite.id,
         doc_ids: [...docIds],
+        biz_docs: Object.entries(studio.docs).map(([id, sections]) => ({ id: Number(id), sections })),
+        kb_scope: studio.scope,
         jira_keys: splitList(jira),
         urls: splitList(links),
         files: [...files, ...pasted],
@@ -161,6 +166,7 @@ export function AiModal({
                 <Loading error={docs.error} rows={2} />
               )}
             </fieldset>
+            <StudioPicker projectId={projectId} picks={studio} onChange={setStudio} />
             <label className="adm-field">
               <span className="small muted">Mã Jira (story, task) — tính là một nguồn</span>
               <input value={jira} onChange={(e) => setJira(e.target.value)} placeholder="OMX-12, OMX-15" />
@@ -492,6 +498,16 @@ export function RunDrawer({
                           <span className="muted">Kết quả mong đợi:</span> {p.expected}
                         </div>
                       )}
+                      {p.sources?.length ? (
+                        <div className="small muted">
+                          Nguồn:{" "}
+                          {(r.sources ?? [])
+                            .filter((s) => s.n && p.sources?.includes(s.n))
+                            .map((s) => s.title || s.name || s.url)
+                            .join("; ")}
+                          {p.refs?.length ? ` (${p.refs.length} mục nghiệp vụ)` : ""}
+                        </div>
+                      ) : null}
                       {(p.tags?.length || p.jira_keys?.length) ? (
                         <div className="tc-tags">
                           {[...(p.tags ?? []), ...(p.jira_keys ?? [])].map((t) => (

@@ -85,6 +85,7 @@ function DocStudio() {
   const params = useSearchParams();
   const linkedProject = Number(params.get("project")) || null;
   const linkedDoc = Number(params.get("doc")) || null;
+  const linkedItem = params.get("item");
   const projects = useApi<StudioProjects>("/docstudio/projects");
   const [projectId, setProjectId] = useState<number | null>(linkedProject);
   const [tab, setTab] = useState<Tab>(linkedDoc ? "docs" : "kb");
@@ -148,7 +149,7 @@ function DocStudio() {
           </div>
           {/* Keyed by dự án: drawers, picks and forms never carry over to another one. */}
           <div key={project.id}>
-            {tab === "kb" && <KbTab project={project} />}
+            {tab === "kb" && <KbTab project={project} initialItem={project.id === linkedProject ? linkedItem : null} />}
             {tab === "imports" && <ImportsTab project={project} />}
             {tab === "docs" && <DocsTab project={project} initialDoc={project.id === linkedProject ? linkedDoc : null} />}
             {tab === "trace" && <TraceTab project={project} />}
@@ -188,11 +189,11 @@ function ItemTree({ items, searching }: { items: KbItem[]; searching: boolean })
   );
 }
 
-function KbTab({ project }: { project: StudioProject }) {
+function KbTab({ project, initialItem }: { project: StudioProject; initialItem: string | null }) {
   const [picked, setPicked] = useState<number | null>(null);
   const kb = useApi<Kb>(`/docstudio/${project.id}/kb${picked ? `?version=${picked}` : ""}`, { keepPreviousData: true });
   const versions = useApi<KbVersion[]>(`/docstudio/${project.id}/kb/versions`);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialItem ?? "");
   const [cmp, setCmp] = useState<{ a: number; b: number } | null>(null);
   const compared = useApi<Compare>(cmp ? `/docstudio/${project.id}/kb/compare?a=${cmp.a}&b=${cmp.b}` : null);
   const [message, setMessage] = useState<string | null>(null);

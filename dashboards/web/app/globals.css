@@ -11951,6 +11951,13 @@ button.ghost.danger:hover:not(:disabled) {
   padding: 8px 12px;
   margin: 0;
 }
+.tc-fieldset .warn {
+  color: var(--warn);
+}
+.tc-sources {
+  margin: 0;
+  padding-left: 18px;
+}
 .tc-doc-pick {
   list-style: none;
   margin: 0;

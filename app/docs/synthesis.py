@@ -159,6 +159,8 @@ class Fetched:
     error: str | None = None
     name: str | None = None  # an uploaded file's name
     truncated: bool = False
+    # What of ours it is (docs/specs/30 §16): {kind, id, digest…}, kept with the run.
+    origin: dict[str, Any] | None = None
 
     def facts(self) -> dict[str, Any]:
         return {
@@ -169,6 +171,7 @@ class Fetched:
             "chars": len(self.text),
             "truncated": self.truncated or None,
             "error": self.error,
+            **({"origin": self.origin} if self.origin else {}),
         }
 
     @property

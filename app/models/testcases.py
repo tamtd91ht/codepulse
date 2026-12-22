@@ -65,6 +65,7 @@ RESULT_STATUSES = ("passed", "failed", "blocked", "retest", "skipped")
 RUN_SOURCES = ("manual", "regression", "plan", "ci", "baseline")
 RESULT_SOURCES = ("manual", "ci")
 CI_IMPORT_STATUSES = ("queued", "running", "done", "failed")
+SOURCE_KINDS = ("biz_doc", "kb", "document")  # §16
 AI_KINDS = ("generate", "audit", "impact", "links", "duplicates", "convert")
 AI_STATUSES = ("queued", "fetching", "writing", "ready", "failed", "applied", "discarded")
 
@@ -206,6 +207,42 @@ class TestCaseRevision(Base):
     via: Mapped[str]
     changed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TestCaseSource(Base):
+    """What a case was written from (docs/specs/30 §16): a DocStudio document, a business item
+    or a project document, with its digest (or version) then, to tell when it has changed."""
+
+    __tablename__ = "test_case_sources"
+    __test__ = False
+    __table_args__ = (CheckConstraint(f"kind IN {SOURCE_KINDS}", name="kind"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    case_id: Mapped[int] = mapped_column(
+        ForeignKey("test_cases.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str]
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE"), index=True
+    )
+    run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("test_ai_runs.id", ondelete="SET NULL"), index=True
+    )
+    biz_doc_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_docs.id", ondelete="SET NULL"), index=True
+    )
+    document_id: Mapped[int | None] = mapped_column(
+        ForeignKey("project_documents.id", ondelete="SET NULL"), index=True
+    )
+    item_key: Mapped[str | None]  # kb: the business item
+    sections: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
+    title: Mapped[str]
+    digest: Mapped[str | None]
+    version: Mapped[int | None]  # kb: the knowledge's number; document: its version's id
+    certain: Mapped[bool] = mapped_column(server_default="true", default=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TestAiRun(Base):

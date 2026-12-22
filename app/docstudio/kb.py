@@ -7,14 +7,18 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.models import BizVersion
+from app.models import BizNode, BizVersion
 
 KINDS = ("module", "function", "rule")
 LABELS = ("new", "changed", "duplicate", "conflict")
 RESOLUTIONS = ("keep_old", "take_new", "edited")
+# §10: rules of a whole module sit in its function "Chung"; those of the whole dự án in a module.
+SHARED = "chung"
+COMMON_KEY = "chung-toan-du-an"
+COMMON_TITLE = "Chung toàn dự án"
 SLUG_MAX = 60
 TITLE_MAX = 300
 BODY_MAX = 8_000
@@ -44,9 +48,13 @@ def item_key(module: str, function: str | None = None, rule: str | None = None) 
     if function:
         parts.append(slug(function))
     if rule:
-        code = rule_code(rule)
-        parts.append("r-" + (slug(code) if code else slug(rule)))
+        parts.append(rule_part(rule))
     return "/".join(parts)
+
+
+def rule_part(rule: str) -> str:
+    code = rule_code(rule)
+    return "r-" + (slug(code) if code else slug(rule))
 
 
 def item_hash(kind: str, title: str, body: str) -> str:
@@ -114,6 +122,20 @@ def current_items(session: Session, bp_id: int) -> list[dict[str, Any]]:
     return list(head.items or []) if head else []
 
 
+def current_hashes(session: Session, bp_id: int) -> list[dict[str, Any]]:
+    """The current items without their texts ({key, hash}): enough to tell what changed, for a
+    screen that asks about many (the bodies of a large knowledge are megabytes)."""
+    row = session.execute(
+        text(
+            "SELECT i.item ->> 'key' AS key, i.item ->> 'hash' AS hash "
+            "FROM (SELECT items FROM biz_versions WHERE business_project_id = :bp "
+            "ORDER BY number DESC LIMIT 1) v, jsonb_array_elements(v.items) AS i(item)"
+        ),
+        {"bp": bp_id},
+    )
+    return [{"key": r.key, "hash": r.hash} for r in row]
+
+
 def by_key(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {i["key"]: i for i in items}
 
@@ -135,7 +157,7 @@ def save_version(
     row = BizVersion(
         business_project_id=bp_id,
         number=(last or 0) + 1,
-        items=ordered(with_parents(items)),
+        items=ordered(with_parents(items, _node_names(session, bp_id))),
         note=note[:500],
         import_id=import_id,
         rollback_of=rollback_of,
@@ -143,19 +165,67 @@ def save_version(
     )
     row.item_count = len(row.items)
     session.add(row)
+    ensure_nodes(session, bp_id, row.items, user_id)
     session.flush()
     return row
 
 
-def with_parents(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every item's module and function exist: a rule never hangs without its chain."""
+def _node_names(session: Session, bp_id: int) -> dict[str, str]:
+    rows = session.execute(
+        select(BizNode.key, BizNode.name).where(BizNode.business_project_id == bp_id)
+    )
+    return {key: name for key, name in rows}
+
+
+def in_tree(item: dict[str, Any]) -> bool:
+    """A module or function shown as a node: the shared parts are not places of their own."""
+    parts = item["key"].split("/")
+    return item["kind"] in ("module", "function") and not (
+        parts[0] == COMMON_KEY or (len(parts) > 1 and parts[1] == SHARED)
+    )
+
+
+def ensure_nodes(
+    session: Session, bp_id: int, items: list[dict[str, Any]], user_id: int | None
+) -> None:
+    """The source tree has a node for every module and function of the knowledge (§10.1).
+    Callers hold the dự án row lock."""
+    nodes = {
+        n.key: n
+        for n in session.scalars(select(BizNode).where(BizNode.business_project_id == bp_id))
+    }
+    for item in ordered([i for i in items if in_tree(i)]):
+        if item["key"] in nodes:
+            continue
+        parent = nodes.get(item.get("parent") or "")
+        node = BizNode(
+            business_project_id=bp_id,
+            parent_id=parent.id if parent else None,
+            kind="function" if parent else "module",
+            name=item["title"],
+            key=item["key"],
+            created_by=user_id,
+        )
+        session.add(node)
+        session.flush()
+        nodes[node.key] = node
+
+
+def with_parents(
+    items: list[dict[str, Any]], names: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    """Every item's module and function exist: a rule never hangs without its chain. `names`:
+    what the source tree calls them."""
+    names = names or {}
     keys = by_key(items)
     out = list(items)
     for item in items:
         parent = item.get("parent")
         while parent and parent not in keys:
             kind = "function" if "/" in parent else "module"
-            stub = make_item(kind=kind, key=parent, title=parent.rsplit("/", 1)[-1])
+            last = parent.rsplit("/", 1)[-1]
+            known = COMMON_TITLE if parent == COMMON_KEY else "Chung" if last == SHARED else last
+            stub = make_item(kind=kind, key=parent, title=names.get(parent) or known)
             keys[parent] = stub
             out.append(stub)
             parent = stub["parent"]
@@ -210,6 +280,25 @@ def descendants(items: list[dict[str, Any]], scope: list[str]) -> list[dict[str,
             picked[parent] = keys[parent]
             parent = keys[parent].get("parent")
     return ordered(list(picked.values()))
+
+
+def inherited(items: list[dict[str, Any]], scope: list[str]) -> list[dict[str, Any]]:
+    """What a scope inherits besides itself (§10.1): the shared rules of its modules and those
+    of the whole dự án. A scope of everything (empty) inherits nothing more."""
+    if not scope:
+        return []
+    have = {i["key"] for i in descendants(items, scope)}
+    if not have:
+        return []
+    roots = [COMMON_KEY, *sorted({f"{k.split('/')[0]}/{SHARED}" for k in scope})]
+    return ordered(
+        [
+            i
+            for i in items
+            if i["key"] not in have
+            and any(i["key"] == r or i["key"].startswith(r + "/") for r in roots)
+        ]
+    )
 
 
 def as_markdown(items: list[dict[str, Any]], body_limit: int | None = None) -> str:

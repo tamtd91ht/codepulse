@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.security import Principal
 from app.docstudio import jobs
-from app.models import AuditLog, BizDoc, BizImport, BusinessProject
+from app.models import AuditLog, BizDoc, BizImport, BusinessProject, Project
 from app.permissions.catalog import BY_KEY
 
 
@@ -74,6 +74,20 @@ def project_for(
     if need is not None and not may(principal, need, bp.id):
         raise denied(need)
     return bp
+
+
+def llm_allowed(session: Session, bp_id: int) -> None:
+    """AGENTS.md: a dự án whose repos all keep their code from outside LLMs (and a local LLM
+    setting) send nothing out. Business documents are not code, but the rule is applied the
+    same way to stay on the safe side: at least one repo of the dự án must allow it, or none
+    exist. Shared by DocStudio and the test cases written from documents (docs/specs/30 §16)."""
+    repos = list(
+        session.scalars(
+            select(Project.allow_external_llm).where(Project.business_project_id == bp_id)
+        )
+    )
+    if repos and not any(r is not False for r in repos):
+        raise HTTPException(409, "mọi repo của dự án đều không cho gửi dữ liệu tới LLM bên ngoài")
 
 
 def lock(session: Session, bp_id: int) -> None:

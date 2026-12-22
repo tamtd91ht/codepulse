@@ -41,6 +41,7 @@ from app.testcases import content, gherkin
 from app.testcases import impact as imp
 from app.testcases import links as tl
 from app.testcases import service as tc
+from app.testcases import sources as origin
 
 log = logging.getLogger(__name__)
 
@@ -110,6 +111,8 @@ GENERATE = (
 trường hợp biên, lỗi và thông báo lỗi, phân quyền, trạng thái rỗng. Không viết testcase trùng ý \
 với <existing>.
 7. `summary`: 1-2 câu nói đã phủ những gì. `gaps`: điều nguồn chưa rõ, cần hỏi lại BA/PO.
+8. `sources`: số `n` của các <source> mà testcase dựa vào (chỉ nguồn thật sự dùng). `refs`: khi \
+nguồn là kho nghiệp vụ, các `key` (chữ trong dấu ` ở cuối tiêu đề mục) mà testcase kiểm tra.
 """
 )
 
@@ -210,12 +213,22 @@ _CASE: dict[str, Any] = {
     "additionalProperties": False,
 }
 
+# A case of `generate` also says what it was written from (§16).
+_SOURCED_CASE: dict[str, Any] = {
+    **_CASE,
+    "properties": {
+        **_CASE["properties"],
+        "sources": {"type": "array", "items": {"type": "integer"}},
+        "refs": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
 SCHEMAS: dict[str, dict[str, Any]] = {
     "generate": {
         "type": "object",
         "properties": {
             "summary": {"type": "string"},
-            "cases": {"type": "array", "items": _CASE},
+            "cases": {"type": "array", "items": _SOURCED_CASE},
             "gaps": {"type": "array", "items": {"type": "string"}},
         },
         "required": ["summary", "cases"],
@@ -711,9 +724,17 @@ def _strings(value: Any, limit: int, size: int = 400) -> list[str]:
     return [" ".join(str(v).split())[:size] for v in value if str(v).strip()][:limit]
 
 
-def proposed(items: Any, limit: int, keys: set[str] | None = None) -> list[dict[str, Any]]:
+def proposed(
+    items: Any,
+    limit: int,
+    keys: set[str] | None = None,
+    *,
+    sources: set[int] | None = None,
+    refs: set[str] | None = None,
+) -> list[dict[str, Any]]:
     """Cases the model proposes, cleaned like typed ones; broken ones dropped. Jira keys outside
-    `keys` (those the request named) are dropped when given."""
+    `keys` (those the request named) are dropped when given; so are the source numbers and the
+    business items (§16) the model was not shown."""
     out: list[dict[str, Any]] = []
     if not isinstance(items, list):
         return out
@@ -754,6 +775,18 @@ def proposed(items: Any, limit: int, keys: set[str] | None = None) -> list[dict[
         case["estimate"] = content.format_estimate(
             content.parse_estimate(str(item.get("estimate") or "")[: tc.ESTIMATE_MAX])
         )
+        if sources is not None:
+            cited = item.get("sources")
+            case["sources"] = sorted(
+                {n for n in cited if isinstance(n, int) and n in sources}
+                if isinstance(cited, list)
+                else set()
+            )
+        if refs:
+            named = _strings(item.get("refs"), origin.REFS_MAX * 2)
+            case["refs"] = [k for k in dict.fromkeys(r.strip("`") for r in named) if k in refs][
+                : origin.REFS_MAX
+            ]
         out.append(case)
         if len(out) >= limit:
             break
@@ -819,6 +852,8 @@ def read_output(
     links: dict[int, TestCase] | None = None,
     repos: list[str] | None = None,
     direction: str = "to_bdd",
+    sources: set[int] | None = None,
+    refs: set[str] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(output, dict):
         raise ValueError("kết quả không phải JSON object")
@@ -836,7 +871,7 @@ def read_output(
     if kind == "duplicates":
         return {"summary": summary, "groups": read_groups(output.get("groups"), ids)}
     if kind == "generate":
-        cases = proposed(output.get("cases"), MAX_PROPOSED, keys)
+        cases = proposed(output.get("cases"), MAX_PROPOSED, keys, sources=sources, refs=refs)
         if not cases:
             raise ValueError("AI không viết được testcase nào")
         return {"summary": summary, "cases": cases, "gaps": _strings(output.get("gaps"), 20)}
@@ -947,6 +982,8 @@ def doc_sources(session: Session, bp_id: int, doc_ids: list[int]) -> list[Fetche
             item.truncated = len(text) > DOC_CHARS
             if not item.text:
                 item.error = "tài liệu trống"
+            else:
+                item.origin = {"kind": "document", "id": doc.id, "version": doc.current_version_id}
         out.append(item)
     return out
 
@@ -1006,12 +1043,20 @@ def run(
     ids: set[int] = set()
     link_cases: dict[int, TestCase] = {}
     repo_paths: list[str] = []
+    refs: set[str] = set()
+    cut: str | None = None
     if kind == "generate":
         suite = session.get(TestSuite, suite_id) if suite_id else None
         if suite is None:
             return _fail(session, run_id, token, "Bộ testcase không còn.")
         suite_name = suite.name
         fetched = doc_sources(session, bp_id, [int(i) for i in data.get("doc_ids") or []])
+        fetched += origin.studio_docs(session, bp_id, list(data.get("biz_docs") or []), DOC_CHARS)
+        scope, refs = origin.studio_scope(
+            session, bp_id, list(data.get("kb_scope") or []), DOC_CHARS
+        )
+        if scope is not None:
+            fetched.append(scope)
         jira, keys = jira_source(session, bp_id, list(data.get("jira_keys") or []))
         if jira is not None:
             fetched.append(jira)
@@ -1023,7 +1068,8 @@ def run(
             gitlab=gitlab,
             files=list(data.get("files") or []),
         )
-        facts = [f.facts() for f in fetched]
+        facts = origin.numbered(fetched)
+        cut = origin.cut_warning(fetched)
         if not [f for f in fetched if not f.error]:
             reasons = "; ".join(f"{f.label[:80]}: {f.error}" for f in fetched)
             return _fail(
@@ -1037,7 +1083,7 @@ def run(
             )
         )
         # §15.2 G2: Jira keys a document (a BRD) names, those of the dự án only, are offered.
-        named = {k for f in fetched if f.via == "doc" and not f.error for k in tl.keys_in(f.text)}
+        named = {k for f in fetched if f.origin and not f.error for k in tl.keys_in(f.text)}
         doc_keys = sorted(tl.existing_keys(session, bp_id, named))
         keys |= set(doc_keys)
         prompt = generate_prompt(
@@ -1249,6 +1295,8 @@ def run(
             links=link_cases,
             repos=repo_paths,
             direction=str(data.get("direction") or "to_bdd"),
+            sources={f["n"] for f in facts if f.get("n")},
+            refs=refs,
         )
     except (ValueError, TypeError) as exc:
         return _fail(
@@ -1264,6 +1312,8 @@ def run(
             f"{len(failed)} nguồn không đọc được: "
             + "; ".join(f"{f.label[:60]}: {f.error}" for f in failed)
         ]
+    if cut:
+        result["warnings"] = [*result.get("warnings", []), cut]
     _move(
         session,
         run_id,

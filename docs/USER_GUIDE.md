@@ -222,6 +222,10 @@ Mục chỉ vào kho khi được duyệt. Mục *Trùng* được duyệt chỉ
   UI/UX, Security, Performance), mức ưu tiên, bước, kết quả mong đợi và **Rx / AC** nó kiểm. Tải Excel / CSV.
   Sau khi duyệt, bấm **Đưa vào Testcase** để tạo một bộ testcase mới trong module Testcase: mỗi ca có tag
   loại và `rx:<mã>`, ở trạng thái *Đã duyệt* nếu bạn có quyền duyệt testcase, không thì *Chờ duyệt*.
+- **Sinh testcase ngay trong module Testcase**: ở một bộ testcase, *Sinh testcase bằng AI* có phần **DocStudio** để
+  chọn BRD, SRS (cả bài hoặc từng mục) và module / chức năng của kho làm nguồn, tối đa 5 nguồn mỗi lần. Mỗi
+  testcase thêm vào bộ có dòng **Tài liệu nguồn**, bấm để mở đúng tài liệu. Khi nguồn đổi, testcase hiện
+  *Cần rà soát*: xem lại, sửa nếu cần rồi bấm **Đã rà soát**.
 - **Script automation**: chọn một bộ test case **đã duyệt** và một repo automation. CodePulse chạy command
   `.claude` của team trên repo đó (đưa test case và yêu cầu vào thư mục `.codepulse/docstudio/`). Script
   command viết trong thư mục đích hiện ở tài liệu để xem. Người duyệt bấm **Duyệt** rồi **Tạo MR**: script

@@ -25,8 +25,11 @@ from app.assistant import importers
 from app.config import Settings, get_settings
 from app.docs import service as docs
 from app.docs import synthesis
+from app.docstudio import kb, trace
+from app.docstudio import service as ds
 from app.models import (
     AuditLog,
+    BizDoc,
     MergeRequest,
     Project,
     ProjectDocument,
@@ -41,6 +44,7 @@ from app.testcases import bulk as bulk_ops
 from app.testcases import fields as tf
 from app.testcases import links as tl
 from app.testcases import service as tc
+from app.testcases import sources as origin
 from app.workers.knowledge_jobs import month_spend_usd
 from app.workers.queues import review_queue
 
@@ -54,6 +58,15 @@ LIST_DAYS = 14
 AiKind = Literal["generate", "audit", "impact", "links", "duplicates", "convert"]
 
 
+class StudioPick(BaseModel):
+    """§16: a DocStudio BRD / SRS; `sections` are paths of its outline (none: the whole text)."""
+
+    id: int
+    sections: list[Annotated[str, Field(max_length=1_000)]] = Field(
+        default_factory=list, max_length=origin.SECTIONS_MAX
+    )
+
+
 class RunIn(BaseModel):
     kind: AiKind
     business_project_id: int
@@ -63,6 +76,11 @@ class RunIn(BaseModel):
     # generate: add the dự án's documents naming the Jira keys asked for (§15.2 G2).
     auto_docs: bool = False
     doc_ids: list[int] = Field(default_factory=list, max_length=ai.MAX_SOURCES)
+    # §16: DocStudio documents, and business items (modules, functions) of the approved knowledge.
+    biz_docs: list[StudioPick] = Field(default_factory=list, max_length=ai.MAX_SOURCES)
+    kb_scope: list[Annotated[str, Field(max_length=400)]] = Field(
+        default_factory=list, max_length=origin.SCOPE_MAX
+    )
     jira_keys: list[str] = Field(default_factory=list, max_length=ai.MAX_JIRA)
     urls: list[str] = Field(default_factory=list, max_length=ai.MAX_SOURCES)
     files: list[FileIn] = Field(default_factory=list, max_length=ai.MAX_SOURCES)
@@ -118,7 +136,34 @@ class ApplyOut(BaseModel):
     added: list[CaseOut]
 
 
-def _out(session: Session, run: TestAiRun, now: datetime) -> RunOut:
+def _hide_studio(
+    data: dict[str, Any], sources: list[dict[str, Any]] | None, result: dict[str, Any] | None
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    """§16.2: for someone who may not read DocStudio, a run does not name what of it was read
+    (its titles are also in the warnings)."""
+    hidden = [s for s in sources or [] if str(s.get("via", "")).startswith("docstudio")]
+    if not hidden and not data.get("biz_docs") and not data.get("kb_scope"):
+        return sources, result
+    data.pop("biz_docs", None)
+    data.pop("kb_scope", None)
+    shown = [
+        {
+            "n": s.get("n"),
+            "via": s["via"],
+            "chars": s.get("chars"),
+            "title": "Nguồn DocStudio",
+            "error": "không đọc được" if s.get("error") else None,
+        }
+        if s in hidden
+        else s
+        for s in sources or []
+    ]
+    if result and result.get("warnings"):
+        result = {**result, "warnings": ["Có nguồn không đọc được hoặc quá dài."]}
+    return shown if sources is not None else None, result
+
+
+def _out(session: Session, principal: Principal, run: TestAiRun, now: datetime) -> RunOut:
     suite = session.get(TestSuite, run.suite_id) if run.suite_id else None
     mr = session.get(MergeRequest, run.merge_request_id) if run.merge_request_id else None
     data = dict(run.input or {})
@@ -126,6 +171,12 @@ def _out(session: Session, run: TestAiRun, now: datetime) -> RunOut:
     data["files"] = [
         {"name": f.get("name"), "kind": f.get("kind")} for f in data.get("files") or []
     ]
+    sources, result, error = run.sources, run.result, run.error
+    if not ds.may_view(principal, run.business_project_id):
+        shown, result = _hide_studio(data, sources, result)
+        if shown is not sources and error:
+            error = "Lượt AI bị lỗi."
+        sources = shown
     return RunOut(
         id=run.id,
         kind=run.kind,
@@ -136,10 +187,10 @@ def _out(session: Session, run: TestAiRun, now: datetime) -> RunOut:
         mr_label=f"!{mr.iid} {mr.title or ''}".strip() if mr else None,
         status=run.status,
         running=ai.running(run, now),
-        error=run.error,
+        error=error,
         input=data,
-        sources=run.sources,
-        result=run.result,
+        sources=sources,
+        result=result,
         model=run.model,
         cost_usd=run.cost_usd,
         applied_count=run.applied_count,
@@ -261,7 +312,7 @@ def list_runs(
     if suite_id is not None:
         query = query.where(TestAiRun.suite_id == suite_id)
     return RunList(
-        runs=[_out(session, r, now) for r in session.scalars(query)],
+        runs=[_out(session, principal, r, now) for r in session.scalars(query)],
         per_day=ai.RUNS_PER_DAY,
         used_today=_used_today(session, principal.user_id, now),
         max_sources=ai.MAX_SOURCES,
@@ -313,10 +364,16 @@ def create_run(
             raise HTTPException(422, "thư mục không thuộc bộ testcase này")
         data["section_id"] = section.id
     if body.kind == "generate":
+        ds.llm_allowed(session, bp.id)  # §16: the same door as DocStudio's own generation
+        biz_docs = list({p.id: p for p in body.biz_docs}.values())
+        scope = list(dict.fromkeys(body.kb_scope))
+        _check_studio(session, principal, bp.id, [p.id for p in biz_docs], scope)
+        studio = len(biz_docs) + (1 if scope else 0)
         keys = tc.jira_keys(body.jira_keys)
         if body.auto_docs and keys:
             # The reverse way (§15.2 G2): an uncovered issue and the documents naming it.
-            room = ai.MAX_SOURCES - len(body.doc_ids) - len(body.files) - len(body.urls) - 1
+            taken = len(body.doc_ids) + studio + len(body.files) + len(body.urls)
+            room = ai.MAX_SOURCES - taken - 1
             found = [
                 session.get(ProjectDocument, d.id)
                 for d in tl.documents_mentioning(session, bp.id, keys)
@@ -328,13 +385,15 @@ def create_run(
             body.doc_ids = [*body.doc_ids, *picked[: max(room, 0)]]
         try:
             urls = (
-                synthesis.clean_urls(body.urls, files=len(body.files) + len(body.doc_ids) + 1)
+                synthesis.clean_urls(
+                    body.urls, files=len(body.files) + len(body.doc_ids) + studio + 1
+                )
                 if body.urls
                 else []
             )
         except synthesis.LinkError as exc:
             raise HTTPException(422, str(exc)) from None
-        count = len(urls) + len(body.files) + len(body.doc_ids) + (1 if keys else 0)
+        count = len(urls) + len(body.files) + len(body.doc_ids) + studio + (1 if keys else 0)
         if count == 0:
             raise HTTPException(422, "chọn ít nhất một nguồn: tài liệu, Jira, link hoặc văn bản")
         if count > ai.MAX_SOURCES:
@@ -348,6 +407,8 @@ def create_run(
             raise HTTPException(422, "loại nguồn không hợp lệ")
         data |= {
             "doc_ids": list(dict.fromkeys(body.doc_ids)),
+            "biz_docs": [p.model_dump() for p in biz_docs],
+            "kb_scope": scope,
             "jira_keys": keys,
             "urls": urls,
             "files": [f.model_dump() for f in body.files],
@@ -390,12 +451,145 @@ def create_run(
     )
     session.commit()
     _enqueue(session, queue, run)
-    return _out(session, run, now)
+    return _out(session, principal, run, now)
+
+
+class StudioDocOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    status: str
+    stale: bool  # the business items it was written from changed since
+    chars: int
+    updated_at: str | None
+
+
+class StudioItemOut(BaseModel):
+    key: str
+    kind: str
+    title: str
+    chars: int  # with everything under it, as sent to the model
+
+
+class StudioOut(BaseModel):
+    allowed: bool  # may read DocStudio in this dự án
+    source_chars: int  # what the model reads of one source at most
+    docs: list[StudioDocOut] = Field(default_factory=list)
+    version: int | None = None
+    items: list[StudioItemOut] = Field(default_factory=list)
+
+
+STUDIO_LIST = 200
+
+
+# Before /testcases/ai/{run_id}: "studio" is not a run.
+@router.get("/testcases/ai/studio", response_model=StudioOut)
+def studio_sources(
+    principal: CurrentPrincipal, session: SessionDep, business_project_id: int
+) -> StudioOut:
+    """§16: what of DocStudio can be a source here: its BRD / SRS, and the modules and functions
+    of the approved knowledge."""
+    bp = tc.project_for(session, principal, business_project_id, need="tests.ai")
+    if not ds.may_view(principal, bp.id):
+        return StudioOut(allowed=False, source_chars=ai.DOC_CHARS)
+    head = kb.current(session, bp.id)
+    items = list(head.items or []) if head else []
+    current = kb.by_key(items)
+    rows = session.execute(
+        select(
+            BizDoc.id,
+            BizDoc.kind,
+            BizDoc.title,
+            BizDoc.status,
+            BizDoc.refs,
+            BizDoc.updated_at,
+            func.length(BizDoc.body).label("chars"),
+        )
+        .where(
+            BizDoc.business_project_id == bp.id,
+            BizDoc.kind.in_(origin.STUDIO_KINDS),
+            BizDoc.status.in_(origin.STUDIO_STATUSES),
+        )
+        .order_by(BizDoc.id.desc())
+        .limit(STUDIO_LIST)
+    )
+    return StudioOut(
+        allowed=True,
+        source_chars=ai.DOC_CHARS,
+        docs=[
+            StudioDocOut(
+                id=r.id,
+                kind=r.kind,
+                title=r.title,
+                status=r.status,
+                stale=trace.staleness(dict(r.refs or {}), current).stale,
+                chars=r.chars or 0,
+                updated_at=_iso(r.updated_at),
+            )
+            for r in rows
+            if r.chars
+        ],
+        version=head.number if head else None,
+        items=[
+            StudioItemOut(
+                key=i["key"],
+                kind=i["kind"],
+                title=i["title"],
+                chars=sum(
+                    len(j["title"]) + len(j["key"]) + len(j.get("body") or "") + 10
+                    for j in items
+                    if j["key"] == i["key"] or j["key"].startswith(i["key"] + "/")
+                ),
+            )
+            for i in items
+            if i["kind"] != "rule"
+        ],
+    )
+
+
+@router.get("/testcases/ai/studio/{doc_id}/sections", response_model=list[dict[str, Any]])
+def studio_sections(
+    doc_id: int, principal: CurrentPrincipal, session: SessionDep
+) -> list[dict[str, Any]]:
+    """The sections of one BRD / SRS, to pick from when it is too long to send whole."""
+    doc = session.get(BizDoc, doc_id)
+    if (
+        doc is None
+        or doc.kind not in origin.STUDIO_KINDS
+        or not ds.may_view(principal, doc.business_project_id)
+    ):
+        raise HTTPException(404, "không tìm thấy tài liệu DocStudio")
+    return origin.outline(doc.body or "")
+
+
+def _check_studio(
+    session: Session, principal: Principal, bp_id: int, picks: list[int], scope: list[str]
+) -> None:
+    """§16: the asker reads DocStudio there, and what is chosen exists now."""
+    if not picks and not scope:
+        return
+    if not ds.may_view(principal, bp_id):
+        raise HTTPException(403, "bạn không có quyền xem DocStudio của dự án này")
+    if picks:
+        found = set(
+            session.scalars(
+                select(BizDoc.id).where(
+                    BizDoc.id.in_(picks),
+                    BizDoc.business_project_id == bp_id,
+                    BizDoc.kind.in_(origin.STUDIO_KINDS),
+                    BizDoc.status.in_(origin.STUDIO_STATUSES),
+                )
+            )
+        )
+        if found != set(picks):
+            raise HTTPException(422, "có tài liệu DocStudio không còn hoặc không thuộc dự án này")
+    if scope and set(scope) - set(kb.by_key(kb.current_items(session, bp_id))):
+        raise HTTPException(422, "có module / chức năng không còn trong kho nghiệp vụ")
 
 
 @router.get("/testcases/ai/{run_id}", response_model=RunOut)
 def get_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> RunOut:
-    return _out(session, _run(session, principal, run_id), datetime.now(UTC))
+    return _out(session, principal, _run(session, principal, run_id), datetime.now(UTC))
 
 
 @router.post("/testcases/ai/{run_id}/retry", response_model=RunOut)
@@ -412,6 +606,16 @@ def retry_run(
         raise HTTPException(409, "lượt AI đang chạy")
     if run.status in ("applied", "discarded"):
         raise HTTPException(409, "lượt AI đã dùng hoặc đã bỏ: tạo yêu cầu mới")
+    if run.kind == "generate":
+        data = run.input or {}
+        ds.llm_allowed(session, run.business_project_id)
+        _check_studio(
+            session,
+            principal,
+            run.business_project_id,
+            [int(p["id"]) for p in data.get("biz_docs") or []],
+            list(data.get("kb_scope") or []),
+        )
     _check_limits(session, principal, settings, now)
     run.status = "queued"
     run.error = run.model = None
@@ -431,7 +635,7 @@ def retry_run(
     )
     session.commit()
     _enqueue(session, queue, run)
-    return _out(session, run, now)
+    return _out(session, principal, run, now)
 
 
 @router.post("/testcases/ai/{run_id}/apply", response_model=ApplyOut)
@@ -476,6 +680,7 @@ def apply_run(
     applied = set(run.result.get("applied") or [])
     added = []
     position = tc.next_position(session, suite.id)
+    scope_items = origin.read_scope(session, run) if run.kind == "generate" else []
     for item in body.items:
         if item.index >= len(proposals) or item.index in applied:
             continue
@@ -515,9 +720,14 @@ def apply_run(
             position=position,
             fields=case_fields,
         )
+        if run.kind == "generate":
+            for source in origin.rows_for(run, proposals[item.index], scope_items):
+                source.case_id = case.id
+                session.add(source)
         position += 1
         applied.add(item.index)
         added.append(case)
+    session.flush()
     if not added:
         raise HTTPException(409, "không có đề xuất nào mới để thêm")
     run.result = {**run.result, "applied": sorted(applied)}

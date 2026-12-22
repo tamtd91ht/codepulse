@@ -137,5 +137,9 @@
 - [x] 10.28 Trạng thái online (33): socket presence mỗi tab + HTTP dự phòng, gộp nhiều tab / thiết bị, `presence_segments` + sweeper + mốc an toàn, quyền `presence.view` (own / team / all), màn `/presence` với timeline theo ngày, giữ 180 ngày; tài liệu dùng lại `docs/PRESENCE_PATTERN.md`
 - [x] 10.30 DocStudio (35, người dùng yêu cầu từ phản hồi QA): kho nghiệp vụ có phiên bản + import có nhãn + duyệt + rollback (F1, F2); BRD / SRS theo mẫu, xuất .docx (F3, F4); test case vào Testcase, CSV / Excel; script automation qua command `.claude` + MR (F5); duyệt, góp ý, truy vết, cờ cần sinh lại (F6); quyền `docstudio.*`
 - [x] 10.29 Đăng xuất cưỡng bức (33 §14): `users.session_epoch` + claim `sv`, `session_user` cho mọi đường vào, admin đá một tài khoản / tất cả (trừ mình), socket đóng 4401 và tab tự về `/login`, audit
+- [x] 10.31 Sinh testcase từ tài liệu DocStudio (30 §16, phản ánh #6): chọn BRD / SRS (cả bài hoặc từng mục) và phạm vi kho làm nguồn, lưu nguồn theo từng testcase, cờ *Cần rà soát*
+- [ ] 10.32 DocStudio: thư viện nguồn theo cây Module → Chức năng, nguồn có phiên bản và 5 trạng thái, Đưa vào kho (35 §10, phản ánh #7)
+- [ ] 10.33 DocStudio: AI đề xuất nơi gắn, kế thừa mục Chung, so với kho theo nút (35 §10)
+- [ ] 10.34 DocStudio: theo dõi trang công khai, link Figma (35 §10)
 - [ ] **Demo**: push 2 commit → `/review-push` trong Claude Code → thông báo review xong trên web; nhập 3 file quy tắc vào một dự án → review sau ghi "Tệp quy tắc …" trong Căn cứ review; tải 1 Word + 1 PDF vào Tài liệu dự án, tìm không dấu, sửa và khôi phục phiên bản; dán 1 link wiki + 1 link README GitLab → bản nháp → so sánh → lưu
 

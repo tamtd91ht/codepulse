@@ -384,6 +384,11 @@ export function CasesTab({
               <Icon name="sparkle" size={12} /> AI
             </span>
           )}
+          {c.needs_check && (
+            <span className="warn" title="Tài liệu nguồn đã thay đổi sau khi testcase được viết">
+              <Icon name="alert" size={12} /> Cần rà soát
+            </span>
+          )}
           {c.problems.length > 0 && (
             <span className="warn" title={c.problems.join(", ")}>
               <Icon name="alert" size={12} /> {c.problems.join(", ")}

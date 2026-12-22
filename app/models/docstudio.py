@@ -40,6 +40,94 @@ DOC_STATUSES = ("queued", "writing", "running", "draft", "approved", "failed", "
 FRAMEWORKS = ("selenium_testng", "playwright_ts", "appium_wdio")
 
 
+SOURCE_TYPES = ("doc", "mockup", "ui", "code", "web", "image")
+PLACES = ("inbox", "common", "node")
+VERSION_STATES = ("queued", "ready", "failed")
+
+
+class BizNode(TimestampMixin, Base):
+    """A module or a function of the source tree (docs/specs/35 §10). `key` is the key of its
+    item in the knowledge, whether that item exists yet or not."""
+
+    __tablename__ = "biz_nodes"
+    __table_args__ = (
+        UniqueConstraint("business_project_id", "key"),
+        CheckConstraint("kind IN ('module','function')", name="kind"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_nodes.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str]
+    name: Mapped[str]
+    key: Mapped[str]
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class BizSource(TimestampMixin, Base):
+    """A business source kept under a node (§10): its content is in its versions, the newest one
+    current. Its status is worked out from that version, never stored."""
+
+    __tablename__ = "biz_sources"
+    __table_args__ = (
+        CheckConstraint("place IN ('inbox','common','node')", name="place"),
+        CheckConstraint("type IN ('doc','mockup','ui','code','web','image')", name="type"),
+        CheckConstraint("(place = 'node') = (node_id IS NOT NULL)", name="node"),
+        Index("ix_biz_sources_bp_id", "business_project_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    place: Mapped[str]
+    node_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_nodes.id", ondelete="CASCADE"), index=True
+    )
+    type: Mapped[str]
+    name: Mapped[str]
+    note: Mapped[str | None]
+    # inbox: {status, place, node_id, module, function, reason} (§10.3)
+    suggestion: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    watch: Mapped[bool] = mapped_column(server_default="false", default=False)
+    watched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class BizSourceVersion(Base):
+    """One content of a source. Code keeps no text: only the repo, the commit and the paths."""
+
+    __tablename__ = "biz_source_versions"
+    __table_args__ = (
+        UniqueConstraint("source_id", "number"),
+        CheckConstraint("state IN ('queued','ready','failed')", name="state"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("biz_sources.id", ondelete="CASCADE"))
+    number: Mapped[int]
+    state: Mapped[str]
+    # url, env, file, mime, size, project_id, repo, ref, commit, path, files
+    meta: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", default=dict)
+    text: Mapped[str | None] = deferred(mapped_column(String))
+    data: Mapped[bytes | None] = deferred(mapped_column(LargeBinary))
+    chars: Mapped[int] = mapped_column(server_default="0", default=0)
+    digest: Mapped[str | None]
+    error: Mapped[str | None]
+    import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_imports.id", ondelete="SET NULL"), index=True
+    )
+    kb_version: Mapped[int | None]  # the knowledge's version its import became
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class BizVersion(Base):
     """One version of a dự án's knowledge: every item, whole (docs/specs/35 §3)."""
 
@@ -78,7 +166,10 @@ class BizImport(TimestampMixin, Base):
         ForeignKey("business_projects.id", ondelete="CASCADE")
     )
     status: Mapped[str] = mapped_column(server_default="queued")
-    # urls, files [{name, text}], images [ids of staged doc draft images], instruction
+    # §10: what "Đưa vào kho" was pressed on; both empty for an import given its own sources.
+    place: Mapped[str | None]
+    node_id: Mapped[int | None] = mapped_column(ForeignKey("biz_nodes.id", ondelete="SET NULL"))
+    # source_versions [ids] (§10); or urls, files [{name, text}], images, instruction
     input: Mapped[dict[str, Any]] = deferred(mapped_column(JSONB, nullable=False))
     sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     # The proposed items with their label, reason, the matched item and the picks (§4).

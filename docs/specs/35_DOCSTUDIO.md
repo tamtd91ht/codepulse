@@ -148,3 +148,64 @@ duyệt; test case vào Testcase; tạo MR (respx); ma trận đánh dấu cần
 
 Link Figma; sửa tay một mục trong kho ngoài luồng import; comment theo dòng trong tài liệu; đồng bộ
 ngược test case đã sửa trong Testcase về DocStudio; tự sinh lại hàng loạt khi kho đổi.
+
+## 10. Thư viện nguồn theo cây (phản ánh #7, người dùng duyệt 2026-12-22)
+
+Nguồn yêu cầu: `feedback/docs/import-nguon-nghiep-vu/7-…`, mockup `dnq98.github.io/docstudio-mockup`.
+Import một lần theo §4 (API) giữ nguyên; màn Import chuyển sang thư viện nguồn.
+
+### 10.1 Quyết định **[Quyết định]**
+
+| Câu hỏi | Chốt |
+|---|---|
+| Cây lấy từ đâu? | Bảng `biz_nodes` (module, chức năng), `key` trùng key của kho. Duyệt phiên bản mới thì nút còn thiếu được tạo theo kho. Đổi tên / xoá nút chỉ khi kho chưa có mục đó. |
+| Hai mục đặc biệt | `inbox` (Chưa phân loại) và `common` (Chung toàn dự án); trong kho, mục chung nằm ở module `chung-toan-du-an`. |
+| Kế thừa | Trên **mục đã duyệt**, không trên nguồn thô: phạm vi chức năng thêm mục Chung của module (`<module>/chung`) và mục Chung toàn dự án. |
+| AI đặt khác tên module? | Mục tách từ một nguồn bị ép vào nút của nguồn đó; AI không tạo được module trùng. |
+| Đọc xong thì sao? | Vào thẳng *Chờ duyệt*; mọi mục không mâu thuẫn được chọn sẵn, mâu thuẫn phải xử lý từng mục. |
+| Ai duyệt? | `docstudio.approve` (gán cho QA Lead qua bộ quyền), duyệt được một phần, xử lý mâu thuẫn như §1. |
+| Xoá nguồn đã vào kho | Chỉ ẩn nguồn; mục trong kho giữ nguyên. |
+| Nguồn Code | Không lưu nội dung (AGENTS.md): chỉ lưu repo, nhánh, commit, đường dẫn; đọc lại đúng commit khi import. Repo cấm LLM ngoài → không thêm được. |
+| Giới hạn | 10 MB / file, ảnh 5 MB, 20 nguồn / lần đưa vào kho, 40 file / nguồn Code. Nguồn dài được chia phần, nhiều lô trong cùng một import. |
+| Trang UI | Server **không mở** trang: nguồn là ảnh chụp kèm link và môi trường (Dev / Staging / Production). Vì vậy không có thao tác ghi lên Production, không cần tài khoản test. Trình duyệt tự động chỉ làm khi QA xác nhận ảnh chụp không đủ (IDEAS.md). |
+| Figma | Đọc chữ và cấu trúc frame qua Figma REST, token ở biến môi trường `FIGMA_TOKEN`; chưa có token thì dùng ảnh / HTML. |
+| Theo dõi trang công khai | Mỗi ngày một lần, so dấu nội dung; đổi thì báo trong ứng dụng cho người thêm nguồn và hiện *Trang đã đổi*. |
+| Dùng chung với Testcase? | Có, qua kho đã duyệt (30 §16). |
+
+### 10.2 Dữ liệu
+
+- `biz_nodes`: dự án, `parent_id`, `kind`, `name`, `key` (duy nhất trong dự án).
+- `biz_sources`: `place` (`inbox` / `common` / `node`), `node_id`, `type` (`doc`, `mockup`, `ui`, `code`,
+  `web`, `image`), `name`, `note`, `suggestion`, `watch`, `changed_at`, `deleted_at`.
+- `biz_source_versions`: `number`, `meta` (link, môi trường, repo, commit, file…), `text` hoặc `data`
+  (ảnh), `digest`, `state` (`queued` / `ready` / `failed`), `error`, `import_id`, `kb_version`.
+- `biz_imports` thêm `place`, `node_id`.
+
+Trạng thái nguồn suy ra từ bản mới nhất, không lưu riêng: đang đọc hoặc import đang chạy → *Đang xử lý*;
+import chờ duyệt / trả lại → *Chờ duyệt*; `kb_version` → *Đã vào kho (vN)*; đọc lỗi → *Không đọc được*;
+còn lại → *Chưa vào kho*.
+
+### 10.3 Luồng
+
+1. Thêm nguồn vào một nút, *Chung* hoặc *Chưa phân loại*. Link, Figma, code được đọc ở job nền.
+2. Nguồn ở *Chưa phân loại*: AI đề xuất nơi gắn (nút có sẵn hoặc tên module / chức năng mới) kèm lý do;
+   **Chấp nhận** hoặc **Chọn khác**. Chưa gắn thì chưa đưa vào kho được.
+3. **Đưa vào kho** trên một nút (module gồm cả chức năng con) hoặc *Chung* → một import từ các nguồn chưa
+   vào kho. AI nhận đủ nội dung các mục của nút, module cha và mục Chung; phần còn lại của kho chỉ gửi
+   tiêu đề.
+4. Người duyệt xử lý theo §4.5; kho lên phiên bản, nguồn thành *Đã vào kho (vN)*. Bỏ import → nguồn về
+   *Chưa vào kho*.
+5. **Thay bản mới** tạo bản kế tiếp, bản cũ vẫn xem được; nguồn về *Chưa vào kho*.
+
+### 10.4 API (tiền tố `/docstudio`)
+
+| Method | Path | Quyền |
+|---|---|---|
+| GET | `/{bp}/tree` | cây, số nguồn, số chưa vào kho | view |
+| POST / PATCH / DELETE | `/{bp}/nodes`, `/nodes/{id}` | use |
+| GET | `/{bp}/sources?place=&node_id=` | view |
+| POST | `/{bp}/sources` (văn bản, link, Figma, code) · `/{bp}/sources/upload` (file, ảnh) | use |
+| GET | `/sources/{id}` (các bản) · `/source-versions/{id}` · `/source-versions/{id}/image` | view |
+| POST | `/sources/{id}/versions` · `/sources/{id}/versions/upload` · `/sources/{id}/move` · `/sources/{id}/reread` | use |
+| PATCH / DELETE | `/sources/{id}` (tên, ghi chú, theo dõi) | use |
+| POST | `/{bp}/push` `{place, node_id, note}` | use |

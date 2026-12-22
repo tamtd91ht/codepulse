@@ -10,6 +10,7 @@ import { ApprovalBar, ReviewHistory } from "@/components/TestcaseApproval";
 import { BddEditor, GherkinView, ParamsEditor, ParamsView, emptyParams, examplesTable } from "@/components/TestcaseBdd";
 import { CodePathsField } from "@/components/TestcaseLinks";
 import { SectionOptions } from "@/components/TestcaseSections";
+import { CaseSources } from "@/components/TestcaseSources";
 import { CustomFieldsEditor, CustomFieldsView, defaultValues, useFields, usePeople } from "@/components/TestFields";
 import { Alert, Drawer, Loading, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -951,6 +952,13 @@ export function CaseDrawer({
                 <dd>{milestone ? `${milestone.key} · ${milestone.name}` : `M${c.milestone_id}`}</dd>
               </>
             ) : null}
+            <CaseSources
+              detail={c}
+              onChanged={(got) => {
+                void detail.mutate(got, false);
+                onSaved(got);
+              }}
+            />
             <dt>Tiền điều kiện</dt>
             <dd>
               <Lines text={c.preconditions} />

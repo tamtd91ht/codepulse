@@ -381,3 +381,5 @@
   Cảnh báo tính cả người giữ bộ qua team, và có ở màn quyền của một người (tick riêng, gán bộ); lời dùng chung ở `lib/projectScope.ts`.
 - 2026-12-22 Rà soát phân quyền (21 §19): màn Admin › Phân quyền › Rà soát liệt kê người có vai trò mà thiếu bộ, quyền ở "Dự án mình quản lý" không với tới đâu, có quyền mà không vào dự án nào, không có bộ nào; nút gán bộ một lần bấm. DocStudio "Chỉ xem" có "Vì sao?" sang Quyền của tôi (hỏi sẵn quyền và dự án).
   Còn: "Vì sao?" ở các màn khác; vai theo dự án khi thêm người (chờ người dùng chốt danh sách vai).
+- 2026-12-22 10.31 Sinh testcase từ tài liệu DocStudio (30 §16, phản ánh #6, người dùng duyệt đề xuất): chọn BRD / SRS / phạm vi kho ở màn sinh testcase; bảng `test_case_sources` (migration `c3e5a7b9d1f4`) giữ nguồn và dấu nội dung từng testcase, cờ *Cần rà soát* + *Đã rà soát*; lượt sinh theo chốt LLM ngoài của DocStudio; báo khi nguồn bị cắt. Bản Nháp dùng được, có cảnh báo.
+  Còn: integration test chạy trên CI.

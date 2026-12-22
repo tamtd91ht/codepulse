@@ -7,6 +7,7 @@ several dự án is read and edited from any of them; only its home deletes it.
 
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, get_args
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -23,12 +24,15 @@ from app.api.security import CurrentPrincipal, Principal
 from app.assistant import importers
 from app.assistant.knowledge import fold
 from app.config import Settings, get_settings
+from app.docs import service as docs
+from app.docstudio import service as ds
 from app.jira.scopes import jira_issue_in
 from app.models import (
     BusinessProject,
     Issue,
     MergeRequest,
     Project,
+    ProjectDocument,
     Review,
     TestAiRun,
     TestCase,
@@ -46,6 +50,7 @@ from app.testcases import events as tc_events
 from app.testcases import fields as tf
 from app.testcases import impact as imp
 from app.testcases import service as tc
+from app.testcases import sources as origin
 from app.testcases.runs import refresh_open_snapshots
 
 router = APIRouter(tags=["testcases"])
@@ -217,6 +222,27 @@ class CaseOut(BaseModel):
     bdd: str | None = None  # §15.12 G8
     charter: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)  # §15.15 G13
+    needs_check: bool = False  # §16: a document or business item it was written from changed
+
+
+class SourceOut(BaseModel):
+    """§16: one source of a case. Title and link only for whoever may read the source."""
+
+    id: int
+    kind: str  # biz_doc | kb | document
+    title: str | None
+    href: str | None
+    sections: list[str]
+    state: str  # same | changed | removed
+    needs_check: bool
+    seen: str  # the source as it is now, sent back with "Đã rà soát"
+    certain: bool  # off: the AI did not say which of its sources the case rests on
+    checked_at: str | None
+    checked_by: Person | None
+
+
+class CheckedIn(BaseModel):
+    seen: dict[int, str]  # {source id: SourceOut.seen} as the screen showed them
 
 
 class RevisionOut(BaseModel):
@@ -237,6 +263,7 @@ class CaseDetail(CaseOut):
     updated_by: Person | None
     created_at: str | None
     revisions: list[RevisionOut]
+    sources: list[SourceOut] = Field(default_factory=list)  # §16
 
 
 class CaseList(BaseModel):
@@ -459,7 +486,51 @@ def case_outs(session: Session, cases: list[TestCase]) -> list[CaseOut]:
     shared = content.shared_map(
         session, [i for c in cases for i in content.shared_ids(c.steps_list)]
     )
-    return [_case_out(c, paths, shared) for c in cases]
+    out = [_case_out(c, paths, shared) for c in cases]
+    open_ids = origin.to_check(session, [c.id for c in cases])
+    for row in out:
+        row.needs_check = row.id in open_ids
+    return out
+
+
+def _sources(session: Session, principal: Principal, case: TestCase) -> list[SourceOut]:
+    rows = origin.of_cases(session, [case.id])
+    if not rows:
+        return []
+    now = origin.Now(session, rows)
+    people = _people(session, {r.checked_by for r in rows})
+    out = []
+    for r in rows:
+        href = None
+        if r.kind == "document":
+            doc = session.get(ProjectDocument, r.document_id) if r.document_id else None
+            seen = doc is not None and docs.may_view_doc(session, principal, doc)
+            if doc is not None and seen:
+                href = f"/docs?project={r.business_project_id}&doc={doc.id}"
+        else:
+            seen = ds.may_view(principal, r.business_project_id)
+            if seen and r.kind == "kb":
+                query = urlencode({"project": r.business_project_id, "item": r.item_key or ""})
+                href = f"/docstudio?{query}"
+            elif seen and r.biz_doc_id:
+                href = f"/docstudio?project={r.business_project_id}&doc={r.biz_doc_id}"
+        state = now.state(r)
+        out.append(
+            SourceOut(
+                id=r.id,
+                kind=r.kind,
+                title=r.title if seen else None,
+                href=href if state != "removed" else None,
+                sections=list(r.sections or []) if seen else [],
+                state=state,
+                needs_check=now.open(r),
+                seen=now.seen(r),
+                certain=r.certain,
+                checked_at=_iso(r.checked_at),
+                checked_by=people.get(r.checked_by or 0),
+            )
+        )
+    return out
 
 
 def _check(
@@ -926,12 +997,32 @@ def _detail(session: Session, principal: Principal, case: TestCase, suite: TestS
             )
             for r in revisions
         ],
+        sources=_sources(session, principal, case),
     )
 
 
 @router.get("/testcases/{case_id:int}", response_model=CaseDetail)
 def get_case(case_id: int, principal: CurrentPrincipal, session: SessionDep) -> CaseDetail:
     case, suite = tc.case_for(session, principal, case_id)
+    return _detail(session, principal, case, suite)
+
+
+@router.post("/testcases/{case_id:int}/sources/checked", response_model=CaseDetail)
+def sources_checked(
+    case_id: int, body: CheckedIn, principal: CurrentPrincipal, session: SessionDep
+) -> CaseDetail:
+    """§16: the case was looked at against its sources as they are now; the flag goes."""
+    case, suite = tc.case_for(session, principal, case_id, edit=True)
+    try:
+        done = origin.checked(session, case, body.seen, principal.user_id)
+    except origin.Moved:
+        session.rollback()
+        raise HTTPException(
+            409, "nguồn vừa thay đổi thêm: tải lại testcase, xem lại rồi bấm Đã rà soát"
+        ) from None
+    if done:
+        audit(session, principal.user_id, "testcase.sources.checked", f"testcase:{case.id}", n=done)
+    session.commit()
     return _detail(session, principal, case, suite)
 
 

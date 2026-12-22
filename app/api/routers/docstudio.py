@@ -58,6 +58,7 @@ from app.models import (
 )
 from app.testcases import approval as tc_approval
 from app.testcases import service as tc
+from app.testcases import sources as case_sources
 from app.workers.knowledge_jobs import month_spend_usd
 from app.workers.queues import review_queue
 
@@ -320,20 +321,6 @@ def _budget(session: Session, settings: Settings) -> None:
     budget = monthly_budget_usd(session, settings)
     if budget > 0 and month_spend_usd(session) >= budget:
         raise HTTPException(429, "đã dùng hết ngân sách LLM của tháng")
-
-
-def _llm_allowed(session: Session, bp_id: int) -> None:
-    """AGENTS.md: a dự án whose repos all keep their code from outside LLMs (and a local LLM
-    setting) send nothing out. Business documents are not code, but the rule is applied the
-    same way to stay on the safe side: at least one repo of the dự án must allow it, or none
-    exist."""
-    repos = list(
-        session.scalars(
-            select(Project.allow_external_llm).where(Project.business_project_id == bp_id)
-        )
-    )
-    if repos and not any(r is not False for r in repos):
-        raise HTTPException(409, "mọi repo của dự án đều không cho gửi dữ liệu tới LLM bên ngoài")
 
 
 def _enqueue(
@@ -857,7 +844,7 @@ def create_import(
     for url in urls:
         if not url.startswith(("http://", "https://")):
             raise HTTPException(422, f"link không hợp lệ: {url[:80]}")
-    _llm_allowed(session, bp_id)
+    ds.llm_allowed(session, bp_id)
     ds.check_quota(session, principal.user_id)
     _budget(session, settings)
     now = datetime.now(UTC)
@@ -1470,7 +1457,7 @@ def create_doc(
     parent = _check_parent(session, bp_id, body.parent_id, parent_kinds) if parent_kinds else None
     if parent is not None and not scope:
         scope = list(parent.scope or [])
-    _llm_allowed(session, bp_id)
+    ds.llm_allowed(session, bp_id)
     ds.check_quota(session, principal.user_id)
     _budget(session, settings)
     label = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}[body.kind]
@@ -1781,6 +1768,7 @@ def push_testcases(
     status = "approved" if tc_approval.may_approve(principal, bp) else "review"
     codes = _codes(session, bp, dict(doc.refs or {}))
     position = tc.next_position(session, suite.id)
+    names = kb.by_key(kb.current_items(session, bp))
     ids: list[int] = []
     for n, case in enumerate((doc.result or {}).get("cases") or []):
         category = case.get("category") or "functional"
@@ -1806,6 +1794,9 @@ def push_testcases(
             session, suite, values, user_id=principal.user_id, source="ai", position=position + n
         )
         ids.append(row.id)
+        for source in case_sources.pushed_rows(doc, case, names):
+            source.case_id = row.id
+            session.add(source)
     doc.suite_id, doc.case_ids = suite.id, ids
     audit(
         session,

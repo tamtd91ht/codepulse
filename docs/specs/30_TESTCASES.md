@@ -876,3 +876,43 @@ Hàng loạt (`app/api/routers/test_bulk.py`, `app/testcases/bulk.py`):
 - Audit: như §15.14; dòng `{id, at, actor_id, actor_name, action, entity, entity_id, target,
   business_project_id, changes: [{field, before, after}], details, request_id}`, phân trang bằng
   `before_id`; `GET /testcases/audit/facets?business_project_id=` → `{actions, entities, actors}`.
+
+## 16. Sinh testcase từ tài liệu DocStudio (phản ánh #6, người dùng duyệt 2026-12-22)
+
+### 16.1 Quyết định **[Quyết định]**
+
+| Câu hỏi | Chốt |
+|---|---|
+| Nguồn nào của DocStudio? | BRD, SRS (`biz_docs`) và module / chức năng của kho nghiệp vụ hiện hành (đóng vai "tài liệu chức năng"). Tài liệu dự án vẫn chọn như cũ. |
+| Bản Nháp có dùng được không? | Được, màn chọn ghi *Nháp* và cảnh báo. |
+| Chọn cả tài liệu hay từng mục? | Cả hai: BRD / SRS chọn được mục `##`; kho chọn theo module / chức năng. |
+| Phiên bản nào? | Bản hiện tại lúc AI chạy; lưu dấu nội dung (`digest`) để biết nguồn đã đổi. |
+| Nguồn đổi sau khi sinh? | Testcase hiện *Cần rà soát*; không tự sửa. Người sửa được testcase bấm *Đã rà soát* để lấy dấu mới. |
+| Tài liệu quá dài? | Mỗi nguồn tối đa 60 000 ký tự: màn chọn báo trước, kết quả có cảnh báo nguồn bị cắt. |
+
+### 16.2 Quyền
+
+Chọn nguồn DocStudio cần `tests.ai` và quyền xem DocStudio ở dự án (spec 35 §2). Trên testcase, người
+không xem được nguồn chỉ thấy "bạn không có quyền xem", không có tên và link; lượt AI cũng không nêu tên nguồn. Mọi lượt `generate` theo
+cùng chốt với DocStudio: mọi repo của dự án cấm LLM ngoài → 409 (`app/docstudio/service.llm_allowed`).
+
+### 16.3 Dữ liệu (migration `c3e5a7b9d1f4`)
+
+`test_case_sources`: `case_id`, `kind` (`biz_doc` / `kb` / `document`), `biz_doc_id` / `document_id` /
+`item_key`, `sections`, `title` lúc sinh, `digest`, `version`, `run_id`, `certain`, `checked_at`,
+`checked_by`. AI ghi số nguồn (`sources`) và key mục nghiệp vụ (`refs`) cho từng testcase, server bỏ số /
+key không có trong lượt chạy. AI không ghi nguồn nào → giữ mọi nguồn của lượt, `certain = false`. Nguồn
+dán, file, link không có bản trong CodePulse nên không lưu. Testcase DocStudio đẩy sang (35 §5) cũng có
+nguồn; ca đã đẩy trước đây được migration bổ sung.
+
+Trạng thái nguồn tính lúc đọc: `same`, `changed` (dấu khác, chỉ trong mục đã chọn), `removed`. Chỉ tính
+tham chiếu trực tiếp, như 35 §6.
+
+### 16.4 API
+
+- `GET /testcases/ai/studio?business_project_id=` → `{allowed, source_chars, docs, version, items}`;
+  `GET /testcases/ai/studio/{doc_id}/sections`.
+- `POST /testcases/ai` (`generate`) thêm `biz_docs: [{id, sections}]` (mỗi tài liệu một nguồn) và
+  `kb_scope: [key]` (tính chung một nguồn). Trần 5 nguồn giữ nguyên.
+- `CaseOut.needs_check`, `CaseDetail.sources`; `POST /testcases/{id}/sources/checked` `{seen: {id: seen}}`
+  (409 khi nguồn đổi thêm sau lúc mở testcase).
