@@ -538,7 +538,7 @@ Quyền theo repo; tri thức Stetho theo dự án; tách `tasks.worklog` thành
 > trò".
 
 - **Vai trò** (Thành viên, Lead / Manager của team, Quản lý dự án, Quản lý tổng, Quản trị dự án, Tester)
-  chỉ còn quyết định **phạm vi dữ liệu**: bậc "Team" tới những ai, bậc "Dự án" tới dự án nào. Vai trò
+  chỉ còn quyết định **phạm vi dữ liệu**: bậc "Team" tới những ai, bậc "Dự án" (nhãn: "Dự án mình quản lý") tới dự án nào. Vai trò
   **không cấp quyền**. Quyền chỉ đến từ bộ được gán cho người, bộ gán cho team người đó đang ở, quyền tick
   riêng, và bộ của dự án (§13).
 - **Bộ có sẵn** vẫn còn bảy bộ, giữ tên (không đổi tên, không xoá, không lưu trữ), sửa được nội dung. Gán /
@@ -880,8 +880,12 @@ người chỉ có grant xem: menu hiện, vào được, không nút nào dùng
 dự án mình có grant manage; người dùng chọn giữ), chỉ làm rõ giao diện: nhãn `project` đổi từ "Dự án" thành
 "Dự án mình quản lý" (màn Phân quyền, Quyền của tôi, trang Hướng dẫn); `SetOut.no_manage` liệt kê người
 đang hoạt động được gán bộ mà không quản lý dự án nào (không phải admin, không Quản lý tổng, không grant
-manage), chỉ tính khi bộ có quyền ở `project`; màn sửa bộ hiện cảnh báo nêu tên họ và cách sửa (chọn Tất cả,
-hoặc bộ quyền riêng của dự án, §13), và nhắc lại khi lưu. Người giữ bộ qua team chưa được tính.
+manage); màn sửa bộ hiện cảnh báo nêu tên họ ngay khi một quyền được đặt ở `project` (chưa cần lưu) kèm cách
+sửa (chọn Tất cả, hoặc bộ quyền riêng của dự án, §13), và nhắc lại khi lưu, kể cả khi thu từ `all` về
+`project`. Quyền chỉ có bậc `project/all` (DocStudio, Tài liệu) thì "chưa có hiệu lực"; quyền có cả bậc
+`own`/`team` thì "chỉ tới việc của chính họ và team họ lead" (`Principal.covers`). Trang Hướng dẫn gọi tắt là
+"bậc Dự án". Chưa tính: người giữ bộ qua team; `project.permissions` / `project.members` ở `project` cần là
+Manager dự án chứ không chỉ grant manage.
 
 ### 18.7 Nghiệm thu
 

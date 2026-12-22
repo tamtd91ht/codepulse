@@ -94,7 +94,7 @@ const SCOPES: ReactNode[][] = [
     "Lead team Backend xem review và duyệt khiếu nại của các dev trong team Backend",
   ],
   [
-    <B key="s">Dự án</B>,
+    <B key="s">Dự án mình quản lý</B>,
     "Thêm việc của mọi người trong các dự án bạn có quyền Quản lý",
     "PM của dự án A sửa mọi task, mọi testcase của dự án A, nhưng không của dự án B (nơi PM chỉ có quyền Xem)",
   ],
@@ -294,7 +294,7 @@ export default function PermissionsGuidePage() {
               </li>
               <li>
                 Phần lớn quyền có <B>phạm vi</B>: làm việc đó trên việc của ai. Bốn bậc từ hẹp đến rộng: <em>Của mình</em>, <em>Team</em>,{" "}
-                <em>Dự án</em>, <em>Tất cả</em>.
+                <em>Dự án mình quản lý</em> (gọi tắt: bậc Dự án), <em>Tất cả</em>.
               </li>
               <li>
                 Một <B>bộ quyền</B> là một nhóm quyền đặt tên, ví dụ “Lead”. Người ta nhận quyền qua bộ, không nhận từng quyền lẻ.
@@ -322,7 +322,7 @@ export default function PermissionsGuidePage() {
                   "Admin; Manager dự án (chỉ Xem và Lead dự án)",
                 ],
                 [<B key="q">2. Bạn có quyền gì?</B>, "Các bộ quyền bạn giữ, cộng quyền tick riêng.", "Admin; Manager dự án trong dự án của mình"],
-                [<B key="q">3. Quyền đó với tới đâu?</B>, "Phạm vi của quyền: Của mình, Team, Dự án, Tất cả.", "Đặt cùng lúc với quyền"],
+                [<B key="q">3. Quyền đó với tới đâu?</B>, "Phạm vi của quyền: Của mình, Team, Dự án mình quản lý, Tất cả.", "Đặt cùng lúc với quyền"],
               ]}
             />
             <p>
@@ -345,7 +345,7 @@ export default function PermissionsGuidePage() {
                 “Ghi chú” ở <a href="#reference">bảng tra</a> ghi rõ.
               </li>
               <li>
-                <B>Dự án</B> chỉ tính dự án bạn có quyền Quản lý (kể cả Lead dự án, Manager dự án), không tính dự án bạn chỉ Xem.
+                <B>Dự án mình quản lý</B> (bậc Dự án) chỉ tính dự án bạn có quyền Quản lý (kể cả Lead dự án, Manager dự án), không tính dự án bạn chỉ Xem.
               </li>
               <li>Không phải quyền nào cũng có đủ bốn bậc. Ví dụ “Chạy lại review” chỉ có Dự án và Tất cả vì tốn ngân sách LLM.</li>
             </ul>

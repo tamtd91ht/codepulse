@@ -94,22 +94,25 @@ def test_set_names_who_its_project_scope_does_not_reach(
     mine = next(r for r in sets(client, admin) if r["id"] == row.id)
     assert mine["no_manage"] == [world.an.id]
 
-    # At "all" the scope reaches every dự án one sees: nobody to warn about.
+    # Whatever the set holds: the screen warns the moment a right is put at "project", unsaved.
     saved = client.patch(
         f"{BASE}/{row.id}",
         json={"items": [{"permission": "docstudio.use", "scope": "all"}]},
         headers=admin,
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["no_manage"] == []
+    assert saved.json()["no_manage"] == [world.an.id]
 
-    # Back at "project", with a manage grant on a dự án: reached.
-    back = client.patch(
-        f"{BASE}/{row.id}",
-        json={"items": [{"permission": "docstudio.use", "scope": "project"}]},
-        headers=admin,
+    # Not someone inactive (they hold nothing), nor Quản lý tổng (manages every dự án).
+    db_session.add_all(
+        UserPermissionSet(user_id=u.id, set_id=row.id) for u in (world.binh, world.lead)
     )
-    assert back.json()["no_manage"] == [world.an.id]
+    world.binh.active = False
+    world.lead.manage_all = True
+    db_session.commit()
+    assert next(r for r in sets(client, admin) if r["id"] == row.id)["no_manage"] == [world.an.id]
+
+    # With a manage grant on a dự án: reached.
     grant = db_session.scalar(select(ProjectGrant).where(ProjectGrant.user_id == world.an.id))
     assert grant is not None
     grant.role = "manage"

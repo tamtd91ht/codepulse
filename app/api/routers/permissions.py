@@ -186,8 +186,8 @@ class SetOut(BaseModel):
     teams: list[TeamRefOut] = []
     # §14: put away: hidden from the default list, given to nobody new.
     archived: bool = False
-    # §18.6: the active people given the set who manage no dự án: what the set holds at
-    # "project" reaches nothing for them (the screen warns).
+    # §18.6: the active people given the set who manage no dự án: what the set holds, or is
+    # about to hold, at "project" reaches no dự án for them (the screen warns).
     no_manage: list[int] = []
 
 
@@ -457,11 +457,10 @@ def _set_out(
     given = sorted(uid for uid in _given(session, row.id) if uid in people)
     members = [_person(people[uid]) for uid in given]
     count = sum(1 for uid in given if people[uid].active is not False)
-    # Only when it matters: a set holding nothing at "project" warns about nobody.
-    no_manage = (
-        _no_manage(session, settings, [people[u] for u in given if people[u].active is not False])
-        if "project" in items.values()
-        else []
+    # Whatever the set holds now: the screen warns as soon as a right is put at "project",
+    # before it is saved.
+    no_manage = _no_manage(
+        session, settings, [people[u] for u in given if people[u].active is not False]
     )
     return SetOut(
         id=row.id,
