@@ -51,6 +51,13 @@ def may_view(principal: Principal, bp_id: int | None) -> bool:
     return principal.can("docstudio.view") or any(may(principal, k, bp_id) for k in PROJECT_RIGHTS)
 
 
+def may_comment(principal: Principal, bp_id: int | None) -> bool:
+    """Say something about a generated document: whoever edits drafts or approves them."""
+    return may(principal, "docstudio.draft", bp_id) or may(
+        principal, "docstudio.doc_approve", bp_id
+    )
+
+
 def may_config(principal: Principal) -> bool:
     return principal.can("docstudio.config")
 

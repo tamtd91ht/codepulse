@@ -32,6 +32,17 @@ const SPLIT_FROM: Record<string, "can_use" | "can_approve"> = {
   "docstudio.generate": "can_use",
   "docstudio.generate_tests": "can_use",
   "docstudio.draft": "can_use",
+  "docstudio.doc_delete": "can_use",
+  "docstudio.node_add": "can_use",
+  "docstudio.node_edit": "can_use",
+  "docstudio.node_delete": "can_use",
+  "docstudio.source_add": "can_use",
+  "docstudio.source_edit": "can_use",
+  "docstudio.source_delete": "can_use",
+  "docstudio.import_delete": "can_use",
+  "docstudio.kb_edit": "can_approve",
+  "docstudio.kb_delete": "can_approve",
+  "docstudio.comment_moderate": "can_approve",
   "docstudio.doc_approve": "can_approve",
   "docstudio.rollback": "can_approve",
   "docstudio.push_tests": "can_approve",
@@ -49,6 +60,9 @@ export function studioHolds(p: StudioProject, key: string): boolean {
 
 /** The right that writes a document of this kind. */
 export const generateRight = (kind: DocKind): string => (kind === "brd" || kind === "srs" ? "docstudio.generate" : "docstudio.generate_tests");
+
+/** What deleting an item takes with it: everything under it. */
+export const itemsUnder = (items: KbItem[], key: string): number => items.filter((i) => i.key.startsWith(`${key}/`)).length;
 
 export interface StudioProjects {
   projects: StudioProject[];
@@ -118,8 +132,19 @@ export interface ImportDetail extends ImportBrief {
   current_version: number | null;
   can_edit: boolean;
   can_decide: boolean;
+  can_discard: boolean;
   model: string | null;
   cost_usd: number | null;
+}
+
+export interface DocComment {
+  id: number;
+  user: string | null;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
 }
 
 export interface TestStep {
@@ -193,7 +218,8 @@ export interface DocDetail extends DocBrief {
   mr_branch: string | null;
   content_hash: string;
   case_ids: number[];
-  comments: { id: number; user: string | null; body: string; created_at: string }[];
+  comments: DocComment[];
+  can_comment: boolean;
   can_edit: boolean;
   can_approve: boolean;
   can_push: boolean;

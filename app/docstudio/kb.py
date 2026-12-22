@@ -188,14 +188,18 @@ def in_tree(item: dict[str, Any]) -> bool:
 def ensure_nodes(
     session: Session, bp_id: int, items: list[dict[str, Any]], user_id: int | None
 ) -> None:
-    """The source tree has a node for every module and function of the knowledge (§10.1).
+    """The source tree has a node for every module and function of the knowledge, called the
+    same (§10.1).
     Callers hold the dự án row lock."""
     nodes = {
         n.key: n
         for n in session.scalars(select(BizNode).where(BizNode.business_project_id == bp_id))
     }
     for item in ordered([i for i in items if in_tree(i)]):
-        if item["key"] in nodes:
+        known = nodes.get(item["key"])
+        if known is not None:
+            if known.name != item["title"]:  # corrected by hand, or rolled back
+                known.name = item["title"]
             continue
         parent = nodes.get(item.get("parent") or "")
         node = BizNode(
@@ -246,6 +250,41 @@ class Comparison:
     removed: int = 0
     changed: int = 0
     changes: list[Change] = field(default_factory=list)
+
+
+class Unchanged(ValueError):
+    """An edit that says what the item says already."""
+
+
+def edit_item(
+    items: list[dict[str, Any]], key: str, *, title: str, body: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The knowledge with one item said differently. Its key and its code (which the key is
+    made of) stay, so that the documents, test cases and later imports about it still find it.
+    KeyError when there is none."""
+    old = by_key(items)[key]
+    new = make_item(
+        kind=old["kind"],
+        key=key,
+        title=title,
+        body=body,
+        code=old.get("code"),
+        source=old.get("source"),
+    )
+    if new["hash"] == old["hash"]:
+        raise Unchanged(key)
+    return [new if i["key"] == key else i for i in items], new
+
+
+def remove_item(
+    items: list[dict[str, Any]], key: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the knowledge without one item and all that is under it, what went). KeyError when
+    there is none."""
+    by_key(items)[key]
+    gone = [i for i in items if i["key"] == key or i["key"].startswith(key + "/")]
+    keys = {i["key"] for i in gone}
+    return [i for i in items if i["key"] not in keys], gone
 
 
 def compare(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> Comparison:
@@ -319,6 +358,23 @@ def as_markdown(items: list[dict[str, Any]], body_limit: int | None = None) -> s
 
 
 # -- an import's proposals --------------------------------------------------------------------
+
+
+def moved_on(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`settle_labels`, and which proposals the knowledge changed under since they were last
+    shown (their item was corrected, deleted or added meanwhile). Those lose their pick: what the
+    approver agreed to was said against a text that is no longer there."""
+    before = [((p.get("existing") or {}).get("hash"), p.get("label")) for p in proposals]
+    settle_labels(proposals, kb)
+    moved = []
+    for p, (known, label) in zip(proposals, before, strict=True):
+        now = (p["existing"] or {}).get("hash")
+        if label == "conflict" and now is not None and p["label"] != "duplicate":
+            p["label"] = "conflict"  # settling never decides one
+        if now != known and p["label"] != "duplicate":
+            p["decision"] = p["resolution"] = p["edited_body"] = None
+            moved.append(p)
+    return moved
 
 
 def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> None:

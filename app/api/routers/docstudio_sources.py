@@ -179,6 +179,13 @@ def _refused(exc: Exception, status: int = 409) -> HTTPException:
     return HTTPException(status, str(exc))
 
 
+def _may_sources(principal: Principal, bp_id: int) -> bool:
+    return any(
+        ds.may(principal, k, bp_id)
+        for k in ("docstudio.use", "docstudio.source_add", "docstudio.source_edit")
+    )
+
+
 def _meta(v: BizSourceVersion, full: bool) -> dict[str, Any]:
     """The whole link is for those who add sources: a query string may hold a token."""
     meta = dict(v.meta or {})
@@ -217,7 +224,7 @@ def _outs(session: Session, principal: Principal, entries: list[library.Entry]) 
     out = []
     for e in entries:
         s, v, status = e.source, e.version, e.status
-        meta = _meta(v, ds.may_use(principal, s.business_project_id))
+        meta = _meta(v, _may_sources(principal, s.business_project_id))
         error = v.error
         if status == library.UNREADABLE and v.state == "queued":
             error = library.FAILED_READ
@@ -255,7 +262,7 @@ def _one(session: Session, principal: Principal, source: BizSource) -> SourceOut
 
 
 def _source(
-    session: Session, principal: Principal, source_id: int, *, change: bool = False
+    session: Session, principal: Principal, source_id: int, *, need: str | None = None
 ) -> BizSource:
     row = session.get(BizSource, source_id)
     if (
@@ -264,8 +271,8 @@ def _source(
         or not ds.may_view(principal, row.business_project_id)
     ):
         raise HTTPException(404, "nguồn không tồn tại")
-    if change:
-        ds.project_for(session, principal, row.business_project_id, use=True)
+    if need is not None:  # to change it
+        ds.project_for(session, principal, row.business_project_id, need=need)
         ds.lock(session, row.business_project_id)
         session.refresh(row)
         if row.deleted_at is not None:
@@ -273,11 +280,11 @@ def _source(
     return row
 
 
-def _node(session: Session, principal: Principal, node_id: int) -> BizNode:
+def _node(session: Session, principal: Principal, node_id: int, need: str) -> BizNode:
     row = session.get(BizNode, node_id)
     if row is None or not ds.may_view(principal, row.business_project_id):
         raise HTTPException(404, "module / chức năng không tồn tại")
-    ds.project_for(session, principal, row.business_project_id, use=True)
+    ds.project_for(session, principal, row.business_project_id, need=need)
     ds.lock(session, row.business_project_id)
     row = session.get(BizNode, node_id, populate_existing=True)
     if row is None:  # deleted by someone else while this one waited for the lock
@@ -505,7 +512,7 @@ def _node_ref(node: BizNode) -> NodeRef:
 def create_node(
     bp_id: int, body: NodeIn, principal: CurrentPrincipal, session: SessionDep
 ) -> NodeRef:
-    ds.project_for(session, principal, bp_id, use=True)
+    ds.project_for(session, principal, bp_id, need="docstudio.node_add")
     ds.lock(session, bp_id)
     before = session.scalar(select(func.max(BizNode.id)))
     try:
@@ -530,7 +537,7 @@ def create_node(
 def rename_node(
     node_id: int, body: NodePatch, principal: CurrentPrincipal, session: SessionDep
 ) -> NodeRef:
-    node = _node(session, principal, node_id)
+    node = _node(session, principal, node_id, "docstudio.node_edit")
     try:
         library.rename_node(session, node, body.name)
     except library.Refused as exc:
@@ -549,7 +556,7 @@ def rename_node(
 
 @router.delete("/docstudio/nodes/{node_id}", status_code=204)
 def delete_node(node_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
-    node = _node(session, principal, node_id)
+    node = _node(session, principal, node_id, "docstudio.node_delete")
     try:
         library.delete_node(session, node)
     except library.Refused as exc:
@@ -595,7 +602,7 @@ def add_source(
     settings: SettingsDep,
     queue: QueueDep,
 ) -> SourceOut:
-    ds.project_for(session, principal, bp_id, use=True)
+    ds.project_for(session, principal, bp_id, need="docstudio.source_add")
     ds.lock(session, bp_id)
     _room(session, principal, bp_id)
     meta, text = _content(session, settings, bp_id, body.type, body)
@@ -712,7 +719,7 @@ async def upload_source(
     extra = _ui_meta(type, url, env)
 
     def allowed() -> None:
-        ds.project_for(session, principal, bp_id, use=True)
+        ds.project_for(session, principal, bp_id, need="docstudio.source_add")
         _place(session, bp_id, place, node_id)
         _room(session, principal, bp_id)
 
@@ -721,7 +728,7 @@ async def upload_source(
 
     def store() -> SourceOut:
         name, meta, content = _file_content(type, filename, data)
-        ds.project_for(session, principal, bp_id, use=True)
+        ds.project_for(session, principal, bp_id, need="docstudio.source_add")
         ds.lock(session, bp_id)
         _room(session, principal, bp_id)
         row = _new_source(
@@ -760,7 +767,7 @@ def get_source(source_id: int, principal: CurrentPrincipal, session: SessionDep)
         )
     )
     names = _names(session, {v.created_by for v in versions})
-    full = ds.may_use(principal, row.business_project_id)
+    full = _may_sources(principal, row.business_project_id)
     return SourceDetail(
         **_one(session, principal, row).model_dump(),
         versions=[VersionBrief(**_brief(v, names, full)) for v in versions],
@@ -771,7 +778,7 @@ def get_source(source_id: int, principal: CurrentPrincipal, session: SessionDep)
 def edit_source(
     source_id: int, body: SourcePatch, principal: CurrentPrincipal, session: SessionDep
 ) -> SourceOut:
-    row = _source(session, principal, source_id, change=True)
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
     given = body.model_fields_set
     if "name" in given and body.name:
         row.name = kb.clean_text(body.name, kb.TITLE_MAX) or row.name
@@ -794,7 +801,7 @@ def edit_source(
 @router.delete("/docstudio/sources/{source_id}", status_code=204)
 def delete_source(source_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     """Hidden, not erased (§10.1): what it put in the knowledge stays there."""
-    row = _source(session, principal, source_id, change=True)
+    row = _source(session, principal, source_id, need="docstudio.source_delete")
     try:
         library.busy(library.entry(session, row))
     except library.Refused as exc:
@@ -811,7 +818,7 @@ def move_source(
     """Puts a source elsewhere, making the module / function named when it is not there yet.
     A source already in the knowledge waits again: its rules stay where they are until its new
     place takes it in."""
-    row = _source(session, principal, source_id, change=True)
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
     entry = library.entry(session, row)
     try:
         if not (entry.version.state == "queued" and row.place == "inbox"):
@@ -819,6 +826,10 @@ def move_source(
         node = None
         if body.place == "node":
             if body.module:
+                if not library.has_node(
+                    session, row.business_project_id, body.module, body.function
+                ) and not ds.may(principal, "docstudio.node_add", row.business_project_id):
+                    raise ds.denied("docstudio.node_add")
                 node = library.add_node(
                     session, row.business_project_id, body.module, None, principal.user_id
                 )
@@ -854,7 +865,7 @@ def new_version(
     queue: QueueDep,
 ) -> SourceOut:
     """'Thay bản mới' with text, another link, another branch or path."""
-    row = _source(session, principal, source_id, change=True)
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
     _not_busy(session, principal, row)
     meta, text = _content(session, settings, row.business_project_id, row.type, body)
     return _saved(session, principal, queue, row, meta=meta, text=text, what="version")
@@ -882,14 +893,14 @@ async def upload_version(
     filename: Annotated[str, Query(max_length=255)] = "",
 ) -> SourceOut:
     def allowed() -> None:
-        row = _source(session, principal, source_id, change=True)
+        row = _source(session, principal, source_id, need="docstudio.source_edit")
         _not_busy(session, principal, row)
 
     await run_in_threadpool(allowed)
     data = await _read_body(request, session)
 
     def store() -> SourceOut:
-        row = _source(session, principal, source_id, change=True)
+        row = _source(session, principal, source_id, need="docstudio.source_edit")
         old = _not_busy(session, principal, row).version.meta or {}
         _name, meta, content = _file_content(row.type, filename, data)
         kept = {k: old[k] for k in ("url", "env") if row.type == "ui" and old.get(k)}
@@ -913,7 +924,7 @@ def reread(
     source_id: int, principal: CurrentPrincipal, session: SessionDep, queue: QueueDep
 ) -> SourceOut:
     """The same link or code as it is now: a new version."""
-    row = _source(session, principal, source_id, change=True)
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
     entry = _not_busy(session, principal, row)
     meta = {k: v for k, v in (entry.version.meta or {}).items() if k not in ("commit", "files")}
     if row.type not in ("web", "code", "mockup") or not (meta.get("url") or meta.get("project_id")):
@@ -934,7 +945,7 @@ def get_version(version_id: int, principal: CurrentPrincipal, session: SessionDe
     row = _version(session, principal, version_id)
     text = session.scalar(select(BizSourceVersion.text).where(BizSourceVersion.id == row.id))
     names = _names(session, {row.created_by})
-    full = ds.may_use(principal, _source(session, principal, row.source_id).business_project_id)
+    full = _may_sources(principal, _source(session, principal, row.source_id).business_project_id)
     return VersionText(**_brief(row, names, full), text=text)
 
 

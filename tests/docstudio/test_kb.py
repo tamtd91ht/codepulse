@@ -147,3 +147,48 @@ def test_descendants_bring_children_and_parents() -> None:
 def test_as_markdown_outline() -> None:
     text = kb.as_markdown([item("m", "Module", kind="module"), item("m/r-r1", "R1", "Body")])
     assert "## Module" in text and "### R1" in text and "Body" in text
+
+
+def test_an_item_is_corrected_under_the_same_key() -> None:
+    key = "tai-khoan/dang-nhap/r-r1"
+    source = {"name": "BRD.docx", "where": "mục 3"}
+    items = [
+        kb.make_item(kind="module", key="tai-khoan", title="Tài khoản"),
+        kb.make_item(kind="rule", key=key, title="Khoá", body="5 lần", code="R1", source=source),
+    ]
+    after, item = kb.edit_item(items, key, title="Khoá", body="3 lần")
+    assert (item["key"], item["body"], item["code"], item["source"]) == (key, "3 lần", "R1", source)
+    assert item["hash"] != items[1]["hash"] and after[0] is items[0] and items[1]["body"] == "5 lần"
+    with pytest.raises(kb.Unchanged):
+        kb.edit_item(items, key, title=" Khoá ", body="5 lần")
+    with pytest.raises(KeyError):
+        kb.edit_item(items, "khac", title="x", body="")
+
+
+def test_an_item_leaves_with_all_that_is_under_it() -> None:
+    keys = ["a", "a/b", "a/b/r-r1", "a-b", "a-b/c"]
+    items = [kb.make_item(kind="module", key=k, title=k) for k in keys]
+    left, gone = kb.remove_item(items, "a")
+    assert [i["key"] for i in gone] == keys[:3] and [i["key"] for i in left] == keys[3:]
+    with pytest.raises(KeyError):
+        kb.remove_item(items, "z")
+
+
+def test_a_pick_does_not_outlive_the_text_it_was_made_against() -> None:
+    def rule(n: int, body: str) -> dict[str, Any]:
+        return kb.make_item(kind="rule", key=f"a/b/r-r{n}", title=f"R{n}", body=body, code=f"R{n}")
+
+    seen = [rule(1, "a"), rule(2, "a"), rule(3, "a"), rule(4, "a")]
+    picks = [{**rule(n, "import"), "label": "changed", "matches": None} for n in (1, 2, 3, 4, 5)]
+    picks[3]["label"] = "conflict"
+    kb.settle_labels(picks, seen)
+    for p in picks:
+        p["decision"] = "approve"
+    picks[3]["resolution"] = "take_new"
+    assert kb.moved_on(picks, seen) == [] and picks[3]["label"] == "conflict"
+    # R1 corrected, R2 deleted, R4 corrected; R3 as it was, R5 new all along.
+    moved = kb.moved_on(picks, [rule(1, "tay"), rule(3, "a"), rule(4, "tay")])
+    assert [p["title"] for p in moved] == ["R1", "R2", "R4"]
+    assert [p["label"] for p in picks] == ["changed", "new", "changed", "conflict", "new"]
+    assert [p["decision"] for p in picks] == [None, None, "approve", None, "approve"]
+    assert picks[0]["existing"]["body"] == "tay" and picks[3]["resolution"] is None

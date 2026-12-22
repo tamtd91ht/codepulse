@@ -69,6 +69,15 @@ def _key(name: str, parent: BizNode | None) -> str:
     return f"{parent.key}/{last}"
 
 
+def has_node(session: Session, bp_id: int, module: str, function: str | None) -> bool:
+    """The module (and function) named is in the tree already."""
+    key = kb.item_key(module, function or None)
+    found = session.scalar(
+        select(BizNode.id).where(BizNode.business_project_id == bp_id, BizNode.key == key)
+    )
+    return found is not None
+
+
 def add_node(
     session: Session, bp_id: int, name: str, parent_id: int | None, user_id: int | None
 ) -> BizNode:
@@ -110,7 +119,9 @@ def under(session: Session, node: BizNode) -> list[BizNode]:
 def _not_in_kb(session: Session, node: BizNode) -> None:
     keys = {i["key"] for i in kb.current_items(session, node.business_project_id)}
     if node.key in keys:
-        raise Refused("mục này đã có trong kho nghiệp vụ nên không đổi tên / xoá được")
+        raise Refused(
+            "mục này đã có trong kho nghiệp vụ: sửa hoặc xoá nó ở tab Kho nghiệp vụ trước"
+        )
 
 
 def rename_node(session: Session, node: BizNode, name: str) -> None:

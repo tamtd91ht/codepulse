@@ -131,6 +131,15 @@ class RollbackIn(BaseModel):
     note: str | None = Field(default=None, max_length=300)
 
 
+class ItemEditIn(BaseModel):
+    """§3.1: `version` is the knowledge the person was looking at, refused when it moved on."""
+
+    version: int = Field(ge=1)
+    key: str = Field(min_length=1, max_length=400)
+    title: str = Field(min_length=1, max_length=kb.TITLE_MAX)
+    body: str = Field(max_length=kb.BODY_MAX)
+
+
 class ImportIn(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
     files: list[FileIn] = Field(default_factory=list, max_length=jobs.MAX_SOURCES)
@@ -163,6 +172,7 @@ class ImportOut(ImportBrief):
     current_version: int | None
     can_edit: bool
     can_decide: bool
+    can_discard: bool
     model: str | None
     cost_usd: float | None
 
@@ -231,6 +241,7 @@ class DocOut(DocBrief):
     content_hash: str
     case_ids: list[int]
     comments: list[dict[str, Any]]
+    can_comment: bool
     can_edit: bool
     can_approve: bool
     can_push: bool  # into Testcase: an approved test case set, approver holding tests.edit
@@ -382,6 +393,13 @@ def _import_for(session: Session, principal: Principal, import_id: int) -> BizIm
     return row
 
 
+def _may_discard(principal: Principal, row: BizImport) -> bool:
+    """One's own with docstudio.import_delete; anyone's for the approver."""
+    bp = row.business_project_id
+    own = row.requested_by == principal.user_id and ds.may(principal, "docstudio.import_delete", bp)
+    return own or ds.may_approve(principal, bp)
+
+
 def _import_out(session: Session, principal: Principal, row: BizImport) -> ImportOut:
     items = list(row.items or [])
     names = _names(session, {row.requested_by, row.submitted_by, row.decided_by})
@@ -395,6 +413,7 @@ def _import_out(session: Session, principal: Principal, row: BizImport) -> Impor
         can_edit=(row.status == "ready" and ds.may_use(principal, bp))
         or (row.status == "review" and ds.may_approve(principal, bp)),
         can_decide=row.status == "review" and ds.may_approve(principal, bp),
+        can_discard=row.status not in ("applied", "discarded") and _may_discard(principal, row),
         model=row.model,
         cost_usd=float(row.cost_usd) if row.cost_usd is not None else None,
     )
@@ -547,6 +566,10 @@ def _sync_run(session: Session, settings: Settings, doc: BizDoc) -> None:
     session.commit()
 
 
+def _own_comment(principal: Principal, bp_id: int, comment: BizDocComment) -> bool:
+    return comment.user_id == principal.user_id and ds.may_comment(principal, bp_id)
+
+
 def _doc_out(session: Session, settings: Settings, principal: Principal, doc: BizDoc) -> DocOut:
     _sync_run(session, settings, doc)
     bp = doc.business_project_id
@@ -583,9 +606,14 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
                 "user_id": c.user_id,
                 "body": c.body,
                 "created_at": c.created_at,
+                "edited_at": c.edited_at,
+                "can_edit": _own_comment(principal, bp, c),
+                "can_delete": _own_comment(principal, bp, c)
+                or ds.may(principal, "docstudio.comment_moderate", bp),
             }
             for c in comments
         ],
+        can_comment=ds.may_comment(principal, bp),
         can_edit=doc.status in ("draft", "approved") and ds.may(principal, "docstudio.draft", bp),
         can_approve=doc.status == "draft" and ds.may(principal, "docstudio.doc_approve", bp),
         can_push=doc.kind == "testcases"
@@ -599,7 +627,7 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         and ds.may(principal, "docstudio.mr", bp),
         can_regenerate=doc.status in ("draft", "approved", "failed")
         and ds.may(principal, _generate_right(doc.kind), bp),
-        can_discard=ds.may(principal, "docstudio.draft", bp)
+        can_discard=ds.may(principal, "docstudio.doc_delete", bp)
         and doc.status != "discarded"
         and not _in_progress(doc)
         and (doc.status != "approved" or ds.may(principal, "docstudio.doc_approve", bp)),
@@ -758,6 +786,10 @@ def rollback(
         version=row.number,
     )
     session.commit()
+    return _made(session, principal, row)
+
+
+def _made(session: Session, principal: Principal, row: BizVersion) -> VersionOut:
     return VersionOut(
         number=row.number,
         item_count=row.item_count,
@@ -767,6 +799,80 @@ def rollback(
         created_by=_names(session, {principal.user_id}).get(principal.user_id or 0),
         created_at=row.created_at,
     )
+
+
+def _seen(session: Session, bp_id: int, version: int) -> list[dict[str, Any]]:
+    """The knowledge's items under the dự án lock, when it is still the one the person saw."""
+    ds.lock(session, bp_id)
+    head = kb.current(session, bp_id)
+    if head is None or head.number != version:
+        raise HTTPException(409, "kho vừa có phiên bản mới: tải lại rồi thử lại")
+    return list(head.items or [])
+
+
+@router.patch("/docstudio/{bp_id}/kb/items", response_model=VersionOut)
+def edit_kb_item(
+    bp_id: int, body: ItemEditIn, principal: CurrentPrincipal, session: SessionDep
+) -> VersionOut:
+    """§3.1: one item corrected by hand, as a new version (history kept)."""
+    ds.project_for(session, principal, bp_id, need="docstudio.kb_edit")
+    items = _seen(session, bp_id, body.version)
+    if not kb.clean_text(body.title, kb.TITLE_MAX):
+        raise HTTPException(422, "nhập tên mục")
+    try:
+        items, item = kb.edit_item(items, body.key, title=body.title, body=body.body)
+    except KeyError:
+        raise HTTPException(404, "mục không có trong kho") from None
+    except kb.Unchanged:
+        raise HTTPException(422, "nội dung chưa thay đổi") from None
+    return _by_hand(session, principal, bp_id, items, "edit", item, f"Sửa “{item['title']}”")
+
+
+@router.delete("/docstudio/{bp_id}/kb/items", response_model=VersionOut)
+def delete_kb_item(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    key: Annotated[str, Query(min_length=1, max_length=400)],
+    version: Annotated[int, Query(ge=1)],
+) -> VersionOut:
+    """§3.1: an item and all under it leave the knowledge, as a new version: an older one still
+    holds them and a rollback brings them back."""
+    ds.project_for(session, principal, bp_id, need="docstudio.kb_delete")
+    items = _seen(session, bp_id, version)
+    try:
+        left, gone = kb.remove_item(items, key)
+    except KeyError:
+        raise HTTPException(404, "mục không có trong kho") from None
+    item = next(i for i in gone if i["key"] == key)
+    more = f" và {len(gone) - 1} mục bên trong" if len(gone) > 1 else ""
+    note = f"Xoá “{item['title']}”{more}"
+    return _by_hand(session, principal, bp_id, left, "delete", item, note, removed=len(gone))
+
+
+def _by_hand(
+    session: Session,
+    principal: Principal,
+    bp_id: int,
+    items: list[dict[str, Any]],
+    what: str,
+    item: dict[str, Any],
+    note: str,
+    **details: Any,
+) -> VersionOut:
+    row = kb.save_version(session, bp_id, items, user_id=principal.user_id, note=note)
+    audit(
+        session,
+        principal.user_id,
+        f"docstudio.kb.{what}",
+        f"business_project:{bp_id}",
+        business_project_id=bp_id,
+        key=item["key"],
+        version=row.number,
+        **details,
+    )
+    session.commit()
+    return _made(session, principal, row)
 
 
 # -- imports (F1, F2) -----------------------------------------------------------------------------
@@ -1127,12 +1233,16 @@ def approve_import(
     chosen = [i for i in items if i.get("decision") == "approve"]
     if not chosen:
         raise HTTPException(422, "không có mục nào được chọn")
-    # Labels against today's knowledge; a conflict the approver resolved keeps its label.
-    kept = {i["id"]: i["label"] for i in chosen if i.get("label") == "conflict"}
-    kb.settle_labels(chosen, current)
-    for item in chosen:
-        if kept.get(item["id"]) == "conflict":
-            item["label"] = "conflict"
+    # Against today's knowledge: what was corrected or deleted since is looked at again first,
+    # or an old import would silently undo it (§3.1).
+    moved = kb.moved_on(chosen, current)
+    if moved:
+        row.items = items
+        session.commit()
+        names = "; ".join(i["title"][:60] for i in moved[:5])
+        raise HTTPException(
+            409, f"kho đã đổi ở {len(moved)} mục ({names}): xem lại và chọn lại các mục này"
+        )
     unresolved = [
         i["title"]
         for i in chosen
@@ -1199,9 +1309,10 @@ def discard_import(import_id: int, principal: CurrentPrincipal, session: Session
     ds.lock(session, row.business_project_id)  # before the import, as an approval does
     session.refresh(row, with_for_update=True)
     bp = row.business_project_id
-    own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
-    if not own and not ds.may_approve(principal, bp):
-        raise HTTPException(403, "chỉ người tạo hoặc người duyệt bỏ được import")
+    if not _may_discard(principal, row):
+        raise HTTPException(
+            403, "cần quyền huỷ import của mình (docstudio.import_delete), hoặc quyền duyệt"
+        )
     if row.status in ("applied", "discarded"):
         raise HTTPException(409, "import đã kết thúc")
     row.status = "discarded"
@@ -1246,7 +1357,8 @@ def retry_import(
     _budget(session, settings)
     row.status, row.error = "queued", None
     row.requested_at, row.started_at, row.finished_at = datetime.now(UTC), None, None
-    row.requested_by = principal.user_id
+    # Still its own requester's, whoever runs it again: "one's own import" gives rights over it.
+    row.requested_by = row.requested_by or principal.user_id
     audit(
         session, principal.user_id, "docstudio.run", f"biz_import:{row.id}", business_project_id=bp
     )
@@ -1506,11 +1618,13 @@ def get_doc(
     return _doc_out(session, settings, principal, _doc_for(session, principal, doc_id))
 
 
-def _editable(session: Session, principal: Principal, doc_id: int) -> BizDoc:
+def _editable(
+    session: Session, principal: Principal, doc_id: int, need: str = "docstudio.draft"
+) -> BizDoc:
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
-    if not ds.may(principal, "docstudio.draft", doc.business_project_id):
-        raise ds.denied("docstudio.draft")
+    if not ds.may(principal, need, doc.business_project_id):
+        raise ds.denied(need)
     return doc
 
 
@@ -1588,16 +1702,16 @@ def edit_doc(
 @router.delete("/docstudio/docs/{doc_id}", status_code=204)
 def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
     """A draft or a failed run is dropped (kept as `discarded`, never deleted); an approved
-    document needs the approver."""
-    doc = _editable(session, principal, doc_id)
+    document needs the approver too."""
+    doc = _editable(session, principal, doc_id, "docstudio.doc_delete")
     if doc.status == "approved" and not ds.may(
         principal, "docstudio.doc_approve", doc.business_project_id
     ):
-        raise HTTPException(403, "tài liệu đã duyệt: cần người duyệt để bỏ")
+        raise HTTPException(403, "tài liệu đã duyệt: cần thêm quyền duyệt tài liệu để xoá")
     if _in_progress(doc):
-        raise HTTPException(409, "tài liệu đang được sinh; đợi xong rồi bỏ")
+        raise HTTPException(409, "tài liệu đang được sinh; đợi xong rồi xoá")
     if doc.status == "discarded":
-        raise HTTPException(409, "tài liệu đã bị bỏ")
+        raise HTTPException(409, "tài liệu đã bị xoá")
     doc.status = "discarded"
     audit(
         session,
@@ -1676,11 +1790,64 @@ def comment_doc(
 ) -> DocOut:
     doc = _doc_for(session, principal, doc_id)
     bp = doc.business_project_id
-    if not (
-        ds.may(principal, "docstudio.draft", bp) or ds.may(principal, "docstudio.doc_approve", bp)
-    ):
+    if not ds.may_comment(principal, bp):
         raise HTTPException(403, "bạn không có quyền góp ý tài liệu này")
     session.add(BizDocComment(doc_id=doc.id, user_id=principal.user_id, body=body.body.strip()))
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+def _comment_for(session: Session, doc: BizDoc, comment_id: int) -> BizDocComment:
+    row = session.get(BizDocComment, comment_id, with_for_update=True)
+    if row is None or row.doc_id != doc.id:
+        raise HTTPException(404, "góp ý không tồn tại")
+    return row
+
+
+@router.patch("/docstudio/docs/{doc_id}/comments/{comment_id}", response_model=DocOut)
+def edit_comment(
+    doc_id: int,
+    comment_id: int,
+    body: CommentIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    """Only one's own words."""
+    doc = _doc_for(session, principal, doc_id)
+    row = _comment_for(session, doc, comment_id)
+    if not _own_comment(principal, doc.business_project_id, row):
+        raise HTTPException(403, "chỉ người viết sửa được góp ý của mình")
+    row.body, row.edited_at = body.body.strip(), datetime.now(UTC)
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+@router.delete("/docstudio/docs/{doc_id}/comments/{comment_id}", response_model=DocOut)
+def delete_comment(
+    doc_id: int,
+    comment_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    doc = _doc_for(session, principal, doc_id)
+    bp = doc.business_project_id
+    row = _comment_for(session, doc, comment_id)
+    if not _own_comment(principal, bp, row) and not ds.may(
+        principal, "docstudio.comment_moderate", bp
+    ):
+        raise ds.denied("docstudio.comment_moderate")
+    session.delete(row)
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.comment.delete",
+        f"biz_doc:{doc.id}",
+        business_project_id=bp,
+        comment=comment_id,
+        author=row.user_id,
+    )
     session.commit()
     return _doc_out(session, settings, principal, doc)
 

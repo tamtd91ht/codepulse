@@ -36,7 +36,9 @@ def bp(world: World) -> int:
 @pytest.fixture
 def an(world: World, as_user: Any, db_session: Session, bp: int) -> dict[str, str]:
     grant(db_session, world.an, bp)
-    give(db_session, world.an, {"docstudio.use": "all"})
+    parts = ("node_add", "node_edit", "node_delete", "source_add", "source_edit", "source_delete")
+    keys = ("use", "import_delete", *parts)
+    give(db_session, world.an, {f"docstudio.{k}": "all" for k in keys})
     db_session.commit()
     return dict(as_user(world.an))
 

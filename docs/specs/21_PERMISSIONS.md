@@ -820,6 +820,28 @@ phạm vi team, §20 D4); migration chép sang quyền mới ở mọi bộ.
 Hồ sơ trả `can.return` / `can.review` / `can.share` theo `evidence.close`, `can.ai_draft` theo
 `evidence.ai_draft`; các nút đã theo `can` nên giao diện không đổi.
 
+#### 18.3.7 DocStudio: mỗi nội dung có quyền thêm, sửa, xoá riêng (người dùng 2026-12-22, migration `b70ec6b7c618`)
+
+> Người dùng: "cái nào có tạo thì có chỉnh sửa và xoá, và có phân quyền cho từng nội dung".
+
+| Nội dung | Thêm | Sửa | Xoá |
+|---|---|---|---|
+| Module, chức năng (cây) | `docstudio.node_add` | `docstudio.node_edit` | `docstudio.node_delete` |
+| Nguồn | `docstudio.source_add` | `docstudio.source_edit` (thay bản, đọc lại, chuyển, theo dõi) | `docstudio.source_delete` (ẩn) |
+| Import | `docstudio.use` | `docstudio.use` (chọn mục) / `docstudio.approve` khi chờ duyệt | `docstudio.import_delete` (của mình) / `docstudio.approve` |
+| Mục trong kho | duyệt import (`docstudio.approve`) | `docstudio.kb_edit` **mới** | `docstudio.kb_delete` **mới** |
+| Tài liệu sinh ra | `docstudio.generate`, `docstudio.generate_tests` | `docstudio.draft` | `docstudio.doc_delete` (bản đã duyệt cần thêm `docstudio.doc_approve`) |
+| Góp ý | `docstudio.draft` hoặc `docstudio.doc_approve` | người viết **mới** | người viết, hoặc `docstudio.comment_moderate` **mới** |
+| Mẫu BRD / SRS, repo automation | `docstudio.config` | `docstudio.config` | `docstudio.config` |
+
+- Migration chép quyền mới từ quyền cũ ở mọi bộ, cùng phạm vi: `node_*`, `source_*`, `import_delete` từ
+  `docstudio.use`; `kb_*` từ `docstudio.approve`; `doc_delete` từ `docstudio.draft`; `comment_moderate` từ
+  `docstudio.doc_approve`. Không ai mất quyền. Người duyệt có thêm sửa / xoá mục kho và xoá góp ý.
+- `docstudio.use` hẹp lại: đưa nguồn vào kho, chọn mục, gửi duyệt, chạy lại import.
+- Chuyển nguồn vào module / chức năng **chưa có** cần thêm `docstudio.node_add`.
+- `docstudio.doc_delete` và `docstudio.comment_moderate` tách từ quyền đã được tách trước đó, nên
+  `SPLIT_FROM` giờ là một chuỗi (`split_root`).
+
 ### 18.4 Ẩn / hiện và kiểm ở server
 
 - Backend là nơi chặn thật: mỗi endpoint ghi kiểm đúng quyền con (`require` qua `covers_project`), 403

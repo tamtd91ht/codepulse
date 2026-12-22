@@ -278,9 +278,24 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "docstudio.use",
         "DocStudio",
-        "Import nghiệp vụ: tải nguồn, ảnh; sửa, gửi duyệt, huỷ bản import của mình",
+        "Đưa nguồn vào kho (AI đọc, tách mục); chọn mục, gửi duyệt",
         "project all",
     ),
+    # §18.3.7: every content made in DocStudio has its own rights to add, change and delete it.
+    _p("docstudio.node_add", "DocStudio", "Thêm module, chức năng vào cây", "project all"),
+    _p("docstudio.node_edit", "DocStudio", "Đổi tên module, chức năng trong cây", "project all"),
+    _p("docstudio.node_delete", "DocStudio", "Xoá module, chức năng khỏi cây", "project all"),
+    _p("docstudio.source_add", "DocStudio", "Thêm nguồn", "project all"),
+    _p(
+        "docstudio.source_edit",
+        "DocStudio",
+        "Sửa nguồn: thay bản mới, đọc lại, chuyển nơi gắn, theo dõi",
+        "project all",
+    ),
+    _p("docstudio.source_delete", "DocStudio", "Xoá nguồn", "project all"),
+    _p("docstudio.import_delete", "DocStudio", "Huỷ bản import của mình", "project all"),
+    _p("docstudio.kb_edit", "DocStudio", "Sửa mục trong kho nghiệp vụ", "project all"),
+    _p("docstudio.kb_delete", "DocStudio", "Xoá mục khỏi kho nghiệp vụ", "project all"),
     _p("docstudio.generate", "DocStudio", "Sinh BRD / SRS", "project all"),
     _p(
         "docstudio.generate_tests",
@@ -288,7 +303,14 @@ CATALOG: tuple[Permission, ...] = (
         "Sinh bộ test case và script automation",
         "project all",
     ),
-    _p("docstudio.draft", "DocStudio", "Sửa, bình luận, huỷ bản nháp tài liệu", "project all"),
+    _p("docstudio.draft", "DocStudio", "Sửa, góp ý bản nháp tài liệu", "project all"),
+    _p(
+        "docstudio.doc_delete",
+        "DocStudio",
+        "Xoá tài liệu đã sinh (bản đã duyệt cần thêm quyền duyệt tài liệu)",
+        "project all",
+    ),
+    _p("docstudio.comment_moderate", "DocStudio", "Xoá góp ý của người khác", "project all"),
     _p(
         "docstudio.approve",
         "DocStudio",
@@ -298,7 +320,7 @@ CATALOG: tuple[Permission, ...] = (
     _p(
         "docstudio.doc_approve",
         "DocStudio",
-        "Duyệt tài liệu đã sinh; huỷ tài liệu đã duyệt",
+        "Duyệt tài liệu đã sinh",
         "project all",
     ),
     _p("docstudio.rollback", "DocStudio", "Rollback kho nghiệp vụ về phiên bản cũ", "project all"),
@@ -693,7 +715,28 @@ SPLIT_FROM: dict[str, str] = {
     # Hồ sơ tháng (migration ffebf49b0943).
     "evidence.close": "evidence.lead",
     "evidence.ai_draft": "evidence.lead",
+    # DocStudio, one right per content and action (migration b70ec6b7c618). The last two come
+    # off rights that were split themselves.
+    "docstudio.node_add": "docstudio.use",
+    "docstudio.node_edit": "docstudio.use",
+    "docstudio.node_delete": "docstudio.use",
+    "docstudio.source_add": "docstudio.use",
+    "docstudio.source_edit": "docstudio.use",
+    "docstudio.source_delete": "docstudio.use",
+    "docstudio.import_delete": "docstudio.use",
+    "docstudio.kb_edit": "docstudio.approve",
+    "docstudio.kb_delete": "docstudio.approve",
+    "docstudio.doc_delete": "docstudio.draft",
+    "docstudio.comment_moderate": "docstudio.doc_approve",
 }
+
+
+def split_root(key: str) -> str:
+    """The right before any split that `key` was once part of (itself when never split)."""
+    while key in SPLIT_FROM:
+        key = SPLIT_FROM[key]
+    return key
+
 
 # §18.6: what granting a right costs beyond the data it shows, for the admin screen.
 LLM = "llm"  # each use spends the month's LLM budget
@@ -720,6 +763,7 @@ NOTES: dict[str, tuple[str, ...]] = {
     "tasks.delete": (IRREVERSIBLE,),
     "admin.purge": (IRREVERSIBLE,),
     "docstudio.rollback": (IRREVERSIBLE,),
+    "docstudio.comment_moderate": (IRREVERSIBLE,),
 }
 
 # docs/specs/31 §21.5 (R1b): the permissions held over a whole dự án, not over one person's work.
@@ -811,7 +855,7 @@ _ASSIGNABLE_BASE: frozenset[str] = frozenset(
 # §18: and every right split off one above (never one split off a flag, e.g. dpi.admin: a flag
 # would hold in every dự án).
 PROJECT_ASSIGNABLE: frozenset[str] = _ASSIGNABLE_BASE | {
-    k for k, parent in SPLIT_FROM.items() if parent in _ASSIGNABLE_BASE
+    k for k in SPLIT_FROM if split_root(k) in _ASSIGNABLE_BASE
 }
 # The one scope a dự án's set holds a right at: the whole of that dự án.
 PROJECT_SCOPE = "project"
@@ -968,11 +1012,22 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "docs.version": "project",
             "docs.ai": "project",
             "docstudio.use": "project",
+            "docstudio.node_add": "project",
+            "docstudio.node_edit": "project",
+            "docstudio.node_delete": "project",
+            "docstudio.source_add": "project",
+            "docstudio.source_edit": "project",
+            "docstudio.source_delete": "project",
+            "docstudio.import_delete": "project",
             "docstudio.generate": "project",
             "docstudio.generate_tests": "project",
             "docstudio.draft": "project",
+            "docstudio.doc_delete": "project",
             "docstudio.approve": "project",
+            "docstudio.kb_edit": "project",
+            "docstudio.kb_delete": "project",
             "docstudio.doc_approve": "project",
+            "docstudio.comment_moderate": "project",
             "docstudio.rollback": "project",
             "docstudio.push_tests": "project",
             "docstudio.mr": "project",
@@ -1051,11 +1106,22 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "docs.version": "all",
             "docs.ai": "all",
             "docstudio.use": "all",
+            "docstudio.node_add": "all",
+            "docstudio.node_edit": "all",
+            "docstudio.node_delete": "all",
+            "docstudio.source_add": "all",
+            "docstudio.source_edit": "all",
+            "docstudio.source_delete": "all",
+            "docstudio.import_delete": "all",
             "docstudio.generate": "all",
             "docstudio.generate_tests": "all",
             "docstudio.draft": "all",
+            "docstudio.doc_delete": "all",
             "docstudio.approve": "all",
+            "docstudio.kb_edit": "all",
+            "docstudio.kb_delete": "all",
             "docstudio.doc_approve": "all",
+            "docstudio.comment_moderate": "all",
             "docstudio.rollback": "all",
             "docstudio.push_tests": "all",
             "docstudio.mr": "all",
@@ -1137,9 +1203,17 @@ BUILTIN_SETS: tuple[BuiltinSet, ...] = (
             "docs.view": FLAG,
             "docstudio.view": FLAG,
             "docstudio.use": "all",
+            "docstudio.node_add": "all",
+            "docstudio.node_edit": "all",
+            "docstudio.node_delete": "all",
+            "docstudio.source_add": "all",
+            "docstudio.source_edit": "all",
+            "docstudio.source_delete": "all",
+            "docstudio.import_delete": "all",
             "docstudio.generate": "all",
             "docstudio.generate_tests": "all",
             "docstudio.draft": "all",
+            "docstudio.doc_delete": "all",
         },
     ),
 )

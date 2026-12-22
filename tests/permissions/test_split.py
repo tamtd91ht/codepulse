@@ -11,6 +11,7 @@ from app.permissions.catalog import (
     PROJECT_ASSIGNABLE,
     PROJECT_TEAM_KEYS,
     SPLIT_FROM,
+    split_root,
 )
 
 SPLIT = pathlib.Path(__file__).parents[2] / "migrations/versions"
@@ -33,6 +34,7 @@ SPLITS = (
     "feac6c2bf144",
     "ffe32e6aeef5",
     "ffebf49b0943",
+    "b70ec6b7c618",
 )
 
 
@@ -45,7 +47,7 @@ def test_a_split_right_is_read_as_the_one_it_came_from() -> None:
         assert new.managed_team == old.managed_team, key
         assert (key in PROJECT_TEAM_KEYS) == (parent in PROJECT_TEAM_KEYS), key
         assert (key in PROJECT_ASSIGNABLE) == (parent in PROJECT_ASSIGNABLE), key
-        assert key not in SPLIT_FROM.values()  # one level: no right split off a new one
+        assert split_root(key) not in SPLIT_FROM  # the chain ends at a right never split
 
 
 def test_notes_name_known_rights() -> None:
@@ -175,3 +177,19 @@ def test_the_evidence_split_changes_no_builtin_set_but_adds_the_parts() -> None:
         assert {k: items[k] for k in split if k in items} == {
             k: before[role][parent] for k, parent in split.items() if parent in before[role]
         }, role
+
+
+def test_the_docstudio_split_changes_no_builtin_set_but_adds_the_parts() -> None:
+    """b70ec6b7c618: each content's rights wherever the one they were part of was."""
+    before = _migration("ffebf49b0943").BUILTIN
+    after = _migration("b70ec6b7c618").BUILTIN
+    split = dict(_migration("b70ec6b7c618").SPLIT)
+    for role, items in after.items():
+        assert {k: v for k, v in items.items() if k not in split} == before[role], role
+        assert {k: items[k] for k in split if k in items} == {
+            k: before[role][parent] for k, parent in split.items() if parent in before[role]
+        }, role
+    assert (
+        "docstudio.kb_delete" not in after["tester"]
+        and "docstudio.source_delete" in after["tester"]
+    )

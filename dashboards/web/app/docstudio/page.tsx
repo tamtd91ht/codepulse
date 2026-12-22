@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
+import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
@@ -30,6 +31,7 @@ import {
   treeOrder,
   type Compare,
   type DocBrief,
+  type DocComment,
   type DocDetail,
   type DocKind,
   type ImportBrief,
@@ -49,6 +51,7 @@ import {
   type Trace,
   type TraceCell,
   generateRight,
+  itemsUnder,
   studioHolds,
 } from "@/lib/docstudio";
 import { dateTime } from "@/lib/format";
@@ -174,7 +177,20 @@ function DocStudio() {
 
 /* ---------------- Kho nghiệp vụ ---------------- */
 
-function ItemTree({ items, searching }: { items: KbItem[]; searching: boolean }) {
+function ItemTree({
+  items,
+  searching,
+  busy,
+  onEdit,
+  onDelete,
+}: {
+  items: KbItem[];
+  searching: boolean;
+  busy: boolean;
+  /** Absent without the right, or on an older version. */
+  onEdit?: (item: KbItem) => void;
+  onDelete?: (item: KbItem) => void;
+}) {
   if (!items.length) return <p className="muted small">{searching ? "Không có mục khớp." : "Kho trống."}</p>;
   return (
     <ul className="studio-tree">
@@ -193,10 +209,81 @@ function ItemTree({ items, searching }: { items: KbItem[]; searching: boolean })
                 {item.source.where ? ` · ${item.source.where}` : ""}
               </div>
             )}
+            {(onEdit || onDelete) && (
+              <div className="row-actions">
+                {onEdit && (
+                  <button type="button" className="ghost sm" disabled={busy} onClick={() => onEdit(item)}>
+                    <Icon name="edit" size={14} /> Sửa
+                  </button>
+                )}
+                {onDelete && (
+                  <button type="button" className="ghost sm" disabled={busy} onClick={() => onDelete(item)}>
+                    <Icon name="remove" size={14} /> Xoá
+                  </button>
+                )}
+              </div>
+            )}
           </details>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** One item of the knowledge corrected by hand; saving makes a new version (§3.1). */
+function EditItem({
+  item,
+  onClose,
+  onSave,
+}: {
+  item: KbItem;
+  onClose: () => void;
+  onSave: (body: { title: string; body: string }) => Promise<string | null>;
+}) {
+  const [title, setTitle] = useState(item.title);
+  const [body, setBody] = useState(item.body);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const same = title.trim() === item.title && body.trim() === item.body;
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    const refused = await onSave({ title: title.trim(), body: body.trim() });
+    if (refused === null) return; // closed by the parent
+    setError(refused);
+    setBusy(false);
+  }
+
+  return (
+    <Modal
+      title={`Sửa ${KIND_LABEL[item.kind].toLowerCase()}${item.code ? ` ${item.code}` : ""}`}
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <>
+          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
+            Đóng
+          </button>
+          <button type="button" className="primary" disabled={busy || same || !title.trim()} onClick={() => void save()}>
+            {busy ? "Đang lưu…" : "Lưu"}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        {error && <Alert tone="error">{error}</Alert>}
+        <label className="adm-field">
+          <span className="small muted">Tên</span>
+          <input value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label className="adm-field">
+          <span className="small muted">Nội dung</span>
+          <textarea rows={8} value={body} maxLength={8000} disabled={busy} onChange={(e) => setBody(e.target.value)} />
+        </label>
+        <p className="small muted">Lưu tạo một phiên bản kho mới. Tài liệu và testcase dựa vào mục này sẽ được báo cần xem lại.</p>
+      </div>
+    </Modal>
   );
 }
 
@@ -212,6 +299,51 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
   const items = (kb.data?.items ?? []).filter(
     (i) => !q.trim() || `${i.code ?? ""} ${i.title} ${i.body} ${i.key}`.toLowerCase().includes(q.trim().toLowerCase()),
   );
+
+  // With the version it was opened from: one saved meanwhile must not be overwritten.
+  const [editing, setEditing] = useState<{ item: KbItem; version: number } | null>(null);
+  const seen = kb.data?.version ?? 0;
+  const latest = kb.data?.version != null && kb.data.version === kb.data.current;
+
+  /** After a change by hand, or a refusal because somebody else made one. */
+  async function reload() {
+    setPicked(null);
+    await Promise.all([mutateGlobal(`/docstudio/${project.id}/kb`), versions.mutate(), refreshProjects(), refreshSources(project.id)]).catch(
+      () => undefined,
+    );
+  }
+
+  async function saveItem(item: KbItem, version: number, body: { title: string; body: string }): Promise<string | null> {
+    try {
+      const out = await api.patch<KbVersion>(`/docstudio/${project.id}/kb/items`, { version, key: item.key, ...body });
+      setMessage(`Đã lưu “${body.title}” ở phiên bản ${out.number}.`);
+      setEditing(null);
+      void reload();
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        void reload();
+        return "Kho vừa có phiên bản mới. Chép lại phần đã sửa, đóng và mở lại mục này.";
+      }
+      return errorText(e);
+    }
+  }
+
+  async function removeItem(item: KbItem) {
+    const inside = itemsUnder(kb.data?.items ?? [], item.key);
+    const what = inside ? `“${item.title}” và ${inside} mục bên trong` : `“${item.title}”`;
+    if (!window.confirm(`Xoá ${what} khỏi kho? Một phiên bản mới được tạo; phiên bản cũ vẫn giữ mục này.`)) return;
+    setBusy(true);
+    try {
+      const out = await api.delete<KbVersion>(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`);
+      setMessage(`Đã xoá ${what} ở phiên bản ${out.number}.`);
+    } catch (e) {
+      setMessage(errorText(e));
+    } finally {
+      await reload();
+      setBusy(false);
+    }
+  }
 
   async function rollback(version: number) {
     if (!window.confirm(`Quay kho về phiên bản ${version}? Một phiên bản mới sẽ được tạo, lịch sử giữ nguyên.`)) return;
@@ -237,6 +369,9 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
         collapsible={false}
       >
         <Message text={message} onClose={() => setMessage(null)} />
+        {editing && (
+          <EditItem item={editing.item} onClose={() => setEditing(null)} onSave={(body) => saveItem(editing.item, editing.version, body)} />
+        )}
         {kb.error || !kb.data ? (
           <Loading error={kb.error} rows={6} />
         ) : kb.data.items.length === 0 ? (
@@ -244,7 +379,13 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
             Vào mục Import, đưa tài liệu nghiệp vụ (BRD, đặc tả, biên bản) để AI tách mục; mục chỉ vào kho khi được duyệt.
           </EmptyState>
         ) : (
-          <ItemTree items={items} searching={!!q.trim()} />
+          <ItemTree
+            items={items}
+            searching={!!q.trim()}
+            busy={busy}
+            onEdit={latest && studioHolds(project, "docstudio.kb_edit") ? (item) => setEditing({ item, version: seen }) : undefined}
+            onDelete={latest && studioHolds(project, "docstudio.kb_delete") ? (item) => void removeItem(item) : undefined}
+          />
         )}
       </Card>
       <Card title="Lịch sử phiên bản" collapsible={false}>
@@ -462,6 +603,8 @@ function ImportDrawer({
       if (done) setMessage(done);
     } catch (e) {
       setMessage(errorText(e));
+      // Refused because something moved on: the items are shown again as they are now.
+      if (e instanceof ApiError && e.status === 409) void row.mutate();
     } finally {
       setBusy(false);
     }
@@ -509,9 +652,16 @@ function ImportDrawer({
                 Chạy lại
               </button>
             )}
-            {(project.can_use || project.can_approve) && !["applied", "discarded"].includes(data.status) && (
-              <button type="button" className="ghost sm" disabled={busy} onClick={() => act("discard", undefined, "Đã bỏ import.")}>
-                Bỏ
+            {data.can_discard && (
+              <button
+                type="button"
+                className="ghost sm"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm("Huỷ import này? Các nguồn của nó trở lại Chưa vào kho.")) void act("discard", undefined, "Đã huỷ import.");
+                }}
+              >
+                Huỷ import
               </button>
             )}
           </>
@@ -937,6 +1087,73 @@ function CasesTable({ cases, onDrop, busy }: { cases: StudioCase[]; onDrop?: (id
   );
 }
 
+function CommentRow({
+  comment: c,
+  busy,
+  onSave,
+  onDelete,
+}: {
+  comment: DocComment;
+  busy: boolean;
+  onSave: (body: string) => Promise<unknown>;
+  onDelete: () => Promise<unknown>;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <div className="small">
+      <strong>{c.user ?? "—"}</strong>{" "}
+      <span className="muted">
+        {dateTime(c.created_at)}
+        {c.edited_at ? " · đã sửa" : ""}
+      </span>
+      {text === null ? (
+        <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{c.body}</div>
+      ) : (
+        <textarea rows={3} value={text} maxLength={4000} disabled={busy} onChange={(e) => setText(e.target.value)} aria-label="Sửa góp ý" />
+      )}
+      {text !== null ? (
+        <div className="row-actions">
+          <button
+            type="button"
+            className="sm"
+            disabled={busy || !text.trim() || text.trim() === c.body}
+            onClick={async () => {
+              if (await onSave(text.trim())) setText(null);
+            }}
+          >
+            Lưu
+          </button>
+          <button type="button" className="ghost sm" disabled={busy} onClick={() => setText(null)}>
+            Đóng
+          </button>
+        </div>
+      ) : (
+        (c.can_edit || c.can_delete) && (
+          <div className="row-actions">
+            {c.can_edit && (
+              <button type="button" className="ghost sm" disabled={busy} onClick={() => setText(c.body)}>
+                Sửa
+              </button>
+            )}
+            {c.can_delete && (
+              <button
+                type="button"
+                className="ghost sm"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm("Xoá góp ý này? Không khôi phục được.")) void onDelete();
+                }}
+              >
+                Xoá
+              </button>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
 function DocDrawer({
   id,
   onClose,
@@ -986,6 +1203,15 @@ function DocDrawer({
       await doc.mutate(out, { revalidate: false });
       return out;
     }, done);
+
+  /** A comment changed, or deleted when `body` is null. */
+  const change = (commentId: number, body: string | null) =>
+    run(async () => {
+      const path = `/docstudio/docs/${id}/comments/${commentId}`;
+      const out = body === null ? await api.delete<DocDetail>(path) : await api.patch<DocDetail>(path, { body });
+      await doc.mutate(out, { revalidate: false });
+      return out;
+    });
 
   const exportsFor: Record<DocKind, string[]> = { brd: ["docx", "md"], srs: ["docx", "md"], testcases: ["xlsx", "csv"], automation: [] };
   return (
@@ -1042,7 +1268,7 @@ function DocDrawer({
                 className="ghost sm"
                 disabled={busy}
                 onClick={async () => {
-                  if (!window.confirm("Bỏ tài liệu này?")) return;
+                  if (!window.confirm(d.suite_id ? "Xoá tài liệu này? Testcase đã đưa sang Testcase vẫn giữ nguyên." : "Xoá tài liệu này?")) return;
                   const done = await run(async () => {
                     await api.delete(`/docstudio/docs/${id}`);
                     return true;
@@ -1050,7 +1276,7 @@ function DocDrawer({
                   if (done) onClose();
                 }}
               >
-                Bỏ
+                Xoá
               </button>
             )}
           </>
@@ -1178,12 +1404,9 @@ function DocDrawer({
             <div className="stack">
               {d.comments.length === 0 && <p className="small muted">Chưa có góp ý.</p>}
               {d.comments.map((c) => (
-                <div key={c.id} className="small">
-                  <strong>{c.user ?? "—"}</strong> <span className="muted">{dateTime(c.created_at)}</span>
-                  <div style={{ whiteSpace: "pre-wrap" }}>{c.body}</div>
-                </div>
+                <CommentRow key={c.id} comment={c} busy={busy} onSave={(body) => change(c.id, body)} onDelete={() => change(c.id, null)} />
               ))}
-              {(d.can_edit || d.can_approve) && (
+              {d.can_comment && (
                 <div className="toolbar">
                   <input value={comment} maxLength={4000} onChange={(e) => setComment(e.target.value)} placeholder="Góp ý cho tài liệu" aria-label="Góp ý" />
                   <button

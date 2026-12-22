@@ -152,6 +152,8 @@ def qa(db_session: Session, world: World) -> Any:
             "docstudio.generate": "all",
             "docstudio.generate_tests": "all",
             "docstudio.draft": "all",
+            "docstudio.doc_delete": "all",
+            "docstudio.import_delete": "all",
         },
     )
     return world.an

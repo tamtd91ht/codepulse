@@ -13,7 +13,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
-import type { Repo, StudioProject } from "@/lib/docstudio";
+import { type Repo, type StudioProject, studioHolds } from "@/lib/docstudio";
 import {
   ENV,
   SOURCE_TYPES,
@@ -123,7 +123,7 @@ export function SourceLibrary({
       <div className="studio-lib">
         <Card title="Cây nghiệp vụ" collapsible={false}>
           <TreeList tree={tree.data} at={at} onChoose={setChosen} />
-          {project.can_use && (
+          {studioHolds(project, "docstudio.node_add") && (
             <AddNode
               projectId={project.id}
               module={node ? (nodes.find((n) => n.id === (node.parent_id ?? node.id)) ?? null) : null}
@@ -147,25 +147,25 @@ export function SourceLibrary({
           }
           collapsible={false}
           actions={
-            project.can_use ? (
-              <>
-                {node && !node.in_kb && <NodeActions node={node} onDone={() => void refreshSources(project.id)} onError={setMessage} />}
+            <>
+              {node && !node.in_kb && <NodeActions project={project} node={node} onDone={() => void refreshSources(project.id)} onError={setMessage} />}
+              {studioHolds(project, "docstudio.source_add") && (
                 <button type="button" className="sm" onClick={() => setAdding(at)}>
                   <Icon name="plus" size={14} /> Thêm nguồn
                 </button>
-                {at.place !== "inbox" && (
-                  <button
-                    type="button"
-                    className="primary sm"
-                    disabled={busy || !counts?.ready}
-                    title={counts?.ready ? undefined : "Không có nguồn nào chờ đưa vào kho"}
-                    onClick={push}
-                  >
-                    {busy ? "Đang gửi…" : `Đưa vào kho (${counts?.ready ?? 0})`}
-                  </button>
-                )}
-              </>
-            ) : undefined
+              )}
+              {at.place !== "inbox" && studioHolds(project, "docstudio.use") && (
+                <button
+                  type="button"
+                  className="primary sm"
+                  disabled={busy || !counts?.ready}
+                  title={counts?.ready ? undefined : "Không có nguồn nào chờ đưa vào kho"}
+                  onClick={push}
+                >
+                  {busy ? "Đang gửi…" : `Đưa vào kho (${counts?.ready ?? 0})`}
+                </button>
+              )}
+            </>
           }
         >
           <Message text={message} onClose={() => setMessage(null)} />
@@ -301,7 +301,17 @@ function AddNode({ projectId, module, onMade }: { projectId: number; module: Tre
   );
 }
 
-function NodeActions({ node, onDone, onError }: { node: TreeNode; onDone: () => void; onError: (text: string) => void }) {
+function NodeActions({
+  project,
+  node,
+  onDone,
+  onError,
+}: {
+  project: StudioProject;
+  node: TreeNode;
+  onDone: () => void;
+  onError: (text: string) => void;
+}) {
   async function run(work: () => Promise<unknown>) {
     try {
       await work();
@@ -312,21 +322,21 @@ function NodeActions({ node, onDone, onError }: { node: TreeNode; onDone: () => 
   }
   return (
     <>
-      <IconButton
+      {studioHolds(project, "docstudio.node_edit") && (<IconButton
         icon="edit"
         label={`Đổi tên ${node.name}`}
         onClick={() => {
           const name = window.prompt("Tên mới", node.name)?.trim();
           if (name && name !== node.name) void run(() => api.patch(`/docstudio/nodes/${node.id}`, { name }));
         }}
-      />
-      <IconButton
+      />)}
+      {studioHolds(project, "docstudio.node_delete") && (<IconButton
         icon="remove"
         label={`Xoá ${node.name}`}
         onClick={() => {
           if (window.confirm(`Xoá “${node.name}” khỏi cây?`)) void run(() => api.delete(`/docstudio/nodes/${node.id}`));
         }}
-      />
+      />)}
     </>
   );
 }
@@ -356,6 +366,10 @@ function SourceList({
   const only = type !== "all" && types.length > 1 && types.includes(type) ? type : "all";
   const shown = list.data.filter((s) => only === "all" || s.type === only);
 
+  /** A place not there yet is made on the way: that takes the right to add one. */
+  const canAccept = (g: StudioSource["suggestion"]) =>
+    g?.place === "common" || Boolean(g?.node_id) || studioHolds(project, "docstudio.node_add");
+
   async function accept(s: StudioSource) {
     if (!s.suggestion) return;
     setBusy(s.id);
@@ -372,7 +386,7 @@ function SourceList({
   if (!list.data.length)
     return (
       <EmptyState icon="upload" title="Chưa có nguồn nào ở đây">
-        {project.can_use ? "Bấm Thêm nguồn để tải file, dán ảnh hoặc gắn link." : "Người có quyền DocStudio thêm nguồn ở đây."}
+        {studioHolds(project, "docstudio.source_add") ? "Bấm Thêm nguồn để tải file, dán ảnh hoặc gắn link." : "Người có quyền DocStudio thêm nguồn ở đây."}
       </EmptyState>
     );
   return (
@@ -419,9 +433,9 @@ function SourceList({
                     ) : (
                       <span className="muted">Chưa có đề xuất: chọn nơi gắn.</span>
                     )}
-                    {project.can_use && (
+                    {studioHolds(project, "docstudio.source_edit") && (
                       <span className="row-actions">
-                        {proposed && (
+                        {proposed && canAccept(s.suggestion) && (
                           <button type="button" className="sm" disabled={busy === s.id} onClick={() => void accept(s)}>
                             Chấp nhận
                           </button>
@@ -865,7 +879,8 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
   }
 
   const gone = row.error instanceof ApiError && row.error.status === 404;
-  const editable = project.can_use && s && !locked(s);
+  const editable = studioHolds(project, "docstudio.source_edit") && s && !locked(s);
+  const deletable = studioHolds(project, "docstudio.source_delete") && s && !locked(s);
   return (
     <Drawer
       title={s?.name ?? "Nguồn"}
@@ -882,40 +897,44 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
             <Pill>{TYPE_LABEL[s.type]}</Pill>
             <span className="small muted">{placeName(s.place, s.node_id, nodes)}</span>
           </div>
-          {editable && (
+          {(editable || deletable) && (
             <div className="row-actions">
-              {rereadable(s) && (
-                <button type="button" className="sm" disabled={busy} onClick={() => void run(() => api.post(`/docstudio/sources/${id}/reread`), "Đang đọc lại.")}>
-                  Đọc lại
+              {editable && (
+                <>
+                  {rereadable(s) && (
+                    <button type="button" className="sm" disabled={busy} onClick={() => void run(() => api.post(`/docstudio/sources/${id}/reread`), "Đang đọc lại.")}>
+                      Đọc lại
+                    </button>
+                  )}
+                  <button type="button" className="sm" disabled={busy} onClick={() => setReplacing(!replacing)}>
+                    Thay bản mới
+                  </button>
+                  <button type="button" className="ghost sm" disabled={busy} onClick={() => setMoving(true)}>
+                    Chuyển
+                  </button>
+                </>
+              )}
+              {deletable && (
+                <button
+                  type="button"
+                  className="ghost sm"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!window.confirm(`Xoá nguồn “${s.name}”? Các mục đã vào kho vẫn giữ nguyên.`)) return;
+                    setBusy(true);
+                    try {
+                      await api.delete(`/docstudio/sources/${id}`);
+                      onClose(); // the drawer would otherwise ask again for a source that is gone
+                    } catch (e) {
+                      setBusy(false);
+                      setMessage(errorText(e));
+                    }
+                    void refreshSources(project.id);
+                  }}
+                >
+                  Xoá
                 </button>
               )}
-              <button type="button" className="sm" disabled={busy} onClick={() => setReplacing(!replacing)}>
-                Thay bản mới
-              </button>
-              <button type="button" className="ghost sm" disabled={busy} onClick={() => setMoving(true)}>
-                Chuyển
-              </button>
-              <button
-                type="button"
-                className="ghost sm"
-                disabled={busy}
-                onClick={async () => {
-                  if (!window.confirm(`Xoá nguồn “${s.name}”? Các mục đã vào kho vẫn giữ nguyên.`)) return;
-                  // Closed first: the drawer would otherwise ask again for a source that is gone.
-                  try {
-                    setBusy(true);
-                  await api.delete(`/docstudio/sources/${id}`);
-                    onClose();
-                    void refreshSources(project.id);
-                  } catch (e) {
-                    setBusy(false);
-                  void refreshSources(project.id);
-                  setMessage(errorText(e));
-                  }
-                }}
-              >
-                Xoá
-              </button>
             </div>
           )}
           {s.changed_at && (
@@ -924,7 +943,7 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
           {s.error && <Alert tone="error">{s.error}</Alert>}
           {s.status === "review" && s.import_id && <p className="small muted">Đang chờ duyệt ở import #{s.import_id}.</p>}
           {s.note && <p className="small">Ghi chú: {s.note}</p>}
-          {s.type === "web" && project.can_use && (
+          {s.type === "web" && studioHolds(project, "docstudio.source_edit") && (
             <label className="small">
               <input
                 type="checkbox"

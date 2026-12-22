@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 73
+      "count": 84
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 75
+      "count": 86
     },
     {
       "role": "project_admin",
@@ -58,7 +58,7 @@
       "role": "tester",
       "name": "Tester",
       "description": "Người có cờ tester hoặc ở team QA: viết và chạy testcase, báo bug thành task.",
-      "count": 27
+      "count": 35
     }
   ],
   "groups": [
@@ -984,7 +984,7 @@
         },
         {
           "key": "docstudio.use",
-          "label": "Import nghiệp vụ: tải nguồn, ảnh; sửa, gửi duyệt, huỷ bản import của mình",
+          "label": "Đưa nguồn vào kho (AI đọc, tách mục); chọn mục, gửi duyệt",
           "scopes": [
             "project",
             "all"
@@ -997,6 +997,157 @@
             "project_manager": "project",
             "manage_all": "all",
             "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.node_add",
+          "label": "Thêm module, chức năng vào cây",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.node_edit",
+          "label": "Đổi tên module, chức năng trong cây",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.node_delete",
+          "label": "Xoá module, chức năng khỏi cây",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.source_add",
+          "label": "Thêm nguồn",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.source_edit",
+          "label": "Sửa nguồn: thay bản mới, đọc lại, chuyển nơi gắn, theo dõi",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.source_delete",
+          "label": "Xoá nguồn",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.import_delete",
+          "label": "Huỷ bản import của mình",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.kb_edit",
+          "label": "Sửa mục trong kho nghiệp vụ",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "docstudio.kb_delete",
+          "label": "Xoá mục khỏi kho nghiệp vụ",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
           }
         },
         {
@@ -1035,7 +1186,7 @@
         },
         {
           "key": "docstudio.draft",
-          "label": "Sửa, bình luận, huỷ bản nháp tài liệu",
+          "label": "Sửa, góp ý bản nháp tài liệu",
           "scopes": [
             "project",
             "all"
@@ -1048,6 +1199,39 @@
             "project_manager": "project",
             "manage_all": "all",
             "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.doc_delete",
+          "label": "Xoá tài liệu đã sinh (bản đã duyệt cần thêm quyền duyệt tài liệu)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.comment_moderate",
+          "label": "Xoá góp ý của người khác",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
           }
         },
         {
@@ -1068,7 +1252,7 @@
         },
         {
           "key": "docstudio.doc_approve",
-          "label": "Duyệt tài liệu đã sinh; huỷ tài liệu đã duyệt",
+          "label": "Duyệt tài liệu đã sinh",
           "scopes": [
             "project",
             "all"

@@ -24,6 +24,8 @@
 | `docstudio.approve` | project / all | Quản lý dự án: project; Quản lý tổng: all | duyệt mục nghiệp vụ vào kho, rollback, duyệt tài liệu, đưa test case vào Testcase, tạo MR |
 | `docstudio.config` | flag | admin | mẫu BRD / SRS, repo automation |
 
+Từ 2026-12-22 mỗi nội dung có quyền thêm, sửa, xoá riêng: bảng đầy đủ ở 21 §18.3.7.
+
 Hai quyền đầu gán được trong bộ quyền của dự án (§13 spec 21) — cách cấp quyền cho BA. Không tự duyệt
 import / tài liệu do chính mình gửi? **[Quyết định]** Được: phản ánh tách vai QA / Lead-BA bằng quyền,
 không bằng người; một người giữ cả hai quyền là được giao cả hai việc. Audit ghi người gửi và người duyệt.
@@ -42,6 +44,22 @@ Mục: `{key, kind, parent, code, title, body, source: {name, where}, hash}`.
 
 Rollback về bản *n* = phiên bản mới chép bản *n* (không xoá lịch sử). So sánh hai bản: thêm / bớt /
 đổi theo `key`, kèm nội dung trước – sau.
+
+### 3.1 Sửa, xoá một mục ngay trong kho (người dùng 2026-12-22)
+
+- `PATCH /docstudio/{bp}/kb/items` `{version, key, title, body}` (`docstudio.kb_edit`) và
+  `DELETE /docstudio/{bp}/kb/items?key=&version=` (`docstudio.kb_delete`). Chỉ trên bản hiện hành.
+- Mỗi lần sửa / xoá là một phiên bản kho mới; bản cũ giữ nguyên, so sánh và rollback được.
+- `version` là bản người dùng đang xem; kho đã đổi thì 409, không ghi đè.
+- Sửa giữ nguyên `key`, mã (R1, AC-2: `key` tạo từ mã) và nguồn. Tên module / chức năng trong cây nguồn luôn theo
+  kho, kể cả sau rollback.
+- Duyệt một import cũ không được âm thầm ghi đè: mục nào trong kho đã sửa, xoá hoặc thêm sau khi import đọc thì bị bỏ
+  chọn, cập nhật nội dung so sánh và trả 409; người duyệt xem và chọn lại.
+- Nguồn của mục đã xoá vẫn ghi *Đã vào kho*. Muốn AI tách lại thì *Đọc lại* hoặc *Thay bản mới*.
+- Xoá một module / chức năng thì xoá cả mục bên trong; màn hình nêu số mục trước khi xoá. Nguồn và nút
+  trong cây còn nguyên; nút đó giờ đổi tên hoặc xoá được.
+- Tài liệu dựa vào mục đã đổi hiện *Cần sinh lại*, testcase hiện *Cần rà soát*.
+- Góp ý: `PATCH` / `DELETE /docstudio/docs/{id}/comments/{comment_id}`; sửa thì hiện "đã sửa" (`edited_at`).
 
 ## 4. Import (F1)
 

@@ -141,5 +141,6 @@
 - [x] 10.32 DocStudio: thư viện nguồn theo cây Module → Chức năng, nguồn có phiên bản và 5 trạng thái, Đưa vào kho (35 §10, phản ánh #7)
 - [x] 10.33 DocStudio: AI đề xuất nơi gắn, kế thừa mục Chung, so với kho theo nút (35 §10)
 - [x] 10.34 DocStudio: theo dõi trang công khai, link Figma (35 §10)
+- [x] 10.35 DocStudio: sửa / xoá mục trong kho, góp ý; quyền thêm, sửa, xoá riêng cho từng nội dung (21 §18.3.7, 35 §3.1)
 - [ ] **Demo**: push 2 commit → `/review-push` trong Claude Code → thông báo review xong trên web; nhập 3 file quy tắc vào một dự án → review sau ghi "Tệp quy tắc …" trong Căn cứ review; tải 1 Word + 1 PDF vào Tài liệu dự án, tìm không dấu, sửa và khôi phục phiên bản; dán 1 link wiki + 1 link README GitLab → bản nháp → so sánh → lưu
 

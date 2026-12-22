@@ -385,3 +385,4 @@
   Còn: integration test chạy trên CI.
 - 2026-12-22 10.32–10.34 DocStudio thư viện nguồn (35 §10, phản ánh #7): cây module / chức năng, 6 loại nguồn có phiên bản, 5 trạng thái, *Đưa vào kho* nhiều lô vào thẳng *Chờ duyệt*, AI đề xuất nơi gắn, kế thừa quy tắc chung, Figma (`FIGMA_TOKEN`), theo dõi trang mỗi ngày; migration `52b106e3ad5c`. Hai migration mới ban đầu trùng id tháng 11: đã đổi, thêm `tests/test_migration_chain.py`.
   Quyết định: *Trang UI* chỉ nhận ảnh chụp (server không mở trang); mục bị giữ đúng nút của nguồn; nguồn không đọc được trở về *Chưa vào kho*.
+- 2026-12-22 10.35 DocStudio sửa / xoá theo từng nội dung (21 §18.3.7, 35 §3.1, người dùng yêu cầu): 11 quyền mới (migration `b70ec6b7c618`, chép từ quyền cũ nên không ai mất quyền); mục trong kho và góp ý sửa, xoá được. Quyết định: sửa / xoá mục kho mặc định cho người duyệt, mỗi lần là một phiên bản mới; mẫu và repo automation giữ `docstudio.config`.

@@ -195,7 +195,8 @@ lịch sử.
 
 **1. Đưa nghiệp vụ vào kho** (tab *Import*)
 1. Bên trái là **cây nghiệp vụ**: *Chưa phân loại*, *Chung toàn dự án*, rồi các module và chức năng. Bấm **+
-   Module** hoặc **+ Chức năng** để thêm. Mục đã có trong kho thì không đổi tên hay xoá được.
+   Module** hoặc **+ Chức năng** để thêm. Mục đã có trong kho thì sửa hoặc xoá ở tab
+   *Kho nghiệp vụ*.
 2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
    - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
    - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).
@@ -225,6 +226,14 @@ Mục chỉ vào kho khi được duyệt. Mục *Trùng* được duyệt chỉ
 **2. Kho nghiệp vụ** (tab *Kho nghiệp vụ*): cây module / chức năng / quy tắc, mỗi mục ghi nguồn (file, trang
 / mục). Ở *Lịch sử phiên bản*: **Xem** một phiên bản cũ, **So với bản trước** để thấy mục thêm / đổi / bỏ,
 **Rollback** (người duyệt) để tạo phiên bản mới giống phiên bản cũ.
+
+Mở một mục trong bản hiện hành để **Sửa** hoặc **Xoá**. Mỗi lần lưu là một phiên bản kho mới nên luôn quay lại
+được. Xoá module hoặc chức năng thì xoá cả các mục bên trong. Tài liệu và testcase dựa vào mục đó sẽ hiện cần sinh
+lại / cần rà soát.
+
+**Quyền thêm, sửa, xoá** được cấp riêng cho từng loại: module / chức năng, nguồn, import, mục trong kho, tài liệu,
+góp ý (Admin › Phân quyền, nhóm *DocStudio*). Không có quyền thì nút tương ứng không hiện. Góp ý của mình thì mình
+sửa và xoá được.
 
 **3. Sinh tài liệu** (tab *Tài liệu*)
 - **BRD**: chọn module / chức năng (bỏ trống là cả kho). AI viết đúng khung mẫu (Mục đích, Phạm vi, Luồng,
