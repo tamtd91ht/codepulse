@@ -19,10 +19,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.security import Principal, load_principal
+from app.api.security import load_principal
 from app.config import Settings
-from app.models import PermissionSet, TeamPermissionSet, User, UserPermissionSet
+from app.models import User
 from app.permissions.catalog import RANK
+from app.permissions.checkup import checkup
 
 
 def snapshot(session: Session, settings: Settings) -> dict[str, Any]:
@@ -82,60 +83,16 @@ def diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, list[str]]:
     return {"lost": lost, "gained": gained}
 
 
-def _roles(principal: Principal) -> list[str]:
-    """The roles a person has now, as load_principal reads them: what each built-in set is made
-    for (the same list as Admin > Phân quyền's suggestions)."""
-    roles = ["member"]
-    if principal.lead_teams:
-        roles.append("lead")
-    if principal.managed_teams:
-        roles.append("manager")
-    if not principal.manages_all and "manage" in principal.project_roles.values():
-        roles.append("project_manager")
-    if principal.manages_all:
-        roles.append("manage_all")
-    if principal.project_admin:
-        roles.append("project_admin")
-    if principal.is_tester:
-        roles.append("tester")
-    return roles
-
-
 def role_gaps(session: Session, settings: Settings) -> list[dict[str, Any]]:
     """docs/specs/21 §17: active people (admins aside) who have a role but hold none of the
     built-in set made for it, given to them or to a team they are in. Since §16 a role grants
     nothing, so these people lack what the role used to bring: an admin assigns the set (or
-    decides they should not have it)."""
-    sets = {
-        str(role): int(set_id)
-        for set_id, role in session.execute(
-            select(PermissionSet.id, PermissionSet.auto_role).where(
-                PermissionSet.auto_role.is_not(None)
-            )
-        ).tuples()
-    }
-    out: list[dict[str, Any]] = []
-    for user in session.scalars(select(User).where(User.active.is_not(False)).order_by(User.id)):
-        try:
-            principal = load_principal(session, user.id, settings)
-        except HTTPException:
-            continue
-        if principal.is_admin:
-            continue
-        held = set(
-            session.scalars(
-                select(UserPermissionSet.set_id).where(UserPermissionSet.user_id == user.id)
-            )
-        )
-        if principal.own_teams:
-            held |= set(
-                session.scalars(
-                    select(TeamPermissionSet.set_id).where(
-                        TeamPermissionSet.team_id.in_(sorted(principal.own_teams))
-                    )
-                )
-            )
-        missing = [r for r in _roles(principal) if r in sets and sets[r] not in held]
-        if missing:
-            out.append({"user_id": user.id, "email": user.primary_email, "missing": missing})
-    return out
+    decides they should not have it). The same list as Rà soát phân quyền (§19)."""
+    return [
+        {
+            "user_id": row["user"]["id"],
+            "email": row["user"]["email"],
+            "missing": [m["role"] for m in row["missing"]],
+        }
+        for row in sorted(checkup(session, settings)["role_gaps"], key=lambda r: r["user"]["id"])
+    ]

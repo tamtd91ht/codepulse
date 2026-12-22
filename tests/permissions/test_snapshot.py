@@ -39,7 +39,7 @@ def test_wider_scopes_new_people_and_project_rights() -> None:
 
 def test_roles_list_what_each_built_in_set_is_made_for() -> None:
     from app.api.security import Principal
-    from app.permissions.snapshot import _roles
+    from app.permissions.checkup import roles_of as _roles
 
     plain = Principal(user_id=1, email=None, is_admin=False)
     assert _roles(plain) == ["member"]

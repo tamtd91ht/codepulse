@@ -109,6 +109,23 @@ export interface UserPermissions {
   no_manage?: boolean;
 }
 
+/** One person on Rà soát phân quyền (GET /admin/permissions/review, docs/specs/21 §19). */
+export interface PermissionReviewRow {
+  user: { id: number; full_name: string | null; email: string | null };
+  /** role_gaps: the built-in sets their roles suggest and they do not hold. */
+  missing: { role: string; id: number; name: string }[];
+  /** unreached: rights at "project" worth nothing / left with their own or their team's work. */
+  dead: string[];
+  narrowed: string[];
+}
+
+export interface PermissionReview {
+  role_gaps: PermissionReviewRow[];
+  unreached: PermissionReviewRow[];
+  no_project: PermissionReviewRow[];
+  no_set: PermissionReviewRow[];
+}
+
 /** "May I, and why" for one permission (GET /me/permissions?check=…, docs/specs/31 §21.5). */
 export interface PermissionCheck {
   key: string;

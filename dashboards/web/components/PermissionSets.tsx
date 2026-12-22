@@ -6,6 +6,7 @@ import { type SubNav, SubPanel, type SubTab, SubTabs, pickSub } from "@/componen
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
 import { navItems } from "@/components/navItems";
+import { PermissionReview } from "@/components/PermissionReview";
 import { ProfilePermissions } from "@/components/ProfilePermissions";
 import { ApiError, adminTabs, api, sensitiveAt, useApi } from "@/lib/api";
 import { PROJECT_SCOPE_FIX, projectScopeNotes } from "@/lib/projectScope";
@@ -108,14 +109,17 @@ function useRun() {
   return { message, setMessage, busy, run };
 }
 
-type Sub = "sets" | "preview";
+type Sub = "sets" | "preview" | "review";
 
 /** Admin › Phân quyền (docs/specs/21 phase C): the permission sets and one person's effective rights. */
 export function PermissionsAdmin({ nav }: { nav: SubNav }) {
   const sets = useApi<PermissionSetRow[]>("/admin/permission-sets");
+  // Rà soát (§19) opens one person in "Quyền hiệu lực".
+  const [person, setPerson] = useState<number | null>(null);
   const tabs: SubTab<Sub>[] = [
     { key: "sets", label: "Bộ quyền", count: sets.data?.length, hint: "Tạo, sửa, nhân bản và gán bộ quyền" },
     { key: "preview", label: "Quyền hiệu lực", hint: "Xem trước một người có quyền gì, từ bộ nào" },
+    { key: "review", label: "Rà soát", hint: "Ai có quyền nhưng không dùng được, ai thiếu bộ quyền, và cách sửa" },
   ];
   const sub = pickSub(nav, tabs, "sets");
   return (
@@ -123,7 +127,15 @@ export function PermissionsAdmin({ nav }: { nav: SubNav }) {
       <SubTabs id="perm" label="Phân quyền" tabs={tabs} value={sub} onChange={nav.onSub} />
       <SubPanel id="perm" tab={sub}>
         {sub === "sets" && <SetsView />}
-        {sub === "preview" && <EffectiveView />}
+        {sub === "preview" && <EffectiveView key={person ?? 0} initial={person} />}
+        {sub === "review" && (
+          <PermissionReview
+            onOpenPerson={(id) => {
+              setPerson(id);
+              nav.onSub("preview");
+            }}
+          />
+        )}
       </SubPanel>
     </>
   );
@@ -960,9 +972,9 @@ function TeamAssignDrawer({
 }
 
 /** "Quyền hiệu lực của một người": pick a person, see each right and the set it comes from. */
-function EffectiveView() {
+function EffectiveView({ initial = null }: { initial?: number | null }) {
   const users = useApi<Person[]>("/users");
-  const [userId, setUserId] = useState<number | null>(null);
+  const [userId, setUserId] = useState<number | null>(initial);
   const [previewing, setPreviewing] = useState(false);
   const preview = useApi<UserPermissions>(userId ? `/admin/users/${userId}/permissions` : null);
   const { catalog, byKey, scopeLabel } = useCatalog();

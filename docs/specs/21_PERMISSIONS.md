@@ -897,3 +897,30 @@ Manager dự án chứ không chỉ grant manage; quyền người đó đã có
 - Bước 2: diff chỉ gồm các điểm §18.5.
 - Test: mỗi endpoint đã tách trả 403 khi thiếu quyền con và chạy khi có; cờ `can_*` theo quyền con;
   migration lên / xuống chạy lại được.
+
+## 19. Rà soát phân quyền (người dùng 2026-12-22)
+
+> Đánh giá vận hành: một quyền chỉ chạy khi ba thứ khớp (vào được dự án, có quyền trong một bộ, phạm vi với
+> tới dự án đó), lệch một thứ thì quyền im lặng không chạy và người dùng chỉ thấy "không làm được gì". Người
+> dùng chọn tên **Rà soát phân quyền** (không dùng "sức khỏe phân quyền").
+
+**Màn Admin › Phân quyền › Rà soát** (`GET /admin/permissions/review`, cần `admin.permissions`;
+`app/permissions/checkup.py`). Bốn danh sách, chỉ người đang hoạt động, không tính admin:
+
+| Danh sách | Điều kiện | Sửa |
+|---|---|---|
+| Có vai trò nhưng chưa có bộ của vai trò đó | như `permissions-role-gaps` (§17; lệnh nay đọc cùng hàm) | nút "Gán bộ …" |
+| Quyền ở "Dự án mình quản lý" nhưng không quản lý dự án nào | `dead`: quyền trong `PROJECT_ONLY`; `narrowed`: quyền còn tới việc của mình / team mình lead (§18.6) | mở quyền của người đó |
+| Có quyền nhưng không vào được dự án nào | không có grant nào | mở Dự án & Repo |
+| Không có bộ quyền nào | không quyền toàn hệ thống, không quyền theo dự án | nút "Gán bộ Thành viên" |
+
+- Tài khoản bot không tính ở "không có bộ quyền nào" và không bị coi là thiếu bộ Thành viên (§18.5).
+- Quyền trên cả dự án cũng được cấp ở `team` (`team_granted`) thì không tính là không với tới.
+- Nút gán dùng `PUT /admin/permission-sets/{id}/users` (người đang được gán + người này), hỏi lại trước khi
+  gán và nêu quyền nhạy cảm của bộ; mọi luật §7, §8.8 giữ nguyên. Không endpoint ghi mới.
+- Chưa tính: quyền người đó đã có qua bộ riêng của dự án (§13) khi xét "không với tới"; `project.permissions`
+  / `project.members` cần vai trò Manager dự án.
+
+**Hiện lý do ở chỗ bị chặn.** Màn chỉ xem được có đường dẫn "Vì sao?" sang Quyền của tôi kèm quyền và dự án
+(`/me/permissions?check=<key>&project=<id>`), trang hỏi luôn và trả lời bằng lời. Đã làm ở DocStudio; các màn
+khác làm dần theo cùng cách.

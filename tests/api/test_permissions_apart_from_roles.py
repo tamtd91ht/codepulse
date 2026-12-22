@@ -6,10 +6,17 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.models import PermissionSet, PermissionSetItem, TeamMember, User, UserPermissionSet
+from app.models import (
+    PermissionSet,
+    PermissionSetItem,
+    ProjectGrant,
+    TeamMember,
+    User,
+    UserPermissionSet,
+)
 from tests.api.conftest import World
 
 pytestmark = pytest.mark.integration
@@ -218,3 +225,69 @@ def test_a_delegate_holding_a_built_in_set_does_not_widen_it(
         headers=as_user(world.binh),
     )
     assert res.status_code == 403
+
+
+def test_review_lists_people_whose_rights_do_not_work(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/21 §19: Rà soát phân quyền, one list for each way a grant fails."""
+    url = "/api/v1/admin/permissions/review"
+    assert client.get(url, headers=as_user(world.an)).status_code == 403
+    admin = as_user(world.admin)
+
+    def listed(name: str) -> dict[int, dict[str, Any]]:
+        res = client.get(url, headers=admin)
+        assert res.status_code == 200, res.text
+        return {row["user"]["id"]: row for row in res.json()[name]}
+
+    everyone = {
+        u for name in ("role_gaps", "unreached", "no_project", "no_set") for u in listed(name)
+    }
+    assert world.admin.id not in everyone  # admins hold everything
+
+    # A right at "project" for someone with a view grant.
+    custom = PermissionSet(name="DocStudio ở dự án", builtin=False)
+    db_session.add(custom)
+    db_session.flush()
+    db_session.add_all(
+        [
+            PermissionSetItem(set_id=custom.id, permission="docstudio.use", scope="project"),
+            PermissionSetItem(set_id=custom.id, permission="review.view", scope="project"),
+            UserPermissionSet(user_id=world.an.id, set_id=custom.id),
+        ]
+    )
+    db_session.commit()
+    row = listed("unreached")[world.an.id]
+    assert row["dead"] == ["docstudio.use"] and row["narrowed"] == ["review.view"]
+
+    # A role without its set: the lead loses the Lead set.
+    lead_set = builtin(db_session, "lead")
+    db_session.execute(
+        delete(UserPermissionSet).where(
+            UserPermissionSet.user_id == world.lead.id, UserPermissionSet.set_id == lead_set.id
+        )
+    )
+    db_session.commit()
+    gap = listed("role_gaps")[world.lead.id]
+    assert [(m["role"], m["id"]) for m in gap["missing"]] == [("lead", lead_set.id)]
+
+    # No set at all; then rights but no dự án.
+    db_session.execute(delete(UserPermissionSet).where(UserPermissionSet.user_id == world.binh.id))
+    db_session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.outsider.id))
+    db_session.commit()
+    assert world.binh.id in listed("no_set")
+    assert world.outsider.id in listed("no_project")
+    assert world.outsider.id not in listed("no_set")
+
+    # A bot holds no "Thành viên" set on purpose.
+    world.binh.is_bot = True
+    db_session.commit()
+    assert world.binh.id not in listed("no_set")
+    assert world.binh.id not in listed("role_gaps")
+
+    # Fixed: with a manage grant the scope reaches a dự án.
+    grant = db_session.scalar(select(ProjectGrant).where(ProjectGrant.user_id == world.an.id))
+    assert grant is not None
+    grant.role = "manage"
+    db_session.commit()
+    assert world.an.id not in listed("unreached")

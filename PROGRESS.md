@@ -379,3 +379,5 @@
   Còn: tách quyền các module khác (Jira, Tiền đề review…); các bộ tự tạo (Administrator, PM dự án, Testcase - …, Vận hành Task) admin tự sửa theo cảnh báo; integration test chạy trên CI.
 - 2026-12-22 Phân quyền, phạm vi "Dự án mình quản lý" (21 §18.6): quyền DocStudio cấp ở `project` cho người chỉ có grant xem không có hiệu lực (đúng §2, nhưng nhãn "Dự án" gây hiểu nhầm). Giữ nghĩa (người dùng chọn), đổi nhãn, thêm `SetOut.no_manage` và cảnh báo nêu tên ở màn sửa bộ quyền.
   Cảnh báo tính cả người giữ bộ qua team, và có ở màn quyền của một người (tick riêng, gán bộ); lời dùng chung ở `lib/projectScope.ts`.
+- 2026-12-22 Rà soát phân quyền (21 §19): màn Admin › Phân quyền › Rà soát liệt kê người có vai trò mà thiếu bộ, quyền ở "Dự án mình quản lý" không với tới đâu, có quyền mà không vào dự án nào, không có bộ nào; nút gán bộ một lần bấm. DocStudio "Chỉ xem" có "Vì sao?" sang Quyền của tôi (hỏi sẵn quyền và dự án).
+  Còn: "Vì sao?" ở các màn khác; vai theo dự án khi thêm người (chờ người dùng chốt danh sách vai).

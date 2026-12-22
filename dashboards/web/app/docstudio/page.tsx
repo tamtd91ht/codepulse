@@ -6,6 +6,7 @@
  * traceability, and the admin's templates and automation repos.
  */
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
@@ -136,6 +137,13 @@ function DocStudio() {
             <span className="spacer" />
             <span className="small muted">
               {project.can_approve ? "Bạn duyệt được" : project.can_use ? "Bạn import / sinh được" : "Chỉ xem"}
+              {/* docs/specs/21 §19: a hidden button says why, one click away. */}
+              {(project.rights ? project.rights.length === 0 : !project.can_use && !project.can_approve) && (
+                <>
+                  {" · "}
+                  <Link href={`/me/permissions?check=docstudio.use&project=${project.id}`}>Vì sao?</Link>
+                </>
+              )}
             </span>
           </div>
           {/* Keyed by dự án: drawers, picks and forms never carry over to another one. */}

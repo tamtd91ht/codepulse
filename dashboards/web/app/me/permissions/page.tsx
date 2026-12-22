@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { Alert, Card, Loading, PageHeader, Pill } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -62,15 +62,34 @@ export default function MyPermissionsPage() {
 
   const keys = useMemo(() => {
     const held = (data?.permissions ?? []).map((p) => p.key);
-    return [...new Set([...COMMON, ...held])].sort();
-  }, [data]);
+    return [...new Set([...COMMON, ...held, key])].sort();
+  }, [data, key]);
   const labels = useMemo(
     () => Object.fromEntries((data?.permissions ?? []).map((p) => [p.key, p.label ?? p.key])),
     [data],
   );
 
+  // A screen that hides its buttons links here with the right and the dự án it needs
+  // (?check=docstudio.use&project=3, docs/specs/21 §19): asked at once.
+  const [linked, setLinked] = useState(false);
+  useEffect(() => {
+    if (linked) return;
+    setLinked(true);
+    const q = new URLSearchParams(window.location.search);
+    const wanted = q.get("check");
+    const bp = q.get("project");
+    if (!wanted || !bp) return;
+    setKey(wanted);
+    setOn("project");
+    setProject(bp);
+    void explain(wanted, "project", "", bp);
+  }, [linked]);
+
   const ask = async (e: FormEvent) => {
     e.preventDefault();
+    await explain(key, on, task, project);
+  };
+  const explain = async (key: string, on: "task" | "project", task: string, project: string) => {
     const params = new URLSearchParams({ check: key });
     if (on === "task" && task.trim()) params.set("task", task.trim().toUpperCase());
     if (on === "project" && project) params.set("project", project);

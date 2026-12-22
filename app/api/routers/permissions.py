@@ -50,6 +50,7 @@ from app.permissions.catalog import (
     merge,
     valid_item,
 )
+from app.permissions.checkup import checkup
 from app.permissions.explain import explain as explain_check
 from app.permissions.explain import scope_meaning
 
@@ -239,6 +240,24 @@ class UserPermissionsOut(BaseModel):
     project_permissions: list[ProjectPermsOut] = []
     # §18.6: manages no dự án: a right held at "project" reaches no dự án for them.
     no_manage: bool = False
+
+
+class ReviewRowOut(BaseModel):
+    """One person on Rà soát phân quyền (§19) and what is wrong, by the list they are in."""
+
+    user: PersonOut
+    # role_gaps: the built-in sets their roles suggest and they do not hold.
+    missing: list[dict[str, Any]] = []
+    # unreached: rights at "project" worth nothing / left with their own or their team's work.
+    dead: list[str] = []
+    narrowed: list[str] = []
+
+
+class ReviewOut(BaseModel):
+    role_gaps: list[ReviewRowOut]
+    unreached: list[ReviewRowOut]
+    no_project: list[ReviewRowOut]
+    no_set: list[ReviewRowOut]
 
 
 class CheckOut(BaseModel):
@@ -537,6 +556,14 @@ def permission_catalog(principal: PermissionsAdmin) -> CatalogOut:
         scopes=[LabelOut(key=s, label=SCOPE_LABELS[s]) for s in SCOPES],
         roles=[LabelOut(key=r, label=ROLE_LABELS[r]) for r in AUTO_ROLES],
     )
+
+
+@router.get("/admin/permissions/review")
+def permission_review(
+    principal: PermissionsAdmin, session: SessionDep, settings: SettingsDep
+) -> ReviewOut:
+    """Rà soát phân quyền (docs/specs/21 §19): the people whose rights do not work as given."""
+    return ReviewOut.model_validate(checkup(session, settings))
 
 
 @router.get("/admin/permission-sets")
