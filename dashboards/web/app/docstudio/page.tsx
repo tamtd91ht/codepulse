@@ -136,7 +136,7 @@ function DocStudio() {
         </EmptyState>
       ) : (
         <>
-          <div className="toolbar">
+          <div className="toolbar studio-tabs">
             <Segmented label="Mục DocStudio" value={tab} onChange={setTab} options={tabs} />
             <span className="spacer" />
             <span className="small muted">
@@ -553,7 +553,7 @@ function ImportDrawer({
           )}
           {data.items.length > 0 && (
             <>
-              <div className="toolbar">
+              <div className="toolbar studio-options">
                 <Segmented
                   label="Lọc theo nhãn"
                   value={filter}
@@ -655,7 +655,7 @@ function ProposalRow({
         </div>
       </div>
       {item.label === "conflict" && (
-        <div className="stack">
+        <div className="stack studio-options">
           {editable ? (
             <Segmented
               label="Xử lý mâu thuẫn"
@@ -730,7 +730,7 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
 
   return (
     <Card title="Sinh tài liệu" subtitle="Từ kho nghiệp vụ hiện hành; bản sinh ra là nháp, cần người duyệt." id="studio-new-doc">
-      <div className="stack">
+      <div className="stack studio-options">
         <Message text={message} onClose={() => setMessage(null)} />
         {kb.error && <Alert tone="error">Không tải được kho nghiệp vụ: {kb.error.message}</Alert>}
         {targets.error && kind === "automation" && <Alert tone="error">Không tải được repo automation: {targets.error.message}</Alert>}
@@ -1326,7 +1326,7 @@ function TemplateEditor({ project, kind }: { project: StudioProject; kind: "brd"
   const sourceText = { project: "mẫu riêng của dự án", shared: "mẫu chung", default: "mẫu mặc định" };
   return (
     <Card title={`Mẫu ${kind.toUpperCase()}`} id={`studio-template-${kind}`}>
-      <div className="stack">
+      <div className="stack studio-options">
         <Message text={message} onClose={() => setMessage(null)} />
         <Segmented
           label="Phạm vi mẫu"

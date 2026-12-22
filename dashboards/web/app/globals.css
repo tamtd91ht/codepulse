@@ -23687,6 +23687,20 @@ button.doc-label-x:hover:not(:disabled) {
 .studio-lib > .card {
   margin: 0;
 }
+/* On a phone the page's tabs scroll sideways, filters and choices wrap; none widens the page. */
+.studio-tabs .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.studio-tabs .segmented button {
+  flex: none;
+}
+.studio-lib .segmented,
+.studio-options > .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
 @media (max-width: 900px) {
   .studio-lib {
     grid-template-columns: minmax(0, 1fr);
