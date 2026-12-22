@@ -1,8 +1,8 @@
 """DocStudio's source library (docs/specs/35 §10): the tree of modules and functions, sources
 with versions; the tree starts from each dự án's current knowledge.
 
-Revision ID: d4f6b8c0e2a5
-Revises: c3e5a7b9d1f4
+Revision ID: 52b106e3ad5c
+Revises: 373172e2a8d8
 Create Date: 2026-12-22
 """
 
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "d4f6b8c0e2a5"
-down_revision: str | None = "c3e5a7b9d1f4"
+revision: str = "52b106e3ad5c"
+down_revision: str | None = "373172e2a8d8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

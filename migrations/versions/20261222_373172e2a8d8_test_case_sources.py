@@ -1,7 +1,7 @@
 """What an AI test case was written from (docs/specs/30 §16); the cases DocStudio pushed before
 get theirs from the document that wrote them.
 
-Revision ID: c3e5a7b9d1f4
+Revision ID: 373172e2a8d8
 Revises: ffebf49b0943
 Create Date: 2026-12-22
 """
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "c3e5a7b9d1f4"
+revision: str = "373172e2a8d8"
 down_revision: str | None = "ffebf49b0943"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
