@@ -213,7 +213,7 @@ def test_who_may_read_docstudio_and_the_llm_rule(
     db_session.flush()
     db_session.add_all(
         PermissionSetItem(set_id=rights.id, permission=k, scope=v)
-        for k, v in {"tests.view": "all", "tests.edit": "all", "tests.ai": "all"}.items()
+        for k, v in {"tests.view": "flag", "tests.edit": "all", "tests.ai": "all"}.items()
     )
     db_session.add(UserPermissionSet(user_id=world.an.id, set_id=rights.id))
     grant(db_session, world.an, bp)
