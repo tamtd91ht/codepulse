@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import FeedbackItem, TestCase, TestSection, TestSuite
 from tests.api.conftest import World, grant
-from tests.api.test_docstudio import give
+from tests.api.test_permission_sets_api import give
 from tests.api.test_tasks import bp_of, create, enable
 
 API = "/api/v1"
@@ -24,14 +24,14 @@ def test_suites_and_sections_with_cases_also_need_the_right_to_delete_cases(
 ) -> None:
     bp = bp_of(world)
     grant(db_session, world.an, bp, "view")
-    give(db_session, world.an, {"tests.view": "flag", "tests.edit": "all"})
+    give(db_session, world, world.an, {"tests.view": "flag", "tests.edit": "all"})
     db_session.commit()
     an = as_user(world.an)
     new = {"business_project_id": bp, "name": "Đăng nhập"}
     refused = client.post(f"{TC}/suites", json=new, headers=an)
     assert refused.status_code == 403 and "tests.suites" in refused.text
 
-    give(db_session, world.an, {"tests.suites": "all"})
+    give(db_session, world, world.an, {"tests.suites": "all"})
     db_session.commit()
     suite = client.post(f"{TC}/suites", json=new, headers=an).json()
     assert suite["can_edit_suite"] is True and suite["can_delete"] is False
@@ -44,7 +44,7 @@ def test_suites_and_sections_with_cases_also_need_the_right_to_delete_cases(
     db_session.flush()
     case = TestCase(suite_id=suite["id"], section_id=section.id, title="Đúng", position=1)
     db_session.add(case)
-    give(db_session, world.an, {"tests.suite_delete": "all", "tests.section_delete": "all"})
+    give(db_session, world, world.an, {"tests.suite_delete": "all", "tests.section_delete": "all"})
     db_session.commit()
     case_id, section_id = case.id, section.id
     assert client.delete(f"{TC}/sections/{empty.id}", headers=an).status_code == 200
@@ -55,7 +55,7 @@ def test_suites_and_sections_with_cases_also_need_the_right_to_delete_cases(
     db_session.expire_all()
     assert db_session.get(TestCase, case_id) and db_session.get(TestSection, section_id)
 
-    give(db_session, world.an, {"tests.delete": "all"})
+    give(db_session, world, world.an, {"tests.delete": "all"})
     db_session.commit()
     assert client.delete(f"{TC}/suites/{suite['id']}", headers=an).status_code == 204
 
@@ -71,6 +71,7 @@ def test_runs_side_contents_each_need_their_own_delete(
     db_session.add(TestCase(suite_id=suite.id, title="Đúng", position=1))
     give(
         db_session,
+        world,
         world.an,
         {
             "tests.view": "flag",
@@ -113,12 +114,12 @@ def test_runs_side_contents_each_need_their_own_delete(
     for path, key in gates.items():
         refused = client.delete(path, headers=an)
         assert refused.status_code == 403 and key in refused.text, path
-    give(db_session, world.an, dict.fromkeys(gates.values(), "all"))
+    give(db_session, world, world.an, dict.fromkeys(gates.values(), "all"))
     db_session.commit()
     # The plan still holds a run.
     refused = client.delete(f"{TC}/plans/{plan['id']}", headers=an)
     assert refused.status_code == 403 and "tests.run_delete" in refused.text
-    give(db_session, world.an, {"tests.run_delete": "all"})
+    give(db_session, world, world.an, {"tests.run_delete": "all"})
     db_session.commit()
     for path in gates:
         assert client.delete(path, headers=an).status_code == 204, path
@@ -131,6 +132,7 @@ def test_task_sprints_versions_worklogs_and_templates(
     bp = bp_of(world)
     give(
         db_session,
+        world,
         world.an,
         {"tasks.sprint": "all", "tasks.versions": "all", "tasks.config": "all"},
     )
@@ -146,7 +148,7 @@ def test_task_sprints_versions_worklogs_and_templates(
     for path, key in gates.items():
         refused = client.delete(path, headers=an)
         assert refused.status_code == 403 and key in refused.text
-    give(db_session, world.an, dict.fromkeys(gates.values(), "all"))
+    give(db_session, world, world.an, dict.fromkeys(gates.values(), "all"))
     db_session.commit()
     for path in gates:
         assert client.delete(path, headers=an).status_code == 204
@@ -186,7 +188,7 @@ def test_deleting_others_feedback_is_apart_from_managing_it(
         requested_at=datetime.now(UTC),
     )
     db_session.add(item)
-    give(db_session, world.binh, {"feedback.manage": "flag"})
+    give(db_session, world, world.binh, {"feedback.manage": "flag"})
     db_session.commit()
     url = f"{API}/feedback/{item.id}"
     binh = as_user(world.binh)
@@ -194,6 +196,6 @@ def test_deleting_others_feedback_is_apart_from_managing_it(
     assert seen["can_manage"] is True and seen["can_delete"] is False
     refused = client.delete(url, headers=binh)
     assert refused.status_code == 403 and "feedback.delete" in refused.text
-    give(db_session, world.binh, {"feedback.delete": "flag"})
+    give(db_session, world, world.binh, {"feedback.delete": "flag"})
     db_session.commit()
     assert client.delete(url, headers=binh).status_code == 204
