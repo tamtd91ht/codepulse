@@ -43,6 +43,7 @@ export function TaskVersions({ space }: { space: TaskSpace }) {
   const [status, setStatus] = useState<StatusFilter>("open");
   const [confirmEl, ask] = useConfirm();
   const canManage = spaceCan(space, "tasks.versions");
+  const canDelete = spaceCan(space, "tasks.version_delete");
 
   // Releasing goes through the readiness check (docs/specs/31 §19.4).
   const [releasing, setReleasing] = useState<TaskVersion | null>(null);
@@ -139,6 +140,7 @@ export function TaskVersions({ space }: { space: TaskSpace }) {
                     key={v.id}
                     version={v}
                     canManage={canManage}
+                    canDelete={canDelete}
                     onNotes={() => setNotes(v)}
                     onRelease={() => setReleasing(v)}
                     onEdit={() => setEdit(v)}
@@ -171,6 +173,7 @@ export function TaskVersions({ space }: { space: TaskSpace }) {
 function VersionRow({
   version: v,
   canManage,
+  canDelete,
   onNotes,
   onRelease,
   onEdit,
@@ -179,6 +182,7 @@ function VersionRow({
 }: {
   version: TaskVersion;
   canManage: boolean;
+  canDelete: boolean;
   onNotes: () => void;
   onRelease: () => void;
   onEdit: () => void;
@@ -196,7 +200,7 @@ function VersionRow({
     { icon: "file" as const, label: "Release notes", run: onNotes },
     ...(canManage && !released && !r?.ready ? [{ icon: "checkCircle" as const, label: r ? "Vẫn phát hành…" : "Phát hành…", run: onRelease }] : []),
     ...(canManage ? [{ icon: "edit" as const, label: "Sửa", run: onEdit }] : []),
-    ...(canManage ? [{ icon: "remove" as const, label: "Xoá", danger: true, run: onRemove }] : []),
+    ...(canDelete ? [{ icon: "remove" as const, label: "Xoá", danger: true, run: onRemove }] : []),
   ];
   return (
     <tr>

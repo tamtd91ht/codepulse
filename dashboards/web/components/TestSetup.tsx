@@ -178,10 +178,10 @@ function SharedSteps({ projectId, canEdit }: { projectId: number; canEdit: boole
                   <td className="num">{s.used_by}</td>
                   <td className="small tc-nowrap">{dateTimeMin(s.updated_at)}</td>
                   <td>
-                    {s.can_edit && (
+                    {(s.can_edit || s.can_delete) && (
                       <div className="tr-row-tools">
-                        <IconButton icon="edit" label={`Sửa ${s.key}`} onClick={() => setEditing(s)} />
-                        <IconButton icon="remove" label={`Xoá ${s.key}`} onClick={() => setRemoving(s)} />
+                        {s.can_edit && <IconButton icon="edit" label={`Sửa ${s.key}`} onClick={() => setEditing(s)} />}
+                        {s.can_delete && <IconButton icon="remove" label={`Xoá ${s.key}`} onClick={() => setRemoving(s)} />}
                       </div>
                     )}
                   </td>

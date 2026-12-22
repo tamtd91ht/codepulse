@@ -8,6 +8,7 @@ import { MoreMenu } from "@/components/MoreMenu";
 import { Alert, Loading, Message, Pill, Segmented } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { date } from "@/lib/format";
+import { spaceCan } from "@/lib/taskRights";
 import type { Me, Sprint, SprintPlan, SprintPreflight, SprintReview, TaskEpic, TaskPage, TaskRow, TaskSpace } from "@/lib/types";
 
 import { useDrawerList } from "./drawerNav";
@@ -319,6 +320,7 @@ export function TaskBacklog({ space, me, onOpen }: { space: TaskSpace; me?: Me; 
                   expanded={isOpen(s.id, tasks)}
                   onToggle={() => toggle(s.id, tasks)}
                   canManage={canManage}
+                  canDelete={spaceCan(space, "tasks.sprint_delete")}
                   hasActive={hasActive}
                   onStart={() => setDialog({ kind: "start", sprint: s })}
                   onComplete={() => setDialog({ kind: "complete", sprint: s })}
@@ -386,6 +388,7 @@ function SprintSection({
   onComplete,
   onEdit,
   onRemove,
+  canDelete,
   children,
 }: {
   sprint: Sprint;
@@ -400,6 +403,7 @@ function SprintSection({
   onComplete: () => void;
   onEdit: () => void;
   onRemove: () => void;
+  canDelete: boolean;
   children: ReactNode;
 }) {
   const plan = useApi<SprintPlan>(`/tasks/sprints/${s.id}/plan`);
@@ -412,12 +416,10 @@ function SprintSection({
     ? `${p.capacity !== null ? `${p.points} SP kéo vào / sức chứa ${p.capacity} SP (${p.source === "manual" ? "đặt tay" : "TB 3 sprint gần nhất"})` : `${p.points} SP, chưa có sức chứa`} · xong ${donePoints}/${points} SP. Bấm để xem tải theo người${canManage ? " và đặt sức chứa" : ""}.`
     : `Xong ${donePoints}/${points} SP`;
   const dates = s.start_date ? `${date(s.start_date)} – ${date(s.end_date)}` : "Chưa đặt ngày";
-  const menu = canManage
-    ? [
-        { icon: "edit" as const, label: "Sửa sprint", run: onEdit },
-        ...(s.state === "planned" ? [{ icon: "remove" as const, label: "Xoá sprint", danger: true, run: onRemove }] : []),
-      ]
-    : [];
+  const menu = [
+    ...(canManage ? [{ icon: "edit" as const, label: "Sửa sprint", run: onEdit }] : []),
+    ...(canDelete && s.state === "planned" ? [{ icon: "remove" as const, label: "Xoá sprint", danger: true, run: onRemove }] : []),
+  ];
   return (
     <section className={`card tk-sprint${expanded ? "" : " bl-folded"}`} aria-label={s.name}>
       <header className="bl-sprint-head">

@@ -856,7 +856,7 @@ QA và có bộ quyền, ai rời nhóm thì rời team và mất quyền. Migra
     `key` = tên bỏ dấu dạng `cau-hinh-crm`, thêm `-2`… khi trùng. Audit `task.template.save`.
   - `GET /tasks/templates` (`tasks.view`): mẫu có sẵn trước rồi mẫu đã lưu, mỗi mẫu có chuỗi trạng thái,
     loại, chế độ bảng, tên ưu tiên, tên trường, `has_dod`, `has_automation`, `can_delete`.
-  - `DELETE /tasks/templates/{id}`: chỉ mẫu đã lưu; người tạo hoặc admin (403 với người khác). Dự án đã áp
+  - `PATCH` (tên, mô tả) / `DELETE /tasks/templates/{id}`: chỉ mẫu đã lưu; người tạo hoặc admin (403 với người khác). Dự án đã áp
     mẫu giữ nguyên cấu hình (chỉ còn `template_key` cũ). Audit `task.template.delete`.
 - **Áp mẫu cho dự án đã bật** (`POST /tasks/spaces/{bp}/apply-template {key, types?, board_mode?}`,
   `tasks.manage`; khoá hàng `task_spaces` trong lúc áp). Trả `{mode, applied, skipped, space}`:

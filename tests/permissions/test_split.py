@@ -35,6 +35,7 @@ SPLITS = (
     "ffe32e6aeef5",
     "ffebf49b0943",
     "b70ec6b7c618",
+    "c4a7e19d52f8",
 )
 
 
@@ -193,3 +194,18 @@ def test_the_docstudio_split_changes_no_builtin_set_but_adds_the_parts() -> None
         "docstudio.kb_delete" not in after["tester"]
         and "docstudio.source_delete" in after["tester"]
     )
+
+
+def test_the_content_split_changes_no_builtin_set_but_adds_the_parts() -> None:
+    """c4a7e19d52f8: deleting apart, in every module, wherever the older right was."""
+    before = _migration("b70ec6b7c618").BUILTIN
+    after = _migration("c4a7e19d52f8").BUILTIN
+    split = dict(_migration("c4a7e19d52f8").SPLIT)
+    for role, items in after.items():
+        assert {k: v for k, v in items.items() if k not in split} == before[role], role
+        assert {k: items[k] for k in split if k in items} == {
+            k: before[role][parent] for k, parent in split.items() if parent in before[role]
+        }, role
+    tester = after["tester"]
+    assert "tests.suites" in tester and "tests.milestone_delete" in tester
+    assert not {"tests.suite_delete", "tests.section_delete", "tests.plan_delete"} & set(tester)

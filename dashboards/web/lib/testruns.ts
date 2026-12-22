@@ -306,7 +306,7 @@ export interface PlanOut {
   /** A count in the list; the runs themselves in PlanDetail. */
   runs: number | RunOut[];
   can_edit: boolean;
-  /** docs/specs/21 §18: tests.run_delete (absent on older servers: can_edit decides). */
+  /** docs/specs/21 §18: tests.plan_delete, and tests.run_delete while it holds runs (absent on older servers: can_edit decides). */
   can_delete?: boolean;
 }
 
@@ -332,6 +332,7 @@ export interface Milestone {
   runs: number;
   counts: Counts;
   can_edit: boolean;
+  can_delete: boolean;
 }
 
 export interface ConfigGroup {
@@ -348,6 +349,7 @@ export interface SharedStep {
   used_by: number;
   updated_at: string | null;
   can_edit: boolean;
+  can_delete: boolean;
 }
 
 /** GET /testcases/sections?suite_id= (§14.1), in the reading order of the tree. */

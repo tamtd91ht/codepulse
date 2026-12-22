@@ -71,6 +71,8 @@ export interface FeedbackDetail extends FeedbackRow {
   error: string | null;
 
   can_edit: boolean;
+  /** The author while new, or feedback.delete. */
+  can_delete: boolean;
   can_manage: boolean;
   triaged_by: FeedbackPerson | null;
   triaged_at: string | null;

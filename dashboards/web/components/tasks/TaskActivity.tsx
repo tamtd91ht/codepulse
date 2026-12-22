@@ -7,7 +7,7 @@ import { Markdown } from "@/components/Markdown";
 import { Avatar, Loading, Message, Pill } from "@/components/ui";
 import { api, useApi } from "@/lib/api";
 import { date, dateTimeMin, relative } from "@/lib/format";
-import type { TaskAttachment, TaskDetail, TaskPage, TaskTimelineItem, TaskTimelineType } from "@/lib/types";
+import type { TaskAttachment, TaskDetail, TaskPage, TaskTimelineItem, TaskTimelineType, TaskWorklog } from "@/lib/types";
 
 import { FileTextarea, ImageViewer, MAX_FILE_MB, clipboardFiles, inlineUrl, isInlineImage, uploadTaskFile } from "./taskFiles";
 import { VIA_LABEL, errorText, fileSize, fmtMinutes, parseDuration, personName, refreshTasks, today, useConfirm, useTaskPeople } from "./taskParts";
@@ -401,9 +401,22 @@ function Worklogs({ task, path }: { task: TaskDetail; path: string }) {
   const [time, setTime] = useState("");
   const [day, setDay] = useState(today());
   const [note, setNote] = useState("");
+  const [editing, setEditing] = useState<TaskWorklog | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const minutes = parseDuration(time);
+  const clear = () => {
+    setEditing(null);
+    setTime("");
+    setNote("");
+    setDay(today());
+  };
+  const edit = (w: TaskWorklog) => {
+    setEditing(w);
+    setTime(`${w.minutes}m`);
+    setNote(w.note ?? "");
+    setDay(w.day ?? today());
+  };
   const total = task.worklogs.reduce((n, w) => n + w.minutes, 0);
 
   async function run(fn: () => Promise<unknown>) {
@@ -455,8 +468,9 @@ function Worklogs({ task, path }: { task: TaskDetail; path: string }) {
                   </td>
                   {(task.can.worklog || task.can.moderate) && (
                     <td className="tk-actions-col">
+                      {w.can_delete && <IconButton icon="edit" label="Sửa" disabled={busy} onClick={() => edit(w)} />}
                       {w.can_delete && (
-                        <IconButton icon="remove" tone="danger" label="Xoá" disabled={busy} onClick={() => void run(() => api.delete(`${path}/worklogs/${w.id}`))} />
+                        <IconButton icon="remove" tone="danger" label="Xoá" disabled={busy || editing?.id === w.id} onClick={() => void run(() => api.delete(`${path}/worklogs/${w.id}`))} />
                       )}
                     </td>
                   )}
@@ -477,12 +491,14 @@ function Worklogs({ task, path }: { task: TaskDetail; path: string }) {
           </table>
         </div>
       )}
-      {task.can.worklog && (
+      {(task.can.worklog || editing) && (
         <form
           className="tk-worklog-form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (minutes) void run(() => api.post(`${path}/worklogs`, { minutes, day, note: note.trim() || undefined })).then((ok) => ok && (setTime(""), setNote("")));
+            if (!minutes) return;
+            const body = { minutes, day, note: note.trim() || null };
+            void run(() => (editing ? api.patch(`${path}/worklogs/${editing.id}`, body) : api.post(`${path}/worklogs`, body))).then((ok) => ok && clear());
           }}
         >
           <label className="rq-field">
@@ -498,8 +514,13 @@ function Worklogs({ task, path }: { task: TaskDetail; path: string }) {
             <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
           </label>
           <button type="submit" className="sm" disabled={busy || !minutes}>
-            Ghi giờ
+            {editing ? "Lưu" : "Ghi giờ"}
           </button>
+          {editing && (
+            <button type="button" className="ghost sm" disabled={busy} onClick={clear}>
+              Huỷ sửa
+            </button>
+          )}
         </form>
       )}
     </div>

@@ -620,7 +620,8 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         and doc.status == "approved"
         and not doc.case_ids
         and ds.may(principal, "docstudio.push_tests", bp)
-        and tc.may_edit(principal, bp),
+        and tc.may_edit(principal, bp)
+        and tc.may(principal, "tests.suites", bp),  # the screen always makes a new suite
         can_mr=doc.kind == "automation"
         and doc.status == "approved"
         and not doc.mr_url
@@ -1929,6 +1930,7 @@ def push_testcases(
         if suite.business_project_id != bp:
             raise HTTPException(422, "bộ testcase phải thuộc dự án này")
     else:
+        tc.require(principal, "tests.suites", bp)
         top = session.scalar(
             select(func.max(TestSuite.position)).where(TestSuite.business_project_id == bp)
         )

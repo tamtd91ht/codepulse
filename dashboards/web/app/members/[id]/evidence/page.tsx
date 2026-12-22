@@ -604,20 +604,30 @@ function Items({
   const [title, setTitle] = useState("");
   const [ref, setRef] = useState("");
   const [note, setNote] = useState("");
+  const [editing, setEditing] = useState<EvidencePack["items"][number] | null>(null);
+  const clear = () => {
+    setEditing(null);
+    setKind("other");
+    setTitle("");
+    setRef("");
+    setNote("");
+  };
+  const edit = (i: EvidencePack["items"][number]) => {
+    setEditing(i);
+    setKind(i.kind);
+    setTitle(i.title);
+    setRef(i.ref ?? "");
+    setNote(i.note ?? "");
+  };
   const add = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      const saved = await api.post<EvidencePack>(`/evidence/${id}/${month}/items`, {
-        kind,
-        title,
-        ref: ref || null,
-        note: note || null,
-      });
-      setTitle("");
-      setRef("");
-      setNote("");
+      const body = { kind, title, ref: ref || null, note: note || null };
+      const path = `/evidence/${id}/${month}/items`;
+      const saved = editing ? await api.patch<EvidencePack>(`${path}/${editing.id}`, body) : await api.post<EvidencePack>(path, body);
+      clear();
       return saved;
-    }, "Đã thêm bằng chứng.");
+    }, editing ? "Đã lưu bằng chứng." : "Đã thêm bằng chứng.");
   };
   return (
     <Card id="evidence-items" title="Bằng chứng bổ sung" subtitle="Việc không thấy trên Git: xử lý sự cố, thiết kế, hướng dẫn đồng đội…">
@@ -634,10 +644,15 @@ function Items({
                 <div className="meta">{i.added_by_name ? `thêm bởi ${i.added_by_name}` : ""}</div>
               </div>
               {i.mine && pack.can.add_item && (
+                <button type="button" className="sm ghost" disabled={busy} onClick={() => edit(i)}>
+                  Sửa
+                </button>
+              )}
+              {i.mine && pack.can.add_item && (
                 <button
                   type="button"
                   className="sm ghost danger"
-                  disabled={busy}
+                  disabled={busy || editing?.id === i.id}
                   onClick={() => {
                     if (window.confirm(`Xoá "${i.title}"?`))
                       void run(() => api.delete<EvidencePack>(`/evidence/${id}/${month}/items/${i.id}`), "Đã xoá.");
@@ -663,8 +678,13 @@ function Items({
           <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Link (tuỳ chọn)" maxLength={1000} aria-label="Link" />
           <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Ghi chú (tuỳ chọn)" maxLength={2000} aria-label="Ghi chú" />
           <button type="submit" className="sm" disabled={busy || !title.trim()}>
-            Thêm
+            {editing ? "Lưu" : "Thêm"}
           </button>
+          {editing && (
+            <button type="button" className="sm ghost" disabled={busy} onClick={clear}>
+              Huỷ sửa
+            </button>
+          )}
         </form>
       )}
     </Card>

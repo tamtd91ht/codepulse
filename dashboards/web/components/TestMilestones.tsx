@@ -175,16 +175,20 @@ export function MilestonesTab({ projectId, canEdit, onOpenRun }: { projectId: nu
                     {m.description && <p className="small tr-desc">{m.description}</p>}
                   </div>
                   <StatusBar counts={m.counts} compact />
-                  {m.can_edit && (
+                  {(m.can_edit || m.can_delete) && (
                     <div className="tr-row-tools">
-                      <IconButton icon="edit" label={`Sửa ${m.key}`} onClick={() => setEditing(m)} />
+                      {m.can_edit && <IconButton icon="edit" label={`Sửa ${m.key}`} onClick={() => setEditing(m)} />}
                       <MoreMenu
                         disabled={busy}
                         items={[
-                          m.completed_at
-                            ? { icon: "history", label: "Mở lại", run: () => void act(() => api.patch(`/testcases/milestones/${m.id}`, { completed: false })) }
-                            : { icon: "checkCircle", label: "Đánh dấu xong", run: () => void act(() => api.patch(`/testcases/milestones/${m.id}`, { completed: true })) },
-                          { icon: "remove", label: "Xoá", danger: true, run: () => setRemoving(m) },
+                          ...(m.can_edit
+                            ? [
+                                m.completed_at
+                                  ? { icon: "history" as const, label: "Mở lại", run: () => void act(() => api.patch(`/testcases/milestones/${m.id}`, { completed: false })) }
+                                  : { icon: "checkCircle" as const, label: "Đánh dấu xong", run: () => void act(() => api.patch(`/testcases/milestones/${m.id}`, { completed: true })) },
+                              ]
+                            : []),
+                          ...(m.can_delete ? [{ icon: "remove" as const, label: "Xoá", danger: true, run: () => setRemoving(m) }] : []),
                         ]}
                       />
                     </div>

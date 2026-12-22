@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 84
+      "count": 96
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 86
+      "count": 98
     },
     {
       "role": "project_admin",
@@ -58,7 +58,7 @@
       "role": "tester",
       "name": "Tester",
       "description": "Người có cờ tester hoặc ở team QA: viết và chạy testcase, báo bug thành task.",
-      "count": 35
+      "count": 41
     }
   ],
   "groups": [
@@ -961,6 +961,22 @@
             "project_manager": "project",
             "manage_all": "all"
           }
+        },
+        {
+          "key": "docs.delete",
+          "label": "Xoá hẳn tài liệu (cần cả quyền sửa tài liệu)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
         }
       ]
     },
@@ -1346,7 +1362,7 @@
         },
         {
           "key": "tests.edit",
-          "label": "Thêm, sửa testcase và bộ testcase; chia sẻ bộ cho dự án khác",
+          "label": "Thêm, sửa testcase",
           "scopes": [
             "team",
             "project",
@@ -1400,7 +1416,7 @@
         },
         {
           "key": "tests.shared_steps",
-          "label": "Thêm, sửa, xoá bước dùng chung",
+          "label": "Thêm, sửa bước dùng chung",
           "scopes": [
             "team",
             "project",
@@ -1436,7 +1452,7 @@
         },
         {
           "key": "tests.delete",
-          "label": "Xoá testcase, bộ testcase, thư mục",
+          "label": "Xoá testcase",
           "scopes": [
             "team",
             "project",
@@ -1489,7 +1505,7 @@
         },
         {
           "key": "tests.manage",
-          "label": "Tạo, sửa, đóng test run / test plan; baseline; nhập kết quả CI; lịch gửi báo cáo",
+          "label": "Tạo, sửa, đóng test run / test plan; nhập kết quả CI",
           "scopes": [
             "team",
             "project",
@@ -1507,7 +1523,7 @@
         },
         {
           "key": "tests.run_delete",
-          "label": "Xoá test run / test plan",
+          "label": "Xoá test run",
           "scopes": [
             "team",
             "project",
@@ -1524,7 +1540,7 @@
         },
         {
           "key": "tests.milestones",
-          "label": "Thêm, sửa, xoá milestone",
+          "label": "Thêm, sửa milestone",
           "scopes": [
             "team",
             "project",
@@ -1572,6 +1588,165 @@
           "defaults": {
             "project_manager": "project",
             "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.suites",
+          "label": "Thêm, sửa, lưu trữ bộ testcase; chia sẻ bộ cho dự án khác",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.suite_delete",
+          "label": "Xoá bộ testcase (bộ còn testcase: cần thêm quyền xoá testcase)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.section_delete",
+          "label": "Xoá thư mục testcase (còn testcase: cần thêm quyền xoá testcase)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.shared_step_delete",
+          "label": "Xoá bước dùng chung",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.plan_delete",
+          "label": "Xoá test plan (plan còn run: cần thêm quyền xoá test run)",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tests.milestone_delete",
+          "label": "Xoá milestone",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.baselines",
+          "label": "Tạo baseline, sửa tên và mô tả baseline",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.baseline_delete",
+          "label": "Xoá baseline",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
+          }
+        },
+        {
+          "key": "tests.schedules",
+          "label": "Lịch gửi báo cáo test: thêm, sửa, xoá, gửi ngay",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all",
+            "tester": "all"
           }
         },
         {
@@ -1867,7 +2042,7 @@
         },
         {
           "key": "tasks.versions",
-          "label": "Phiên bản: tạo, sửa, xoá, phát hành",
+          "label": "Phiên bản: tạo, sửa, phát hành",
           "scopes": [
             "team",
             "project",
@@ -1917,6 +2092,40 @@
           }
         },
         {
+          "key": "tasks.sprint_delete",
+          "label": "Xoá sprint chưa bắt đầu",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
+          "key": "tasks.version_delete",
+          "label": "Xoá phiên bản",
+          "scopes": [
+            "team",
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": true,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
+          }
+        },
+        {
           "key": "tasks.export",
           "label": "Xuất danh sách task ra CSV",
           "scopes": [
@@ -1934,7 +2143,7 @@
         },
         {
           "key": "tasks.templates",
-          "label": "Quản lý thư viện mẫu Task (xoá mẫu đã lưu của người khác)",
+          "label": "Quản lý thư viện mẫu Task (sửa, xoá mẫu đã lưu của người khác)",
           "scopes": [],
           "sensitive": false,
           "sensitive_from": null,
@@ -2160,6 +2369,16 @@
         {
           "key": "feedback.manage",
           "label": "Xem mọi phản ánh, phân loại, đổi trạng thái, export cho agent code",
+          "scopes": [],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": false,
+          "defaults": {}
+        },
+        {
+          "key": "feedback.delete",
+          "label": "Xoá phản ánh đã xử lý; của người khác (cần quyền xem mọi phản ánh)",
           "scopes": [],
           "sensitive": false,
           "sensitive_from": null,

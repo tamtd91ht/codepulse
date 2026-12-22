@@ -6,7 +6,7 @@ options (`/testcases/reports/options`), the report schedules (`/testcases/report
 
 Who: `tests.view` on the dự án reads every report. Productivity per person (and the per-person
 rows of the summary) is a coaching signal: whoever has `tests.manage` on the dự án sees every
-row, anyone else sees their own row and the totals. Schedules: `tests.manage`.
+row, anyone else sees their own row and the totals. Schedules: `tests.schedules`.
 PDF: the dashboard's print view ("In / Lưu PDF", the browser's print to PDF); the shareable
 link is the page URL with the filters in its query string.
 """
@@ -176,6 +176,7 @@ def report_options(
     bp = tc.project_for(session, principal, business_project_id)
     out = rp.options(session, bp.id)
     out["can_manage"] = tc.may_manage(principal, bp.id)
+    out["can_schedule"] = tc.may(principal, "tests.schedules", bp.id)
     out["user_id"] = principal.user_id
     return out
 
@@ -397,7 +398,7 @@ def _schedule(session: Session, principal: Principal, schedule_id: int) -> TestR
     s = session.get(TestReportSchedule, schedule_id)
     if s is None or not tc.may_view(principal, s.business_project_id):
         raise HTTPException(404, "schedule not found")
-    tc.project_for(session, principal, s.business_project_id, manage=True)
+    tc.project_for(session, principal, s.business_project_id, need="tests.schedules")
     return s
 
 
@@ -406,7 +407,7 @@ def schedule_webhooks(
     principal: CurrentPrincipal, session: SessionDep, business_project_id: int
 ) -> list[HookOut]:
     """Webhooks a schedule may send to (Admin > Webhook: of the dự án or of everything)."""
-    bp = tc.project_for(session, principal, business_project_id, manage=True)
+    bp = tc.project_for(session, principal, business_project_id, need="tests.schedules")
     return [
         HookOut(id=h.id, name=h.name, format=h.format, enabled=bool(h.enabled))
         for h in rp.schedule_hooks(session, bp.id)
@@ -417,7 +418,7 @@ def schedule_webhooks(
 def list_schedules(
     principal: CurrentPrincipal, session: SessionDep, business_project_id: int
 ) -> list[ScheduleOut]:
-    bp = tc.project_for(session, principal, business_project_id, manage=True)
+    bp = tc.project_for(session, principal, business_project_id, need="tests.schedules")
     rows = session.scalars(
         select(TestReportSchedule)
         .where(TestReportSchedule.business_project_id == bp.id)
@@ -430,7 +431,7 @@ def list_schedules(
 def create_schedule(
     body: ScheduleIn, principal: CurrentPrincipal, session: SessionDep
 ) -> ScheduleOut:
-    bp = tc.project_for(session, principal, body.business_project_id, manage=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.schedules")
     # What it sends is an export of the dự án's tests: its creator's tests.export is checked at
     # every send (reports.owner_may_export), so a schedule nobody may export is refused here.
     tc.guard_export(principal, [bp.id])
@@ -460,6 +461,9 @@ def update_schedule(
 ) -> ScheduleOut:
     s = _schedule(session, principal, schedule_id)
     sent = body.model_fields_set
+    if not (sent == {"enabled"} and body.enabled is False):
+        # It is sent on its creator's right: what goes out, and where, is an export all the same.
+        tc.guard_export(principal, [s.business_project_id])
     # Everything is checked before the row changes (a refused change leaves it as it was).
     kind = body.kind or s.kind
     params = _params(

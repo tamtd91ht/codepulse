@@ -132,8 +132,11 @@ class SuiteOut(BaseModel):
     draft: int
     obsolete: int
     review: int = 0  # §15.9 G7: waiting for approval
-    can_edit: bool
+    can_edit: bool  # its cases (tests.edit)
+    can_edit_suite: bool = False  # the suite itself (tests.suites)
     can_delete: bool
+    can_delete_sections: bool = False  # §18.3.8, in its home dự án
+    can_delete_cases: bool = False
     updated_at: str | None
     code_paths: list[str] = []
 
@@ -570,8 +573,12 @@ def _suite_out(
         obsolete=counts.obsolete,
         review=counts.review,
         can_edit=any(tc.may_edit(principal, p) for p in projects),
-        # §15.9: deleting a suite needs tests.delete in its home dự án only (as DELETE does).
-        can_delete=approval.may_delete_suite(principal, suite),
+        can_edit_suite=any(tc.may(principal, "tests.suites", p) for p in projects),
+        # As DELETE does: in its home dự án only; its cases go with it (tests.delete).
+        can_delete=approval.may_delete_suite(principal, suite, "tests.suite_delete")
+        and (not counts.total or approval.may_delete_suite(principal, suite)),
+        can_delete_sections=approval.may_delete_suite(principal, suite, "tests.section_delete"),
+        can_delete_cases=approval.may_delete_suite(principal, suite),
         updated_at=_iso(suite.updated_at),
         code_paths=list(suite.code_paths or []),
     )
@@ -664,7 +671,7 @@ def _guard(
 
 
 def _check_delete(session: Session, principal: Principal, suite: TestSuite) -> None:
-    """tests.delete in the suite's home dự án (cases, sections; as the suite itself)."""
+    """tests.delete in the suite's home dự án: its cases."""
     approval.check_delete_suite(session, principal, suite)
 
 
@@ -738,7 +745,7 @@ def list_suites(
 
 @router.post("/testcases/suites", response_model=SuiteOut, status_code=201)
 def create_suite(body: SuiteIn, principal: CurrentPrincipal, session: SessionDep) -> SuiteOut:
-    bp = tc.project_for(session, principal, body.business_project_id, edit=True)
+    bp = tc.project_for(session, principal, body.business_project_id, need="tests.suites")
     top = session.scalar(
         select(func.max(TestSuite.position)).where(TestSuite.business_project_id == bp.id)
     )
@@ -761,7 +768,7 @@ def create_suite(body: SuiteIn, principal: CurrentPrincipal, session: SessionDep
 def update_suite(
     suite_id: int, body: SuitePatch, principal: CurrentPrincipal, session: SessionDep
 ) -> SuiteOut:
-    suite = tc.suite_for(session, principal, suite_id, edit=True)
+    suite = tc.suite_for(session, principal, suite_id, need="tests.suites")
     if body.name is not None:
         suite.name = " ".join(body.name.split())
     if body.description is not None:
@@ -787,15 +794,19 @@ def update_suite(
 def delete_suite(suite_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     """The suite and its cases, from its home dự án only (shared ones just stop the share)."""
     suite = tc.suite_for(session, principal, suite_id)
-    approval.check_delete_suite(session, principal, suite)  # §3.1, §15.9: tests.delete
-    total = tc.counts(session, [suite.id])[suite.id].total
+    approval.check_delete_suite(session, principal, suite, "tests.suite_delete")  # §3.1
+    session.refresh(suite, with_for_update=True)  # no case is added between here and the delete
+    case_ids = list(session.scalars(select(TestCase.id).where(TestCase.suite_id == suite.id)))
+    if case_ids:  # they go with it
+        _check_delete(session, principal, suite)
+        refresh_open_snapshots(session, case_ids)  # open runs keep them as they were
     audit(
         session,
         principal.user_id,
         "testcase.suite.delete",
         f"test_suite:{suite.id}",
         name=suite.name,
-        cases=total,
+        cases=len(case_ids),
     )
     session.delete(suite)
     session.commit()
@@ -806,7 +817,7 @@ def share_suite(
     suite_id: int, body: ProjectsIn, principal: CurrentPrincipal, session: SessionDep
 ) -> SuiteOut:
     """Share a suite with other dự án, or stop (the same rules as a document, docs/specs/29 §17)."""
-    suite = tc.suite_for(session, principal, suite_id, edit=True)
+    suite = tc.suite_for(session, principal, suite_id, need="tests.suites")
     session.refresh(suite, with_for_update=True)
     home = suite.business_project_id
     current = set(tc.linked_ids(session, suite.id))
@@ -819,10 +830,10 @@ def share_suite(
     for bp_id in added:
         if session.get(BusinessProject, bp_id) is None:
             raise HTTPException(422, "dự án không tồn tại")
-        if not tc.may_edit(principal, bp_id):
+        if not tc.may(principal, "tests.suites", bp_id):
             raise HTTPException(403, "bạn không có quyền sửa testcase của một dự án được chọn")
     for bp_id in dropped:
-        if not (tc.may_edit(principal, bp_id) or tc.may_edit(principal, home)):
+        if not any(tc.may(principal, "tests.suites", p) for p in (bp_id, home)):
             raise HTTPException(403, "bạn không có quyền bỏ liên kết với một dự án được chọn")
     for bp_id in added:
         session.add(
@@ -1197,10 +1208,12 @@ def delete_section(
 ) -> SectionDeleted:
     """The section, every section below it and their cases (TestRail's way)."""
     section, suite = _section_for(session, principal, section_id)
-    _check_delete(session, principal, suite)  # §15.9: tests.delete
+    approval.check_delete_suite(session, principal, suite, "tests.section_delete")
     session.refresh(suite, with_for_update=True)
     name = section.name
     sections, cases = tc.delete_section(session, section)
+    if cases:  # they go with it; refused, nothing is committed
+        _check_delete(session, principal, suite)
     audit(
         session,
         principal.user_id,

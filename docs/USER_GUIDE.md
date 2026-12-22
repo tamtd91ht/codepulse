@@ -119,6 +119,7 @@ Menu **Task** (docs/specs/31) quản lý việc của dự án như Jira, độc
 - **Smart commit** (bạn tự push): `#time 1h30m` ghi giờ, `#comment …` thêm bình luận, `#done` / `#in-review` / `#dang-lam` chuyển trạng thái.
 - **Việc của tôi**, **thông báo** (avatar › *Cài đặt thông báo*: kênh Hộp thư / Telegram / Tắt theo sự kiện, giờ yên lặng, tóm tắt cuối ngày), **quy tắc tự động** (Cài đặt, có *Chạy thử* và *Nhật ký*), **Ctrl+K** và phím tắt (`?` để xem).
 - **Phân quyền như Jira** (Admin › Phân quyền, nhóm *Task*): Xem, Tạo, Sửa, Giao, Chuyển trạng thái, Xoá, Bình luận, Đính kèm, Ghi giờ, Liên kết, Kiểm duyệt, Sprint, Quản trị. Phạm vi *của mình* / *team* / *dự án* / *tất cả*. Bộ *Tester* gán cho người hoặc team QA (vai trò không tự cấp bộ quyền, docs/specs/21 §16). Mỗi người xem quyền mình ở avatar › *Quyền của tôi*.
+- **Xoá là quyền riêng** của từng nội dung (sprint, phiên bản, bộ testcase, thư mục, plan, milestone, baseline, tài liệu…). Bộ hoặc thư mục còn testcase cần thêm quyền *Xoá testcase*; plan còn run cần thêm quyền *Xoá test run*. Giờ làm ghi nhầm thì bấm bút chì ở *Giờ làm* để sửa.
 - **DPI tính theo task CodePulse:** admin vào *DPI hàng tháng › Cấu hình › Nguồn task* chọn **Task CodePulse**. Task xong với lý do *Đã xong* là đầu ra của người được giao; story point quyết định độ phức tạp; Bug có nhãn `production` là lỗi production; Epic và task đóng với lý do khác không tính.
 - Trong Claude Code (MCP): `list_my_tasks`, `get_task`, và với token có ô *Cập nhật task*: `move_task`, `comment_task`, `log_work`.
 

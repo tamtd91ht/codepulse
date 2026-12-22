@@ -167,7 +167,7 @@ export default function TestcasesPage() {
       ) : where.tab === "milestones" ? (
         <MilestonesTab projectId={project.id} canEdit={holds(project, "tests.milestones")} onOpenRun={(id) => go({ tab: "runs", run: id, plan: null })} />
       ) : where.tab === "baselines" ? (
-        <BaselinesTab key={project.id} projectId={project.id} canManage={project.can_manage} onOpenRun={(id) => go({ tab: "runs", run: id, plan: null })} />
+        <BaselinesTab key={project.id} projectId={project.id} canCreate={holds(project, "tests.baselines")} canRun={project.can_manage} onOpenRun={(id) => go({ tab: "runs", run: id, plan: null })} />
       ) : where.tab === "audit" ? (
         project.can_manage ? (
           <AuditView key={project.id} projectId={project.id} />

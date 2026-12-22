@@ -28,17 +28,18 @@ import { errorText } from "@/lib/testruns";
 
 /*
  * Baselines (docs/specs/30 §15.13 G9, API §15.16): frozen snapshots of a suite (or some of its
- * sections) to run a release against and compare with. Made and deleted by tests.manage holders,
- * never edited; compared with another baseline or with the cases as they are now.
+ * sections) to run a release against and compare with. Made and renamed with tests.baselines, deleted
+ * with tests.baseline_delete; the cases in one never change; compared with another baseline or with the cases as they are now.
  */
 
 const creatorName = (b: Baseline) => b.created_by_name ?? (b.created_by && typeof b.created_by === "object" ? b.created_by.name : null);
 
-export function BaselinesTab({ projectId, canManage, onOpenRun }: { projectId: number; canManage: boolean; onOpenRun: (id: number) => void }) {
+export function BaselinesTab({ projectId, canCreate, canRun, onOpenRun }: { projectId: number; canCreate: boolean; canRun: boolean; onOpenRun: (id: number) => void }) {
   const suites = useApi<Suite[]>(`/testcases/suites?business_project_id=${projectId}`);
   const [suiteId, setSuiteId] = useState<number | null>(null);
   const list = useApi<Baseline[]>(`/testcases/baselines?business_project_id=${projectId}${suiteId ? `&suite_id=${suiteId}` : ""}`, { keepPreviousData: true });
   const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Baseline | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [compare, setCompare] = useState<{ a: number | null; b: string } | null>(null);
   const [runFrom, setRunFrom] = useState<Baseline | null>(null);
@@ -83,7 +84,7 @@ export function BaselinesTab({ projectId, canManage, onOpenRun }: { projectId: n
         <button type="button" className="sm" onClick={() => setCompare({ a: items[0]?.id ?? null, b: "current" })} disabled={!items.length}>
           <Icon name="scale" size={14} /> So sánh
         </button>
-        {canManage && (
+        {canCreate && (
           <button type="button" className="sm primary" onClick={() => setCreating(true)}>
             <Icon name="plus" size={14} /> Tạo baseline
           </button>
@@ -108,7 +109,7 @@ export function BaselinesTab({ projectId, canManage, onOpenRun }: { projectId: n
           )
         ) : !items.length ? (
           <EmptyState icon="pin" title={suiteId ? "Bộ này chưa có baseline" : "Dự án chưa có baseline"}>
-            {canManage ? "Tạo baseline để chốt nội dung testcase của một bản phát hành (ví dụ “Release 2.4”)." : "Người có quyền Quản lý test tạo baseline."}
+            {canCreate ? "Tạo baseline để chốt nội dung testcase của một bản phát hành (ví dụ “Release 2.4”)." : "Người có quyền Quản lý test tạo baseline."}
           </EmptyState>
         ) : (
           <div className="table-wrap">
@@ -141,8 +142,9 @@ export function BaselinesTab({ projectId, canManage, onOpenRun }: { projectId: n
                     </td>
                     <td className="tc-row-actions bl-actions">
                       <IconButton icon="scale" label={`So sánh ${b.name}`} className="tip-left" onClick={() => setCompare({ a: b.id, b: "current" })} />
-                      {canManage && <IconButton icon="clipboardCheck" label={`Tạo test run từ ${b.name}`} className="tip-left" onClick={() => setRunFrom(b)} />}
-                      {canManage && <IconButton icon="remove" tone="danger" label={`Xoá baseline ${b.name}`} className="tip-left" onClick={() => setDeleting(b)} />}
+                      {b.can_edit && <IconButton icon="edit" label={`Sửa ${b.name}`} className="tip-left" onClick={() => setEditing(b)} />}
+                      {canRun && <IconButton icon="clipboardCheck" label={`Tạo test run từ ${b.name}`} className="tip-left" onClick={() => setRunFrom(b)} />}
+                      {b.can_delete && <IconButton icon="remove" tone="danger" label={`Xoá baseline ${b.name}`} className="tip-left" onClick={() => setDeleting(b)} />}
                     </td>
                   </tr>
                 ))}
@@ -166,10 +168,21 @@ export function BaselinesTab({ projectId, canManage, onOpenRun }: { projectId: n
           }}
         />
       )}
+      {editing && (
+        <EditBaselineModal
+          baseline={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(b) => {
+            setEditing(null);
+            setMessage(`Đã lưu baseline “${b.name}”.`);
+            void list.mutate();
+          }}
+        />
+      )}
       {open !== null && (
         <BaselineDrawer
           id={open}
-          canManage={canManage}
+          canRun={canRun}
           onClose={() => setOpen(null)}
           onCompare={(id) => setCompare({ a: id, b: "current" })}
           onRun={(b) => setRunFrom(b)}
@@ -205,6 +218,83 @@ export function BaselinesTab({ projectId, canManage, onOpenRun }: { projectId: n
         </ConfirmModal>
       )}
     </div>
+  );
+}
+
+/** What a baseline is called and tied to; the cases in it stay as they were. */
+function EditBaselineModal({ baseline, onClose, onSaved }: { baseline: Baseline; onClose: () => void; onSaved: (b: Baseline) => void }) {
+  const [name, setName] = useState(baseline.name);
+  const [description, setDescription] = useState(baseline.description ?? "");
+  const [milestone, setMilestone] = useState(baseline.milestone_id ? String(baseline.milestone_id) : "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const milestones = useApi<CaseMilestone[]>(`/testcases/milestones?business_project_id=${baseline.business_project_id}`);
+
+  const save = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(
+        await api.patch<Baseline>(`/testcases/baselines/${baseline.id}`, {
+          name: name.trim(),
+          description: description.trim() || null,
+          milestone_id: milestone ? Number(milestone) : null,
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Sửa baseline"
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <>
+          <button type="button" className="ghost" onClick={onClose} disabled={busy}>
+            Huỷ
+          </button>
+          <button type="submit" form="bl-edit-form" className="primary" disabled={busy || !name.trim()}>
+            {busy ? "Đang lưu…" : "Lưu"}
+          </button>
+        </>
+      }
+    >
+      {error && <Alert tone="error">{error}</Alert>}
+      <form
+        id="bl-edit-form"
+        className="adm-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <label className="adm-field">
+          <span className="small muted">Tên *</span>
+          <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} autoFocus />
+        </label>
+        <label className="adm-field">
+          <span className="small muted">Mô tả</span>
+          <textarea rows={2} maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} />
+        </label>
+        <label className="adm-field">
+          <span className="small muted">Milestone</span>
+          <select value={milestone} onChange={(e) => setMilestone(e.target.value)} disabled={!milestones.data}>
+            <option value="">Không gắn</option>
+            {(milestones.data ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.key} · {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="small muted">Nội dung testcase đã chụp không đổi. Muốn nội dung mới, tạo baseline khác.</p>
+      </form>
+    </Modal>
   );
 }
 
@@ -345,7 +435,7 @@ function CreateBaselineModal({
             )}
           </div>
         )}
-        <p className="small muted">Testcase “Lỗi thời” không vào baseline. Baseline không sửa được: chụp lại bằng một baseline mới.</p>
+        <p className="small muted">Testcase “Lỗi thời” không vào baseline. Nội dung đã chụp không sửa được: muốn chụp lại, tạo baseline mới.</p>
       </form>
     </Modal>
   );
@@ -353,14 +443,14 @@ function CreateBaselineModal({
 
 function BaselineDrawer({
   id,
-  canManage,
+  canRun,
   onClose,
   onCompare,
   onRun,
   onDelete,
 }: {
   id: number;
-  canManage: boolean;
+  canRun: boolean;
   onClose: () => void;
   onCompare: (id: number) => void;
   onRun: (b: Baseline) => void;
@@ -385,12 +475,12 @@ function BaselineDrawer({
             <button type="button" className="ghost sm" onClick={() => onCompare(b.id)}>
               <Icon name="scale" size={14} /> So sánh
             </button>
-            {canManage && (
+            {b.can_delete && (
               <button type="button" className="ghost sm" onClick={() => onDelete(b)}>
                 Xoá
               </button>
             )}
-            {canManage && (
+            {canRun && (
               <button type="button" className="sm primary ink" onClick={() => onRun(b)}>
                 <Icon name="clipboardCheck" size={14} /> Tạo test run
               </button>

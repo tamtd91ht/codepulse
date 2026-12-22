@@ -115,6 +115,7 @@ export function CasesTab({
   const canAi = holds(project, "tests.ai");
   const canImport = holds(project, "tests.import");
   const canSections = holds(project, "tests.sections");
+  const canSuites = holds(project, "tests.suites");
   const runs = useApi<RunList>(canAi ? `/testcases/ai?business_project_id=${project.id}` : null, {
     refreshInterval: (latest) => (latest?.runs.some((r) => AI_ACTIVE.includes(r.status)) ? 4000 : 0),
   });
@@ -308,8 +309,8 @@ export function CasesTab({
   const menu: { icon: IconName; label: string; danger?: boolean; run: () => void }[] = suite
     ? [
         ...(suite.total && project.can_manage ? [{ icon: "clipboardCheck" as const, label: "Tạo test run cho bộ", run: () => setTestRun({ suite_id: suite.id }) }] : []),
-        ...(suite.can_edit ? [{ icon: "edit" as const, label: "Đổi tên", run: () => setModal("rename") }] : []),
-        ...(suite.can_edit ? [{ icon: "link" as const, label: "Dự án dùng chung", run: () => setModal("share") }] : []),
+        ...(suite.can_edit_suite ? [{ icon: "edit" as const, label: "Đổi tên", run: () => setModal("rename") }] : []),
+        ...(suite.can_edit_suite ? [{ icon: "link" as const, label: "Dự án dùng chung", run: () => setModal("share") }] : []),
         ...(suite.can_edit && canImport && suite.source_url ? [{ icon: "sync" as const, label: "Nhập lại từ Google Sheet", run: () => setModal("import") }] : []),
         ...(suite.can_edit && canAi && suite.total ? [{ icon: "sparkle" as const, label: "Rà soát bằng AI", run: () => setModal("audit") }] : []),
         ...(suite.can_edit && canAi && suite.total ? [{ icon: "link" as const, label: "Gợi ý Jira / vùng code bằng AI", run: () => void suggestLinks(suite.id) }] : []),
@@ -327,7 +328,7 @@ export function CasesTab({
               },
             ]
           : []),
-        ...(suite.can_edit ? [{ icon: "folder" as const, label: suite.archived ? "Đưa trở lại" : "Lưu trữ", run: () => void archive(suite, !suite.archived) }] : []),
+        ...(suite.can_edit_suite ? [{ icon: "folder" as const, label: suite.archived ? "Đưa trở lại" : "Lưu trữ", run: () => void archive(suite, !suite.archived) }] : []),
         ...(suite.can_delete ? [{ icon: "remove" as const, label: "Xoá bộ", danger: true, run: () => setModal("delete") }] : []),
       ]
     : [];
@@ -423,14 +424,14 @@ export function CasesTab({
       <aside className="card tc-nav" aria-label="Bộ testcase">
         <div className="tc-nav-head">
           <strong>Bộ testcase</strong>
-          {(canEdit || canImport) && (
+          {(canSuites || canImport) && (
             <span className="tc-nav-actions">
               {canImport && (
                 <button className="icon-btn" aria-label="Nhập từ Google Sheet / Excel" data-tip="Nhập từ Google Sheet / Excel" onClick={() => setModal("import")}>
                   <Icon name="upload" size={16} />
                 </button>
               )}
-              {canEdit && (
+              {canSuites && (
                 <button className="icon-btn" aria-label="Thêm bộ testcase" data-tip="Thêm bộ testcase" onClick={() => setModal("suite")}>
                   <Icon name="plus" size={16} />
                 </button>
@@ -486,7 +487,8 @@ export function CasesTab({
             onSelect={setSectionId}
             canEdit={suite.can_edit && !suite.archived}
             canSections={suite.can_edit && canSections && !suite.archived}
-            canDelete={canDelete && !suite.archived}
+            canDelete={suite.can_delete_sections && !suite.archived}
+            canDeleteCases={suite.can_delete_cases}
             onChanged={() => refresh()}
             onMoveCases={moveCases}
             onCreateRun={project.can_manage ? (id) => setTestRun({ suite_id: suite.id, section_ids: [id] }) : undefined}

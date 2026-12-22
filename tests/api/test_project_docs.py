@@ -400,11 +400,12 @@ def test_new_document_for_several_projects_with_code_kinds_and_labels(
     assert labels["doc_types"].count("Biên bản họp") == 1
 
 
-def test_deleting_a_document_also_needs_docs_archive(
+def test_deleting_a_document_needs_docs_delete(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
     """2026-12-18: deleting cannot be undone, archiving can: DELETE /docs/{id} needs
-    docs.archive over the home dự án besides docs.edit."""
+    docs.delete (split off docs.archive, docs/specs/21 §18.3.8) over the home dự án besides
+    docs.edit."""
     from tests.api.test_permission_sets_api import give
 
     bp = world.project.business_project_id
@@ -417,6 +418,6 @@ def test_deleting_a_document_also_needs_docs_archive(
     seen = client.get(f"/api/v1/docs/{doc['id']}", headers=binh).json()
     assert seen["can_edit"] is True and seen["can_delete"] is False
     got = client.delete(f"/api/v1/docs/{doc['id']}", headers=binh)
-    assert got.status_code == 403 and "docs.archive" in got.json()["detail"]
-    give(db_session, world, world.binh, {"docs.archive": "all"})
+    assert got.status_code == 403 and "docs.delete" in got.json()["detail"]
+    give(db_session, world, world.binh, {"docs.delete": "all"})
     assert client.delete(f"/api/v1/docs/{doc['id']}", headers=binh).status_code == 204

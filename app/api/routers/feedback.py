@@ -130,6 +130,7 @@ class ItemOut(ItemRow):
     triage_note: str | None
     error: str | None
     can_edit: bool  # the author, while new
+    can_delete: bool = False  # the author, while new; feedback.delete, always
     can_manage: bool
     triaged_by: Person | None
     triaged_at: str | None
@@ -290,11 +291,18 @@ def _detail(session: Session, item: FeedbackItem, principal: Principal) -> ItemO
         triage_note=item.triage_note,
         error=item.error,
         can_edit=mine and item.status == "new",
+        can_delete=_may_delete(principal, item),
         can_manage=manage,
         triaged_by=people.get(item.triaged_by or 0),
         triaged_at=_iso(item.triaged_at),
         exported_at=_iso(item.exported_at),
     )
+
+
+def _may_delete(principal: Principal, item: FeedbackItem) -> bool:
+    """One's own while new; any one reads with feedback.delete (docs/specs/21 §18.3.8)."""
+    mine = item.author_id is not None and item.author_id == principal.user_id
+    return (mine and item.status == "new") or principal.can("feedback.delete")
 
 
 def _get(session: Session, item_id: int, principal: Principal) -> FeedbackItem:
@@ -747,8 +755,9 @@ def reanalyze_feedback(
 @router.delete("/feedback/{item_id}", status_code=204)
 def delete_feedback(item_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
     item = _get(session, item_id, principal)
-    manage = principal.can("feedback.manage")
-    if not manage and item.status != "new":
+    if not _may_delete(principal, item):
+        if item.author_id != principal.user_id:
+            raise HTTPException(403, "thiếu quyền xoá phản ánh (feedback.delete)")
         raise HTTPException(409, "phản ánh đã được xử lý; không xoá được nữa")
     audit(session, principal.user_id, "feedback.delete", f"feedback:{item.id}", title=item.title)
     session.delete(item)

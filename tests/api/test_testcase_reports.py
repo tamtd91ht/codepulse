@@ -909,7 +909,7 @@ def test_sending_a_report_needs_tests_export(
     drop(db_session, "tests.export")  # the built-in member set gives it to everyone
     s = _seed(db_session, world)
     hook = _hook(db_session, s.bp)
-    give(db_session, world, world.binh, {"tests.view": "flag", "tests.manage": "all"})
+    give(db_session, world, world.binh, {"tests.view": "flag", "tests.schedules": "all"})
     binh = as_user(world.binh)
     body = {
         "business_project_id": s.bp,

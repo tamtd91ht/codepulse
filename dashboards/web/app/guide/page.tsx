@@ -899,7 +899,7 @@ export default function GuidePage() {
         <ul>
           <li>
             Tab <strong>Baseline</strong>: người có quyền Quản lý chụp lại nội dung một bộ (hoặc vài thư mục) cho một bản phát hành, có thể gắn
-            milestone. Baseline không sửa được, chỉ tạo và xoá; testcase Lỗi thời không vào baseline.
+            milestone. Sau đó chỉ sửa được tên, mô tả và milestone, không sửa được nội dung đã chụp; testcase Lỗi thời không vào baseline.
           </li>
           <li>
             <strong>So sánh</strong> hai baseline cùng bộ, hoặc baseline với testcase hiện tại: thấy testcase thêm, bỏ, và trường nào đổi (trước / sau).

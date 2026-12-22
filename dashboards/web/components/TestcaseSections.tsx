@@ -75,6 +75,7 @@ export function SectionTree({
   canEdit,
   canSections = canEdit,
   canDelete = canEdit,
+  canDeleteCases = canDelete,
   onChanged,
   onMoveCases,
   onCreateRun,
@@ -91,6 +92,7 @@ export function SectionTree({
   canSections?: boolean;
   /** §15.9 tests.delete: a section with its cases. */
   canDelete?: boolean;
+  canDeleteCases?: boolean;
   onChanged: () => void | Promise<void>;
   onMoveCases: (ids: number[], sectionId: number | null) => void;
   onCreateRun?: (sectionId: number) => void;
@@ -199,7 +201,7 @@ export function SectionTree({
                     { icon: "folder" as const, label: "Chuyển vào thư mục…", run: () => setModal({ kind: "move", section: s }) },
                   ]
                 : []),
-              ...(canDelete ? [{ icon: "remove" as const, label: "Xoá thư mục", danger: true, run: () => setModal({ kind: "delete", section: s }) }] : []),
+              ...(canDelete && (canDeleteCases || !s.total) ? [{ icon: "remove" as const, label: "Xoá thư mục", danger: true, run: () => setModal({ kind: "delete", section: s }) }] : []),
             ];
             return (
               <li key={s.id} className="tc-sec-row" style={{ paddingLeft: `${Math.min(s.depth, 8) * 14}px` }} data-dragging={dragging === s.id ? "" : undefined} {...dropProps(s.id)}>

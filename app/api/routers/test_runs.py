@@ -111,6 +111,7 @@ class MilestoneOut(BaseModel):
     runs: int
     counts: Counts
     can_edit: bool
+    can_delete: bool = False
 
 
 class ConfigOut(BaseModel):
@@ -164,6 +165,7 @@ class SharedOut(BaseModel):
     used_by: int
     updated_at: str | None
     can_edit: bool
+    can_delete: bool = False
 
 
 class RegressionIn(BaseModel):
@@ -777,19 +779,25 @@ def _milestone_outs(
             runs=runs.get(m.id, 0),
             counts=_counts(counts.get(m.id)),
             can_edit=tc.may(principal, "tests.milestones", m.business_project_id),
+            can_delete=tc.may(principal, "tests.milestone_delete", m.business_project_id),
         )
         for m in items
     ]
 
 
 def _milestone_for(
-    session: Session, principal: Principal, milestone_id: int, *, edit: bool = False
+    session: Session,
+    principal: Principal,
+    milestone_id: int,
+    *,
+    edit: bool = False,
+    need: str = "tests.milestones",
 ) -> TestMilestone:
     m = session.get(TestMilestone, milestone_id)
     if m is None or not tc.may_view(principal, m.business_project_id):
         raise HTTPException(404, "milestone không tồn tại")
     if edit:
-        _edit(principal, m.business_project_id, "tests.milestones")
+        _edit(principal, m.business_project_id, need)
     return m
 
 
@@ -857,7 +865,7 @@ def update_milestone(
 
 @router.delete("/testcases/milestones/{milestone_id:int}", status_code=204)
 def delete_milestone(milestone_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
-    m = _milestone_for(session, principal, milestone_id, edit=True)
+    m = _milestone_for(session, principal, milestone_id, edit=True, need="tests.milestone_delete")
     audit(session, principal.user_id, "testmilestone.delete", f"test_milestone:{m.id}", name=m.name)
     session.delete(m)
     session.commit()
@@ -1043,19 +1051,25 @@ def _shared_outs(
             used_by=used.get(s.id, 0),
             updated_at=_iso(s.updated_at),
             can_edit=tc.may(principal, "tests.shared_steps", s.business_project_id),
+            can_delete=tc.may(principal, "tests.shared_step_delete", s.business_project_id),
         )
         for s in items
     ]
 
 
 def _shared_for(
-    session: Session, principal: Principal, shared_id: int, *, edit: bool = False
+    session: Session,
+    principal: Principal,
+    shared_id: int,
+    *,
+    edit: bool = False,
+    need: str = "tests.shared_steps",
 ) -> TestSharedStep:
     s = session.get(TestSharedStep, shared_id)
     if s is None or not tc.may_view(principal, s.business_project_id):
         raise HTTPException(404, "bước dùng chung không tồn tại")
     if edit:
-        tc.require(principal, "tests.shared_steps", s.business_project_id)
+        tc.require(principal, need, s.business_project_id)
     return s
 
 
@@ -1109,7 +1123,7 @@ def update_shared_step(
 
 @router.delete("/testcases/shared-steps/{shared_id:int}", status_code=204)
 def delete_shared_step(shared_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
-    s = _shared_for(session, principal, shared_id, edit=True)
+    s = _shared_for(session, principal, shared_id, edit=True, need="tests.shared_step_delete")
     used = session.scalar(
         select(func.count())
         .select_from(TestCase)
@@ -1709,7 +1723,10 @@ def _plan_outs(session: Session, principal: Principal, plans: list[TestPlan]) ->
             counts=_counts(counts.get(p.id)),
             runs=runs.get(p.id, 0),
             can_edit=tc.may_manage(principal, p.business_project_id),
-            can_delete=tc.may(principal, "tests.run_delete", p.business_project_id),
+            can_delete=tc.may(principal, "tests.plan_delete", p.business_project_id)
+            and (
+                not runs.get(p.id) or tc.may(principal, "tests.run_delete", p.business_project_id)
+            ),
         )
         for p in plans
     ]
@@ -1875,7 +1892,9 @@ def close_plan(plan_id: int, principal: CurrentPrincipal, session: SessionDep) -
 @busy_as_409(BUSY)
 def delete_plan(plan_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     short_lock_wait(session)
-    plan = _plan_for(session, principal, plan_id, edit=True, lock=True, need="tests.run_delete")
+    plan = _plan_for(session, principal, plan_id, edit=True, lock=True, need="tests.plan_delete")
+    if session.scalar(select(TestRun.id).where(TestRun.plan_id == plan.id).limit(1)):
+        _edit(principal, plan.business_project_id, "tests.run_delete")  # its runs go with it
     audit(session, principal.user_id, "testplan.delete", f"test_plan:{plan.id}", name=plan.name)
     session.delete(plan)
     session.commit()

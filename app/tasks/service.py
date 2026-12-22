@@ -199,6 +199,21 @@ def can_sprint(p: Principal, bp_id: int) -> bool:
     return can_manage_space(p, bp_id) or p.covers_project("tasks.sprint", bp_id)
 
 
+def can_delete_sprint(p: Principal, bp_id: int) -> bool:
+    """docs/specs/21 §18.3.8: tasks.sprint_delete, read as tasks.sprint is."""
+    if not can_view_space(p, bp_id):
+        return False
+    return can_manage_space(p, bp_id) or p.covers_project("tasks.sprint_delete", bp_id)
+
+
+def add_spent(session: Session, task: Task, minutes: int) -> None:
+    """The task's logged total moved by `minutes`, on a locked fresh read: two people logging or
+    correcting hours at once both count."""
+    session.flush()
+    session.refresh(task, with_for_update=True)
+    task.spent_min = max((task.spent_min or 0) + minutes, 0)
+
+
 def can_edit(p: Principal, task: Task) -> bool:
     return may(p, "edit", task)
 
@@ -234,7 +249,13 @@ def require_manage(p: Principal, bp_id: int) -> None:
 
 # docs/specs/21 §18: the dự án's setup, split off tasks.manage one part at a time. Each is held
 # over the dự án as tasks.manage is (covers_project), and tasks.manage no longer implies them.
-SPACE_RIGHTS = ("tasks.config", "tasks.versions", "tasks.automation", "tasks.import")
+SPACE_RIGHTS = (
+    "tasks.config",
+    "tasks.versions",
+    "tasks.version_delete",
+    "tasks.automation",
+    "tasks.import",
+)
 
 
 def may_space(p: Principal, key: str, bp_id: int) -> bool:
@@ -250,7 +271,8 @@ def require_space(p: Principal, key: str, bp_id: int) -> None:
 
 
 def space_rights(p: Principal, bp_id: int) -> list[str]:
-    return [k for k in SPACE_RIGHTS if may_space(p, k, bp_id)]
+    held = [k for k in SPACE_RIGHTS if may_space(p, k, bp_id)]
+    return [*held, "tasks.sprint_delete"] if can_delete_sprint(p, bp_id) else held
 
 
 # -- spaces ---------------------------------------------------------------------------------------

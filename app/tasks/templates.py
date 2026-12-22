@@ -342,8 +342,9 @@ def summary(
 
 
 def may_delete(row: TaskSpaceTemplate, user_id: int, any_template: bool, own: bool) -> bool:
-    """A saved template: anyone's with tasks.templates (`any_template`); one's own while one
-    still holds tasks.config (`own`: saving needs it, docs/specs/21 §18.3.1). Built-ins never."""
+    """Change or delete a saved template: anyone's with tasks.templates (`any_template`); one's
+    own while one still holds tasks.config (`own`: saving needs it, docs/specs/21 §18.3.1).
+    Built-ins never."""
     if row.builtin:
         return False
     return any_template or (own and row.created_by == user_id)
@@ -390,17 +391,33 @@ def _slug(name: str) -> str:
     return (re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-") or "mau")[:32]
 
 
+def _free_name(session: Session, name: str, but: int | None = None) -> None:
+    clash = session.scalar(
+        select(TaskSpaceTemplate.id).where(
+            func.lower(TaskSpaceTemplate.name) == name.lower(), TaskSpaceTemplate.id != (but or 0)
+        )
+    )
+    if clash is not None or name.lower() in {t.name.lower() for t in TEMPLATES.values()}:
+        raise HTTPException(409, f"đã có mẫu tên {name}")
+
+
+def rename(session: Session, row: TaskSpaceTemplate, name: str, description: str | None) -> None:
+    """Its name and description; the setup it holds is saved again from a dự án. The key stays."""
+    name = name.strip()[:80]
+    if not name:
+        raise HTTPException(422, "tên mẫu trống")
+    _free_name(session, name, row.id)
+    row.name, row.description = name, (description or "").strip()[:500] or None
+    session.flush()
+
+
 def save(
     session: Session, space: TaskSpace, name: str, description: str | None, user_id: int
 ) -> TaskSpaceTemplate:
     name = name.strip()[:80]
     if not name:
         raise HTTPException(422, "tên mẫu trống")
-    clash = session.scalar(
-        select(TaskSpaceTemplate.id).where(func.lower(TaskSpaceTemplate.name) == name.lower())
-    )
-    if clash is not None or name.lower() in {t.name.lower() for t in TEMPLATES.values()}:
-        raise HTTPException(409, f"đã có mẫu tên {name}")
+    _free_name(session, name)
     base = _slug(name)
     taken = set(TEMPLATES) | set(
         session.scalars(select(TaskSpaceTemplate.key).where(TaskSpaceTemplate.key.like(f"{base}%")))

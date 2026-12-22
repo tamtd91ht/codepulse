@@ -446,6 +446,44 @@ def add_item(
     return _out(session, principal.user_id, user, role, start, pack, live)
 
 
+@router.patch("/evidence/{user_id}/{period}/items/{item_id}")
+def update_item(
+    user_id: int,
+    period: str,
+    item_id: int,
+    body: ItemIn,
+    principal: EvidenceViewer,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> dict[str, Any]:
+    user, role = _person(session, principal, user_id, settings)
+    start = _period(period, settings)
+    pack = _stored(session, user.id, start, lock=True)
+    item = session.get(EvidenceItem, item_id)
+    if pack is None or item is None or item.pack_id != pack.id:
+        raise HTTPException(404, "evidence item not found")
+    if item.added_by != principal.user_id or not _can(role, pack.status)["add_item"]:
+        raise HTTPException(409, "only who added it, while the pack is open to them")
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(422, "title is required")
+    item.kind, item.title = body.kind, title
+    item.ref = (body.ref or "").strip() or None
+    item.note = (body.note or "").strip() or None
+    audit(
+        session,
+        principal.user_id,
+        "evidence.item_update",
+        f"user:{user.id}",
+        period=str(start),
+        item_id=item.id,
+        kind=item.kind,
+    )
+    session.commit()
+    live = _build(session, user.id, start, settings) if pack.status == "draft" else None
+    return _out(session, principal.user_id, user, role, start, pack, live)
+
+
 @router.delete("/evidence/{user_id}/{period}/items/{item_id}")
 def delete_item(
     user_id: int,

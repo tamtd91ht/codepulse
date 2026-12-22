@@ -13584,6 +13584,13 @@ button.tr-chip[aria-pressed="true"]:hover:not(:disabled) {
   .tc-schedule-form .filter {
     flex: 1 1 140px;
   }
+  .tc-report-filters .filter:has(> .segmented) {
+    flex: 1 1 100%;
+  }
+  .tc-report-filters .segmented {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
   .tc-report-filters .filter select,
   .tc-report-filters .filter input,
   .tc-schedule-form .filter select,
@@ -16969,7 +16976,9 @@ a.icon-btn {
   position: relative;
   display: grid;
 }
-.tp-saved .tp-delete {
+.tp-saved .tp-tools {
+  display: flex;
+  gap: 2px;
   position: absolute;
   top: 8px;
   right: 8px;

@@ -90,8 +90,21 @@ def save_template(
     return tpl.summary(row.key, row.name, row.description, row.payload, row=row, can_delete=True)
 
 
-@router.delete("/tasks/templates/{template_id}", status_code=204)
-def delete_template(template_id: int, principal: Viewer, session: SessionDep) -> None:
+@router.patch("/tasks/templates/{template_id}")
+def update_template(
+    template_id: int, body: SaveIn, principal: Viewer, session: SessionDep
+) -> dict[str, Any]:
+    row = _own_template(session, principal, template_id)
+    tpl.rename(session, row, body.name, body.description)
+    audit(
+        session, principal.user_id, "task.template.update", f"task_template:{row.id}", key=row.key
+    )
+    session.commit()
+    return tpl.summary(row.key, row.name, row.description, row.payload, row=row, can_delete=True)
+
+
+def _own_template(session: Session, principal: Principal, template_id: int) -> TaskSpaceTemplate:
+    """A saved template this person may change or delete."""
     row = session.get(TaskSpaceTemplate, template_id)
     if row is None or row.builtin:
         raise HTTPException(404, "không thấy mẫu")
@@ -102,8 +115,14 @@ def delete_template(template_id: int, principal: Viewer, session: SessionDep) ->
             403,
             "chỉ người tạo mẫu (còn quyền cấu hình Task, tasks.config) hoặc người có quyền"
             " quản lý thư viện mẫu"
-            " xoá được",
+            " sửa, xoá được",
         )
+    return row
+
+
+@router.delete("/tasks/templates/{template_id}", status_code=204)
+def delete_template(template_id: int, principal: Viewer, session: SessionDep) -> None:
+    row = _own_template(session, principal, template_id)
     audit(
         session, principal.user_id, "task.template.delete", f"task_template:{row.id}", key=row.key
     )

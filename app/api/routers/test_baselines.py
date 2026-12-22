@@ -1,8 +1,9 @@
 """Baselines: suites frozen at a release, compare, runs from a baseline (docs/specs/30 §15.13,
 §15.16, G9).
 
-Who: `tests.view` on the baseline's dự án reads and compares; `tests.manage` on it creates and
-deletes. A run is made from a baseline with POST /testcases/runs `baseline_id` (test_runs.py).
+Who: `tests.view` on the baseline's dự án reads and compares; `tests.baselines` on it creates and
+renames, `tests.baseline_delete` deletes (docs/specs/21 §18.3.8). A run is made from a baseline
+with POST /testcases/runs `baseline_id` (test_runs.py).
 """
 
 from typing import Annotated, Any
@@ -36,6 +37,14 @@ class BaselineIn(BaseModel):
     section_ids: list[int] = Field(default_factory=list, max_length=500)
 
 
+class BaselinePatch(BaseModel):
+    """What it is called and tied to; the cases in it never change."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX)
+    description: str | None = Field(default=None, max_length=DESC_MAX)
+    milestone_id: int | None = None
+
+
 class BaselineOut(BaseModel):
     id: int
     business_project_id: int
@@ -50,6 +59,7 @@ class BaselineOut(BaseModel):
     created_by_name: str | None
     created_at: str | None
     can_edit: bool = False
+    can_delete: bool = False
 
 
 class BaselineCaseOut(BaseModel):
@@ -121,20 +131,21 @@ def _outs(session: Session, principal: Principal, items: list[TestBaseline]) -> 
             created_by=b.created_by,
             created_by_name=people[b.created_by].name if b.created_by in people else None,
             created_at=_iso(b.created_at),
-            can_edit=tc.may_manage(principal, b.business_project_id),
+            can_edit=tc.may(principal, "tests.baselines", b.business_project_id),
+            can_delete=tc.may(principal, "tests.baseline_delete", b.business_project_id),
         )
         for b in items
     ]
 
 
 def _baseline_for(
-    session: Session, principal: Principal, baseline_id: int, *, manage: bool = False
+    session: Session, principal: Principal, baseline_id: int, *, need: str | None = None
 ) -> TestBaseline:
     baseline = session.get(TestBaseline, baseline_id)
     if baseline is None or not tc.may_view(principal, baseline.business_project_id):
         raise HTTPException(404, NOT_FOUND)
-    if manage and not tc.may_manage(principal, baseline.business_project_id):
-        raise HTTPException(403, "bạn không có quyền quản lý baseline của dự án này")
+    if need is not None:
+        tc.require(principal, need, baseline.business_project_id)
     return baseline
 
 
@@ -155,21 +166,29 @@ def list_baselines(
     return _outs(session, principal, items)
 
 
+def _name(value: str) -> str:
+    name = rs.line(value)
+    if not name:
+        raise HTTPException(422, "tên không được trống")
+    return name
+
+
+def _milestone(session: Session, bp_id: int, milestone_id: int | None) -> int | None:
+    if milestone_id is not None:
+        m = session.get(TestMilestone, milestone_id)
+        if m is None or m.business_project_id != bp_id:
+            raise HTTPException(422, "milestone không tồn tại")
+    return milestone_id
+
+
 @router.post("/testcases/baselines", response_model=BaselineDetail, status_code=201)
 def create_baseline(
     body: BaselineIn, principal: CurrentPrincipal, session: SessionDep
 ) -> BaselineDetail:
     suite = tc.suite_for(session, principal, body.suite_id)
-    if not tc.may_manage(principal, suite.business_project_id):
-        raise HTTPException(403, "bạn không có quyền quản lý baseline của dự án này")
-    name = rs.line(body.name)
-    if not name:
-        raise HTTPException(422, "tên không được trống")
-    milestone_id = body.milestone_id
-    if milestone_id is not None:
-        m = session.get(TestMilestone, milestone_id)
-        if m is None or m.business_project_id != suite.business_project_id:
-            raise HTTPException(422, "milestone không tồn tại")
+    tc.require(principal, "tests.baselines", suite.business_project_id)
+    name = _name(body.name)
+    milestone_id = _milestone(session, suite.business_project_id, body.milestone_id)
     baseline = bl.create(
         session,
         suite,
@@ -191,6 +210,30 @@ def create_baseline(
     )
     session.commit()
     return _detail(session, principal, baseline)
+
+
+@router.patch("/testcases/baselines/{baseline_id:int}", response_model=BaselineOut)
+def update_baseline(
+    baseline_id: int, body: BaselinePatch, principal: CurrentPrincipal, session: SessionDep
+) -> BaselineOut:
+    b = _baseline_for(session, principal, baseline_id, need="tests.baselines")
+    given = body.model_fields_set
+    if body.name is not None:
+        b.name = _name(body.name)
+    if "description" in given:
+        b.description = rs.text(body.description)
+    if "milestone_id" in given:
+        b.milestone_id = _milestone(session, b.business_project_id, body.milestone_id)
+    audit(
+        session,
+        principal.user_id,
+        "baseline.update",
+        f"baseline:{b.id}",
+        business_project_id=b.business_project_id,
+        name=b.name,
+    )
+    session.commit()
+    return _outs(session, principal, [b])[0]
 
 
 def _detail(session: Session, principal: Principal, baseline: TestBaseline) -> BaselineDetail:
@@ -249,7 +292,7 @@ def get_baseline(
 @router.delete("/testcases/baselines/{baseline_id:int}", status_code=204)
 def delete_baseline(baseline_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     """Runs made from it keep their content (their tests hold their own snapshot)."""
-    baseline = _baseline_for(session, principal, baseline_id, manage=True)
+    baseline = _baseline_for(session, principal, baseline_id, need="tests.baseline_delete")
     audit(
         session,
         principal.user_id,

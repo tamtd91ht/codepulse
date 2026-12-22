@@ -216,6 +216,12 @@ class WorklogIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class WorklogPatch(BaseModel):
+    minutes: int | None = Field(default=None, gt=0, le=24 * 60 * 7)
+    day: date | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
 class GitIn(BaseModel):
     kind: Literal["commit", "mr"]
     sha: str | None = Field(default=None, min_length=4, max_length=64)
@@ -856,8 +862,8 @@ def _may_touch_comment(principal: Principal, task: Task, row: TaskComment) -> bo
     return (own and ts.may(principal, "comment", task)) or ts.may(principal, "moderate", task)
 
 
-def _may_drop_worklog(principal: Principal, task: Task, row: TaskWorklog) -> bool:
-    """Delete a worklog: its own author while they still may log time on the task, or a
+def _may_change_worklog(principal: Principal, task: Task, row: TaskWorklog) -> bool:
+    """Change or delete a worklog: its own author while they still may log time on the task, or a
     holder of tasks.moderate."""
     own = row.user_id is not None and row.user_id == principal.user_id
     return (own and ts.may(principal, "worklog", task)) or ts.may(principal, "moderate", task)
@@ -992,7 +998,9 @@ def update_sprint(
 
 @router.delete("/tasks/sprints/{sprint_id}", status_code=204)
 def delete_sprint(sprint_id: int, principal: Viewer, session: SessionDep) -> None:
-    sprint = _sprint(session, principal, sprint_id)
+    sprint = _sprint(session, principal, sprint_id, manage=False)
+    if not ts.can_delete_sprint(principal, sprint.business_project_id):
+        raise HTTPException(403, "cần quyền xoá sprint (tasks.sprint_delete) ở dự án này")
     if sprint.state != "planned":
         raise HTTPException(409, "chỉ xoá được sprint chưa bắt đầu")
     session.execute(update(Task).where(Task.sprint_id == sprint.id).values(sprint_id=None))
@@ -1252,7 +1260,7 @@ def update_version(
 @router.delete("/tasks/versions/{version_id}", status_code=204)
 def delete_version(version_id: int, principal: Viewer, session: SessionDep) -> None:
     v = _version(session, principal, version_id)
-    ts.require_space(principal, "tasks.versions", v.business_project_id)
+    ts.require_space(principal, "tasks.version_delete", v.business_project_id)
     session.delete(v)
     session.commit()
 
@@ -1486,7 +1494,7 @@ def detail(session: Session, principal: Principal, task: Task) -> dict[str, Any]
                 "day": w.day.isoformat(),
                 "note": w.note,
                 "via": w.via,
-                "can_delete": _may_drop_worklog(principal, task, w),
+                "can_delete": _may_change_worklog(principal, task, w),
             }
             for w in worklogs
         ],
@@ -1797,8 +1805,34 @@ def add_worklog(
         note=body.note,
     )
     session.add(row)
-    task.spent_min = (task.spent_min or 0) + body.minutes
+    ts.add_spent(session, task, body.minutes)
     ts.log(session, task, principal.user_id, "worklog", None, f"{body.minutes} phút")
+    session.commit()
+    return {"id": row.id, "spent_min": task.spent_min}
+
+
+@router.patch("/tasks/{key}/worklogs/{worklog_id}")
+def update_worklog(
+    key: str, worklog_id: int, body: WorklogPatch, principal: Viewer, session: SessionDep
+) -> dict[str, Any]:
+    task = ts.task_or_404(session, principal, key)
+    session.refresh(task, with_for_update=True)  # before the row: its total follows the change
+    row = session.get(TaskWorklog, worklog_id)
+    if row is None or row.task_id != task.id:
+        raise HTTPException(404, "không thấy giờ làm")
+    if not _may_change_worklog(principal, task, row):
+        raise HTTPException(403, "chỉ người ghi (hoặc người có quyền kiểm duyệt) sửa được")
+    before = (row.minutes, row.day, row.note)
+    if body.minutes is not None:
+        ts.add_spent(session, task, body.minutes - row.minutes)
+        row.minutes = body.minutes
+    if body.day is not None:
+        row.day = body.day
+    if "note" in body.model_fields_set:
+        row.note = (body.note or "").strip() or None
+    if (row.minutes, row.day, row.note) != before:
+        old = f"{before[0]} phút"
+        ts.log(session, task, principal.user_id, "worklog", old, f"{row.minutes} phút")
     session.commit()
     return {"id": row.id, "spent_min": task.spent_min}
 
@@ -1806,12 +1840,13 @@ def add_worklog(
 @router.delete("/tasks/{key}/worklogs/{worklog_id}", status_code=204)
 def delete_worklog(key: str, worklog_id: int, principal: Viewer, session: SessionDep) -> None:
     task = ts.task_or_404(session, principal, key)
+    session.refresh(task, with_for_update=True)
     row = session.get(TaskWorklog, worklog_id)
     if row is None or row.task_id != task.id:
         raise HTTPException(404, "không thấy giờ làm")
-    if not _may_drop_worklog(principal, task, row):
+    if not _may_change_worklog(principal, task, row):
         raise HTTPException(403, "chỉ người ghi (hoặc người có quyền kiểm duyệt) xoá được")
-    task.spent_min = max((task.spent_min or 0) - row.minutes, 0)
+    ts.add_spent(session, task, -row.minutes)
     session.delete(row)
     session.commit()
 

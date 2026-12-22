@@ -184,7 +184,7 @@ def log_work_work(
             via="mcp",
         )
     )
-    task.spent_min = (task.spent_min or 0) + minutes
+    ts.add_spent(session, task, minutes)
     ts.log(session, task, caller.user_id, "worklog", None, f"{minutes} phút", "mcp")
     return (
         f"Đã ghi {minutes} phút cho {task.key} (tổng {task.spent_min} phút).",

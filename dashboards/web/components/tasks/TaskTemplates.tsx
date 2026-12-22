@@ -68,11 +68,13 @@ export function TemplatePicker({
   templates,
   value,
   onChange,
+  onEdit,
   onDelete,
 }: {
   templates: TaskSpaceTemplate[];
   value: string;
   onChange: (key: string) => void;
+  onEdit?: (t: TaskSpaceTemplate) => void;
   onDelete?: (t: TaskSpaceTemplate) => void;
 }) {
   const builtin = templates.filter((t) => t.builtin);
@@ -91,8 +93,11 @@ export function TemplatePicker({
           {saved.map((t) => (
             <div key={t.key} className="tp-saved">
               <TemplateCard t={t} name="tt-template" selected={value === t.key} onPick={() => onChange(t.key)} />
-              {onDelete && t.can_delete && (
-                <IconButton icon="remove" label={`Xoá mẫu ${t.name}`} tone="danger" className="tp-delete" onClick={() => onDelete(t)} />
+              {t.can_delete && (onEdit || onDelete) && (
+                <span className="tp-tools">
+                  {onEdit && <IconButton icon="edit" label={`Sửa mẫu ${t.name}`} onClick={() => onEdit(t)} />}
+                  {onDelete && <IconButton icon="remove" label={`Xoá mẫu ${t.name}`} tone="danger" onClick={() => onDelete(t)} />}
+                </span>
               )}
             </div>
           ))}
@@ -168,6 +173,20 @@ export function ApplyTemplateModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<TaskTemplateApplied | null>(null);
+  const [editing, setEditing] = useState<{ id: number; name: string; description: string } | null>(null);
+  async function saveEdit() {
+    if (!editing?.name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/tasks/templates/${editing.id}`, { name: editing.name.trim(), description: editing.description.trim() || null });
+      setEditing(null);
+      await templates.mutate();
+    } catch (e) {
+      setError(errorText(e));
+    }
+    setBusy(false);
+  }
   async function apply() {
     setBusy(true);
     setError(null);
@@ -203,6 +222,15 @@ export function ApplyTemplateModal({
           <button type="button" className="primary" onClick={close}>
             Xong
           </button>
+        ) : editing ? (
+          <>
+            <button type="button" className="ghost" disabled={busy} onClick={() => setEditing(null)}>
+              Quay lại
+            </button>
+            <button type="submit" form="tp-edit-form" className="primary" disabled={busy || !editing.name.trim()}>
+              {busy ? "Đang lưu…" : "Lưu mẫu"}
+            </button>
+          </>
         ) : (
           <>
             <button type="button" className="ghost" disabled={busy} onClick={onClose}>
@@ -242,6 +270,25 @@ export function ApplyTemplateModal({
             </>
           )}
         </div>
+      ) : editing ? (
+        <form
+          id="tp-edit-form"
+          className="adm-form tk-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveEdit();
+          }}
+        >
+          <label className="rq-field">
+            <span className="rq-label">Tên mẫu</span>
+            <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} maxLength={80} autoFocus />
+          </label>
+          <label className="rq-field">
+            <span className="rq-label">Mô tả (tuỳ chọn)</span>
+            <textarea value={editing.description} onChange={(e) => setEditing({ ...editing, description: e.target.value })} maxLength={500} rows={3} />
+          </label>
+          <p className="small muted tp-note">Trạng thái và luật trong mẫu không đổi. Muốn đổi, lưu một mẫu mới từ dự án.</p>
+        </form>
       ) : (
         <>
           <p className="small muted tp-note">
@@ -251,7 +298,7 @@ export function ApplyTemplateModal({
           {!templates.data ? (
             <Loading error={templates.error} rows={3} />
           ) : (
-            <TemplatePicker templates={templates.data} value={key} onChange={setKey} onDelete={(t) => void remove(t)} />
+            <TemplatePicker templates={templates.data} value={key} onChange={setKey} onEdit={(t) => t.id != null && setEditing({ id: t.id, name: t.name, description: t.description ?? "" })} onDelete={(t) => void remove(t)} />
           )}
         </>
       )}

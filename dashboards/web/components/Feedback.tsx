@@ -330,7 +330,7 @@ export function FeedbackView({
             />
           )}
           {item.can_edit && <IconButton icon="edit" label="Sửa nội dung" disabled={busy} onClick={() => setEditing(true)} />}
-          {(item.can_edit || item.can_manage) && (
+          {item.can_delete && (
             <IconButton icon="remove" label="Xoá phản ánh" tone="danger" disabled={busy} onClick={() => setConfirmDelete(true)} />
           )}
         </span>

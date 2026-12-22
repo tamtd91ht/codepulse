@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.security import Principal
+from app.docs import service as docs
 from app.models import BusinessProject, ProjectGrant, Task, User
 from app.permissions.catalog import BY_KEY, FLAG, PROJECT_TEAM_KEYS, Permission
 from app.tasks import service as tasks
@@ -139,6 +140,8 @@ def _project_reason(session: Session, p: Principal, key: str, bp_id: int, allowe
         return f"Bạn giữ tasks.manage ở dự án {name}: gồm mọi quyền Task ở đó."
     if key.startswith("tests.") and not p.can("tests.view"):
         return "Bạn thiếu tests.view nên không vào được Testcase của dự án nào."
+    if key == "docs.delete" and not allowed and p.covers_project(key, bp_id):
+        return f"Xoá tài liệu cần thêm docs.edit ở dự án {name}, bạn chưa có."
     if p.holds_in(key, bp_id):
         return f"Một bộ quyền riêng của dự án {name} cho bạn {key} ở cả dự án đó."
     if scope == "all":
@@ -218,6 +221,10 @@ def _project_allowed(p: Principal, key: str, bp_id: int) -> bool:
         return tasks.may_space(p, key, bp_id)
     if key == "tasks.sprint":
         return tasks.can_sprint(p, bp_id)
+    if key == "tasks.sprint_delete":
+        return tasks.can_delete_sprint(p, bp_id)
+    if key == "docs.delete":  # with docs.edit (docs/specs/29 §15)
+        return docs.may_edit(p, bp_id) and docs.may(p, key, bp_id)
     if key == "tasks.view":
         return tasks.can_view_space(p, bp_id)
     if key == "tasks.create":

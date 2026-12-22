@@ -147,6 +147,12 @@ def test_evidence_items(
     ).json()
     lead_item = by_lead["items"][-1]
     assert lead_item["added_by_name"] == "Lead" and lead_item["mine"]
+    fixed = {"kind": "design", "title": "Đề xuất cache Redis", "note": "RFC 12"}
+    url = f"{path(world)}/items/{lead_item['id']}"
+    assert client.patch(url, headers=me, json=fixed).status_code == 409
+    saved = client.patch(url, headers=lead, json=fixed).json()["items"][-1]
+    assert (saved["title"], saved["note"]) == ("Đề xuất cache Redis", "RFC 12")
+    assert client.patch(url, headers=lead, json={**fixed, "title": " "}).status_code == 422
     assert client.delete(f"{path(world)}/items/{lead_item['id']}", headers=me).status_code == 409
     assert client.delete(f"{path(world)}/items/{lead_item['id']}", headers=lead).status_code == 200
     assert len(db_session.scalars(select(EvidenceItem)).all()) == 1

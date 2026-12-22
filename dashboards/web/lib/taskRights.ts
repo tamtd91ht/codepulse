@@ -1,7 +1,7 @@
 import type { TaskSpace } from "@/lib/types";
 
 /** docs/specs/21 §18: the parts of a dự án's Task setup, split off tasks.manage. */
-export type TaskSpaceRight = "tasks.config" | "tasks.versions" | "tasks.automation" | "tasks.import";
+export type TaskSpaceRight = "tasks.config" | "tasks.versions" | "tasks.version_delete" | "tasks.sprint_delete" | "tasks.automation" | "tasks.import";
 
 /** Holds `key` over this dự án (the server's `rights`; an older server: tasks.manage). */
 export function spaceCan(space: TaskSpace | undefined | null, key: TaskSpaceRight): boolean {

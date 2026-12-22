@@ -16,6 +16,7 @@ import { Alert, Drawer, Loading, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
 import {
+  holds,
   CASE_TYPES,
   type CaseDetail,
   type CaseMilestone,
@@ -1225,7 +1226,7 @@ export function ShareModal({ suite, projects, onClose, onSaved }: { suite: Suite
                 <input
                   type="checkbox"
                   checked={chosen.has(p.id)}
-                  disabled={!p.can_edit && !chosen.has(p.id)}
+                  disabled={!holds(p, "tests.suites") && !chosen.has(p.id)}
                   onChange={(e) => {
                     const next = new Set(chosen);
                     if (e.target.checked) next.add(p.id);
@@ -1234,7 +1235,7 @@ export function ShareModal({ suite, projects, onClose, onSaved }: { suite: Suite
                   }}
                 />
                 {p.name}
-                {!p.can_edit && <span className="small muted"> (không có quyền sửa)</span>}
+                {!holds(p, "tests.suites") && <span className="small muted"> (không có quyền sửa bộ)</span>}
               </label>
             </li>
           ))}

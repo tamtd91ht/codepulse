@@ -2773,7 +2773,8 @@ export interface TaskWorklog {
   day: string | null;
   note: string | null;
   via: TaskVia;
-  /** One's own row while holding tasks.worklog on the task, or tasks.moderate (docs/specs/21 §17). */
+  /** One's own row while holding tasks.worklog on the task, or tasks.moderate (docs/specs/21 §17):
+   * change or delete it. */
   can_delete?: boolean;
 }
 

@@ -813,7 +813,7 @@ Hàng loạt (`app/api/routers/test_bulk.py`, `app/testcases/bulk.py`):
 
 - Bảng `test_baselines` (bộ, tên, mô tả, milestone?, người tạo, số case) và `test_baseline_cases`
   (case_id (null nếu case đã xoá), mã, đường dẫn thư mục, `snapshot` đầy đủ: nội dung đã mở bước dùng
-  chung, tham số, trường tuỳ biến, vị trí). Baseline không sửa được, chỉ tạo / xoá.
+  chung, tham số, trường tuỳ biến, vị trí). Nội dung đã chụp không sửa được; tên, mô tả, milestone sửa được (21 §18.3.8).
 - `POST /testcases/baselines` `{suite_id, name, description?, milestone_id?, section_ids?}`
   (`tests.manage`; case `obsolete` không vào); `GET /testcases/baselines?business_project_id=&suite_id=`;
   `GET /testcases/baselines/{id}` (kèm case); `DELETE /testcases/baselines/{id}` (`tests.manage`; run

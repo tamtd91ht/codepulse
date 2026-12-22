@@ -708,7 +708,8 @@ class TestBulkOp(Base):
 
 
 class TestBaseline(Base):
-    """A suite frozen at a release (docs/specs/30 §15.13, G9): never edited, made or deleted."""
+    """A suite frozen at a release (docs/specs/30 §15.13, G9): its cases never change;
+    only its name, description and milestone do."""
 
     __tablename__ = "test_baselines"
     __test__ = False

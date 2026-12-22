@@ -232,7 +232,7 @@ def smart_commit(
                 via="smart_commit",
             )
         )
-        task.spent_min = (task.spent_min or 0) + commands.minutes
+        service.add_spent(session, task, commands.minutes)
         service.log(
             session, task, author_id, "worklog", None, f"{commands.minutes} phút", "smart_commit"
         )

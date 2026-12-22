@@ -198,9 +198,9 @@ def may_archive_doc(session: Session, principal: Principal, doc: ProjectDocument
 
 def may_delete_doc(principal: Principal, doc: ProjectDocument) -> bool:
     """Only its home deletes it; a dự án it is shared with drops the link instead. Deleting is
-    more than archiving (it cannot be undone): docs.edit and docs.archive there, both."""
+    more than archiving (it cannot be undone): docs.edit and docs.delete there, both."""
     bp_id = doc.business_project_id
-    return may_edit(principal, bp_id) and may_archive(principal, bp_id)
+    return may_edit(principal, bp_id) and may(principal, "docs.delete", bp_id)
 
 
 def document_for(

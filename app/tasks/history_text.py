@@ -43,6 +43,10 @@ def describe(field: str, old: str | None, new: str | None) -> tuple[str, str]:
     if field == "comment":
         return "comment", "bình luận" + (" (smart commit)" if new == "(smart commit)" else "")
     if field == "worklog":
+        if old:  # corrected (docs/specs/21 §18.3.8); the same time: its day or note
+            return "worklog", f"sửa giờ làm: {old} → {_v(new)}" if old != new else (
+                f"sửa ngày hoặc ghi chú của {old} giờ làm"
+            )
         return "worklog", f"ghi giờ {_v(new)}"
     if field == "attachment":
         if new and not old:

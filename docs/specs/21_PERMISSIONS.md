@@ -595,7 +595,7 @@ của dự án mà vẫn bị chặn. Frontend cũng còn ẩn / hiện menu và
 |---|---|---|---|
 | `dpi.peer` | Gửi phản hồi đồng nghiệp (DPI) | flag | Thành viên (trước đây ai cũng gửi được) |
 | `report.mcp_calls` (nhạy cảm) | Nhật ký gọi tool MCP của mọi người | flag | — (chỉ admin như trước) |
-| `tasks.templates` | Xoá mẫu Task đã lưu của người khác | flag | — |
+| `tasks.templates` | Sửa, xoá mẫu Task đã lưu của người khác | flag | — |
 | `admin.access` (nhạy cảm) | Token và phiên đăng nhập của người khác: xem, thu hồi, buộc đăng xuất | flag | — |
 | `admin.system` (nhạy cảm) | Hệ thống: transaction DB đang mở, truy vấn chậm (có nội dung câu truy vấn) | flag | — |
 | `usage.view` | Thống kê sử dụng (ẩn danh) | flag | — |
@@ -736,7 +736,7 @@ module một commit: liệt kê endpoint ghi, tách quyền gộp việc rủi r
 | `tasks.automation` | Cài đặt › Quy tắc tự động: lưu, chạy thử |
 | `tasks.import` | Cài đặt › Nhập từ Jira, Chuyển khỏi Jira (ngừng dùng Jira, danh sách kiểm, dữ liệu demo để tập huấn); "Bật quy tắc gợi ý" ở đó cần thêm `tasks.automation` |
 
-Xoá mẫu Task mình đã lưu cần `tasks.config` (như lưu mẫu); `tasks.templates` xoá mẫu của mọi người.
+Sửa, xoá mẫu Task mình đã lưu cần `tasks.config` (như lưu mẫu); `tasks.templates` sửa, xoá mẫu của mọi người.
 `tasks.manage` giữ: mọi quyền trên task của dự án (sửa, giao, chuyển, xoá, nội dung của người khác),
 sprint, gỡ liên kết git tự động, xoá hàng loạt, "Tình trạng bật Task". Danh sách dự án trả `rights` (các
 quyền trên đang giữ ở dự án đó); tab ⚙ Cài đặt hiện khi có ít nhất một trong `config`, `automation`,
@@ -841,6 +841,41 @@ Hồ sơ trả `can.return` / `can.review` / `can.share` theo `evidence.close`, 
 - Chuyển nguồn vào module / chức năng **chưa có** cần thêm `docstudio.node_add`.
 - `docstudio.doc_delete` và `docstudio.comment_moderate` tách từ quyền đã được tách trước đó, nên
   `SPLIT_FROM` giờ là một chuỗi (`split_root`).
+
+#### 18.3.8 Mọi module: xoá tách khỏi thêm / sửa (người dùng 2026-12-22, migration `c4a7e19d52f8`)
+
+> Người dùng: "làm cho các mục khác theo bạn đề xuất" (cùng luật với §18.3.7).
+
+| Nội dung | Thêm, sửa | Xoá |
+|---|---|---|
+| Testcase | `tests.edit` | `tests.delete` |
+| Bộ testcase | `tests.suites` **mới** (từ `tests.edit`; gồm lưu trữ, chia sẻ) | `tests.suite_delete` **mới** (từ `tests.delete`) |
+| Thư mục | `tests.sections` | `tests.section_delete` **mới** (từ `tests.delete`) |
+| Bước dùng chung | `tests.shared_steps` | `tests.shared_step_delete` **mới** (từ `tests.shared_steps`) |
+| Test run | `tests.manage` | `tests.run_delete` |
+| Test plan | `tests.manage` | `tests.plan_delete` **mới** (từ `tests.run_delete`) |
+| Milestone | `tests.milestones` | `tests.milestone_delete` **mới** (từ `tests.milestones`) |
+| Baseline | `tests.baselines` **mới** (từ `tests.manage`) | `tests.baseline_delete` **mới** (từ `tests.manage`) |
+| Lịch gửi báo cáo | `tests.schedules` **mới** (từ `tests.manage`), gồm cả xoá | |
+| Sprint | `tasks.sprint` | `tasks.sprint_delete` **mới** (từ `tasks.sprint`; `tasks.manage` bao gồm, như `tasks.sprint`) |
+| Phiên bản | `tasks.versions` | `tasks.version_delete` **mới** (từ `tasks.versions`) |
+| Tài liệu dự án | `docs.create`, `docs.edit`, `docs.version` | `docs.delete` **mới** (từ `docs.archive`), vẫn cần `docs.edit` |
+| Phản ánh | tác giả, khi còn *Mới* | tác giả khi còn *Mới*; `feedback.delete` **mới** (từ `feedback.manage`) |
+
+- **Xoá kéo theo nội dung khác thì cần cả quyền xoá nội dung đó:** bộ / thư mục còn testcase cần thêm `tests.delete`;
+  plan còn run cần thêm `tests.run_delete`. Nếu không, quyền xoá hẹp sẽ xoá được thứ người đó không được xoá.
+- Migration chép quyền mới từ quyền cũ ở mọi bộ, cùng phạm vi. Không ai mất hay được thêm quyền.
+- Ngoại lệ: nhập Google Sheet / Excel (`tests.import`) vẫn tự tạo bộ cho sheet mới, như trước. DocStudio đưa ca vào
+  **bộ mới** thì cần `tests.suites`.
+- Sửa lịch gửi báo cáo cũng cần `tests.export` như lúc tạo (tắt lịch thì không).
+- **Nội dung trước đây tạo được mà không sửa được**, nay sửa được:
+  `PATCH /testcases/baselines/{id}` (tên, mô tả, milestone; testcase đã chụp không đổi),
+  `PATCH /tasks/{key}/worklogs/{id}` (người ghi hoặc `tasks.moderate`; tổng giờ của task theo),
+  `PATCH /tasks/templates/{id}` (tên, mô tả; ai xoá được thì sửa được),
+  `PATCH /evidence/{user}/{period}/items/{id}` (người thêm, khi hồ sơ còn mở). Lịch gửi báo cáo có nút *Sửa*.
+- **Cố ý không sửa / xoá:** kết quả test, lịch sử, audit, bản export phản ánh, điểm DPI đã khoá.
+- Giữ một quyền cấu hình cho cả thêm, sửa, xoá: trường, trạng thái, cấu hình môi trường (`tests.config`), cấu hình Task
+  (`tasks.config`), mẫu BRD / SRS (`docstudio.config`), và các mục trong Admin.
 
 ### 18.4 Ẩn / hiện và kiểm ở server
 

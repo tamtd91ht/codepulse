@@ -31,6 +31,7 @@ interface Options {
   branches: string[];
   statuses: StatusMeta[];
   can_manage: boolean;
+  can_schedule: boolean;
   user_id: number;
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- report JSON, shaped per kind
@@ -327,7 +328,7 @@ export function TestcaseReports({ projectId }: { projectId: number }) {
         </div>
       )}
 
-      {o?.can_manage && <Schedules projectId={projectId} options={o} />}
+      {o?.can_schedule && <Schedules projectId={projectId} options={o} />}
     </div>
   );
 }
@@ -983,6 +984,7 @@ function Schedules({ projectId, options }: { projectId: number; options: Options
   const list = useApi<Schedule[]>(`/testcases/report-schedules?business_project_id=${projectId}`);
   const hooks = useApi<Hook[]>(`/testcases/report-schedules/webhooks?business_project_id=${projectId}`);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [editing, setEditing] = useState<Schedule | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const kindName = useMemo(() => Object.fromEntries(REPORTS.map((r) => [r.kind, r.title])), []);
@@ -1000,13 +1002,33 @@ function Schedules({ projectId, options }: { projectId: number; options: Options
       setBusy(false);
     }
   };
-  const create = () =>
+  const stopEditing = () => {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+  };
+  const edit = (s: Schedule) => {
+    const id = (key: string) => (s.params[key] ? String(s.params[key]) : "");
+    setEditing(s);
+    setForm({
+      name: s.name,
+      kind: s.kind,
+      cadence: s.cadence,
+      weekday: String(s.weekday ?? 0),
+      hour: String(s.hour),
+      webhook_id: s.webhook_id ? String(s.webhook_id) : "",
+      milestone_id: id("milestone_id"),
+      suite_id: id("suite_id"),
+    });
+  };
+  const save = () =>
     run(async () => {
-      const params: Record<string, number> = {};
+      // What this form does not show (set through the API) is kept.
+      const params: Record<string, unknown> = { ...(editing?.params ?? {}) };
+      delete params.milestone_id;
+      delete params.suite_id;
       if (form.milestone_id) params.milestone_id = Number(form.milestone_id);
-      if (form.suite_id) params.suite_id = Number(form.suite_id);
-      await api.post("/testcases/report-schedules", {
-        business_project_id: projectId,
+      if (form.suite_id && form.kind !== "readiness") params.suite_id = Number(form.suite_id);
+      const body = {
         name: form.name.trim(),
         kind: form.kind,
         cadence: form.cadence,
@@ -1014,9 +1036,11 @@ function Schedules({ projectId, options }: { projectId: number; options: Options
         hour: Number(form.hour),
         webhook_id: form.webhook_id ? Number(form.webhook_id) : null,
         params,
-      });
-      setForm(EMPTY_FORM);
-    }, "Đã tạo lịch gửi");
+      };
+      if (editing) await api.patch(`/testcases/report-schedules/${editing.id}`, body);
+      else await api.post("/testcases/report-schedules", { business_project_id: projectId, ...body });
+      stopEditing();
+    }, editing ? "Đã lưu lịch gửi" : "Đã tạo lịch gửi");
 
   return (
     <Card title="Lịch gửi báo cáo" subtitle="Gửi bản tóm tắt qua webhook của dự án (Slack, Teams hoặc JSON; Admin › Webhook), theo giờ của hệ thống báo cáo" id="rep-schedules" className="no-print">
@@ -1047,10 +1071,13 @@ function Schedules({ projectId, options }: { projectId: number; options: Options
                 <button type="button" className="ghost sm" disabled={busy} onClick={() => void run(() => api.patch(`/testcases/report-schedules/${s.id}`, { enabled: !s.enabled }), s.enabled ? "Đã tắt lịch" : "Đã bật lịch")}>
                   {s.enabled ? "Tắt" : "Bật"}
                 </button>
+                <button type="button" className="ghost sm" disabled={busy} onClick={() => edit(s)}>
+                  Sửa
+                </button>
                 <button
                   type="button"
                   className="ghost sm danger"
-                  disabled={busy}
+                  disabled={busy || editing?.id === s.id}
                   onClick={() => {
                     if (window.confirm(`Xoá lịch “${s.name}”?`)) void run(() => api.delete(`/testcases/report-schedules/${s.id}`), "Đã xoá lịch");
                   }}
@@ -1068,7 +1095,7 @@ function Schedules({ projectId, options }: { projectId: number; options: Options
         className="tc-schedule-form"
         onSubmit={(e) => {
           e.preventDefault();
-          void create();
+          void save();
         }}
       >
         <label className="filter">
@@ -1128,8 +1155,19 @@ function Schedules({ projectId, options }: { projectId: number; options: Options
           </select>
         </label>
         <button type="submit" className="primary sm" disabled={busy || !form.name.trim() || !form.webhook_id || (form.kind === "readiness" && !form.milestone_id)}>
-          <Icon name="plus" size={14} /> Thêm lịch
+          {editing ? (
+            "Lưu lịch"
+          ) : (
+            <>
+              <Icon name="plus" size={14} /> Thêm lịch
+            </>
+          )}
         </button>
+        {editing && (
+          <button type="button" className="ghost sm" disabled={busy} onClick={stopEditing}>
+            Huỷ sửa
+          </button>
+        )}
       </form>
     </Card>
   );

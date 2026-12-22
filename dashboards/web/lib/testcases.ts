@@ -44,6 +44,9 @@ const SPLIT_FROM: Record<string, "can_edit" | "can_manage"> = {
   "tests.milestones": "can_manage",
   "tests.config": "can_manage",
   "tests.mr_ai": "can_manage",
+  "tests.suites": "can_edit",
+  "tests.section_delete": "can_edit",
+  "tests.baselines": "can_manage",
 };
 
 /** Holds the Testcase right `key` over the dự án of `p`: a button shows only then (§18.4). */
@@ -68,8 +71,14 @@ export interface Suite {
   approved: number;
   draft: number;
   obsolete: number;
+  /** Its cases (tests.edit). */
   can_edit: boolean;
+  /** The suite itself (tests.suites). */
+  can_edit_suite: boolean;
   can_delete: boolean;
+  /** In its home dự án; a section with cases needs both. */
+  can_delete_sections: boolean;
+  can_delete_cases: boolean;
   updated_at: string | null;
   /** "Vùng code" every case inherits: "{repo}:{glob}" or a bare glob (§15.2 G2). */
   code_paths?: string[];
@@ -878,6 +887,8 @@ export interface Baseline {
   created_by: number | Person | null;
   created_by_name: string | null;
   created_at: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
 }
 
 export interface BaselineCase {

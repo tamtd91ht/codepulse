@@ -33,19 +33,24 @@ def check_delete(principal: Principal, bp_id: int | None) -> None:
         raise HTTPException(403, "bạn không có quyền xoá testcase (tests.delete)")
 
 
-def may_delete_suite(principal: Principal, suite: TestSuite) -> bool:
-    """Delete a suite, its sections or its cases: tests.delete in its home dự án only
+def may_delete_suite(principal: Principal, suite: TestSuite, key: str = "tests.delete") -> bool:
+    """Delete a suite (tests.suite_delete), its sections (tests.section_delete) or its cases
+    (tests.delete; docs/specs/21 §18.3.8): `key` in its home dự án only
     (docs/specs/30 §3.1 "chỉ dự án gốc xoá được bộ", and as documents, spec 29 §17 "Ai xoá: chỉ
     dự án gốc"): a dự án the suite is shared with stops the share instead."""
-    return may_delete(principal, suite.business_project_id)
+    return tc.may(principal, key, suite.business_project_id)
 
 
-def check_delete_suite(session: Session, principal: Principal, suite: TestSuite) -> None:
+def check_delete_suite(
+    session: Session, principal: Principal, suite: TestSuite, key: str = "tests.delete"
+) -> None:
     """403 unless `may_delete_suite`; says so when only a shared dự án would have allowed it."""
-    if may_delete_suite(principal, suite):
+    if may_delete_suite(principal, suite, key):
         return
-    if any(may_delete(principal, bp) for bp in tc.projects_of(session, suite)):
-        raise HTTPException(403, "chỉ dự án gốc của bộ testcase mới xoá được (tests.delete)")
+    if any(tc.may(principal, key, bp) for bp in tc.projects_of(session, suite)):
+        raise HTTPException(403, f"chỉ dự án gốc của bộ testcase mới xoá được ({key})")
+    if key != "tests.delete":
+        raise tc.denied(key)
     check_delete(principal, suite.business_project_id)
 
 
