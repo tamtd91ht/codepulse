@@ -34,6 +34,12 @@ LLM_RETRIES = 1
 JOB_TIMEOUT_S = 1_320
 
 
+def timeout_of(row: BizImport | BizDoc) -> int:
+    """A push of many sources makes several model calls (§10): its job may live as long."""
+    calls = (row.input or {}).get("batches") if isinstance(row, BizImport) else None
+    return JOB_TIMEOUT_S * max(1, int(calls or 1))
+
+
 def running(status: str, requested_at: datetime, started_at: datetime | None) -> bool:
     """Still being worked on, not left behind by a worker that died."""
     now = datetime.now(UTC)
@@ -44,7 +50,7 @@ def running(status: str, requested_at: datetime, started_at: datetime | None) ->
     return False
 
 
-def _move(
+def move(
     session: Session,
     table: type[BizImport] | type[BizDoc],
     row_id: int,
@@ -62,7 +68,7 @@ def _move(
     return bool(done.rowcount)  # type: ignore[attr-defined]
 
 
-def _ask(model: LLMProvider, prompt: ReviewPrompt, shots: list[Shot]) -> Any:
+def ask(model: LLMProvider, prompt: ReviewPrompt, shots: list[Shot]) -> Any:
     """One call; with screenshots, the CLI's Read tool on a folder holding only them."""
     if not shots:
         return model.review(prompt)
@@ -111,6 +117,18 @@ def run_import(
     row = session.get(BizImport, import_id)
     if row is None or row.requested_at != token or row.status not in IMPORT_ACTIVE:
         return "superseded"
+    if (row.input or {}).get("source_versions"):  # the source library (§10)
+        from app.docstudio import push
+
+        return push.run(
+            session,
+            row,
+            token,
+            gitlab=gitlab,
+            provider=provider,
+            over_budget=over_budget,
+            audit_cost=audit_cost,
+        )
     bp_id = row.business_project_id
     given = dict(row.input or {})
     shots = _shots(session, row.id)
@@ -118,7 +136,7 @@ def run_import(
     project = bp.name if bp else ""
 
     def fail(error: str, **values: Any) -> str:
-        _move(
+        move(
             session,
             BizImport,
             import_id,
@@ -131,7 +149,7 @@ def run_import(
         )
         return "failed"
 
-    if not _move(
+    if not move(
         session,
         BizImport,
         import_id,
@@ -156,7 +174,7 @@ def run_import(
     head = kb.current(session, bp_id)
     current = list(head.items or []) if head else []
     base = head.number if head else 0
-    if not _move(
+    if not move(
         session,
         BizImport,
         import_id,
@@ -179,7 +197,7 @@ def run_import(
         shots=shots,
     )
     try:
-        answer = _ask(provider(), prompt, shots)
+        answer = ask(provider(), prompt, shots)
     except Exception as exc:
         log.warning("docstudio import LLM call failed", extra={"error": exc.__class__.__name__})
         return fail("AI không trả lời được (lỗi LLM); thử lại sau.")
@@ -199,7 +217,7 @@ def run_import(
     failed = [f for f in fetched if f.error]
     if failed:
         read.warnings.append(f"{len(failed)} nguồn không đọc được; kết quả dựa trên phần còn lại.")
-    _move(
+    move(
         session,
         BizImport,
         import_id,
@@ -234,7 +252,7 @@ def run_doc(
     project = bp.name if bp else ""
 
     def fail(error: str, **values: Any) -> str:
-        _move(
+        move(
             session,
             BizDoc,
             doc_id,
@@ -251,7 +269,9 @@ def run_doc(
     items = list(head.items or []) if head else []
     if not items:
         return fail("Kho nghiệp vụ trống: import và duyệt nghiệp vụ trước.")
-    scoped = kb.descendants(items, list(doc.scope or [])) if doc.scope else kb.ordered(items)
+    scope = list(doc.scope or [])
+    scoped = kb.descendants(items, scope) if scope else kb.ordered(items)
+    shared = kb.inherited(items, scope)  # §10.1: the rules it inherits
     if not scoped:
         return fail("Phạm vi đã chọn không còn trong kho.")
     parent_body = None
@@ -259,7 +279,7 @@ def run_doc(
         parent = session.get(BizDoc, doc.parent_id)
         parent_body = parent.body if parent is not None else None
     instruction = doc.instruction
-    if not _move(
+    if not move(
         session,
         BizDoc,
         doc_id,
@@ -280,12 +300,17 @@ def run_doc(
             project=project,
             template=template,
             items=scoped,
+            shared=shared,
             parent=parent_body,
             instruction=instruction,
         )
     else:
         prompt = ai.cases_prompt(
-            project=project, items=scoped, parent=parent_body, instruction=instruction
+            project=project,
+            items=scoped,
+            shared=shared,
+            parent=parent_body,
+            instruction=instruction,
         )
     session.rollback()
     try:
@@ -297,7 +322,7 @@ def run_doc(
     if cost:
         audit_cost(cost, answer.model)
         session.commit()
-    scope_refs = trace.refs_of(scoped)
+    scope_refs = trace.refs_of(scoped + shared)
     values: dict[str, Any] = {"model": answer.model, "cost_usd": cost}
     try:
         if kind in templates.TEMPLATE_KINDS:
@@ -312,7 +337,7 @@ def run_doc(
             values.update(result={"cases": cases}, refs=trace.case_refs(cases, scope_refs))
     except (ValueError, TypeError) as exc:
         return fail(f"AI trả về kết quả không dùng được ({exc}); thử lại.", **values)
-    _move(
+    move(
         session,
         BizDoc,
         doc_id,
@@ -326,7 +351,7 @@ def run_doc(
     return "draft"
 
 
-def _worker(row_kind: str, row_id: int) -> tuple[Settings, Any]:
+def worker() -> tuple[Settings, Any]:
     from app.admin_settings import with_overrides
     from app.config import get_settings
     from app.db import get_sessionmaker
@@ -336,26 +361,26 @@ def _worker(row_kind: str, row_id: int) -> tuple[Settings, Any]:
     return with_overrides(session, settings), session
 
 
-def _paid(session: Session, user_id: int | None, ref: str) -> Callable[[float, str], None]:
+def paid(session: Session, user_id: int | None, ref: str) -> Callable[[float, str], None]:
     from app.api.audit import audit
 
-    def paid(cost: float, model: str) -> None:
+    def record(cost: float, model: str) -> None:
         audit(session, user_id, COST_ACTION, ref, cost_usd=cost, model=model)
 
-    return paid
+    return record
 
 
-def _over(session: Session, settings: Settings) -> Callable[[], bool]:
+def over(session: Session, settings: Settings) -> Callable[[], bool]:
     from app.admin_settings import monthly_budget_usd
     from app.workers.knowledge_jobs import month_spend_usd
 
-    def over() -> bool:
+    def spent_all() -> bool:
         budget = monthly_budget_usd(session, settings)
         spent = budget > 0 and month_spend_usd(session) >= budget
         session.commit()
         return spent
 
-    return over
+    return spent_all
 
 
 def import_job(import_id: int, requested_at: str) -> str:
@@ -366,7 +391,7 @@ def import_job(import_id: int, requested_at: str) -> str:
     from app.crypto import secret_box
     from app.review.providers import build_provider
 
-    tuned, session = _worker("import", import_id)
+    tuned, session = worker()
     token = datetime.fromisoformat(requested_at)
     hosts = importers.hosts_of(get_settings().assistant_url_hosts)
     with session:
@@ -382,13 +407,13 @@ def import_job(import_id: int, requested_at: str) -> str:
                 provider=lambda: build_provider(
                     tuned, timeout_s=LLM_TIMEOUT_S, max_retries=LLM_RETRIES
                 ),
-                over_budget=_over(session, get_settings()),
-                audit_cost=_paid(session, user_id, f"biz_import:{import_id}"),
+                over_budget=over(session, get_settings()),
+                audit_cost=paid(session, user_id, f"biz_import:{import_id}"),
             )
         except Exception:
             log.exception("docstudio import failed", extra={"import_id": import_id})
             session.rollback()
-            _move(
+            move(
                 session,
                 BizImport,
                 import_id,
@@ -405,7 +430,7 @@ def doc_job(doc_id: int, requested_at: str) -> str:
     from app.config import get_settings
     from app.review.providers import build_provider
 
-    tuned, session = _worker("doc", doc_id)
+    tuned, session = worker()
     token = datetime.fromisoformat(requested_at)
     with session:
         session.commit()
@@ -418,13 +443,13 @@ def doc_job(doc_id: int, requested_at: str) -> str:
                 provider=lambda: build_provider(
                     tuned, timeout_s=LLM_TIMEOUT_S, max_retries=LLM_RETRIES
                 ),
-                over_budget=_over(session, get_settings()),
-                audit_cost=_paid(session, user_id, f"biz_doc:{doc_id}"),
+                over_budget=over(session, get_settings()),
+                audit_cost=paid(session, user_id, f"biz_doc:{doc_id}"),
             )
         except Exception:
             log.exception("docstudio generation failed", extra={"doc_id": doc_id})
             session.rollback()
-            _move(
+            move(
                 session,
                 BizDoc,
                 doc_id,

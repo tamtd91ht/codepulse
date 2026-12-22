@@ -241,7 +241,8 @@ def _splits(tail: str, default: str) -> tuple[tuple[str, str], ...]:
 
 def _host(url: str) -> tuple[str, int | None]:
     parts = urlsplit(url)
-    return (parts.hostname or "").lower(), parts.port
+    default = {"https": 443, "http": 80}.get(parts.scheme)
+    return (parts.hostname or "").lower(), parts.port or default
 
 
 def gitlab_target(session: Session, bp_id: int, url: str) -> GitlabTarget | None:

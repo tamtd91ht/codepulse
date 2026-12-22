@@ -896,7 +896,7 @@ Chọn nguồn DocStudio cần `tests.ai` và quyền xem DocStudio ở dự án
 không xem được nguồn chỉ thấy "bạn không có quyền xem", không có tên và link; lượt AI cũng không nêu tên nguồn. Mọi lượt `generate` theo
 cùng chốt với DocStudio: mọi repo của dự án cấm LLM ngoài → 409 (`app/docstudio/service.llm_allowed`).
 
-### 16.3 Dữ liệu (migration `c3e5a7b9d1f4`)
+### 16.3 Dữ liệu (migration `373172e2a8d8`)
 
 `test_case_sources`: `case_id`, `kind` (`biz_doc` / `kb` / `document`), `biz_doc_id` / `document_id` /
 `item_key`, `sections`, `title` lúc sinh, `digest`, `version`, `run_id`, `certain`, `checked_at`,

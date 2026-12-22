@@ -1,0 +1,1019 @@
+"""DocStudio's source library (docs/specs/35 §10): the tree Module → Chức năng, the sources
+under it with their versions, and 'Đưa vào kho', which makes one import of those waiting.
+
+Reading needs DocStudio view in the dự án, any change `docstudio.use`. Every change takes the
+dự án's lock: a push, a move and a new version of the same source never cross."""
+
+import logging
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, BeforeValidator, Field
+from rq import Queue
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from app.api.audit import audit
+from app.api.deps import get_queue, get_session
+from app.api.routers.docstudio import _budget, _enqueue, _names
+from app.api.routers.project_docs import _convert, _file_name, _read_body
+from app.api.security import CurrentPrincipal, Principal
+from app.assistant import importers
+from app.config import Settings, get_settings
+from app.docs import synthesis
+from app.docstudio import ai, figma, kb, library, reading
+from app.docstudio import service as ds
+from app.models import BizImport, BizNode, BizSource, BizSourceVersion, Project
+from app.workers.queues import review_queue
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["docstudio"])
+SessionDep = Annotated[Session, Depends(get_session)]
+QueueDep = Annotated[Queue, Depends(get_queue)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+TEXT_CHARS = 200_000  # pasted
+READS_ACTIVE = 20  # sources a person has being read at once
+HTML = (".html", ".htm")
+Text = Annotated[str, BeforeValidator(lambda v: v.replace("\x00", "") if isinstance(v, str) else v)]
+Type = Literal["doc", "mockup", "ui", "code", "web", "image"]
+PlaceName = Literal["inbox", "common", "node"]
+Env = Literal["dev", "staging", "production"]
+
+
+# -- shapes ---------------------------------------------------------------------------------------
+
+
+class CountOut(BaseModel):
+    total: int
+    pending: int
+    ready: int  # of those pending, what "Đưa vào kho" would send
+    working: int
+    review: int
+
+
+class NodeOut(BaseModel):
+    id: int
+    parent_id: int | None
+    kind: str
+    name: str
+    key: str
+    in_kb: bool
+    counts: CountOut
+
+
+class TreeOut(BaseModel):
+    inbox: CountOut
+    common: CountOut
+    nodes: list[NodeOut]
+    figma: bool  # a Figma token is configured
+
+
+class NodeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=kb.TITLE_MAX)
+    parent_id: int | None = None
+
+
+class NodePatch(BaseModel):
+    name: str = Field(min_length=1, max_length=kb.TITLE_MAX)
+
+
+class SourceOut(BaseModel):
+    id: int
+    place: str
+    node_id: int | None
+    type: str
+    name: str
+    note: str | None
+    status: str  # new | working | review | in_kb | unreadable
+    error: str | None
+    version_id: int
+    number: int
+    meta: dict[str, Any]
+    chars: int
+    import_id: int | None
+    kb_version: int | None
+    watch: bool
+    changed_at: datetime | None
+    suggestion: dict[str, Any] | None
+    created_by: str | None
+    created_at: datetime
+
+
+class VersionBrief(BaseModel):
+    id: int
+    number: int
+    state: str
+    meta: dict[str, Any]
+    chars: int
+    error: str | None
+    import_id: int | None
+    kb_version: int | None
+    created_by: str | None
+    created_at: datetime
+
+
+class SourceDetail(SourceOut):
+    versions: list[VersionBrief]
+
+
+class VersionText(VersionBrief):
+    text: str | None
+
+
+class Where(BaseModel):
+    place: PlaceName = "inbox"
+    node_id: int | None = None
+
+
+class Content(BaseModel):
+    """What a source that is not a file holds: pasted text, a link, code of a repo."""
+
+    text: str | None = Field(default=None, max_length=TEXT_CHARS)
+    url: Text | None = Field(default=None, max_length=2000)
+    project_id: int | None = None
+    ref: Text | None = Field(default=None, max_length=255)
+    path: Text | None = Field(default=None, max_length=500)
+
+
+class SourceIn(Where, Content):
+    type: Type
+    name: str | None = Field(default=None, max_length=kb.TITLE_MAX)
+    note: str | None = Field(default=None, max_length=500)
+    watch: bool = False
+
+
+class SourcePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=kb.TITLE_MAX)
+    note: str | None = Field(default=None, max_length=500)
+    watch: bool | None = None
+
+
+class MoveIn(BaseModel):
+    """A place there is, or the names of a new module (and function of it)."""
+
+    place: PlaceName = "node"
+    node_id: int | None = None
+    module: str | None = Field(default=None, max_length=kb.TITLE_MAX)
+    function: str | None = Field(default=None, max_length=kb.TITLE_MAX)
+
+
+class PushIn(BaseModel):
+    place: Literal["common", "node"]
+    node_id: int | None = None
+    note: Text | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
+
+
+class PushOut(BaseModel):
+    import_id: int
+    taken: int
+    left: int  # still waiting: for the next push
+
+
+# -- helpers --------------------------------------------------------------------------------------
+
+
+def _refused(exc: Exception, status: int = 409) -> HTTPException:
+    return HTTPException(status, str(exc))
+
+
+def _meta(v: BizSourceVersion, full: bool) -> dict[str, Any]:
+    """The whole link is for those who add sources: a query string may hold a token."""
+    meta = dict(v.meta or {})
+    if meta.get("url") and not full:
+        meta["url"] = reading.shown_url(str(meta["url"]))
+    return meta
+
+
+def _brief(v: BizSourceVersion, names: dict[int, str], full: bool) -> dict[str, Any]:
+    return {
+        "id": v.id,
+        "number": v.number,
+        "state": v.state,
+        "meta": _meta(v, full),
+        "chars": v.chars,
+        "error": v.error,
+        "import_id": v.import_id,
+        "kb_version": v.kb_version,
+        "created_by": names.get(v.created_by or 0),
+        "created_at": v.created_at,
+    }
+
+
+def _suggested(source: BizSource, now: datetime) -> dict[str, Any] | None:
+    if source.place != "inbox":
+        return None
+    said = source.suggestion
+    if said and said.get("status") == "queued" and source.updated_at < now - library.READ_STALE:
+        return {"status": "skipped"}  # its worker died: the person chooses
+    return said
+
+
+def _outs(session: Session, principal: Principal, entries: list[library.Entry]) -> list[SourceOut]:
+    now = datetime.now(UTC)
+    names = _names(session, {e.version.created_by for e in entries})
+    out = []
+    for e in entries:
+        s, v, status = e.source, e.version, e.status
+        meta = _meta(v, ds.may_use(principal, s.business_project_id))
+        error = v.error
+        if status == library.UNREADABLE and v.state == "queued":
+            error = library.FAILED_READ
+        elif status == library.NEW and e.imported is not None:
+            error = f"Lần đưa vào kho trước (import #{e.imported.id}) bị lỗi."
+        out.append(
+            SourceOut(
+                id=s.id,
+                place=s.place,
+                node_id=s.node_id,
+                type=s.type,
+                name=s.name,
+                note=s.note,
+                status=status,
+                error=error,
+                version_id=v.id,
+                number=v.number,
+                meta={k: x for k, x in meta.items() if k not in ("files", "skipped")}
+                | ({"file_count": len(meta["files"])} if meta.get("files") else {}),
+                chars=v.chars,
+                import_id=v.import_id,
+                kb_version=v.kb_version,
+                watch=s.watch,
+                changed_at=s.changed_at,
+                suggestion=_suggested(s, now),
+                created_by=names.get(v.created_by or 0),
+                created_at=v.created_at,
+            )
+        )
+    return out
+
+
+def _one(session: Session, principal: Principal, source: BizSource) -> SourceOut:
+    return _outs(session, principal, [library.entry(session, source)])[0]
+
+
+def _source(
+    session: Session, principal: Principal, source_id: int, *, change: bool = False
+) -> BizSource:
+    row = session.get(BizSource, source_id)
+    if (
+        row is None
+        or row.deleted_at is not None
+        or not ds.may_view(principal, row.business_project_id)
+    ):
+        raise HTTPException(404, "nguồn không tồn tại")
+    if change:
+        ds.project_for(session, principal, row.business_project_id, use=True)
+        ds.lock(session, row.business_project_id)
+        session.refresh(row)
+        if row.deleted_at is not None:
+            raise HTTPException(404, "nguồn không tồn tại")
+    return row
+
+
+def _node(session: Session, principal: Principal, node_id: int) -> BizNode:
+    row = session.get(BizNode, node_id)
+    if row is None or not ds.may_view(principal, row.business_project_id):
+        raise HTTPException(404, "module / chức năng không tồn tại")
+    ds.project_for(session, principal, row.business_project_id, use=True)
+    ds.lock(session, row.business_project_id)
+    row = session.get(BizNode, node_id, populate_existing=True)
+    if row is None:  # deleted by someone else while this one waited for the lock
+        raise HTTPException(404, "module / chức năng không tồn tại")
+    return row
+
+
+def _place(session: Session, bp_id: int, place: str, node_id: int | None) -> BizNode | None:
+    if place != "node":
+        return None
+    try:
+        return library.node_of(session, bp_id, node_id)
+    except library.Refused as exc:
+        raise _refused(exc, 422) from None
+
+
+def _log(
+    session: Session, principal: Principal, what: str, source: BizSource, **details: Any
+) -> None:
+    audit(
+        session,
+        principal.user_id,
+        f"docstudio.source.{what}",
+        f"biz_source:{source.id}",
+        business_project_id=source.business_project_id,
+        **details,
+    )
+
+
+def _room(session: Session, principal: Principal, bp_id: int) -> None:
+    kept = session.scalar(
+        select(func.count())
+        .select_from(BizSource)
+        .where(BizSource.business_project_id == bp_id, BizSource.deleted_at.is_(None))
+    )
+    if int(kept or 0) >= library.MAX_SOURCES:
+        raise HTTPException(409, f"tối đa {library.MAX_SOURCES} nguồn mỗi dự án: xoá bớt nguồn cũ")
+    _reads(session, principal, bp_id)
+
+
+def _reads(
+    session: Session, principal: Principal, bp_id: int, source_id: int | None = None
+) -> None:
+    full = library.room_for(session, bp_id, principal.user_id, source_id)
+    if full:
+        raise HTTPException(429, full)
+    waiting = session.scalar(
+        select(func.count())
+        .select_from(BizSourceVersion)
+        .where(
+            BizSourceVersion.created_by == principal.user_id,
+            BizSourceVersion.state == "queued",
+            BizSourceVersion.created_at >= datetime.now(UTC) - library.READ_STALE,
+        )
+    )
+    if int(waiting or 0) >= READS_ACTIVE:
+        raise HTTPException(429, f"đang đọc {READS_ACTIVE} nguồn: đợi đọc xong rồi thêm tiếp")
+
+
+def _queue_read(session: Session, queue: Queue, source: BizSource, version_id: int) -> None:
+    """The background reading, and for an unplaced source the suggestion. Without a queue a
+    source that has its content is only without a suggestion."""
+    try:
+        review_queue(queue, asked=True, bp_id=source.business_project_id).enqueue(
+            "app.docstudio.reading.source_job",
+            version_id,
+            job_id=f"biz-source-{version_id}",
+            job_timeout=reading.JOB_TIMEOUT_S,
+        )
+    except Exception:
+        log.warning("docstudio source not queued", exc_info=True)
+        version = session.get(BizSourceVersion, version_id)
+        if version is not None and version.state == "queued":
+            version.state, version.error = "failed", "Không xếp hàng được; bấm Đọc lại."
+        elif source.suggestion:
+            source.suggestion = {"status": "skipped"}
+        session.commit()
+
+
+def _content(
+    session: Session, settings: Settings, bp_id: int, source_type: str, body: Content
+) -> tuple[dict[str, Any], str | None]:
+    """(meta, text) of a source given as text, a link or code; text None: to be read later."""
+    if source_type == "doc":
+        text = (body.text or "").replace("\r\n", "\n").replace("\x00", "").strip()
+        if not text:
+            raise HTTPException(422, "dán nội dung hoặc tải file lên")
+        return {"pasted": True}, text
+    if source_type in ("web", "mockup"):
+        try:
+            url = synthesis.clean_urls([body.url or ""])[0]
+        except synthesis.LinkError as exc:
+            raise _refused(exc, 422) from None
+        if source_type == "mockup":
+            if figma.parse(url) is None:
+                raise HTTPException(422, "chỉ đọc được link Figma; thiết kế khác: tải ảnh / HTML")
+            if not settings.figma_token.get_secret_value():
+                raise HTTPException(409, "chưa cấu hình FIGMA_TOKEN: tải ảnh hoặc file HTML")
+        elif figma.parse(url) is not None:
+            raise HTTPException(422, "link Figma: thêm bằng loại Mockup")
+        elif reading.is_code_link(url):
+            raise HTTPException(422, "đây là file code: thêm bằng loại Code")
+        else:
+            _public(session, bp_id, url)
+        return {"url": url}, None
+    if source_type == "code":
+        try:
+            reading.repo_of(session, bp_id, body.project_id)
+            path = reading.clean_path(body.path or "")
+            ref = reading.clean_ref(body.ref or "")
+        except synthesis.LinkError as exc:
+            raise _refused(exc, 422) from None
+        repo = session.get(Project, body.project_id)
+        return {
+            "project_id": body.project_id,
+            "repo": repo.path_with_namespace if repo else None,
+            "ref": ref or (repo.default_branch if repo else None) or "HEAD",
+            "path": path,
+        }, None
+    raise HTTPException(422, "loại nguồn này cần tải ảnh lên")
+
+
+def _public(session: Session, bp_id: int, url: str) -> bool:
+    """False for a page of a connected git host: read with its connection, not as anyone would
+    (the daily look of a watched page is anonymous). A repo of another dự án is refused."""
+    try:
+        return synthesis.gitlab_target(session, bp_id, url) is None
+    except synthesis.LinkError as exc:
+        raise _refused(exc, 422) from None
+
+
+def _watchable(session: Session, bp_id: int, meta: dict[str, Any]) -> None:
+    if not _public(session, bp_id, str(meta.get("url") or "")):
+        raise HTTPException(422, "chỉ theo dõi được trang công khai, không phải trang trên GitLab")
+
+
+def _default_name(source_type: str, meta: dict[str, Any], text: str | None) -> str:
+    if source_type == "code":
+        return f"{meta.get('repo') or 'repo'}/{meta.get('path') or ''}".rstrip("/")[: kb.TITLE_MAX]
+    if meta.get("url"):
+        return reading.shown_url(str(meta["url"]))
+    first = next((ln.strip("#*- \t") for ln in (text or "").splitlines() if ln.strip()), "")
+    return kb.clean_text(first, 80) or "Văn bản dán"
+
+
+def _new_source(
+    session: Session,
+    principal: Principal,
+    bp_id: int,
+    *,
+    where: Where,
+    source_type: str,
+    name: str,
+    note: str | None,
+    watch: bool = False,
+) -> BizSource:
+    node = _place(session, bp_id, where.place, where.node_id)
+    row = BizSource(
+        business_project_id=bp_id,
+        place=where.place,
+        node_id=node.id if node else None,
+        type=source_type,
+        name=kb.clean_text(name, kb.TITLE_MAX) or "Nguồn",
+        note=kb.clean_text(note, 500) or None,
+        suggestion={"status": "queued"} if where.place == "inbox" else None,
+        watch=watch and source_type == "web",
+        watched_at=datetime.now(UTC) if watch else None,
+        created_by=principal.user_id,
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+# -- the tree -------------------------------------------------------------------------------------
+
+
+@router.get("/docstudio/{bp_id}/tree", response_model=TreeOut)
+def get_tree(
+    bp_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> TreeOut:
+    ds.project_for(session, principal, bp_id)
+    tree = library.tree(session, bp_id)
+    known = {i["key"] for i in kb.current_hashes(session, bp_id)}
+
+    def count(c: library.Count) -> CountOut:
+        return CountOut(
+            total=c.total, pending=c.pending, ready=c.ready, working=c.working, review=c.review
+        )
+
+    return TreeOut(
+        inbox=count(tree.inbox),
+        common=count(tree.common),
+        nodes=[
+            NodeOut(
+                id=n.id,
+                parent_id=n.parent_id,
+                kind=n.kind,
+                name=n.name,
+                key=n.key,
+                in_kb=n.key in known,
+                counts=count(tree.counts[n.id]),
+            )
+            for n in tree.nodes
+        ],
+        figma=bool(settings.figma_token.get_secret_value()),
+    )
+
+
+class NodeRef(BaseModel):
+    id: int
+    parent_id: int | None
+    kind: str
+    name: str
+    key: str
+
+
+def _node_ref(node: BizNode) -> NodeRef:
+    return NodeRef(
+        id=node.id, parent_id=node.parent_id, kind=node.kind, name=node.name, key=node.key
+    )
+
+
+@router.post("/docstudio/{bp_id}/nodes", response_model=NodeRef, status_code=201)
+def create_node(
+    bp_id: int, body: NodeIn, principal: CurrentPrincipal, session: SessionDep
+) -> NodeRef:
+    ds.project_for(session, principal, bp_id, use=True)
+    ds.lock(session, bp_id)
+    before = session.scalar(select(func.max(BizNode.id)))
+    try:
+        node = library.add_node(session, bp_id, body.name, body.parent_id, principal.user_id)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    if before is not None and node.id <= before:
+        raise HTTPException(409, f"đã có “{node.name}” trong cây")
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.node.create",
+        f"biz_node:{node.id}",
+        business_project_id=bp_id,
+        key=node.key,
+    )
+    session.commit()
+    return _node_ref(node)
+
+
+@router.patch("/docstudio/nodes/{node_id}", response_model=NodeRef)
+def rename_node(
+    node_id: int, body: NodePatch, principal: CurrentPrincipal, session: SessionDep
+) -> NodeRef:
+    node = _node(session, principal, node_id)
+    try:
+        library.rename_node(session, node, body.name)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.node.rename",
+        f"biz_node:{node.id}",
+        business_project_id=node.business_project_id,
+        key=node.key,
+    )
+    session.commit()
+    return _node_ref(node)
+
+
+@router.delete("/docstudio/nodes/{node_id}", status_code=204)
+def delete_node(node_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
+    node = _node(session, principal, node_id)
+    try:
+        library.delete_node(session, node)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.node.delete",
+        f"biz_node:{node_id}",
+        business_project_id=node.business_project_id,
+        key=node.key,
+    )
+    session.commit()
+
+
+# -- sources --------------------------------------------------------------------------------------
+
+
+@router.get("/docstudio/{bp_id}/sources", response_model=list[SourceOut])
+def list_sources(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    place: PlaceName,
+    node_id: int | None = None,
+) -> list[SourceOut]:
+    """The sources of one place; a module's include those of its functions."""
+    ds.project_for(session, principal, bp_id)
+    where: list[Any] = [BizSource.business_project_id == bp_id, BizSource.place == place]
+    node = _place(session, bp_id, place, node_id)
+    if node is not None:
+        ids = [node.id, *(c.id for c in library.under(session, node))]
+        where.append(BizSource.node_id.in_(ids))
+    return _outs(session, principal, library.entries_of(session, *where))
+
+
+@router.post("/docstudio/{bp_id}/sources", response_model=SourceOut, status_code=201)
+def add_source(
+    bp_id: int,
+    body: SourceIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+) -> SourceOut:
+    ds.project_for(session, principal, bp_id, use=True)
+    ds.lock(session, bp_id)
+    _room(session, principal, bp_id)
+    meta, text = _content(session, settings, bp_id, body.type, body)
+    if body.watch and body.type == "web":
+        _watchable(session, bp_id, meta)
+    row = _new_source(
+        session,
+        principal,
+        bp_id,
+        where=body,
+        source_type=body.type,
+        name=body.name or _default_name(body.type, meta, text),
+        note=body.note,
+        watch=body.watch,
+    )
+    return _saved(session, principal, queue, row, meta=meta, text=text, what="add")
+
+
+def _saved(
+    session: Session,
+    principal: Principal,
+    queue: Queue,
+    row: BizSource,
+    *,
+    meta: dict[str, Any],
+    text: str | None = None,
+    data: bytes | None = None,
+    what: str,
+) -> SourceOut:
+    """A version with its content, or queued to be read; committed, then handed to the worker."""
+    given = data if data is not None else text
+    version = library.add_version(
+        session,
+        row,
+        principal.user_id,
+        meta=meta,
+        text=text,
+        data=data,
+        digest=reading.digest(given) if given is not None else None,
+        state="ready" if given is not None else "queued",
+    )
+    row.changed_at = None
+    _log(session, principal, what, row, type=row.type, version=version.number)
+    session.commit()
+    if given is None or (row.place == "inbox" and what == "add"):
+        _queue_read(session, queue, row, version.id)
+    return _one(session, principal, row)
+
+
+def _file_content(source_type: str, filename: str, data: bytes) -> tuple[str, dict[str, Any], Any]:
+    """(name, meta, text or picture) of an uploaded file, by the kind of source it is for."""
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    name = " ".join("".join(c for c in base if c.isprintable()).split())[:200]
+    mime = synthesis.image_mime(data[:16])
+    if mime is not None:
+        if source_type not in ("ui", "image", "mockup"):
+            raise HTTPException(422, "đây là ảnh: chọn loại Ảnh, Trang UI hoặc Mockup")
+        if len(data) > synthesis.IMAGE_MAX_BYTES:
+            raise HTTPException(413, f"ảnh lớn hơn {synthesis.IMAGE_MAX_BYTES // (1024 * 1024)} MB")
+        return (
+            name or f"Ảnh chụp {datetime.now(UTC):%H%M%S}",
+            {"mime": mime, "size": len(data)},
+            data,
+        )
+    if source_type in ("ui", "image"):
+        raise HTTPException(422, "chỉ nhận ảnh PNG, JPEG, WebP, GIF")
+    if source_type == "mockup":
+        if not name.lower().endswith(HTML):
+            raise HTTPException(422, "mockup: chỉ nhận ảnh hoặc file HTML")
+        try:
+            _title, text = importers.from_html(data)
+        except importers.ImportError_ as exc:
+            raise HTTPException(422, f"Không đọc được {name}: {exc}") from None
+        meta: dict[str, Any] = {}
+    elif source_type == "doc":
+        name, kind = _file_name(name)
+        text, meta = _convert(name, kind, data)
+    else:
+        raise HTTPException(422, "loại nguồn này thêm bằng link, không bằng file")
+    text = text.replace("\r\n", "\n").replace("\x00", "").strip()
+    if not text:
+        raise HTTPException(422, f"{name} không có nội dung chữ")
+    return name, {**meta, "file": name, "size": len(data)}, text[: reading.TEXT_MAX]
+
+
+def _ui_meta(source_type: str, url: str | None, env: str | None) -> dict[str, Any]:
+    """§10.1: a screen of a running page says which page and which environment."""
+    if source_type != "ui":
+        return {}
+    if not url or not env:
+        raise HTTPException(422, "Trang UI cần link trang và môi trường")
+    try:
+        return {"url": synthesis.clean_urls([url])[0], "env": env}
+    except synthesis.LinkError as exc:
+        raise _refused(exc, 422) from None
+
+
+@router.post("/docstudio/{bp_id}/sources/upload", response_model=SourceOut, status_code=201)
+async def upload_source(
+    bp_id: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    queue: QueueDep,
+    type: Annotated[Type, Query()],
+    filename: Annotated[str, Query(max_length=255)] = "",
+    place: PlaceName = "inbox",
+    node_id: int | None = None,
+    url: Annotated[str | None, Query(max_length=2000)] = None,
+    env: Env | None = None,
+    note: Annotated[str | None, Query(max_length=500)] = None,
+) -> SourceOut:
+    """A file or a picture as a source (raw bytes as the body)."""
+    extra = _ui_meta(type, url, env)
+
+    def allowed() -> None:
+        ds.project_for(session, principal, bp_id, use=True)
+        _place(session, bp_id, place, node_id)
+        _room(session, principal, bp_id)
+
+    await run_in_threadpool(allowed)
+    data = await _read_body(request, session)
+
+    def store() -> SourceOut:
+        name, meta, content = _file_content(type, filename, data)
+        ds.project_for(session, principal, bp_id, use=True)
+        ds.lock(session, bp_id)
+        _room(session, principal, bp_id)
+        row = _new_source(
+            session,
+            principal,
+            bp_id,
+            where=Where(place=place, node_id=node_id),
+            source_type=type,
+            name=name,
+            note=note,
+        )
+        picture = isinstance(content, bytes)
+        return _saved(
+            session,
+            principal,
+            queue,
+            row,
+            meta={**extra, **meta},
+            text=None if picture else content,
+            data=content if picture else None,
+            what="add",
+        )
+
+    return await run_in_threadpool(store)
+
+
+@router.get("/docstudio/sources/{source_id}", response_model=SourceDetail)
+def get_source(source_id: int, principal: CurrentPrincipal, session: SessionDep) -> SourceDetail:
+    row = _source(session, principal, source_id)
+    versions = list(
+        session.scalars(
+            select(BizSourceVersion)
+            .where(BizSourceVersion.source_id == row.id)
+            .order_by(BizSourceVersion.number.desc())
+            .limit(100)
+        )
+    )
+    names = _names(session, {v.created_by for v in versions})
+    full = ds.may_use(principal, row.business_project_id)
+    return SourceDetail(
+        **_one(session, principal, row).model_dump(),
+        versions=[VersionBrief(**_brief(v, names, full)) for v in versions],
+    )
+
+
+@router.patch("/docstudio/sources/{source_id}", response_model=SourceOut)
+def edit_source(
+    source_id: int, body: SourcePatch, principal: CurrentPrincipal, session: SessionDep
+) -> SourceOut:
+    row = _source(session, principal, source_id, change=True)
+    given = body.model_fields_set
+    if "name" in given and body.name:
+        row.name = kb.clean_text(body.name, kb.TITLE_MAX) or row.name
+    if "note" in given:
+        row.note = kb.clean_text(body.note, 500) or None
+    if "watch" in given and body.watch is not None:
+        if body.watch and row.type != "web":
+            raise HTTPException(422, "chỉ theo dõi được trang web")
+        if body.watch:
+            entry = library.entry(session, row)
+            _watchable(session, row.business_project_id, dict(entry.version.meta or {}))
+        row.watch = body.watch
+        if not body.watch:
+            row.changed_at = None
+    _log(session, principal, "edit", row, fields=sorted(given))
+    session.commit()
+    return _one(session, principal, row)
+
+
+@router.delete("/docstudio/sources/{source_id}", status_code=204)
+def delete_source(source_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
+    """Hidden, not erased (§10.1): what it put in the knowledge stays there."""
+    row = _source(session, principal, source_id, change=True)
+    try:
+        library.busy(library.entry(session, row))
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    row.deleted_at, row.watch = datetime.now(UTC), False
+    _log(session, principal, "delete", row)
+    session.commit()
+
+
+@router.post("/docstudio/sources/{source_id}/move", response_model=SourceOut)
+def move_source(
+    source_id: int, body: MoveIn, principal: CurrentPrincipal, session: SessionDep
+) -> SourceOut:
+    """Puts a source elsewhere, making the module / function named when it is not there yet.
+    A source already in the knowledge waits again: its rules stay where they are until its new
+    place takes it in."""
+    row = _source(session, principal, source_id, change=True)
+    entry = library.entry(session, row)
+    try:
+        if not (entry.version.state == "queued" and row.place == "inbox"):
+            library.busy(entry)  # an unplaced source may be placed while it is being read
+        node = None
+        if body.place == "node":
+            if body.module:
+                node = library.add_node(
+                    session, row.business_project_id, body.module, None, principal.user_id
+                )
+                if body.function:
+                    node = library.add_node(
+                        session,
+                        row.business_project_id,
+                        body.function,
+                        node.id,
+                        principal.user_id,
+                    )
+            else:
+                node = library.node_of(session, row.business_project_id, body.node_id)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    if (row.place, row.node_id) != (body.place, node.id if node else None):
+        row.place, row.node_id = body.place, node.id if node else None
+        entry.version.import_id = entry.version.kb_version = None
+        if row.place == "inbox":
+            row.suggestion = None
+        _log(session, principal, "move", row, place=row.place, node=row.node_id)
+    session.commit()
+    return _one(session, principal, row)
+
+
+@router.post("/docstudio/sources/{source_id}/versions", response_model=SourceOut, status_code=201)
+def new_version(
+    source_id: int,
+    body: Content,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+) -> SourceOut:
+    """'Thay bản mới' with text, another link, another branch or path."""
+    row = _source(session, principal, source_id, change=True)
+    _not_busy(session, principal, row)
+    meta, text = _content(session, settings, row.business_project_id, row.type, body)
+    return _saved(session, principal, queue, row, meta=meta, text=text, what="version")
+
+
+def _not_busy(session: Session, principal: Principal, row: BizSource) -> library.Entry:
+    entry = library.entry(session, row)
+    try:
+        library.busy(entry)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    _reads(session, principal, row.business_project_id, row.id)
+    return entry
+
+
+@router.post(
+    "/docstudio/sources/{source_id}/versions/upload", response_model=SourceOut, status_code=201
+)
+async def upload_version(
+    source_id: int,
+    request: Request,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    queue: QueueDep,
+    filename: Annotated[str, Query(max_length=255)] = "",
+) -> SourceOut:
+    def allowed() -> None:
+        row = _source(session, principal, source_id, change=True)
+        _not_busy(session, principal, row)
+
+    await run_in_threadpool(allowed)
+    data = await _read_body(request, session)
+
+    def store() -> SourceOut:
+        row = _source(session, principal, source_id, change=True)
+        old = _not_busy(session, principal, row).version.meta or {}
+        _name, meta, content = _file_content(row.type, filename, data)
+        kept = {k: old[k] for k in ("url", "env") if row.type == "ui" and old.get(k)}
+        picture = isinstance(content, bytes)
+        return _saved(
+            session,
+            principal,
+            queue,
+            row,
+            meta={**kept, **meta},
+            text=None if picture else content,
+            data=content if picture else None,
+            what="version",
+        )
+
+    return await run_in_threadpool(store)
+
+
+@router.post("/docstudio/sources/{source_id}/reread", response_model=SourceOut, status_code=201)
+def reread(
+    source_id: int, principal: CurrentPrincipal, session: SessionDep, queue: QueueDep
+) -> SourceOut:
+    """The same link or code as it is now: a new version."""
+    row = _source(session, principal, source_id, change=True)
+    entry = _not_busy(session, principal, row)
+    meta = {k: v for k, v in (entry.version.meta or {}).items() if k not in ("commit", "files")}
+    if row.type not in ("web", "code", "mockup") or not (meta.get("url") or meta.get("project_id")):
+        raise HTTPException(422, "nguồn này là file: dùng Thay bản mới")
+    return _saved(session, principal, queue, row, meta=meta, what="reread")
+
+
+def _version(session: Session, principal: Principal, version_id: int) -> BizSourceVersion:
+    row = session.get(BizSourceVersion, version_id)
+    if row is None:
+        raise HTTPException(404, "phiên bản không tồn tại")
+    _source(session, principal, row.source_id)
+    return row
+
+
+@router.get("/docstudio/source-versions/{version_id}", response_model=VersionText)
+def get_version(version_id: int, principal: CurrentPrincipal, session: SessionDep) -> VersionText:
+    row = _version(session, principal, version_id)
+    text = session.scalar(select(BizSourceVersion.text).where(BizSourceVersion.id == row.id))
+    names = _names(session, {row.created_by})
+    full = ds.may_use(principal, _source(session, principal, row.source_id).business_project_id)
+    return VersionText(**_brief(row, names, full), text=text)
+
+
+@router.get("/docstudio/source-versions/{version_id}/image")
+def get_version_image(
+    version_id: int, principal: CurrentPrincipal, session: SessionDep
+) -> Response:
+    row = _version(session, principal, version_id)
+    mime = str((row.meta or {}).get("mime") or "")
+    data = session.scalar(select(BizSourceVersion.data).where(BizSourceVersion.id == row.id))
+    if not data or not mime:
+        raise HTTPException(404, "phiên bản này không có ảnh")
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+# -- into the knowledge ---------------------------------------------------------------------------
+
+
+@router.post("/docstudio/{bp_id}/push", response_model=PushOut, status_code=201)
+def push(
+    bp_id: int,
+    body: PushIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+) -> PushOut:
+    """§10.3: the sources waiting here become one import; what does not fit waits for the next."""
+    ds.project_for(session, principal, bp_id, use=True)
+    ds.llm_allowed(session, bp_id)
+    ds.check_quota(session, principal.user_id)
+    _budget(session, settings)
+    ds.lock(session, bp_id)
+    node = _place(session, bp_id, body.place, body.node_id)
+    waiting = library.waiting(session, bp_id, body.place, node)
+    if not waiting:
+        raise HTTPException(422, "không có nguồn nào chờ đưa vào kho ở đây")
+    taken, batches = library.choose(waiting)
+    row = BizImport(
+        business_project_id=bp_id,
+        status="queued",
+        place=body.place,
+        node_id=node.id if node else None,
+        input={
+            "source_versions": [e.version.id for e in taken],
+            "batches": batches,
+            "instruction": (body.note or "").strip() or None,
+        },
+        sources=[
+            {
+                "name": e.source.name,
+                "url": reading.shown_url(str((e.version.meta or {}).get("url") or "")) or None,
+                "via": e.source.type,
+            }
+            for e in taken
+        ],
+        requested_by=principal.user_id,
+        requested_at=datetime.now(UTC),
+    )
+    session.add(row)
+    session.flush()
+    for e in taken:
+        e.version.import_id = row.id
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.run",
+        f"biz_import:{row.id}",
+        business_project_id=bp_id,
+        sources=len(taken),
+    )
+    session.commit()
+    _enqueue(session, queue, row, "app.docstudio.jobs.import_job", "biz-import")
+    return PushOut(import_id=row.id, taken=len(taken), left=len(waiting) - len(taken))

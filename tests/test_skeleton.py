@@ -39,6 +39,7 @@ def test_scheduler_enqueues_syncs_on_the_configured_interval() -> None:
         "team-gitlab-sync",
         "db-long-transactions",
         "presence-sweep",
+        "docstudio-watch",
     }
     assert jobs["presence-sweep"].trigger.interval.total_seconds() == 15
     assert jobs["db-long-transactions"].trigger.interval.total_seconds() == 60

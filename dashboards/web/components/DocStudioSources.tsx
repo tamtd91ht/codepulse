@@ -1,0 +1,1029 @@
+"use client";
+
+/**
+ * DocStudio's source library (docs/specs/35 §10): the tree Module → Chức năng on the left, the
+ * sources of the chosen place on the right, and "Đưa vào kho", which sends those waiting to the
+ * approver as one import.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import { mutate as mutateGlobal } from "swr";
+
+import { Modal } from "@/components/CriteriaParts";
+import { Icon, IconButton } from "@/components/icons";
+import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
+import { ApiError, api, useApi } from "@/lib/api";
+import type { Repo, StudioProject } from "@/lib/docstudio";
+import {
+  ENV,
+  SOURCE_TYPES,
+  STATUS,
+  TYPE_HINT,
+  TYPE_LABEL,
+  acceptBody,
+  fits,
+  locked,
+  placeName,
+  rereadable,
+  statusText,
+  suggestionText,
+  unsettled,
+  type Counts,
+  type Env,
+  type Place,
+  type SourceDetail,
+  type SourceTree,
+  type SourceType,
+  type SourceVersion,
+  type StudioSource,
+  type TreeNode,
+} from "@/lib/docstudioSources";
+import { dateTime } from "@/lib/format";
+
+interface At {
+  place: Place;
+  node_id: number | null;
+}
+
+const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
+const NO_NODES: TreeNode[] = [];
+// Module-level, so SWR does not restart its timer on each render.
+const pollTree = (t?: SourceTree) =>
+  t && [t.inbox, t.common, ...t.nodes.map((n) => n.counts)].some((c) => c.working) ? 5000 : 0;
+const pollSources = (list?: StudioSource[]) => (unsettled(list) ? 4000 : 0);
+const pollSource = (s?: SourceDetail) => (s && unsettled([s]) ? 4000 : 0);
+
+/** The tree, the lists of sources and the open source look again after a change. */
+export const refreshSources = (projectId: number) =>
+  mutateGlobal(
+    (key) =>
+      typeof key === "string" &&
+      (key.startsWith(`/docstudio/${projectId}/tree`) ||
+        key.startsWith(`/docstudio/${projectId}/sources`) ||
+        key.startsWith("/docstudio/sources/")),
+  );
+
+export function SourceLibrary({
+  project,
+  initialSource,
+  onSourceClosed,
+  onImport,
+}: {
+  project: StudioProject;
+  initialSource: number | null;
+  /** The drawer closed: a link naming the source is spent. */
+  onSourceClosed: () => void;
+  onImport: (id: number) => void;
+}) {
+  const tree = useApi<SourceTree>(`/docstudio/${project.id}/tree`, { refreshInterval: pollTree });
+  const [chosen, setChosen] = useState<At | null>(null);
+  // The place the form was opened on: it does not follow the tree while somebody types.
+  const [adding, setAdding] = useState<At | null>(null);
+  const [open, setOpen] = useState<number | null>(initialSource);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const nodes = tree.data?.nodes ?? NO_NODES;
+  // Until somebody chooses: what waits to be placed, else the first module.
+  const first: At =
+    tree.data?.inbox.total || !nodes.length ? { place: "inbox", node_id: null } : { place: "node", node_id: nodes[0].id };
+  const gone = chosen?.place === "node" && tree.data && !nodes.some((n) => n.id === chosen.node_id);
+  const at = chosen && !gone ? chosen : first;
+  // Settled once, so a tree that changes later never moves the reader.
+  const loaded = Boolean(tree.data);
+  const firstRef = useRef(first);
+  firstRef.current = first;
+  useEffect(() => {
+    if (loaded) setChosen((now) => now ?? firstRef.current);
+  }, [loaded]);
+  useEffect(() => {
+    if (initialSource) setOpen(initialSource);
+  }, [initialSource]);
+  const node = nodes.find((n) => n.id === at.node_id) ?? null;
+  const counts = tree.data ? (at.place === "inbox" ? tree.data.inbox : at.place === "common" ? tree.data.common : node?.counts) : undefined;
+
+  async function push() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const out = await api.post<{ import_id: number; taken: number; left: number }>(`/docstudio/${project.id}/push`, at);
+      if (out.left) setMessage(`Đã gửi ${out.taken} nguồn. Còn ${out.left} nguồn cho lần đưa vào kho sau.`);
+      void refreshSources(project.id);
+      onImport(out.import_id);
+    } catch (e) {
+      setMessage(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!tree.data) return <Loading error={tree.error} rows={6} />;
+  return (
+    <>
+      <Stale error={tree.error} onRetry={() => void tree.mutate()} />
+      <div className="studio-lib">
+        <Card title="Cây nghiệp vụ" collapsible={false}>
+          <TreeList tree={tree.data} at={at} onChoose={setChosen} />
+          {project.can_use && (
+            <AddNode
+              projectId={project.id}
+              module={node ? (nodes.find((n) => n.id === (node.parent_id ?? node.id)) ?? null) : null}
+              onMade={(id) => {
+                setChosen({ place: "node", node_id: id });
+                void tree.mutate();
+              }}
+            />
+          )}
+        </Card>
+        <Card
+          title={placeName(at.place, at.node_id, nodes)}
+          subtitle={
+            at.place === "inbox"
+              ? "AI đề xuất nơi gắn; chấp nhận hoặc chọn nơi khác rồi mới đưa vào kho."
+              : at.place === "common"
+                ? "Áp dụng cho mọi module: mọi tài liệu và test case sinh ra đều kế thừa."
+                : node?.kind === "module"
+                  ? "Gồm nguồn của module và của các chức năng bên trong. Quy tắc chung của module được mọi chức năng kế thừa."
+                  : undefined
+          }
+          collapsible={false}
+          actions={
+            project.can_use ? (
+              <>
+                {node && !node.in_kb && <NodeActions node={node} onDone={() => void refreshSources(project.id)} onError={setMessage} />}
+                <button type="button" className="sm" onClick={() => setAdding(at)}>
+                  <Icon name="plus" size={14} /> Thêm nguồn
+                </button>
+                {at.place !== "inbox" && (
+                  <button
+                    type="button"
+                    className="primary sm"
+                    disabled={busy || !counts?.ready}
+                    title={counts?.ready ? undefined : "Không có nguồn nào chờ đưa vào kho"}
+                    onClick={push}
+                  >
+                    {busy ? "Đang gửi…" : `Đưa vào kho (${counts?.ready ?? 0})`}
+                  </button>
+                )}
+              </>
+            ) : undefined
+          }
+        >
+          <Message text={message} onClose={() => setMessage(null)} />
+          <SourceList key={`${at.place}-${at.node_id}`} project={project} at={at} nodes={nodes} onOpen={setOpen} />
+        </Card>
+      </div>
+      {adding && (
+        <AddSource
+          project={project}
+          at={adding}
+          nodes={nodes}
+          figma={tree.data.figma}
+          onClose={() => setAdding(null)}
+          onAdded={() => void refreshSources(project.id)}
+        />
+      )}
+      {open !== null && (
+        <SourceDrawer
+          key={open}
+          id={open}
+          project={project}
+          nodes={nodes}
+          onClose={() => {
+            setOpen(null);
+            onSourceClosed();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Data already on screen stays there when looking again fails; the failure is said beside it. */
+function Stale({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <Alert tone="error">
+      {errorText(error)} Dữ liệu đang hiện có thể đã cũ.{" "}
+      <button type="button" className="ghost sm" onClick={onRetry}>
+        Thử lại
+      </button>
+    </Alert>
+  );
+}
+
+/* ---------------- the tree ---------------- */
+
+function TreeList({ tree, at, onChoose }: { tree: SourceTree; at: At; onChoose: (at: At) => void }) {
+  const row = (name: string, place: Place, id: number | null, counts: Counts, inner = false) => {
+    const active = at.place === place && at.node_id === id;
+    return (
+      <li key={`${place}-${id}`}>
+        <button
+          type="button"
+          className={`studio-node${active ? " active" : ""}${inner ? " inner" : ""}`}
+          aria-current={active ? "true" : undefined}
+          onClick={() => onChoose({ place, node_id: id })}
+        >
+          <span className="studio-node-name">{name}</span>
+          {counts.pending > 0 && <Pill title={`${counts.pending} nguồn chưa vào kho`}>{counts.pending} chưa vào</Pill>}
+          <span className="small muted" title={`${counts.total} nguồn`}>
+            {counts.total}
+          </span>
+        </button>
+      </li>
+    );
+  };
+  return (
+    <ul className="studio-nodes">
+      {row("Chưa phân loại", "inbox", null, tree.inbox)}
+      {row("Chung toàn dự án", "common", null, tree.common)}
+      {tree.nodes.map((n) => row(n.name, "node", n.id, n.counts, n.parent_id !== null))}
+    </ul>
+  );
+}
+
+function AddNode({ projectId, module, onMade }: { projectId: number; module: TreeNode | null; onMade: (id: number) => void }) {
+  // The module is the one chosen when the form opened, wherever the reader goes meanwhile.
+  const [form, setForm] = useState<{ parent: TreeNode | null } | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const out = await api.post<{ id: number }>(`/docstudio/${projectId}/nodes`, {
+        name: name.trim(),
+        parent_id: form?.parent?.id ?? null,
+      });
+      setForm(null);
+      setName("");
+      setMessage(null);
+      onMade(out.id);
+    } catch (err) {
+      setMessage(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!form)
+    return (
+      <div className="row-actions">
+        <button type="button" className="ghost sm" onClick={() => setForm({ parent: null })}>
+          <Icon name="plus" size={14} /> Module
+        </button>
+        {module && (
+          <button type="button" className="ghost sm" onClick={() => setForm({ parent: module })}>
+            <Icon name="plus" size={14} /> Chức năng của {module.name}
+          </button>
+        )}
+      </div>
+    );
+  return (
+    <form className="stack" onSubmit={add}>
+      <Message text={message} onClose={() => setMessage(null)} />
+      <label className="adm-field">
+        <span className="small muted">{form.parent ? `Tên chức năng trong ${form.parent.name}` : "Tên module"}</span>
+        {/* eslint-disable-next-line jsx-a11y/no-autofocus -- opened by the button just pressed */}
+        <input autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <div className="row-actions">
+        <button type="submit" className="sm" disabled={busy || !name.trim()}>
+          Thêm
+        </button>
+        <button type="button" className="ghost sm" onClick={() => setForm(null)}>
+          Huỷ
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function NodeActions({ node, onDone, onError }: { node: TreeNode; onDone: () => void; onError: (text: string) => void }) {
+  async function run(work: () => Promise<unknown>) {
+    try {
+      await work();
+      onDone();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  }
+  return (
+    <>
+      <IconButton
+        icon="edit"
+        label={`Đổi tên ${node.name}`}
+        onClick={() => {
+          const name = window.prompt("Tên mới", node.name)?.trim();
+          if (name && name !== node.name) void run(() => api.patch(`/docstudio/nodes/${node.id}`, { name }));
+        }}
+      />
+      <IconButton
+        icon="remove"
+        label={`Xoá ${node.name}`}
+        onClick={() => {
+          if (window.confirm(`Xoá “${node.name}” khỏi cây?`)) void run(() => api.delete(`/docstudio/nodes/${node.id}`));
+        }}
+      />
+    </>
+  );
+}
+
+/* ---------------- the sources of a place ---------------- */
+
+function SourceList({
+  project,
+  at,
+  nodes,
+  onOpen,
+}: {
+  project: StudioProject;
+  at: At;
+  nodes: TreeNode[];
+  onOpen: (id: number) => void;
+}) {
+  const path = `/docstudio/${project.id}/sources?place=${at.place}${at.node_id ? `&node_id=${at.node_id}` : ""}`;
+  const list = useApi<StudioSource[]>(path, { refreshInterval: pollSources });
+  const [type, setType] = useState<"all" | SourceType>("all");
+  const [moving, setMoving] = useState<StudioSource | null>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  if (!list.data) return <Loading error={list.error} rows={4} />;
+  const types = SOURCE_TYPES.filter((t) => list.data?.some((s) => s.type === t));
+  // A type whose last source went away no longer filters.
+  const only = type !== "all" && types.length > 1 && types.includes(type) ? type : "all";
+  const shown = list.data.filter((s) => only === "all" || s.type === only);
+
+  async function accept(s: StudioSource) {
+    if (!s.suggestion) return;
+    setBusy(s.id);
+    try {
+      await api.post(`/docstudio/sources/${s.id}/move`, acceptBody(s.suggestion));
+    } catch (e) {
+      setMessage(errorText(e));
+    } finally {
+      void refreshSources(project.id); // also after a refusal: somebody else changed it
+      setBusy(null);
+    }
+  }
+
+  if (!list.data.length)
+    return (
+      <EmptyState icon="upload" title="Chưa có nguồn nào ở đây">
+        {project.can_use ? "Bấm Thêm nguồn để tải file, dán ảnh hoặc gắn link." : "Người có quyền DocStudio thêm nguồn ở đây."}
+      </EmptyState>
+    );
+  return (
+    <>
+      <Stale error={list.error} onRetry={() => void list.mutate()} />
+      <Message text={message} onClose={() => setMessage(null)} />
+      {types.length > 1 && (
+        <div className="toolbar">
+          <Segmented
+            label="Lọc theo loại nguồn"
+            value={only}
+            onChange={setType}
+            options={[
+              { value: "all", label: `Tất cả (${list.data.length})` },
+              ...types.map((t) => ({ value: t, label: `${TYPE_LABEL[t]} (${list.data?.filter((s) => s.type === t).length})` })),
+            ]}
+          />
+        </div>
+      )}
+      <ul className="studio-sources">
+        {shown.map((s) => {
+          const proposed = suggestionText(s.suggestion, nodes);
+          return (
+            <li key={s.id}>
+              <div className="studio-source-main">
+                <button type="button" className="link-btn studio-source-name" onClick={() => onOpen(s.id)}>
+                  {s.name}
+                </button>
+                <span className="small muted">
+                  {TYPE_LABEL[s.type]} · bản {s.number}
+                  {at.place === "node" && s.node_id !== at.node_id ? ` · ${placeName(s.place, s.node_id, nodes)}` : ""}
+                  {` · ${s.created_by ?? "—"}, ${dateTime(s.created_at)}`}
+                </span>
+                {s.error && <span className="small studio-source-error">{s.error}</span>}
+                {s.place === "inbox" && (
+                  <div className="studio-suggest small">
+                    {s.suggestion?.status === "queued" ? (
+                      <span className="muted">AI đang xem nên gắn vào đâu…</span>
+                    ) : proposed ? (
+                      <span>
+                        <Icon name="sparkle" size={12} /> AI đề xuất: <strong>{proposed}</strong>
+                        {s.suggestion?.reason ? <span className="muted"> · {s.suggestion.reason}</span> : null}
+                      </span>
+                    ) : (
+                      <span className="muted">Chưa có đề xuất: chọn nơi gắn.</span>
+                    )}
+                    {project.can_use && (
+                      <span className="row-actions">
+                        {proposed && (
+                          <button type="button" className="sm" disabled={busy === s.id} onClick={() => void accept(s)}>
+                            Chấp nhận
+                          </button>
+                        )}
+                        <button type="button" className="ghost sm" disabled={busy === s.id} onClick={() => setMoving(s)}>
+                          {proposed ? "Chọn khác" : "Chọn nơi gắn"}
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+              <span className="studio-source-state">
+                {s.changed_at && (
+                  <Pill tone="warn" title={`Phát hiện ${dateTime(s.changed_at)}`}>
+                    Trang đã đổi
+                  </Pill>
+                )}
+                <Pill tone={STATUS[s.status].tone}>{statusText(s)}</Pill>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {moving && <MoveSource source={moving} project={project} nodes={nodes} onClose={() => setMoving(null)} />}
+    </>
+  );
+}
+
+function MoveSource({
+  source,
+  project,
+  nodes,
+  onClose,
+}: {
+  source: StudioSource;
+  project: StudioProject;
+  nodes: TreeNode[];
+  onClose: () => void;
+}) {
+  const here = source.place === "node" ? String(source.node_id) : source.place;
+  const [to, setTo] = useState(here === "inbox" ? "" : here);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function move() {
+    setBusy(true);
+    try {
+      const body = to === "common" ? { place: "common" } : { place: "node", node_id: Number(to) };
+      await api.post(`/docstudio/sources/${source.id}/move`, body);
+      await refreshSources(project.id);
+      onClose();
+    } catch (e) {
+      setMessage(errorText(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title={`Gắn “${source.name}”`}
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <>
+          <button type="button" className="ghost" onClick={onClose} disabled={busy}>
+            Đóng
+          </button>
+          <button type="button" className="primary" onClick={move} disabled={busy || !to || to === here}>
+            Gắn vào đây
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <Message text={message} onClose={() => setMessage(null)} />
+        <label className="adm-field">
+          <span className="small muted">Nơi gắn</span>
+          <select value={to} onChange={(e) => setTo(e.target.value)}>
+            <option value="" disabled>
+              Chọn module hoặc chức năng
+            </option>
+            <option value="common">Chung toàn dự án</option>
+            {nodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {placeName("node", n.id, nodes)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {source.status === "in_kb" && (
+          <Alert tone="info">Nguồn sẽ chờ đưa vào kho lại ở nơi mới. Các mục đã vào kho giữ nguyên chỗ cũ.</Alert>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------------- adding ---------------- */
+
+interface Draft {
+  text: string;
+  url: string;
+  env: Env | "";
+  watch: boolean;
+  repo: string;
+  ref: string;
+  path: string;
+}
+const MAX_FILES = 20; // chosen at once
+const EMPTY: Draft = { text: "", url: "", env: "", watch: false, repo: "", ref: "", path: "" };
+
+function AddSource({
+  project,
+  at,
+  nodes,
+  figma,
+  onClose,
+  onAdded,
+}: {
+  project: StudioProject;
+  at: At;
+  nodes: TreeNode[];
+  figma: boolean;
+  onClose: () => void;
+  onAdded: () => void;
+}) {
+  const [type, setType] = useState<SourceType>("doc");
+  const [note, setNote] = useState("");
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setMessage(null);
+    const failed: string[] = [];
+    const left: File[] = [];
+    let added = 0;
+    for (const file of files) {
+      const query = new URLSearchParams({ type, place: at.place, filename: file.name });
+      if (at.node_id) query.set("node_id", String(at.node_id));
+      if (note.trim()) query.set("note", note.trim());
+      if (type === "ui") {
+        query.set("url", draft.url.trim());
+        if (draft.env) query.set("env", draft.env);
+      }
+      try {
+        await api.postRaw(`/docstudio/${project.id}/sources/upload?${query}`, file);
+        added += 1;
+      } catch (e) {
+        failed.push(`${file.name || "ảnh dán"}: ${errorText(e)}`);
+        left.push(file);
+      }
+    }
+    if (!files.length && hasBody(type, draft)) {
+      try {
+        await api.post(`/docstudio/${project.id}/sources`, { ...at, type, note: note.trim() || null, ...bodyOf(type, draft) });
+        added += 1;
+        setDraft(EMPTY);
+      } catch (e) {
+        failed.push(errorText(e));
+      }
+    }
+    setBusy(false);
+    if (added) onAdded();
+    if (!failed.length) return onClose();
+    setFiles(left);
+    setMessage(failed.join(" "));
+  }
+
+  const screenReady = type !== "ui" || (draft.url.trim() !== "" && draft.env !== "");
+  const ready = (files.length > 0 && screenReady) || hasBody(type, draft);
+  return (
+    <Modal
+      title={`Thêm nguồn vào ${placeName(at.place, at.node_id, nodes)}`}
+      onClose={onClose}
+      busy={busy}
+      width={640}
+      footer={
+        <>
+          <button type="button" className="ghost" onClick={onClose} disabled={busy}>
+            Đóng
+          </button>
+          <button type="button" className="primary" onClick={save} disabled={busy || !ready}>
+            {busy ? "Đang thêm…" : "Thêm nguồn"}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <Message text={message} onClose={() => setMessage(null)} />
+        <Segmented
+          label="Loại nguồn"
+          value={type}
+          onChange={(t) => {
+            if (busy) return;
+            setType(t);
+            setFiles([]);
+            setDraft(EMPTY); // nothing typed for another type is sent along
+            setMessage(null);
+          }}
+          options={SOURCE_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
+        />
+        <p className="small muted">{TYPE_HINT[type]}</p>
+        <ContentFields project={project} type={type} draft={draft} onDraft={setDraft} files={files} onFiles={setFiles} onNote={setMessage} figma={figma} busy={busy} />
+        <label className="adm-field">
+          <span className="small muted">Ghi chú cho AI (tuỳ chọn)</span>
+          <input disabled={busy} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Vd. chỉ phần hoàn tiền là mới" />
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
+const hasBody = (type: SourceType, d: Draft) =>
+  (type === "doc" && d.text.trim() !== "") || ((type === "web" || type === "mockup") && d.url.trim() !== "") || (type === "code" && d.repo !== "");
+
+function bodyOf(type: SourceType, d: Draft): Record<string, unknown> {
+  if (type === "doc") return { text: d.text };
+  if (type === "code") return { project_id: Number(d.repo), ref: d.ref.trim() || null, path: d.path.trim() || null };
+  return { url: d.url.trim(), ...(type === "web" ? { watch: d.watch } : {}) };
+}
+
+/** The fields of one kind of source: shared by adding one and by "Thay bản mới". */
+function ContentFields({
+  project,
+  type,
+  draft,
+  onDraft,
+  files,
+  onFiles,
+  onNote,
+  figma,
+  busy,
+  replacing = false,
+}: {
+  project: StudioProject;
+  type: SourceType;
+  draft: Draft;
+  onDraft: (d: Draft) => void;
+  files: File[];
+  onFiles: (f: File[]) => void;
+  onNote: (text: string | null) => void;
+  figma: boolean;
+  busy: boolean;
+  replacing?: boolean;
+}) {
+  const repos = useApi<Repo[]>(type === "code" ? `/docstudio/${project.id}/repos` : null);
+  const set = (patch: Partial<Draft>) => onDraft({ ...draft, ...patch });
+
+  function take(picked: File[]) {
+    if (busy || !picked.length) return;
+    const good = picked.filter((f) => fits(type, f));
+    const wrong = picked.filter((f) => !fits(type, f)).map((f) => f.name);
+    const room = replacing ? 1 : MAX_FILES - files.length;
+    const over = good.slice(room).map((f) => f.name);
+    const notes = [
+      wrong.length ? `Lỗi: loại ${TYPE_LABEL[type]} không nhận ${wrong.join(", ")}.` : "",
+      over.length ? `Lỗi: tối đa ${replacing ? 1 : MAX_FILES} file mỗi lần, chưa lấy ${over.join(", ")}.` : "",
+    ].filter(Boolean);
+    onNote(notes.join(" ") || null);
+    if (good.length) onFiles(replacing ? good.slice(0, 1) : [...files, ...good.slice(0, room)]);
+  }
+
+  const upload = type === "doc" || type === "mockup" || type === "ui" || type === "image";
+  // Pasting works anywhere in the dialog, as long as it is a picture and one fits here.
+  const latest = useRef(take);
+  latest.current = take;
+  useEffect(() => {
+    if (!upload || type === "doc") return;
+    const paste = (e: ClipboardEvent) => {
+      const images = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+      if (!images.length) return;
+      e.preventDefault();
+      latest.current(images);
+    };
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  }, [upload, type]);
+
+  return (
+    <>
+      {type === "ui" && !replacing && (
+        <div className="studio-pair">
+          <label className="adm-field">
+            <span className="small muted">Link trang</span>
+            <input type="url" value={draft.url} maxLength={2000} onChange={(e) => set({ url: e.target.value })} placeholder="https://…" />
+          </label>
+          <label className="adm-field">
+            <span className="small muted">Môi trường</span>
+            <select value={draft.env} onChange={(e) => set({ env: e.target.value as Env })}>
+              <option value="" disabled>
+                Chọn môi trường
+              </option>
+              {(Object.keys(ENV) as Env[]).map((k) => (
+                <option key={k} value={k}>
+                  {ENV[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {upload && (
+        <div
+          className="studio-drop"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            take(Array.from(e.dataTransfer.files));
+          }}
+        >
+          <label className="adm-field">
+            <span className="small muted">
+              {type === "doc" ? "Chọn hoặc kéo thả file vào đây" : "Chọn, kéo thả hoặc dán (Ctrl+V)"}
+            </span>
+            <input
+              type="file"
+              multiple={!replacing}
+              disabled={busy}
+              accept={type === "doc" ? ".md,.markdown,.txt,.doc,.docx,.xlsx,.pdf" : type === "mockup" ? "image/*,.html,.htm" : "image/*"}
+              onChange={(e) => {
+                take(Array.from(e.target.files ?? []));
+                e.target.value = "";
+              }}
+            />
+          </label>
+          {files.length > 0 && (
+            <ul className="small">
+              {files.map((f, i) => (
+                <li key={`${f.name}-${i}`}>
+                  <Icon name="file" size={12} /> {f.name || "ảnh dán"}{" "}
+                  <IconButton icon="close" size={12} label={`Bỏ ${f.name || "ảnh dán"}`} disabled={busy} onClick={() => onFiles(files.filter((_, j) => j !== i))} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {type === "doc" && files.length === 0 && (
+        <label className="adm-field">
+          <span className="small muted">Hoặc dán văn bản</span>
+          <textarea rows={6} disabled={busy} value={draft.text} maxLength={200_000} onChange={(e) => set({ text: e.target.value })} />
+        </label>
+      )}
+      {(type === "web" || (type === "mockup" && figma && files.length === 0)) && (
+        <label className="adm-field">
+          <span className="small muted">{type === "web" ? "Link trang" : "Hoặc link Figma (file hoặc frame)"}</span>
+          <input type="url" value={draft.url} maxLength={2000} onChange={(e) => set({ url: e.target.value })} placeholder="https://…" />
+        </label>
+      )}
+      {type === "mockup" && !figma && <p className="small muted">Link Figma chưa bật ở hệ thống này: dùng ảnh hoặc file HTML.</p>}
+      {type === "web" && !replacing && (
+        <label className="small">
+          <input type="checkbox" checked={draft.watch} onChange={(e) => set({ watch: e.target.checked })} /> Theo dõi: mỗi ngày kiểm tra một lần, báo tôi khi trang đổi
+        </label>
+      )}
+      {type === "code" && (
+        <>
+          <label className="adm-field">
+            <span className="small muted">Repo</span>
+            <select value={draft.repo} onChange={(e) => set({ repo: e.target.value })} disabled={!repos.data}>
+              <option value="" disabled>
+                {repos.error ? "Không tải được danh sách repo" : repos.data ? "Chọn repo" : "Đang tải…"}
+              </option>
+              {repos.data?.map((r) => (
+                <option key={r.id} value={r.id} disabled={!r.llm_allowed}>
+                  {r.path}
+                  {r.llm_allowed ? "" : " (không cho gửi code tới LLM)"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="studio-pair">
+            <label className="adm-field">
+              <span className="small muted">Thư mục hoặc file</span>
+              <input value={draft.path} maxLength={500} onChange={(e) => set({ path: e.target.value })} placeholder="src/payment" />
+            </label>
+            <label className="adm-field">
+              <span className="small muted">Nhánh (trống: nhánh mặc định)</span>
+              <input
+                value={draft.ref}
+                maxLength={255}
+                onChange={(e) => set({ ref: e.target.value })}
+                placeholder={repos.data?.find((r) => String(r.id) === draft.repo)?.default_branch ?? ""}
+              />
+            </label>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/* ---------------- one source ---------------- */
+
+function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: StudioProject; nodes: TreeNode[]; onClose: () => void }) {
+  const row = useApi<SourceDetail>(`/docstudio/sources/${id}`, { refreshInterval: pollSource });
+  const tree = useApi<SourceTree>(`/docstudio/${project.id}/tree`);
+  const [shown, setShown] = useState<number | null>(null);
+  const [replacing, setReplacing] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const s = row.data;
+  const version = s?.versions.find((v) => v.id === shown) ?? s?.versions[0];
+
+  async function run(work: () => Promise<unknown>, done?: string): Promise<boolean> {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await work();
+      if (done) setMessage(done);
+      return true;
+    } catch (e) {
+      setMessage(errorText(e));
+      return false;
+    } finally {
+      await refreshSources(project.id).catch(() => undefined); // also after a refusal
+      setBusy(false);
+    }
+  }
+
+  async function replace(type: SourceType) {
+    const ok = await run(
+      () =>
+        files.length
+          ? api.postRaw(`/docstudio/sources/${id}/versions/upload?filename=${encodeURIComponent(files[0].name)}`, files[0])
+          : api.post(`/docstudio/sources/${id}/versions`, bodyOf(type, draft)),
+      "Đã thêm bản mới. Bấm Đưa vào kho khi sẵn sàng.",
+    );
+    if (!ok) return;
+    setReplacing(false);
+    setDraft(EMPTY);
+    setFiles([]);
+    setShown(null);
+  }
+
+  const gone = row.error instanceof ApiError && row.error.status === 404;
+  const editable = project.can_use && s && !locked(s);
+  return (
+    <Drawer
+      title={s?.name ?? "Nguồn"}
+      onClose={onClose}
+    >
+      {gone || !s || !version ? (
+        <Loading error={row.error} rows={6} />
+      ) : (
+        <div className="stack">
+          <Stale error={row.error} onRetry={() => void row.mutate()} />
+          <Message text={message} onClose={() => setMessage(null)} />
+          <div className="toolbar">
+            <Pill tone={STATUS[s.status].tone}>{statusText(s)}</Pill>
+            <Pill>{TYPE_LABEL[s.type]}</Pill>
+            <span className="small muted">{placeName(s.place, s.node_id, nodes)}</span>
+          </div>
+          {editable && (
+            <div className="row-actions">
+              {rereadable(s) && (
+                <button type="button" className="sm" disabled={busy} onClick={() => void run(() => api.post(`/docstudio/sources/${id}/reread`), "Đang đọc lại.")}>
+                  Đọc lại
+                </button>
+              )}
+              <button type="button" className="sm" disabled={busy} onClick={() => setReplacing(!replacing)}>
+                Thay bản mới
+              </button>
+              <button type="button" className="ghost sm" disabled={busy} onClick={() => setMoving(true)}>
+                Chuyển
+              </button>
+              <button
+                type="button"
+                className="ghost sm"
+                disabled={busy}
+                onClick={async () => {
+                  if (!window.confirm(`Xoá nguồn “${s.name}”? Các mục đã vào kho vẫn giữ nguyên.`)) return;
+                  // Closed first: the drawer would otherwise ask again for a source that is gone.
+                  try {
+                    setBusy(true);
+                  await api.delete(`/docstudio/sources/${id}`);
+                    onClose();
+                    void refreshSources(project.id);
+                  } catch (e) {
+                    setBusy(false);
+                  void refreshSources(project.id);
+                  setMessage(errorText(e));
+                  }
+                }}
+              >
+                Xoá
+              </button>
+            </div>
+          )}
+          {s.changed_at && (
+            <Alert tone="warning">Trang đã đổi từ {dateTime(s.changed_at)}. Bấm Đọc lại để lấy bản mới rồi đưa vào kho.</Alert>
+          )}
+          {s.error && <Alert tone="error">{s.error}</Alert>}
+          {s.status === "review" && s.import_id && <p className="small muted">Đang chờ duyệt ở import #{s.import_id}.</p>}
+          {s.note && <p className="small">Ghi chú: {s.note}</p>}
+          {s.type === "web" && project.can_use && (
+            <label className="small">
+              <input
+                type="checkbox"
+                checked={s.watch}
+                disabled={busy}
+                onChange={(e) => void run(() => api.patch(`/docstudio/sources/${id}`, { watch: e.target.checked }))}
+              />{" "}
+              Theo dõi: mỗi ngày kiểm tra một lần, báo khi trang đổi
+            </label>
+          )}
+          {replacing && editable && (
+            <div className="studio-proposal">
+              <ContentFields
+                project={project}
+                type={s.type}
+                draft={draft}
+                onDraft={setDraft}
+                files={files}
+                onFiles={setFiles}
+                onNote={setMessage}
+                figma={tree.data?.figma ?? false}
+                busy={busy}
+                replacing
+              />
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="primary sm"
+                  disabled={busy || (!files.length && !hasBody(s.type, draft))}
+                  onClick={() => void replace(s.type)}
+                >
+                  Lưu bản mới
+                </button>
+                <button type="button" className="ghost sm" disabled={busy} onClick={() => setReplacing(false)}>
+                  Huỷ
+                </button>
+              </div>
+            </div>
+          )}
+          {s.versions.length > 1 && (
+            <label className="adm-field">
+              <span className="small muted">Phiên bản</span>
+              <select value={version.id} onChange={(e) => setShown(Number(e.target.value))}>
+                {s.versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    Bản {v.number} · {dateTime(v.created_at)} · {v.created_by ?? "—"}
+                    {v.kb_version ? ` · kho v${v.kb_version}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <VersionContent key={version.id} version={version} type={s.type} name={s.name} />
+        </div>
+      )}
+      {moving && s && <MoveSource source={s} project={project} nodes={nodes} onClose={() => setMoving(false)} />}
+    </Drawer>
+  );
+}
+
+function VersionContent({ version, type, name }: { version: SourceVersion; type: SourceType; name: string }) {
+  const { meta } = version;
+  const textual = version.state === "ready" && !meta.mime && type !== "code";
+  const full = useApi<SourceVersion>(textual ? `/docstudio/source-versions/${version.id}` : null);
+  return (
+    <>
+      {meta.url && (
+        <p className="small">
+          <ExternalLink href={meta.url}>{meta.url}</ExternalLink>
+          {meta.env ? ` · ${ENV[meta.env]}` : ""}
+        </p>
+      )}
+      {version.state === "queued" && <Loading>Đang đọc nguồn…</Loading>}
+      {version.state === "failed" && version.error && <p className="small muted">{version.error}</p>}
+      {type === "code" && (
+        <>
+          <p className="small">
+            {meta.repo} · nhánh {meta.ref}
+            {meta.commit ? ` · commit ${meta.commit.slice(0, 8)}` : ""}
+          </p>
+          {meta.files && (
+            <ul className="small mono">
+              {meta.files.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      {meta.mime && (
+        // eslint-disable-next-line @next/next/no-img-element -- behind the session, not a static file
+        <img className="studio-shot" src={`/api/v1/docstudio/source-versions/${version.id}/image`} alt={name} loading="lazy" />
+      )}
+      {textual &&
+        (full.error || !full.data ? (
+          <Loading error={full.error} rows={6} />
+        ) : (
+          <div className="studio-body studio-text">{full.data.text}</div>
+        ))}
+    </>
+  );
+}

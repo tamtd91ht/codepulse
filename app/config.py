@@ -245,6 +245,9 @@ class Settings(BaseSettings):
     # Tri thức Stetho (docs/specs/28 §2): intranet hosts (comma separated, subdomains included)
     # whose private addresses a "Thêm từ link" may fetch from; other private addresses refused.
     assistant_url_hosts: str = ""
+    # DocStudio (docs/specs/35 §10): a Figma personal access token (read only, file content),
+    # of an account that sees only designs anyone using DocStudio may read. Empty: no Figma links.
+    figma_token: SecretStr = SecretStr("")
     # Use the LLM to label review comments for D1 (§4.5); off: the keyword rule only.
     dpi_classify_comments: bool = True
 

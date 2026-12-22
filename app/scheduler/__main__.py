@@ -41,6 +41,17 @@ def enqueue_dpi_month_job() -> None:
     )
 
 
+def enqueue_docstudio_watch_job() -> None:
+    """docs/specs/35 §10: the public pages watched as DocStudio sources, each once a day."""
+    from rq import Queue
+
+    from app.db import get_redis
+
+    Queue("default", connection=get_redis()).enqueue(
+        "app.docstudio.reading.watch_job", job_id="docstudio-watch", job_timeout=50 * 60
+    )
+
+
 def jira_tick_job() -> str:
     """docs/specs/27 §3: every minute, the Jira sync is queued on a worker when Jira is
     configured (on the web or in JIRA_*) and its interval is due (`app.jira.sync.tick`). The
@@ -247,6 +258,14 @@ def build_scheduler(
         "interval",
         minutes=FILTER_TICK_MIN,
         id="task-filter-digests",
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        enqueue_docstudio_watch_job,
+        "interval",
+        hours=1,
+        id="docstudio-watch",
         max_instances=1,
         coalesce=True,
     )

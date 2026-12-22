@@ -7,11 +7,12 @@
  */
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -62,12 +63,6 @@ const pollDocs = (latest?: DocBrief[]) => (latest?.some((d) => d.running) ? 4000
 const pollDoc = (latest?: DocDetail) => (latest?.running ? 4000 : 0);
 /** After the knowledge moves to a new version, the dự án list shows it. */
 const refreshProjects = () => mutateGlobal("/docstudio/projects");
-const SOURCE_CHARS = 60_000; // one source, as the server takes it (synthesis.SOURCE_CHARS)
-const MAX_SOURCES = 5;
-const MAX_IMAGES = 5; // screenshots, counted apart from the other sources (as the server does)
-const IMAGE_MAX_MB = 5;
-const isImage = (f: File) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(f.name);
-const sizeText = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 /** A screenshot uploaded for the next import, with a local preview. */
 type Shot = { id: number; name: string; size: number; preview: string };
@@ -83,17 +78,25 @@ export default function DocStudioPage() {
 
 function DocStudio() {
   const params = useSearchParams();
+  const router = useRouter();
   const linkedProject = Number(params.get("project")) || null;
   const linkedDoc = Number(params.get("doc")) || null;
   const linkedItem = params.get("item");
+  const linkedSource = Number(params.get("source")) || null;
   const projects = useApi<StudioProjects>("/docstudio/projects");
   const [projectId, setProjectId] = useState<number | null>(linkedProject);
-  const [tab, setTab] = useState<Tab>(linkedDoc ? "docs" : "kb");
+  const [tab, setTab] = useState<Tab>(linkedDoc ? "docs" : linkedSource || params.get("tab") === "imports" ? "imports" : "kb");
   const list = projects.data?.projects ?? [];
   useEffect(() => {
     // The first dự án when none is chosen, or when the chosen one is no longer listed.
     if (list.length && !list.some((p) => p.id === projectId)) setProjectId(list[0].id);
   }, [projectId, list]);
+  // A notification opened while already here only changes the address.
+  useEffect(() => {
+    if (!linkedSource) return;
+    if (linkedProject) setProjectId(linkedProject);
+    setTab("imports");
+  }, [linkedSource, linkedProject]);
   const project = list.find((p) => p.id === projectId) ?? null;
   const tabs: { value: Tab; label: string }[] = [
     { value: "kb", label: "Kho nghiệp vụ" },
@@ -150,7 +153,15 @@ function DocStudio() {
           {/* Keyed by dự án: drawers, picks and forms never carry over to another one. */}
           <div key={project.id}>
             {tab === "kb" && <KbTab project={project} initialItem={project.id === linkedProject ? linkedItem : null} />}
-            {tab === "imports" && <ImportsTab project={project} />}
+            {tab === "imports" && (
+              <ImportsTab
+                project={project}
+                initialSource={project.id === linkedProject ? linkedSource : null}
+                onSourceClosed={() => {
+                  if (linkedSource) router.replace(`/docstudio?project=${project.id}&tab=imports`, { scroll: false });
+                }}
+              />
+            )}
             {tab === "docs" && <DocsTab project={project} initialDoc={project.id === linkedProject ? linkedDoc : null} />}
             {tab === "trace" && <TraceTab project={project} />}
             {tab === "config" && <ConfigTab project={project} />}
@@ -332,230 +343,36 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
 
 /* ---------------- Import ---------------- */
 
-interface Source {
-  name: string;
-  kind: string;
-  size: number;
-  text: string;
-  truncated: boolean;
-}
+/* ---------------- Import: the source library (§10) and what was sent from it ---------------- */
 
-function NewImport({ project, onMade }: { project: StudioProject; onMade: (id: number) => void }) {
-  const [files, setFiles] = useState<Source[]>([]);
-  const [shots, setShots] = useState<Shot[]>([]);
-  const [urls, setUrls] = useState("");
-  const [paste, setPaste] = useState("");
-  const [instruction, setInstruction] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const urlList = urls
-    .split(/\s+/)
-    .map((u) => u.trim())
-    .filter(Boolean);
-  const count = files.length + urlList.length + (paste.trim() ? 1 : 0);
-
-  // Previews are local blob URLs: freed when the form goes away.
-  const previews = useRef<string[]>([]);
-  useEffect(() => () => previews.current.forEach((u) => URL.revokeObjectURL(u)), []);
-  const free = (url: string) => {
-    URL.revokeObjectURL(url);
-    previews.current = previews.current.filter((u) => u !== url);
-  };
-  // The latest count, for uploads started before the previous ones are listed.
-  const shotCount = useRef(0);
-  shotCount.current = shots.length;
-
-  /** Screenshots go to the image store, other files are read to text on the server. */
-  async function addFiles(picked: File[]) {
-    if (!picked.length) return;
-    setBusy(true);
-    setMessage(null);
-    const notes: string[] = [];
-    const images = picked.filter(isImage);
-    const room = Math.max(0, MAX_IMAGES - shotCount.current);
-    if (images.length > room) notes.push(`Tối đa ${MAX_IMAGES} ảnh mỗi lần: bỏ qua ${images.length - room} ảnh.`);
-    for (const f of images.slice(0, room)) {
-      if (f.size > IMAGE_MAX_MB * 1024 * 1024) {
-        notes.push(`${f.name}: ảnh lớn hơn ${IMAGE_MAX_MB} MB.`);
-        continue;
-      }
-      try {
-        // A pasted screenshot has no useful name ("image.png"): the server names it.
-        const name = /^image\.\w+$/i.test(f.name) ? "" : f.name;
-        const out = await api.postRaw<{ id: number; name: string; size: number }>(
-          `/docstudio/${project.id}/images?filename=${encodeURIComponent(name)}`,
-          f,
-        );
-        const preview = URL.createObjectURL(f);
-        previews.current.push(preview);
-        shotCount.current += 1;
-        setShots((prev) => [...prev, { id: out.id, name: out.name, size: out.size, preview }]);
-      } catch (e) {
-        notes.push(`${f.name}: ${errorText(e)}`);
-      }
-    }
-    const others = picked.filter((f) => !isImage(f));
-    const left = Math.max(0, MAX_SOURCES - count);
-    if (others.length > left) notes.push(`Tối đa ${MAX_SOURCES} nguồn mỗi lần: bỏ qua ${others.length - left} file.`);
-    for (const f of others.slice(0, left)) {
-      try {
-        const out = await api.postRaw<Source>(`/docstudio/${project.id}/extract?filename=${encodeURIComponent(f.name)}`, f);
-        setFiles((prev) => [...prev, { ...out, name: out.name.slice(0, 200) }]);
-      } catch (e) {
-        notes.push(`${f.name}: ${errorText(e)}`);
-      }
-    }
-    setBusy(false);
-    if (notes.length) setMessage(notes.join(" "));
-  }
-
-  async function dropShot(id: number) {
-    const gone = shots.find((x) => x.id === id);
-    if (gone) free(gone.preview);
-    setShots((prev) => prev.filter((x) => x.id !== id));
-    try {
-      await api.delete(`/docstudio/images/${id}`);
-    } catch {
-      /* already gone: unsent screenshots are cleaned up after a day anyway */
-    }
-  }
-
-  function onPaste(e: React.ClipboardEvent) {
-    const images = Array.from(e.clipboardData.files).filter(isImage);
-    if (!images.length) return; // text goes where it was typed
-    e.preventDefault();
-    if (busy) {
-      setMessage("Đợi ảnh trước tải xong rồi dán tiếp.");
-      return;
-    }
-    void addFiles(images);
-  }
-
-  function onDrop(e: React.DragEvent) {
-    if (!e.dataTransfer.files.length) return;
-    e.preventDefault();
-    if (!busy) void addFiles(Array.from(e.dataTransfer.files));
-  }
-
-  async function start() {
-    setBusy(true);
-    setMessage(null);
-    const sources = [...files];
-    if (paste.trim()) sources.push({ name: "Văn bản dán", kind: "paste", size: paste.length, text: paste.trim().slice(0, SOURCE_CHARS), truncated: false });
-    try {
-      const out = await api.post<ImportDetail>(`/docstudio/${project.id}/imports`, {
-        files: sources,
-        urls: urlList,
-        image_ids: shots.map((x) => x.id),
-        instruction: instruction.trim() || null,
-      });
-      setFiles([]);
-      shots.forEach((x) => free(x.preview));
-      setShots([]);
-      setUrls("");
-      setPaste("");
-      setInstruction("");
-      onMade(out.id);
-    } catch (e) {
-      setMessage(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const empty = count === 0 && shots.length === 0;
-  const tooMany = count > MAX_SOURCES;
-  return (
-    <Card
-      title="Import nghiệp vụ mới"
-      subtitle="Tối đa 5 nguồn (file docx, pdf, xlsx, md, txt; link; văn bản dán) và 5 ảnh chụp màn hình."
-      id="studio-new-import"
-    >
-      <div className="stack" onPaste={onPaste} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
-        <Message text={message} onClose={() => setMessage(null)} />
-        <label className="adm-field">
-          <span className="small muted">File hoặc ảnh chụp (có thể kéo thả, hoặc dán ảnh bằng Ctrl+V vào khung này)</span>
-          <input
-            type="file"
-            multiple
-            disabled={busy || (count >= MAX_SOURCES && shots.length >= MAX_IMAGES)}
-            onChange={(e) => {
-              const input = e.target;
-              void addFiles(Array.from(input.files ?? [])).finally(() => {
-                input.value = ""; // the same file can be chosen again after removing it
-              });
-            }}
-          />
-        </label>
-        {shots.length > 0 && (
-          <ul className="docs-src-shots" aria-label="Ảnh chụp màn hình nguồn">
-            {shots.map((x) => (
-              <li key={x.id}>
-                {/* eslint-disable-next-line @next/next/no-img-element -- a local preview (blob URL) */}
-                <img src={x.preview} alt={x.name} />
-                <span className="small docs-src-shot-name" title={x.name}>
-                  {x.name}
-                </span>
-                <span className="small muted">{sizeText(x.size)}</span>
-                <IconButton icon="close" label={`Bỏ ${x.name}`} size={14} onClick={() => void dropShot(x.id)} disabled={busy} />
-              </li>
-            ))}
-          </ul>
-        )}
-        {files.length > 0 && (
-          <ul className="small">
-            {files.map((f, i) => (
-              <li key={`${f.name}-${i}`}>
-                <Icon name="file" size={12} /> {f.name} ({f.text.length.toLocaleString("vi-VN")} ký tự{f.truncated ? ", đã cắt bớt" : ""}){" "}
-                <IconButton icon="close" label={`Bỏ ${f.name}`} size={12} onClick={() => setFiles(files.filter((_, j) => j !== i))} />
-              </li>
-            ))}
-          </ul>
-        )}
-        <label className="adm-field">
-          <span className="small muted">Link (mỗi dòng một link: wiki, GitLab, trang công khai)</span>
-          <textarea rows={2} value={urls} onChange={(e) => setUrls(e.target.value)} />
-        </label>
-        <label className="adm-field">
-          <span className="small muted">Văn bản dán (biên bản họp, mô tả nghiệp vụ…)</span>
-          <textarea rows={4} value={paste} maxLength={SOURCE_CHARS} onChange={(e) => setPaste(e.target.value)} />
-        </label>
-        <label className="adm-field">
-          <span className="small muted">Ghi chú cho AI (tuỳ chọn)</span>
-          <input value={instruction} maxLength={1000} onChange={(e) => setInstruction(e.target.value)} placeholder="Vd. chỉ lấy module Thanh toán" />
-        </label>
-        <div>
-          <button type="button" className="primary" disabled={busy || empty || tooMany} onClick={start}>
-            {busy ? "Đang gửi…" : "Bắt đầu import"}
-          </button>
-          {tooMany && <span className="small muted"> Tối đa {MAX_SOURCES} nguồn (file, link, văn bản dán) mỗi lần.</span>}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function ImportsTab({ project }: { project: StudioProject }) {
+function ImportsTab({
+  project,
+  initialSource,
+  onSourceClosed,
+}: {
+  project: StudioProject;
+  initialSource: number | null;
+  onSourceClosed: () => void;
+}) {
   const list = useApi<ImportBrief[]>(`/docstudio/${project.id}/imports`, { refreshInterval: pollImports });
   const [open, setOpen] = useState<number | null>(null);
   return (
     <>
-      {project.can_use && (
-        <NewImport
-          project={project}
-          onMade={(id) => {
-            setOpen(id);
-            list.mutate();
-          }}
-        />
-      )}
+      <SourceLibrary
+        project={project}
+        initialSource={initialSource}
+        onSourceClosed={onSourceClosed}
+        onImport={(id) => {
+          setOpen(id);
+          list.mutate();
+        }}
+      />
       <Card title="Các lần import" collapsible={false}>
         {list.error || !list.data ? (
           <Loading error={list.error} />
         ) : list.data.length === 0 ? (
           <EmptyState icon="upload" title="Chưa có lần import nào">
-            {project.can_use ? "Thêm nguồn ở trên để bắt đầu." : "Người có quyền DocStudio sẽ import nghiệp vụ ở đây."}
+            {project.can_use ? "Thêm nguồn vào cây ở trên rồi bấm Đưa vào kho." : "Người có quyền DocStudio sẽ import nghiệp vụ ở đây."}
           </EmptyState>
         ) : (
           <div className="table-wrap">
@@ -599,7 +416,18 @@ function ImportsTab({ project }: { project: StudioProject }) {
           </div>
         )}
       </Card>
-      {open !== null && <ImportDrawer key={open} id={open} project={project} onClose={() => setOpen(null)} onChanged={() => list.mutate()} />}
+      {open !== null && (
+        <ImportDrawer
+          key={open}
+          id={open}
+          project={project}
+          onClose={() => setOpen(null)}
+          onChanged={() => {
+            list.mutate();
+            void refreshSources(project.id);
+          }}
+        />
+      )}
     </>
   );
 }

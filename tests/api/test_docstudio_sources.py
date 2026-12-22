@@ -1,0 +1,380 @@
+"""DocStudio's source library end to end (docs/specs/35 §10): tree, sources with versions, one
+push into the approver's hands, the version it becomes, watched pages, who may do what."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.docstudio import jobs, reading
+from app.models import (
+    BizImport,
+    BizNode,
+    BizSource,
+    BizSourceVersion,
+    ProjectGrant,
+    UserNotification,
+)
+from app.review.providers.fake import FakeLLMProvider
+from tests.api.conftest import FakeQueue, World, grant
+from tests.api.test_docstudio import give
+
+pytestmark = pytest.mark.integration
+API = "/api/v1/docstudio"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+@pytest.fixture
+def bp(world: World) -> int:
+    assert world.project.business_project_id is not None
+    return world.project.business_project_id
+
+
+@pytest.fixture
+def an(world: World, as_user: Any, db_session: Session, bp: int) -> dict[str, str]:
+    grant(db_session, world.an, bp)
+    give(db_session, world.an, {"docstudio.use": "all"})
+    db_session.commit()
+    return dict(as_user(world.an))
+
+
+@pytest.fixture
+def admin(world: World, as_user: Any) -> dict[str, str]:
+    return dict(as_user(world.admin))
+
+
+def run(db: Session, import_id: int, *answers: Any) -> tuple[str, FakeLLMProvider]:
+    row = db.get(BizImport, import_id)
+    assert row is not None
+    left = list(answers)
+    model = FakeLLMProvider(responder=lambda p: left.pop(0) if len(left) > 1 else left[0])
+    status = jobs.run_import(
+        db,
+        import_id,
+        row.requested_at,
+        web=lambda url: ("", ""),
+        gitlab=lambda conn: None,  # type: ignore[arg-type,return-value]
+        provider=lambda: model,
+        over_budget=lambda: False,
+        audit_cost=lambda cost, name: None,
+    )
+    db.expire_all()
+    return status, model
+
+
+def read(db: Session, version_id: int, text: str) -> str:
+    out = reading.run_source(
+        db,
+        version_id,
+        read=lambda bp_id, kind, meta: reading.Read(text=text, title="Quy định", meta=meta),
+    )
+    db.expire_all()
+    return out
+
+
+def rule(body: str, n: int = 1, label: str = "new") -> dict[str, Any]:
+    return {
+        "source_n": n,
+        "kind": "rule",
+        "module": "Account",
+        "function": "Login",
+        "code": "R1",
+        "title": "Khoá tài khoản",
+        "body": body,
+        "label": label,
+    }
+
+
+def test_from_sources_to_the_knowledge(
+    client: TestClient,
+    db_session: Session,
+    queue: FakeQueue,
+    bp: int,
+    an: dict[str, str],
+    admin: dict[str, str],
+) -> None:
+    def tree() -> dict[str, Any]:
+        got = client.get(f"{API}/{bp}/tree", headers=an)
+        assert got.status_code == 200, got.text
+        return dict(got.json())
+
+    module = client.post(f"{API}/{bp}/nodes", json={"name": "Tài khoản"}, headers=an)
+    assert module.status_code == 201, module.text
+    again = client.post(f"{API}/{bp}/nodes", json={"name": "tài khoản"}, headers=an)
+    assert again.status_code == 409
+    function = client.post(
+        f"{API}/{bp}/nodes",
+        json={"name": "Đăng nhập", "parent_id": module.json()["id"]},
+        headers=an,
+    ).json()
+    assert function["key"] == "tai-khoan/dang-nhap"
+
+    place = {"place": "node", "node_id": function["id"]}
+    text = client.post(
+        f"{API}/{bp}/sources",
+        json={**place, "type": "doc", "text": "Sai 5 lần thì khoá 15 phút"},
+        headers=an,
+    )
+    assert text.status_code == 201, text.text
+    source = text.json()
+    assert source["status"] == "new" and source["number"] == 1
+    shot = client.post(
+        f"{API}/{bp}/sources/upload",
+        params={**place, "type": "ui", "filename": "login.png", "env": "staging"},
+        content=PNG,
+        headers=an,
+    )
+    assert shot.status_code == 422  # a screen says which page it is
+    shot = client.post(
+        f"{API}/{bp}/sources/upload",
+        params={
+            **place,
+            "type": "ui",
+            "filename": "login.png",
+            "env": "staging",
+            "url": "https://x.vn/login",
+        },
+        content=PNG,
+        headers=an,
+    )
+    assert shot.status_code == 201, shot.text
+    picture = client.get(f"{API}/source-versions/{shot.json()['version_id']}/image", headers=an)
+    assert picture.content == PNG
+    now = tree()
+    assert [n["counts"]["pending"] for n in now["nodes"]] == [2, 2] and now["common"]["total"] == 0
+
+    made = client.post(
+        f"{API}/{bp}/push", json={"place": "node", "node_id": module.json()["id"]}, headers=an
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["taken"] == 2 and made.json()["left"] == 0
+    import_id = made.json()["import_id"]
+    assert queue.jobs[-1][0] == "app.docstudio.jobs.import_job"
+    assert tree()["nodes"][0]["counts"]["working"] == 2
+    # Being worked on: neither replaced, moved nor deleted, nor pushed twice.
+    assert client.delete(f"{API}/sources/{source['id']}", headers=an).status_code == 409
+    moved = client.post(f"{API}/sources/{source['id']}/move", json={"place": "common"}, headers=an)
+    assert moved.status_code == 409
+    nothing = client.post(f"{API}/{bp}/push", json=place, headers=an)
+    assert nothing.status_code == 422
+
+    status, model = run(db_session, import_id, {"summary": "s", "items": [rule("Khoá 15 phút")]})
+    assert status == "review"
+    assert model.repo_calls and "https://x.vn/login" in model.repo_calls[0]["prompt"].user
+    got = client.get(f"{API}/imports/{import_id}", headers=an).json()
+    assert [i["key"] for i in got["items"]] == ["tai-khoan/dang-nhap/r-r1"]
+    assert got["items"][0]["decision"] == "approve" and got["can_decide"] is False
+    assert client.get(f"{API}/sources/{source['id']}", headers=an).json()["status"] == "review"
+    denied = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=an)
+    assert denied.status_code == 403
+    done = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=admin)
+    assert done.status_code == 200, done.text
+    row = client.get(f"{API}/sources/{source['id']}", headers=an).json()
+    assert row["status"] == "in_kb" and row["kb_version"] == 1
+    items = {i["key"]: i for i in client.get(f"{API}/{bp}/kb", headers=an).json()["items"]}
+    assert items["tai-khoan"]["title"] == "Tài khoản"  # the tree's names
+    assert items["tai-khoan/dang-nhap"]["title"] == "Đăng nhập"
+    renamed = client.patch(f"{API}/nodes/{function['id']}", json={"name": "Khác"}, headers=an)
+    assert renamed.status_code == 409  # the knowledge holds it now
+
+    # A new version waits again; the old one can still be read. It contradicts the knowledge.
+    fresh = client.post(
+        f"{API}/sources/{source['id']}/versions", json={"text": "Không bao giờ khoá"}, headers=an
+    )
+    assert fresh.status_code == 201 and fresh.json()["status"] == "new"
+    detail = client.get(f"{API}/sources/{source['id']}", headers=an).json()
+    assert [v["number"] for v in detail["versions"]] == [2, 1]
+    old = client.get(f"{API}/source-versions/{detail['versions'][1]['id']}", headers=an).json()
+    assert old["text"].startswith("Sai 5 lần") and old["kb_version"] == 1
+    second = client.post(f"{API}/{bp}/push", json=place, headers=an).json()
+    answer = {"summary": "s", "items": [rule("Không khoá", label="conflict")]}
+    assert run(db_session, second["import_id"], answer)[0] == "review"
+    blocked = client.post(f"{API}/imports/{second['import_id']}/approve", json={}, headers=admin)
+    assert blocked.status_code == 422  # a conflict is settled one by one
+    dropped = client.post(f"{API}/imports/{second['import_id']}/discard", headers=an)
+    assert dropped.status_code == 200, dropped.text
+    assert client.get(f"{API}/sources/{source['id']}", headers=an).json()["status"] == "new"
+
+    # Deleted: hidden, what the knowledge took from it stays.
+    gone = client.delete(f"{API}/sources/{shot.json()['id']}", headers=an)
+    assert gone.status_code == 204
+    listed = client.get(f"{API}/{bp}/sources", params=place, headers=an).json()
+    assert [s["id"] for s in listed] == [source["id"]]
+    assert client.get(f"{API}/{bp}/kb", headers=an).json()["version"] == 1
+
+
+def test_a_failed_push_runs_again_only_on_the_same_sources(
+    client: TestClient, db_session: Session, bp: int, an: dict[str, str]
+) -> None:
+    body = {"place": "common", "type": "doc", "text": "Múi giờ +7"}
+    source = client.post(f"{API}/{bp}/sources", json=body, headers=an).json()
+    made = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an).json()
+    assert run(db_session, made["import_id"], "hỏng")[0] == "failed"
+    row = client.get(f"{API}/sources/{source['id']}", headers=an).json()
+    assert row["status"] == "new" and "bị lỗi" in row["error"]
+    retry = f"{API}/imports/{made['import_id']}/retry"
+    assert client.post(retry, headers=an).status_code == 200
+    answer = {"summary": "s", "items": [{**rule("Giờ Việt Nam"), "function": ""}]}
+    assert run(db_session, made["import_id"], "hỏng")[0] == "failed"
+    client.post(f"{API}/sources/{source['id']}/versions", json={"text": "Múi giờ +8"}, headers=an)
+    assert client.post(retry, headers=an).status_code == 409
+    again = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an).json()
+    assert run(db_session, again["import_id"], answer)[0] == "review"
+    got = client.get(f"{API}/imports/{again['import_id']}", headers=an).json()
+    assert [i["key"] for i in got["items"]] == ["chung-toan-du-an/chung/r-r1"]
+
+
+def test_a_source_not_read_does_not_count_as_in_the_knowledge(
+    client: TestClient,
+    world: World,
+    db_session: Session,
+    bp: int,
+    an: dict[str, str],
+    admin: dict[str, str],
+) -> None:
+    url = f"{API}/{bp}/sources"
+    text = client.post(url, json={"place": "common", "type": "doc", "text": "A"}, headers=an).json()
+    code = client.post(
+        url,
+        json={"place": "common", "type": "code", "project_id": world.project.id, "path": "src"},
+        headers=an,
+    ).json()
+    version = db_session.get(BizSourceVersion, code["version_id"])
+    assert version is not None
+    version.state, version.meta = "ready", {**version.meta, "commit": "a" * 40, "files": ["x.py"]}
+    db_session.commit()
+    made = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an).json()
+    assert made["taken"] == 2
+    world.project.allow_external_llm = False  # forbidden since: its code is not sent
+    db_session.commit()
+    answer = {"summary": "s", "items": [{**rule("Giờ Việt Nam"), "function": ""}]}
+    assert run(db_session, made["import_id"], answer)[0] == "review"
+    done = client.post(f"{API}/imports/{made['import_id']}/approve", json={}, headers=admin)
+    assert done.status_code == 200, done.text
+    states = {s["id"]: s["status"] for s in client.get(f"{url}?place=common", headers=an).json()}
+    assert states == {text["id"]: "in_kb", code["id"]: "new"}
+
+
+def test_an_unplaced_source_is_suggested_a_place(
+    client: TestClient, db_session: Session, queue: FakeQueue, bp: int, an: dict[str, str]
+) -> None:
+    body = {"type": "doc", "text": "Đơn hàng huỷ trong 24 giờ"}
+    source = client.post(f"{API}/{bp}/sources", json=body, headers=an).json()
+    assert source["place"] == "inbox" and source["suggestion"] == {"status": "queued"}
+    assert queue.jobs[-1][0] == "app.docstudio.reading.source_job"
+    answer = {"target": "new", "module": "Đơn hàng", "function": "Huỷ đơn", "reason": "Nói về huỷ"}
+    model = FakeLLMProvider(responder=lambda p: answer)
+
+    def suggest(row: BizSource, version: BizSourceVersion, text: str) -> None:
+        reading.suggest_place(
+            db_session,
+            row,
+            version,
+            text,
+            provider=lambda: model,
+            allowed=lambda bp_id: True,
+            over_budget=lambda: False,
+            audit_cost=lambda cost, name: None,
+        )
+
+    def unread(bp_id: int, kind: str, meta: dict[str, Any]) -> reading.Read:
+        raise AssertionError("already read")
+
+    assert reading.run_source(db_session, source["version_id"], read=unread, suggest=suggest)
+    db_session.expire_all()
+    row = client.get(f"{API}/sources/{source['id']}", headers=an).json()
+    assert row["suggestion"]["status"] == "ready" and row["suggestion"]["function"] == "Huỷ đơn"
+    assert "Đơn hàng huỷ" in model.prompts[0].user
+    moved = client.post(
+        f"{API}/sources/{source['id']}/move",
+        json={"module": "Đơn hàng", "function": "Huỷ đơn"},
+        headers=an,
+    )
+    assert moved.status_code == 200, moved.text
+    node = db_session.get(BizNode, moved.json()["node_id"])
+    assert node is not None and node.key == "don-hang/huy-don" and node.parent_id is not None
+    # A node with a source inside stays; an empty one goes.
+    assert client.delete(f"{API}/nodes/{node.parent_id}", headers=an).status_code == 409
+    client.delete(f"{API}/sources/{source['id']}", headers=an)
+    assert client.delete(f"{API}/nodes/{node.parent_id}", headers=an).status_code == 204
+    db_session.expire_all()
+    kept = db_session.get(BizSource, source["id"])
+    assert kept is not None and kept.deleted_at is not None
+
+
+def test_watched_page_tells_once(
+    client: TestClient, world: World, db_session: Session, bp: int, an: dict[str, str]
+) -> None:
+    body = {"place": "common", "type": "web", "url": "https://luat.vn/nd-1", "watch": True}
+    made = client.post(f"{API}/{bp}/sources", json=body, headers=an)
+    assert made.status_code == 201, made.text
+    source = made.json()
+    assert source["status"] == "working"
+    assert read(db_session, source["version_id"], "Điều 1") == "ready"
+    row = client.get(f"{API}/sources/{source['id']}", headers=an).json()
+    assert row["name"] == "Quy định" and row["status"] == "new"
+    now = datetime.now(UTC)
+    assert reading.due_pages(db_session, now) == []
+    later = now + timedelta(days=1)
+    assert reading.due_pages(db_session, later) == [source["id"]]
+    same = reading.check_page(db_session, source["id"], lambda u: ("", "Điều  1\n"), later)
+    assert same == "same"
+    changed = reading.check_page(db_session, source["id"], lambda u: ("", "Điều 2"), later)
+    assert changed == "changed" and reading.due_pages(db_session, later + timedelta(days=2)) == []
+    told = db_session.scalars(
+        select(UserNotification).where(UserNotification.kind == "docstudio.page_changed")
+    ).all()
+    assert [n.user_id for n in told] == [world.an.id]
+    fresh = client.post(f"{API}/sources/{source['id']}/reread", headers=an)
+    assert fresh.status_code == 201 and fresh.json()["changed_at"] is None
+    assert fresh.json()["number"] == 2 and fresh.json()["status"] == "working"
+
+
+def test_refusals(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    bp: int,
+    an: dict[str, str],
+    admin: dict[str, str],
+) -> None:
+    source = client.post(f"{API}/{bp}/sources", json={"type": "doc", "text": "x"}, headers=an)
+    # The world gives everyone a view grant: take the outsider's away first.
+    db_session.execute(
+        delete(ProjectGrant).where(
+            ProjectGrant.business_project_id == bp, ProjectGrant.user_id == world.outsider.id
+        )
+    )
+    db_session.commit()
+    outsider = dict(as_user(world.outsider))
+    source_id = source.json()["id"]
+    assert client.get(f"{API}/{bp}/tree", headers=outsider).status_code == 404
+    assert client.get(f"{API}/sources/{source_id}", headers=outsider).status_code == 404
+    version_id = source.json()["version_id"]
+    assert client.get(f"{API}/source-versions/{version_id}", headers=outsider).status_code == 404
+    bad: list[dict[str, Any]] = [
+        {"type": "mockup", "url": "https://zeplin.io/x"},
+        {"type": "web", "url": "ftp://x"},
+        {"type": "web", "url": "https://www.figma.com/file/AbCdEfGhIj123/x"},
+        {"type": "web", "url": "https://raw.githubusercontent.com/o/r/main/a.py"},
+        {"type": "code", "project_id": world.project.id, "ref": "../../12"},
+        {"type": "image"},
+        {"type": "doc", "text": "  "},
+        {"type": "doc", "text": "x", "place": "node"},
+    ]
+    for body in bad:
+        got = client.post(f"{API}/{bp}/sources", json=body, headers=an)
+        assert got.status_code == 422, (body, got.text)
+    # AGENTS.md: a repo keeping its code from outside LLMs is no source.
+    code = {"type": "code", "project_id": world.project.id, "path": "src", "place": "common"}
+    kept = client.post(f"{API}/{bp}/sources", json=code, headers=an)
+    assert kept.status_code == 201, kept.text
+    world.project.allow_external_llm = False
+    db_session.commit()
+    assert client.post(f"{API}/{bp}/sources", json=code, headers=an).status_code == 422
+    stored = db_session.get(BizSourceVersion, kept.json()["version_id"])
+    assert stored is not None and stored.text is None

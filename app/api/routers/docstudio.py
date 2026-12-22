@@ -37,7 +37,7 @@ from app.commands.jobs import job_id, job_timeout_s
 from app.config import Settings, get_settings
 from app.crypto import SecretBox
 from app.docs import synthesis
-from app.docstudio import ai, automation, exports, jobs, kb, templates, trace
+from app.docstudio import ai, automation, exports, jobs, kb, library, templates, trace
 from app.docstudio import service as ds
 from app.docstudio.docx import to_docx
 from app.models import (
@@ -332,7 +332,7 @@ def _enqueue(
             row.id,
             row.requested_at.isoformat(),
             job_id=f"{prefix}-{row.id}-{int(row.requested_at.timestamp() * 1000)}",
-            job_timeout=jobs.JOB_TIMEOUT_S,
+            job_timeout=jobs.timeout_of(row),
         )
     except Exception:
         row.status = "failed"
@@ -1154,6 +1154,7 @@ def approve_import(
     row.status = "applied"
     _drop_images(session, row.id)
     row.applied_version = version.number
+    library.applied(session, row, version.number)
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
     row.decision_note = (body.note or "").strip() or None
     audit(
@@ -1194,7 +1195,9 @@ def return_import(
 
 @router.post("/docstudio/imports/{import_id}/discard", response_model=ImportOut)
 def discard_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
-    row = _locked_import(session, principal, import_id)
+    row = _import_for(session, principal, import_id)
+    ds.lock(session, row.business_project_id)  # before the import, as an approval does
+    session.refresh(row, with_for_update=True)
     bp = row.business_project_id
     own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
     if not own and not ds.may_approve(principal, bp):
@@ -1204,6 +1207,7 @@ def discard_import(import_id: int, principal: CurrentPrincipal, session: Session
     row.status = "discarded"
     row.finished_at = row.finished_at or datetime.now(UTC)
     _drop_images(session, row.id)
+    library.released(session, row)
     audit(
         session,
         principal.user_id,
@@ -1223,7 +1227,9 @@ def retry_import(
     settings: SettingsDep,
     queue: QueueDep,
 ) -> ImportOut:
-    row = _locked_import(session, principal, import_id)
+    row = _import_for(session, principal, import_id)
+    ds.lock(session, row.business_project_id)  # before the import, as an approval does
+    session.refresh(row, with_for_update=True)
     bp = row.business_project_id
     if not ds.may_use(principal, bp):
         raise HTTPException(403, "bạn không có quyền dùng DocStudio ở dự án này")
@@ -1232,6 +1238,10 @@ def retry_import(
     )
     if row.status != "failed" and not stuck:
         raise HTTPException(409, "chỉ chạy lại được import lỗi")
+    try:
+        library.retryable(session, row)
+    except library.Refused as exc:
+        raise HTTPException(409, str(exc)) from None
     ds.check_quota(session, principal.user_id)
     _budget(session, settings)
     row.status, row.error = "queued", None

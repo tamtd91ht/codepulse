@@ -141,9 +141,9 @@ export function Modal({
     return () => opener?.focus();
   }, []);
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && !busyRef.current) {
-      e.stopPropagation();
-      close.current();
+    if (e.key === "Escape") {
+      e.stopPropagation(); // even while busy: a drawer underneath must not close instead
+      if (!busyRef.current) close.current();
     }
     if (e.key !== "Tab" || !box.current) return;
     const all = [

@@ -117,13 +117,17 @@ def studio_scope(
         return None, set()
     item = Fetched(url="", via="docstudio_kb", name="Kho nghiệp vụ", title="Kho nghiệp vụ")
     head = kb.current(session, bp_id)
-    items = kb.descendants(list(head.items or []) if head else [], scope)
+    everything = list(head.items or []) if head else []
+    items = kb.descendants(everything, scope)
+    shared = kb.inherited(everything, scope)  # docs/specs/35 §10.1
     if head is None or not items:
         item.error = "phạm vi đã chọn không còn trong kho nghiệp vụ"
         return item, set()
-    names = kb.by_key(items)
+    names = kb.by_key(items + shared)
     item.title = "Kho nghiệp vụ: " + ", ".join(names[k]["title"] for k in scope if k in names)[:200]
     text = kb.as_markdown(items)
+    if shared:
+        text += "\n\n# Quy tắc chung kế thừa\n\n" + kb.as_markdown(shared)
     item.text, item.truncated = text[:limit], len(text) > limit
     item.origin = {
         "kind": "kb",

@@ -76,7 +76,7 @@ def project_for(
     return bp
 
 
-def llm_allowed(session: Session, bp_id: int) -> None:
+def llm_open(session: Session, bp_id: int) -> bool:
     """AGENTS.md: a dự án whose repos all keep their code from outside LLMs (and a local LLM
     setting) send nothing out. Business documents are not code, but the rule is applied the
     same way to stay on the safe side: at least one repo of the dự án must allow it, or none
@@ -86,7 +86,11 @@ def llm_allowed(session: Session, bp_id: int) -> None:
             select(Project.allow_external_llm).where(Project.business_project_id == bp_id)
         )
     )
-    if repos and not any(r is not False for r in repos):
+    return not repos or any(r is not False for r in repos)
+
+
+def llm_allowed(session: Session, bp_id: int) -> None:
+    if not llm_open(session, bp_id):
         raise HTTPException(409, "mọi repo của dự án đều không cho gửi dữ liệu tới LLM bên ngoài")
 
 
@@ -122,7 +126,9 @@ def check_quota(session: Session, user_id: int | None) -> None:
         .where(
             BizImport.requested_by == user_id,
             BizImport.status.in_(jobs.IMPORT_ACTIVE),
-            BizImport.requested_at >= datetime.now(UTC) - jobs.QUEUED_STALE,
+            # A push of many sources writes for longer, its start refreshed at each call.
+            func.greatest(BizImport.requested_at, BizImport.started_at)
+            >= datetime.now(UTC) - jobs.QUEUED_STALE,
         )
     )
     active_docs = session.scalar(

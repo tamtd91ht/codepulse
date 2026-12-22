@@ -169,7 +169,7 @@ Import một lần theo §4 (API) giữ nguyên; màn Import chuyển sang thư 
 | Giới hạn | 10 MB / file, ảnh 5 MB, 20 nguồn / lần đưa vào kho, 40 file / nguồn Code. Nguồn dài được chia phần, nhiều lô trong cùng một import. |
 | Trang UI | Server **không mở** trang: nguồn là ảnh chụp kèm link và môi trường (Dev / Staging / Production). Vì vậy không có thao tác ghi lên Production, không cần tài khoản test. Trình duyệt tự động chỉ làm khi QA xác nhận ảnh chụp không đủ (IDEAS.md). |
 | Figma | Đọc chữ và cấu trúc frame qua Figma REST, token ở biến môi trường `FIGMA_TOKEN`; chưa có token thì dùng ảnh / HTML. |
-| Theo dõi trang công khai | Mỗi ngày một lần, so dấu nội dung; đổi thì báo trong ứng dụng cho người thêm nguồn và hiện *Trang đã đổi*. |
+| Theo dõi trang công khai | Mỗi ngày một lần (không áp dụng cho trang trên GitLab đã kết nối), so dấu nội dung; đổi thì báo trong ứng dụng cho người thêm nguồn và hiện *Trang đã đổi*. |
 | Dùng chung với Testcase? | Có, qua kho đã duyệt (30 §16). |
 
 ### 10.2 Dữ liệu
@@ -209,3 +209,17 @@ còn lại → *Chưa vào kho*.
 | POST | `/sources/{id}/versions` · `/sources/{id}/versions/upload` · `/sources/{id}/move` · `/sources/{id}/reread` | use |
 | PATCH / DELETE | `/sources/{id}` (tên, ghi chú, theo dõi) | use |
 | POST | `/{bp}/push` `{place, node_id, note}` | use |
+
+### 10.5 Giới hạn và an toàn
+
+- Một lần đưa vào kho: 20 nguồn, 6 lượt gọi AI (150.000 ký tự và 5 ảnh mỗi lượt), lấy nguồn cũ nhất trước; phần
+  còn lại chờ lần sau. Tính một lượt vào giới hạn 20 lượt AI / người / ngày; đề xuất nơi gắn có giới hạn riêng
+  (100 / người / ngày, audit `docstudio.suggest`).
+- Mỗi dự án 1.000 nguồn, 500 nút, 1 GB; mỗi nguồn 100 bản; mỗi người thêm 300 nguồn / bản mỗi ngày.
+- Nguồn không đọc được, hoặc phần AI trả kết quả hỏng, được trả về *Chưa vào kho* kèm cảnh báo; không bao giờ bị
+  ghi là đã vào kho.
+- Code: đọc lại đúng commit khi import, che bí mật (`redact`), bỏ file theo `SENSITIVE_PATHS`, kiểm lại quyền gửi
+  LLM của repo. Link tới file code bị từ chối ở loại Trang web.
+- Link lưu đủ để đọc lại; người chỉ xem, AI và thông báo thấy link đã bỏ phần sau dấu `?`.
+- Mọi thay đổi (thêm bản, chuyển, xoá, đưa vào kho, duyệt, bỏ) khoá theo dự án.
+- Trang theo dõi: job `docstudio-watch` mỗi giờ, 40 trang mỗi lượt, mỗi trang một lần / ngày.

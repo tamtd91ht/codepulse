@@ -193,19 +193,32 @@ lịch sử.
 - **Admin** (quyền *Cấu hình DocStudio*): sửa mẫu BRD / SRS, khai báo repo automation.
 - Ai xem được tài liệu dự án thì xem được kho và tài liệu DocStudio của dự án đó.
 
-**1. Import nghiệp vụ** (tab *Import*)
-1. Thêm tối đa 5 nguồn: file (docx, pdf, xlsx, md, txt), link (wiki, GitLab, trang công khai), văn bản dán.
-   Thêm được tối đa 5 **ảnh chụp màn hình** (PNG, JPEG, WebP, GIF, mỗi ảnh ≤ 5 MB): chọn ở ô file, kéo thả vào
-   form, hoặc chụp rồi dán thẳng (Ctrl+V) vào form. Ảnh hiện thu nhỏ kèm nút bỏ. AI đọc nội dung ảnh (màn hình,
-   sơ đồ, bảng) như một nguồn. Ảnh chưa gửi tự xoá sau một ngày; ảnh đã gửi bị xoá khi import được duyệt hoặc
-   bị bỏ, danh sách nguồn chỉ giữ tên ảnh.
-   Có thể ghi chú cho AI, ví dụ "chỉ lấy module Thanh toán".
-2. AI tách nguồn thành mục và so với kho hiện có. Mỗi mục có một nhãn: **Mới**, **Thay đổi**, **Trùng**,
-   **Mâu thuẫn**. Mục đã có trong kho hiện kèm nội dung cũ để so sánh. AI có thể gắn nhãn sai: bạn đổi nhãn
-   được ở từng mục.
-3. Tick **Đưa vào kho** những mục muốn giữ rồi bấm **Gửi duyệt**.
-4. Người duyệt xem lại, chọn cách xử lý mục **Mâu thuẫn**: *Giữ bản cũ*, *Lấy bản mới* hoặc *Sửa tay*.
-   Bấm **Duyệt vào kho** để tạo phiên bản mới, hoặc **Trả lại** kèm ghi chú để người import chọn lại.
+**1. Đưa nghiệp vụ vào kho** (tab *Import*)
+1. Bên trái là **cây nghiệp vụ**: *Chưa phân loại*, *Chung toàn dự án*, rồi các module và chức năng. Bấm **+
+   Module** hoặc **+ Chức năng** để thêm. Mục đã có trong kho thì không đổi tên hay xoá được.
+2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
+   - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
+   - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).
+   - **Trang UI**: ảnh chụp trang đang chạy, kèm link và môi trường. Hệ thống không tự mở trang.
+   - **Code**: một thư mục hoặc file trong repo của dự án, tối đa 40 file. Hệ thống chỉ lưu vị trí và commit,
+     không lưu code. Repo cấm gửi code ra LLM ngoài thì không chọn được.
+   - **Trang web**: trang công khai, wiki, Google Docs đã chia sẻ. Tick **Theo dõi** để được báo khi trang đổi
+     (kiểm tra mỗi ngày một lần; không áp dụng cho trang trên GitLab).
+   - **Ảnh**: PNG, JPEG, WebP, GIF (≤ 5 MB); dán bằng Ctrl+V được.
+3. Chưa biết gắn vào đâu thì thêm vào *Chưa phân loại*: AI đề xuất nơi gắn kèm lý do, bạn bấm **Chấp nhận**
+   hoặc **Chọn khác**.
+4. Bấm **Đưa vào kho (n)**: AI đọc các nguồn chưa vào kho ở nơi đang chọn (module gồm cả chức năng bên trong),
+   tối đa 20 nguồn mỗi lần, tách thành mục và so với kho. Mỗi mục có nhãn **Mới**, **Thay đổi**, **Trùng**
+   hoặc **Mâu thuẫn**. Kết quả vào thẳng *Chờ duyệt*.
+5. Người duyệt mở lần import, bỏ tick mục không muốn lấy, xử lý từng mục **Mâu thuẫn** (*Giữ bản cũ*, *Lấy bản
+   mới*, *Sửa tay*) rồi bấm **Duyệt vào kho**. **Trả lại** thì người import chọn lại mục và bấm **Gửi duyệt**.
+
+Trạng thái của nguồn: *Chưa vào kho*, *Đang xử lý*, *Chờ duyệt*, *Đã vào kho (vN)*, *Không đọc được*. Bấm tên
+nguồn để xem nội dung, các phiên bản, **Thay bản mới**, **Đọc lại** (link, code), **Chuyển** hoặc **Xoá**. Nguồn
+đang xử lý hoặc chờ duyệt thì chưa sửa được. Xoá nguồn không làm mất mục đã vào kho.
+
+**Quy tắc chung được kế thừa**: quy tắc gắn thẳng vào module áp dụng cho mọi chức năng của module; quy tắc ở
+*Chung toàn dự án* áp dụng cho mọi module. BRD, SRS và test case của một chức năng luôn tính cả hai.
 
 Mục chỉ vào kho khi được duyệt. Mục *Trùng* được duyệt chỉ cập nhật nguồn.
 

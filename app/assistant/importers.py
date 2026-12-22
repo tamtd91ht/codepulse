@@ -663,6 +663,15 @@ def from_url(
     raise ImportError_(f"không đọc được loại nội dung {kind}")
 
 
+def from_html(data: bytes) -> tuple[str, str]:
+    """(title, Markdown) of an uploaded HTML file: a page mockup (docs/specs/35 §10). Forms and
+    headers are kept: there they are the content, not the furniture of a site."""
+    parser = _Html()
+    parser.skip = frozenset({"script", "style", "noscript", "svg"})
+    parser.feed(_text(data))
+    return parser.title.strip()[:200], _clip(parser.markdown())
+
+
 _GOOGLE_PRIVATE = (
     "tài liệu Google chưa chia sẻ công khai: bật “Bất kỳ ai có đường liên kết đều xem được”, "
     "hoặc tải file xuống (.docx / .xlsx) rồi tải lên"
@@ -681,6 +690,7 @@ class _Html(HTMLParser):
     def __init__(self, base: str = "") -> None:
         super().__init__(convert_charrefs=True)
         self.base = base
+        self.skip = self.SKIP
         # Open <a>: its target, the buffer its text goes to and where in it the text starts.
         self._links: list[tuple[str | None, list[str], int]] = []
         self.title = ""
@@ -701,10 +711,13 @@ class _Html(HTMLParser):
             self._out.append(prefix + text)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in self.SKIP:
+        if tag in self.skip:
             self._skip += 1
         if self._skip:
             return
+        words = [v for k, v in attrs if v and k in ("placeholder", "value", "alt")]
+        if words and tag in ("input", "textarea", "img") and self.skip is not self.SKIP:
+            self._line.append(" [" + " / ".join(words) + "] ")
         if tag == "title":
             self._in_title = True
         elif tag in ("h1", "h2", "h3", "h4", "h5", "h6") or tag in self.BLOCK or tag == "li":
@@ -726,7 +739,7 @@ class _Html(HTMLParser):
             self._links.append((target, buf, len(buf)))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in self.SKIP:
+        if tag in self.skip:
             self._skip = max(0, self._skip - 1)
             return
         if self._skip:

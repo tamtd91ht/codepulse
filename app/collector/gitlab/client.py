@@ -232,7 +232,8 @@ class GitLabClient:
         return list(islice(entries, limit))
 
     def commit(self, project_id: int, sha: str) -> Any:
-        return self.get(f"/projects/{project_id}/repository/commits/{sha}", {"stats": "true"})
+        ref = quote(sha, safe="")  # a branch name may hold "/"
+        return self.get(f"/projects/{project_id}/repository/commits/{ref}", {"stats": "true"})
 
     def merge_base(self, project_id: int, refs: list[str]) -> Any:
         """The nearest common ancestor of the refs (a commit); 404 when they share none."""
@@ -494,11 +495,16 @@ class GitLabClient:
             raise GitLabError(f"GET archive: {exc.__class__.__name__}") from exc
         return total
 
-    def tree_paths(self, project_id: int, ref: str, limit: int = 5000) -> list[str]:
-        """Paths of the files at `ref` (recursive), at most `limit` of them. A failure part way
-        raises GitLabError carrying what was read so far as `partial`."""
+    def tree_paths(
+        self, project_id: int, ref: str, limit: int = 5000, under: str = ""
+    ) -> list[str]:
+        """Paths of the files at `ref` (recursive), at most `limit` of them; `under`: only those
+        of that folder. A failure part way raises GitLabError carrying what was read so far as
+        `partial`."""
         out: list[str] = []
         params = {"ref": ref, "recursive": "true", "per_page": 100}
+        if under:
+            params["path"] = under
         try:
             for entry in self.paginate(f"/projects/{project_id}/repository/tree", params):
                 if isinstance(entry, dict) and entry.get("type") == "blob" and entry.get("path"):
@@ -608,6 +614,37 @@ class GitLabClient:
             },
         )
         return str(out.get("web_url") or "")
+
+    def _raw_request(self, project_id: int, path: str, ref: str) -> tuple[str, dict[str, Any]]:
+        encoded = quote(path, safe="")
+        url = f"/projects/{project_id}/repository/files/{encoded}/raw"
+        return url, {"params": {"ref": ref}}
+
+    def file_capped(self, project_id: int, path: str, ref: str, max_bytes: int) -> str | None:
+        """A file's text without ever holding more than `max_bytes` of it; None when it is
+        larger or not text."""
+        url, kwargs = self._raw_request(project_id, path, ref)
+        for attempt in range(3):
+            self._limiter.acquire()
+            data = bytearray()
+            try:
+                with self._http.stream("GET", url, **kwargs) as response:
+                    status = response.status_code
+                    if not response.is_error:
+                        for piece in response.iter_bytes():
+                            data.extend(piece)
+                            if len(data) > max_bytes or b"\x00" in piece:
+                                return None
+                        return data.decode("utf-8", errors="replace")
+                error = GitLabError(f"GET file -> HTTP {status}", status)
+                if status != 429 and status < 500:
+                    raise error
+            except httpx.TransportError as exc:
+                error = GitLabError(f"GET file: {exc.__class__.__name__}")
+            if attempt == 2:
+                raise error
+            time.sleep(2.0 * (attempt + 1))
+        return None
 
     def file_raw(self, project_id: int, path: str, ref: str) -> str:
         encoded = quote(path, safe="")

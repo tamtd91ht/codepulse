@@ -741,6 +741,11 @@ class GitHubClient(GitLabClient):
 
     # -- files -----------------------------------------------------------------------------
 
+    def _raw_request(self, project_id: int, path: str, ref: str) -> tuple[str, dict[str, Any]]:
+        url = f"{self._repo(project_id)}/contents/{quote(path, safe='/')}"
+        headers = {"Accept": "application/vnd.github.raw"}
+        return url, {"params": {"ref": ref}, "headers": headers}
+
     def file_raw(self, project_id: int, path: str, ref: str) -> str:
         response = self.request(
             "GET",
@@ -834,12 +839,16 @@ class GitHubClient(GitLabClient):
         )
         return str(out.get("html_url") or "")
 
-    def tree_paths(self, project_id: int, ref: str, limit: int = 5000) -> list[str]:
+    def tree_paths(
+        self, project_id: int, ref: str, limit: int = 5000, under: str = ""
+    ) -> list[str]:
         tree = self.get(
             f"{self._repo(project_id)}/git/trees/{quote(ref, safe='')}", {"recursive": "1"}
         )
         entries = tree.get("tree") or []
         paths = [str(e["path"]) for e in entries if e.get("type") == "blob" and e.get("path")]
+        if under:
+            paths = [p for p in paths if p.startswith(under + "/")]
         return paths[:limit]
 
     def archive(

@@ -23676,6 +23676,116 @@ button.doc-label-x:hover:not(:disabled) {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
+/* DocStudio's source library (docs/specs/35 §10): the tree beside the sources of one place. */
+.studio-lib {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.studio-lib > .card {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .studio-lib {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.studio-nodes,
+.studio-sources {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.studio-nodes {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.studio-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.studio-node:hover {
+  background: var(--surface-2);
+}
+.studio-node.active {
+  background: var(--surface-2);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.studio-node.inner {
+  padding-left: 24px;
+}
+.studio-node-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-sources li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+}
+.studio-sources li + li {
+  border-top: 1px solid var(--border);
+}
+.studio-source-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.studio-source-name {
+  justify-self: start;
+  text-align: left;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.studio-source-error {
+  color: var(--bad);
+}
+.studio-source-state,
+.studio-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.studio-source-state {
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.studio-drop {
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+}
+.studio-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+.studio-text {
+  max-height: 60vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.studio-shot {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
 .studio-proposal,
 .studio-change {
   border: 1px solid var(--border);
