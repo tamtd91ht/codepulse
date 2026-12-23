@@ -9,6 +9,8 @@ from app.collector.sync import enqueue_syncs_job
 from app.commands.store import enqueue_cleanup_job
 from app.config import get_settings
 from app.dbwatch import watch_job as dbwatch_job
+from app.docstudio.live import SWEEP_MIN as DOCSTUDIO_SWEEP_MIN
+from app.docstudio.live import sweep_job as docstudio_sweep_job
 from app.dpi.jobs import dpi_lock_job
 from app.evidence.jobs import create_drafts_job
 from app.insights.backfill import backfill_once_job
@@ -189,6 +191,16 @@ def build_scheduler(
         "interval",
         minutes=SWEEP_MIN,
         id="review-orphans",
+        max_instances=1,
+        coalesce=True,
+    )
+    # docs/specs/35 §11: DocStudio work whose worker died is ended within a minute or two, so the
+    # screen says so and offers to run it again. Cheap: four small queries, Redis only if needed.
+    scheduler.add_job(
+        docstudio_sweep_job,
+        "interval",
+        minutes=DOCSTUDIO_SWEEP_MIN,
+        id="docstudio-lost",
         max_instances=1,
         coalesce=True,
     )

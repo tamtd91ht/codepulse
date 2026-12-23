@@ -366,7 +366,7 @@ def _queue_read(session: Session, queue: Queue, source: BizSource, version_id: i
         review_queue(queue, asked=True, bp_id=source.business_project_id).enqueue(
             "app.docstudio.reading.source_job",
             version_id,
-            job_id=f"biz-source-{version_id}",
+            job_id=reading.job_id(version_id),
             job_timeout=reading.JOB_TIMEOUT_S,
         )
     except Exception:

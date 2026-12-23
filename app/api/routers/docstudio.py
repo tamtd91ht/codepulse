@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rq import Queue
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 from starlette.concurrency import run_in_threadpool
@@ -37,7 +37,18 @@ from app.commands.jobs import job_id, job_timeout_s
 from app.config import Settings, get_settings
 from app.crypto import SecretBox
 from app.docs import synthesis
-from app.docstudio import ai, automation, exports, jobs, kb, library, templates, trace
+from app.docstudio import (
+    ai,
+    automation,
+    exports,
+    jobs,
+    kb,
+    library,
+    live,
+    reading,
+    templates,
+    trace,
+)
 from app.docstudio import service as ds
 from app.docstudio.docx import to_docx
 from app.models import (
@@ -46,6 +57,8 @@ from app.models import (
     BizDocComment,
     BizImport,
     BizImportImage,
+    BizSource,
+    BizSourceVersion,
     BizTemplate,
     BizVersion,
     BusinessProject,
@@ -60,7 +73,7 @@ from app.testcases import approval as tc_approval
 from app.testcases import service as tc
 from app.testcases import sources as case_sources
 from app.workers.knowledge_jobs import month_spend_usd
-from app.workers.queues import review_queue
+from app.workers.queues import ASKED_REVIEW_QUEUE, review_queue
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["docstudio"])
@@ -71,6 +84,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
+COMMAND_QUEUE = "commands"  # as get_command_queue
 IMPORT_ENDED = ("applied", "discarded")
 CASE_TYPE = {k: v[1] for k, v in ai.CATEGORIES.items()}
 FRAMEWORK_LABEL = {
@@ -175,6 +189,27 @@ class ImportBrief(BaseModel):
     decision_note: str | None
     running: bool
     can_discard: bool
+
+
+class WorkOut(BaseModel):
+    kind: str  # import | doc | source
+    id: int  # of the import, the document or the source
+    state: str  # waiting | working | lost | unknown
+    ahead: int | None  # waiting: how many jobs before it in its queue
+    beat_at: datetime | None  # working: its worker's last sign of life
+    served: bool | None  # waiting: False when no worker is up to take it
+    step: str  # queued | reading | ai | command
+    done: int
+    total: int
+    names: list[str]
+    items: int
+    since: datetime  # of this step
+    requested_at: datetime
+
+
+class WorkListOut(BaseModel):
+    now: datetime
+    work: list[WorkOut]
 
 
 class ImportsDiscard(BaseModel):
@@ -356,7 +391,7 @@ def _enqueue(
             func_name,
             row.id,
             row.requested_at.isoformat(),
-            job_id=f"{prefix}-{row.id}-{int(row.requested_at.timestamp() * 1000)}",
+            job_id=jobs.job_id(prefix, row.id, row.requested_at),
             job_timeout=jobs.timeout_of(row),
         )
     except Exception:
@@ -965,6 +1000,180 @@ async def extract_file(
     return await run_in_threadpool(convert)
 
 
+def _unfinished(session: Session, wanted: set[tuple[str, int]]) -> set[tuple[str, int]]:
+    """Of these pieces of work, the ones the database still says are going on."""
+    ids = {kind: [i for k, i in wanted if k == kind] for kind in ("import", "doc", "source")}
+    queries = {
+        "import": select(BizImport.id).where(
+            BizImport.id.in_(ids["import"]), BizImport.status.in_(jobs.IMPORT_ACTIVE)
+        ),
+        # A document follows its command run a moment later (`_sync_run`): the run decides.
+        "doc": select(BizDoc.id)
+        .outerjoin(CommandRun, CommandRun.id == BizDoc.command_run_id)
+        .where(
+            BizDoc.id.in_(ids["doc"]),
+            or_(
+                BizDoc.status.in_(jobs.DOC_ACTIVE),
+                (BizDoc.status == "running") & CommandRun.status.in_(("queued", "running")),
+            ),
+        ),
+        "source": select(BizSource.id)
+        .join(BizSourceVersion, BizSourceVersion.source_id == BizSource.id)
+        .where(
+            BizSource.id.in_(ids["source"]),
+            or_(
+                BizSourceVersion.state == "queued",
+                BizSource.suggestion["status"].astext == "queued",
+            ),
+        ),
+    }
+    return {(k, i) for k, query in queries.items() if ids[k] for i in session.scalars(query)}
+
+
+@router.get("/docstudio/{bp_id}/work", response_model=WorkListOut)
+def work_in_progress(
+    bp_id: int, principal: CurrentPrincipal, session: SessionDep, queue: QueueDep
+) -> WorkListOut:
+    """§11: the AI and reading work of the dự án not finished yet, and whether each one's job is
+    really waiting, working or lost."""
+    ds.project_for(session, principal, bp_id)
+    imports = session.execute(
+        select(
+            BizImport.id,
+            BizImport.status,
+            BizImport.requested_at,
+            BizImport.started_at,
+            BizImport.progress,
+        )
+        .where(BizImport.business_project_id == bp_id, BizImport.status.in_(jobs.IMPORT_ACTIVE))
+        .order_by(BizImport.id.desc())
+        .limit(LIST_LIMIT)
+    ).all()
+    docs = session.execute(
+        select(
+            BizDoc.id, BizDoc.status, BizDoc.requested_at, BizDoc.started_at, BizDoc.command_run_id
+        )
+        .where(
+            BizDoc.business_project_id == bp_id,
+            BizDoc.status.in_((*jobs.DOC_ACTIVE, "running")),
+        )
+        .order_by(BizDoc.id.desc())
+        .limit(LIST_LIMIT)
+    ).all()
+    # The newest version of a source: being read, or waiting for the AI to propose a place (then
+    # the job may be an older version's: a new text given meanwhile has none of its own).
+    newest = (
+        select(
+            BizSourceVersion.source_id,
+            func.max(BizSourceVersion.id).label("id"),
+            func.array_agg(BizSourceVersion.id).label("all_ids"),
+        )
+        .join(BizSource, BizSource.id == BizSourceVersion.source_id)
+        .where(BizSource.business_project_id == bp_id, BizSource.deleted_at.is_(None))
+        .group_by(BizSourceVersion.source_id)
+        .subquery()
+    )
+    reads = session.execute(
+        select(
+            BizSource.id,
+            BizSourceVersion.id,
+            BizSourceVersion.state,
+            BizSourceVersion.created_at,
+            newest.c.all_ids,
+        )
+        .join(newest, newest.c.source_id == BizSource.id)
+        .join(BizSourceVersion, BizSourceVersion.id == newest.c.id)
+        .where(
+            or_(
+                BizSourceVersion.state == "queued",
+                (BizSource.place == "inbox") & (BizSource.suggestion["status"].astext == "queued"),
+            )
+        )
+        .order_by(BizSource.id.desc())
+        .limit(LIST_LIMIT)
+    ).all()
+    session.rollback()  # no transaction held while Redis is read
+
+    rows: list[tuple[list[str], dict[str, Any]]] = []
+    for i in imports:
+        said = i.progress or {}
+        begun = i.status != "queued"
+        step = str(said.get("step") or ("reading" if i.status == "fetching" else "ai"))
+        rows.append(
+            (
+                [jobs.job_id("biz-import", i.id, i.requested_at)],
+                {
+                    "kind": "import",
+                    "id": i.id,
+                    "step": step if begun else "queued",
+                    "done": int(said.get("done") or 0),
+                    "total": int(said.get("total") or 0),
+                    "names": list(said.get("names") or []),
+                    "items": int(said.get("items") or 0),
+                    "since": (i.started_at if begun else None) or i.requested_at,
+                    "requested_at": i.requested_at,
+                },
+            )
+        )
+    blank: dict[str, Any] = {"done": 0, "total": 0, "names": [], "items": 0}
+    for d in docs:
+        command = d.status == "running" and d.command_run_id is not None
+        rows.append(
+            (
+                [
+                    job_id(d.command_run_id)
+                    if command
+                    else jobs.job_id("biz-doc", d.id, d.requested_at)
+                ],
+                blank
+                | {
+                    "kind": "doc",
+                    "id": d.id,
+                    "step": "command" if command else "queued" if d.status == "queued" else "ai",
+                    "since": d.started_at or d.requested_at,
+                    "requested_at": d.requested_at,
+                },
+            )
+        )
+    for source_id, version_id, state, at, all_ids in reads:
+        rows.append(
+            (
+                [reading.job_id(v) for v in ([version_id] if state == "queued" else all_ids)],
+                blank
+                | {
+                    "kind": "source",
+                    "id": source_id,
+                    "step": "reading" if state == "queued" else "ai",
+                    "since": at,
+                    "requested_at": at,
+                },
+            )
+        )
+    looks = live.looker(queue)([job for ids, _ in rows for job in ids])
+    now = datetime.now(UTC)
+    seen_all = [(live.together(looks[job] for job in ids), row) for ids, row in rows]
+    # Read before Redis, a row may have ended since: only what is still unfinished is "lost".
+    lost = {(r["kind"], r["id"]) for s, r in seen_all if s.state == live.LOST}
+    ended = lost - _unfinished(session, lost)
+    up: dict[str, bool | None] = {}
+    out = []
+    for seen, row in seen_all:
+        if (row["kind"], row["id"]) in ended:
+            continue
+        if seen.state == live.LOST and now - row["requested_at"] < live.GRACE:
+            seen = live.Look(live.UNKNOWN)  # its job may not be queued yet
+        serving = None
+        if seen.state == live.WAITING:
+            tier_name = COMMAND_QUEUE if row["step"] == "command" else ASKED_REVIEW_QUEUE
+            if tier_name not in up:
+                up[tier_name] = live.served(queue, tier_name)
+            serving = up[tier_name]
+        out.append(
+            WorkOut(**row, state=seen.state, ahead=seen.ahead, beat_at=seen.beat_at, served=serving)
+        )
+    return WorkListOut(now=now, work=out)
+
+
 @router.get("/docstudio/{bp_id}/imports", response_model=list[ImportBrief])
 def list_imports(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> list[ImportBrief]:
     ds.project_for(session, principal, bp_id)
@@ -1437,7 +1646,7 @@ def retry_import(
         raise HTTPException(409, str(exc)) from None
     ds.check_quota(session, principal.user_id)
     _budget(session, settings)
-    row.status, row.error = "queued", None
+    row.status, row.error, row.progress = "queued", None, None
     row.requested_at, row.started_at, row.finished_at = datetime.now(UTC), None, None
     # Still its own requester's, whoever runs it again: "one's own import" gives rights over it.
     row.requested_by = row.requested_by or principal.user_id

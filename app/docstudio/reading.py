@@ -272,11 +272,11 @@ def run_source(
         try:
             got = read(bp_id, source.type, dict(version.meta or {}))
         except LinkError as exc:
-            _settle(session, version_id, state="failed", error=str(exc)[:500])
+            settle(session, version_id, state="failed", error=str(exc)[:500])
             no_suggestion(session, source_id)
             return "failed"
         text = got.text
-        done = _settle(
+        done = settle(
             session,
             version_id,
             state="ready",
@@ -324,7 +324,7 @@ def no_suggestion(session: Session, source_id: int) -> None:
     session.commit()
 
 
-def _settle(session: Session, version_id: int, **values: Any) -> bool:
+def settle(session: Session, version_id: int, **values: Any) -> bool:
     done = session.execute(
         update(BizSourceVersion)
         .where(BizSourceVersion.id == version_id, BizSourceVersion.state == "queued")
@@ -507,6 +507,10 @@ def _web() -> WebFetch:
     return fetch
 
 
+def job_id(version_id: int) -> str:
+    return f"biz-source-{version_id}"
+
+
 def source_job(version_id: int) -> str:
     """Worker entry point (the asked-for queue)."""
     from app.collector.sync import client_factory
@@ -552,7 +556,7 @@ def source_job(version_id: int) -> str:
         except Exception:
             log.exception("docstudio source failed", extra={"version_id": version_id})
             session.rollback()
-            _settle(session, version_id, state="failed", error="Lỗi khi đọc nguồn; thử lại sau.")
+            settle(session, version_id, state="failed", error="Lỗi khi đọc nguồn; thử lại sau.")
             source_id = session.scalar(
                 select(BizSourceVersion.source_id).where(BizSourceVersion.id == version_id)
             )

@@ -40,7 +40,9 @@ def test_scheduler_enqueues_syncs_on_the_configured_interval() -> None:
         "db-long-transactions",
         "presence-sweep",
         "docstudio-watch",
+        "docstudio-lost",
     }
+    assert jobs["docstudio-lost"].trigger.interval.total_seconds() == 60
     assert jobs["presence-sweep"].trigger.interval.total_seconds() == 15
     assert jobs["db-long-transactions"].trigger.interval.total_seconds() == 60
     assert str(jobs["evidence-drafts"].trigger.timezone) == "Asia/Ho_Chi_Minh"

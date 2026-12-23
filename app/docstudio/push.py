@@ -179,9 +179,23 @@ def run(
         move("failed", error=error[:500], finished_at=datetime.now(UTC), **values)
         return "failed"
 
-    if not move("fetching", started_at=datetime.now(UTC)):
+    def at_step(step: str, done: int, total: int, names: list[str]) -> dict[str, Any]:
+        """§11: what the screen shows while it waits."""
+        return {
+            "step": step,
+            "done": done,
+            "total": total,
+            "names": list(dict.fromkeys(n[:80] for n in names))[:3],
+            "items": len(found),
+            "at": datetime.now(UTC).isoformat(),
+        }
+
+    found: dict[str, dict[str, Any]] = {}
+    wanted = [int(i) for i in given.get("source_versions") or []]
+    first = at_step("reading", 0, len(wanted), [])
+    if not move("fetching", started_at=datetime.now(UTC), progress=first):
         return "superseded"
-    items = load(session, [int(i) for i in given.get("source_versions") or []])
+    items = load(session, wanted)
     read_code(session, bp_id, items, gitlab)
     facts = [i.facts() for i in items]
     calls = batches(items)
@@ -191,17 +205,17 @@ def run(
     head = kb.current(session, bp_id)
     current = list(head.items or []) if head else []
     near, far = ai.split_knowledge(current, sorted({i.place.root for i in items}))
-    found: dict[str, dict[str, Any]] = {}
     warnings = [f"{i.name}: {i.error or i.partly}" for i in items if i.error or i.partly]
     unread = {i.version_id for i in items if i.error}
     summaries: list[str] = []
     cost, model = 0.0, None
     empty = 0
-    for call in calls:
+    for n, call in enumerate(calls):
         now = datetime.now(UTC)
         # The stale window counts from each call.
         started = {"sources": facts, "base_version": head.number if head else 0, "started_at": now}
-        if not move("writing", **started):
+        step = at_step("ai", n, len(calls), [p.item.name for p in call])
+        if not move("writing", progress=step, **started):
             return "superseded"
         if over_budget():
             return fail("Đã dùng hết ngân sách LLM của tháng.", cost_usd=cost, model=model)

@@ -40,6 +40,11 @@ def timeout_of(row: BizImport | BizDoc) -> int:
     return JOB_TIMEOUT_S * max(1, int(calls or 1))
 
 
+def job_id(prefix: str, row_id: int, requested_at: datetime) -> str:
+    """The RQ job of one run ("biz-import", "biz-doc"): a retry has another."""
+    return f"{prefix}-{row_id}-{int(requested_at.timestamp() * 1000)}"
+
+
 def running(status: str, requested_at: datetime, started_at: datetime | None) -> bool:
     """Still being worked on, not left behind by a worker that died."""
     now = datetime.now(UTC)

@@ -23830,6 +23830,44 @@ li.studio-pick:has(> input[type="checkbox"]:checked) {
 .studio-sources .studio-pick > .studio-source-main {
   flex: 1;
 }
+/* What a piece of background work is doing (docs/specs/35 §11). */
+.studio-work {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  background: var(--surface-2);
+}
+.studio-work > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-work > .spinner,
+.studio-work > svg {
+  flex: none;
+  margin-top: 3px;
+}
+.studio-work.stopped > svg {
+  color: var(--bad);
+}
+.studio-work .ci-progress {
+  margin-top: 8px;
+}
+.studio-work.compact {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+}
+.studio-work.compact .ci-progress {
+  max-width: 240px;
+  height: 6px;
+  margin-top: 4px;
+}
 .studio-picked-bar {
   display: inline-flex;
   align-items: center;

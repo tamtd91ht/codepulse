@@ -172,6 +172,8 @@ class BizImport(TimestampMixin, Base):
     # source_versions [ids] (§10); or urls, files [{name, text}], images, instruction
     input: Mapped[dict[str, Any]] = deferred(mapped_column(JSONB, nullable=False))
     sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # §11: {step: reading | ai, done, total, names, items, at}, written by the worker.
+    progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # The proposed items with their label, reason, the matched item and the picks (§4).
     items: Mapped[list[dict[str, Any]] | None] = deferred(mapped_column(JSONB))
     summary: Mapped[str | None]

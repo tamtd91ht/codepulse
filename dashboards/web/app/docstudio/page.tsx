@@ -15,6 +15,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
+import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
 import {
@@ -55,16 +56,17 @@ import {
   studioHolds,
 } from "@/lib/docstudio";
 import { type SourceTree, placeName } from "@/lib/docstudioSources";
+import { unfinished } from "@/lib/docstudioWork";
 import { dateTime } from "@/lib/format";
 
 type Tab = "kb" | "imports" | "docs" | "trace" | "config";
 
 const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
 /** Poll while something runs; module-level so SWR does not restart its timer on each render. */
-const pollImports = (latest?: ImportBrief[]) => (latest?.some((i) => i.running) ? 4000 : 0);
-const pollImport = (latest?: ImportDetail) => (latest?.running ? 3000 : 0);
-const pollDocs = (latest?: DocBrief[]) => (latest?.some((d) => d.running) ? 4000 : 0);
-const pollDoc = (latest?: DocDetail) => (latest?.running ? 4000 : 0);
+const pollImports = (latest?: ImportBrief[]) => (latest?.some((i) => unfinished(i.status)) ? 4000 : 0);
+const pollImport = (latest?: ImportDetail) => (latest && unfinished(latest.status) ? 3000 : 0);
+const pollDocs = (latest?: DocBrief[]) => (latest?.some((d) => unfinished(d.status)) ? 4000 : 0);
+const pollDoc = (latest?: DocDetail) => (latest && unfinished(latest.status) ? 4000 : 0);
 /** After the knowledge moves to a new version, the dự án list shows it. */
 const refreshProjects = () => mutateGlobal("/docstudio/projects");
 
@@ -626,6 +628,7 @@ function ImportsTab({
 }) {
   const list = useApi<ImportBrief[]>(`/docstudio/${project.id}/imports`, { refreshInterval: pollImports });
   const [open, setOpen] = useState<number | null>(null);
+  const workOf = useStudioWork(project.id, Boolean(list.data?.some((i) => unfinished(i.status))));
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -737,6 +740,7 @@ function ImportsTab({
                     </td>
                     <td className="small">
                       {importText(i)}
+                      {unfinished(i.status) && <WorkLine found={workOf("import", i.id)} compact />}
                       {i.error && <div className="muted">{i.error}</div>}
                     </td>
                     <td className="small">
@@ -789,6 +793,8 @@ function ImportDrawer({
   const [note, setNote] = useState("");
   const [filter, setFilter] = useState<"all" | Label>("all");
   const data = row.data;
+  const active = Boolean(data && unfinished(data.status));
+  const workOf = useStudioWork(project.id, active);
 
   async function act(path: string, body?: unknown, done?: string) {
     setBusy(true);
@@ -877,7 +883,7 @@ function ImportDrawer({
               {data.current_version !== data.base_version ? ` · kho hiện là v${data.current_version ?? 0} (nhãn được tính lại khi duyệt)` : ""}
             </span>
           </div>
-          {data.running && <Loading>AI đang đọc nguồn và tách mục nghiệp vụ…</Loading>}
+          {active && <WorkLine found={workOf("import", id)} />}
           {data.error && <Alert tone="error">{data.error}</Alert>}
           {data.decision_note && (
             <Alert tone="info">
@@ -1162,6 +1168,7 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
 
 function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: number | null }) {
   const docs = useApi<DocBrief[]>(`/docstudio/${project.id}/docs`, { refreshInterval: pollDocs });
+  const workOf = useStudioWork(project.id, Boolean(docs.data?.some((d) => unfinished(d.status))));
   const [open, setOpen] = useState<number | null>(initialDoc);
   return (
     <>
@@ -1216,6 +1223,7 @@ function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: 
                         </Pill>
                       )}
                       {d.error && <div className="small muted">{d.error}</div>}
+                      {unfinished(d.status) && <WorkLine found={workOf("doc", d.id)} compact />}
                     </td>
                     <td className="small">{d.base_version ? `v${d.base_version}` : "—"}</td>
                     <td className="small">
@@ -1230,7 +1238,7 @@ function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: 
         )}
       </Card>
       {open !== null && (
-        <DocDrawer key={open} id={open} onClose={() => setOpen(null)} onChanged={() => docs.mutate()} onOpen={setOpen} />
+        <DocDrawer key={open} id={open} projectId={project.id} onClose={() => setOpen(null)} onChanged={() => docs.mutate()} onOpen={setOpen} />
       )}
     </>
   );
@@ -1353,16 +1361,20 @@ function CommentRow({
 
 function DocDrawer({
   id,
+  projectId,
   onClose,
   onChanged,
   onOpen,
 }: {
   id: number;
+  projectId: number;
   onClose: () => void;
   onChanged: () => void;
   onOpen: (id: number) => void;
 }) {
   const doc = useApi<DocDetail>(`/docstudio/docs/${id}`, { refreshInterval: pollDoc });
+  const active = Boolean(doc.data && unfinished(doc.data.status));
+  const workOf = useStudioWork(projectId, active);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -1497,7 +1509,7 @@ function DocDrawer({
               {d.approved_by ? ` · duyệt bởi ${d.approved_by} ${d.approved_at ? dateTime(d.approved_at) : ""}` : ""}
             </span>
           </div>
-          {d.running && <Loading>{d.kind === "automation" ? "Command đang viết script trên repo…" : "AI đang viết tài liệu…"}</Loading>}
+          {active && <WorkLine found={workOf("doc", id)} />}
           {d.error && <Alert tone="error">{d.error}</Alert>}
           {d.stale && (
             <Alert tone="warning">

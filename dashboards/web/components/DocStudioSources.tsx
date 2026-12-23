@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
+import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -645,6 +646,7 @@ function SourceList({
 }) {
   const path = `/docstudio/${project.id}/sources?place=${at.place}${at.node_id ? `&node_id=${at.node_id}` : ""}`;
   const list = useApi<StudioSource[]>(path, { refreshInterval: pollSources });
+  const workOf = useStudioWork(project.id, unsettled(list.data));
   const [type, setType] = useState<"all" | SourceType>("all");
   const [moving, setMoving] = useState<StudioSource | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -736,10 +738,15 @@ function SourceList({
                   {` · ${s.created_by ?? "—"}, ${dateTime(s.created_at)}`}
                 </span>
                 {s.error && <span className="small studio-source-error">{s.error}</span>}
+                {s.status === "working" && <WorkLine found={workOf("source", s.id) ?? workOf("import", s.import_id)} compact />}
                 {s.place === "inbox" && (
                   <div className="studio-suggest small">
                     {s.suggestion?.status === "queued" ? (
-                      <span className="muted">AI đang xem nên gắn vào đâu…</span>
+                      s.status === "working" ? null : (
+                        (workOf("source", s.id) && <WorkLine found={workOf("source", s.id)} compact />) || (
+                          <span className="muted">AI đang xem nên gắn vào đâu…</span>
+                        )
+                      )
                     ) : proposed ? (
                       <span>
                         <Icon name="sparkle" size={12} /> AI đề xuất: <strong>{proposed}</strong>
@@ -1151,6 +1158,7 @@ function ContentFields({
 
 function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: StudioProject; nodes: TreeNode[]; onClose: () => void }) {
   const row = useApi<SourceDetail>(`/docstudio/sources/${id}`, { refreshInterval: pollSource });
+  const workOf = useStudioWork(project.id, row.data ? unsettled([row.data]) : false);
   const tree = useApi<SourceTree>(`/docstudio/${project.id}/tree`);
   const [shown, setShown] = useState<number | null>(null);
   const [replacing, setReplacing] = useState(false);
@@ -1212,6 +1220,7 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
             <Pill>{TYPE_LABEL[s.type]}</Pill>
             <span className="small muted">{placeName(s.place, s.node_id, nodes)}</span>
           </div>
+          <WorkLine found={workOf("source", s.id) ?? (s.status === "working" ? workOf("import", s.import_id) : undefined)} />
           {(editable || deletable) && (
             <div className="row-actions">
               {editable && (

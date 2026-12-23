@@ -147,5 +147,6 @@
 - [x] 10.38 DocStudio › Kho nghiệp vụ: thêm quy tắc bằng tay, quyền `docstudio.kb_add` (35 §3.1, 21 §18.3.9)
 - [x] 10.39 DocStudio › Import: ô tick khi rê chuột ở cây và danh sách nguồn, xoá các mục đã chọn (35 §10.4)
 - [x] 10.40 DocStudio › Import: tick và huỷ nhiều lần import ở bảng *Các lần import* (35 §10.4)
+- [x] 10.41 DocStudio: tiến độ thật của việc chạy nền, tự phát hiện việc bị dừng (35 §11)
 - [ ] **Demo**: push 2 commit → `/review-push` trong Claude Code → thông báo review xong trên web; nhập 3 file quy tắc vào một dự án → review sau ghi "Tệp quy tắc …" trong Căn cứ review; tải 1 Word + 1 PDF vào Tài liệu dự án, tìm không dấu, sửa và khôi phục phiên bản; dán 1 link wiki + 1 link README GitLab → bản nháp → so sánh → lưu
 

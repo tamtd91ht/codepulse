@@ -253,3 +253,21 @@ Mục không xoá được thì ô tick mờ, kèm lý do. Bảng *Các lần im
 - Link lưu đủ để đọc lại; người chỉ xem, AI và thông báo thấy link đã bỏ phần sau dấu `?`.
 - Mọi thay đổi (thêm bản, chuyển, xoá, đưa vào kho, duyệt, bỏ) khoá theo dự án.
 - Trang theo dõi: job `docstudio-watch` mỗi giờ, 40 trang mỗi lượt, mỗi trang một lần / ngày.
+
+## 11. Tiến độ và việc bị dừng (người dùng 2026-12-23)
+
+Việc chạy nền: đọc nguồn và đề xuất nơi gắn, đưa vào kho / import, sinh BRD / SRS / test case, chạy command automation.
+Trạng thái trong DB không cho biết job còn sống hay không, nên mỗi việc được đối chiếu với job của nó trong Redis:
+
+| Trạng thái | Khi nào | Màn hình hiện |
+|---|---|---|
+| chờ | job còn trong hàng đợi | số việc phía trước, đã chờ bao lâu; không có worker nào chạy thì nói rõ |
+| đang chạy | worker báo nhịp mỗi 30 giây | bước, phần n/m, tên nguồn, số mục đã tách, thời gian của phần này |
+| đã dừng | job không còn, đã kết thúc, hoặc mất nhịp quá 3 phút | đã dừng giữa chừng |
+| chưa rõ | không đọc được Redis | bước và thời gian, không kết luận là đã dừng |
+
+- `GET /docstudio/{bp}/work` (quyền xem): các việc chưa xong. Màn hình chỉ gọi khi có việc chưa xong, 4 giây một lần.
+- `biz_imports.progress`: worker ghi trước mỗi lượt gọi AI. Trong một lượt gọi không có phần trăm.
+- Job `docstudio-lost` mỗi phút: việc đã dừng (sau 2 phút kể từ lúc yêu cầu) chuyển sang lỗi, kèm chỗ dừng, để chạy lại.
+  Không đọc được Redis thì không đổi gì. Không tự chạy lại, vì mỗi lần chạy tốn tiền AI. Lần chạy command do job dọn
+  của phần Command (13) kết thúc.
