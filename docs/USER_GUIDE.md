@@ -201,6 +201,7 @@ lịch sử.
    Xoá nhiều mục: rê chuột vào mục trong cây, hoặc vào nguồn ở bên phải, tick ô hiện ra bên trái rồi bấm biểu tượng
    thùng rác phía trên. Tick module là chọn cả chức năng bên trong; còn nguồn bên trong thì phải tick *Xoá cả nguồn*.
    Mục đã có trong kho phải xoá ở tab *Kho nghiệp vụ* trước; nguồn đang xử lý hoặc chờ duyệt chưa xoá được.
+   Bảng *Các lần import* cũng tick được để huỷ nhiều lần import; lần đã vào kho thì không huỷ được.
 2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
    - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
    - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).

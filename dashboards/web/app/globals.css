@@ -23705,7 +23705,8 @@ button.doc-label-x:hover:not(:disabled) {
   margin: 0;
 }
 /* Room for the icon buttons that appear with a tick, so the rows below do not move. */
-.studio-lib > .card > .card-head {
+.studio-lib > .card > .card-head,
+.studio-imports > .card > .card-head {
   min-height: 40px;
 }
 /* On a phone the page's tabs scroll sideways, filters and choices wrap; none widens the page. */
@@ -23768,15 +23769,17 @@ button.doc-label-x:hover:not(:disabled) {
   opacity: 0;
 }
 .studio-pick:hover > input[type="checkbox"],
+tr:hover .studio-pick > input[type="checkbox"],
 .studio-pick > input[type="checkbox"]:focus-visible,
-.picking > .studio-pick > input[type="checkbox"] {
+.picking .studio-pick > input[type="checkbox"] {
   opacity: 1;
 }
 .studio-pick > input[type="checkbox"]:disabled {
   cursor: not-allowed;
 }
 .studio-pick:hover > input[type="checkbox"]:disabled,
-.picking > .studio-pick > input[type="checkbox"]:disabled {
+tr:hover .studio-pick > input[type="checkbox"]:disabled,
+.picking .studio-pick > input[type="checkbox"]:disabled {
   opacity: 0.35;
 }
 @media (hover: none) {
@@ -23787,9 +23790,19 @@ button.doc-label-x:hover:not(:disabled) {
     opacity: 0.35;
   }
 }
-.studio-pick:has(> input[type="checkbox"]:checked) {
+li.studio-pick:has(> input[type="checkbox"]:checked) {
   border-radius: var(--radius-sm);
   background: var(--surface-2);
+}
+.studio-imports tbody tr:has(.studio-pick > input[type="checkbox"]:checked) > td {
+  background: var(--surface-2);
+}
+/* The heading stands over the numbers, which sit inside a button. */
+.studio-imports th .studio-pick > span {
+  padding-left: 12px;
+}
+.studio-imports table {
+  min-width: 640px;
 }
 .studio-pick > .studio-node:first-child {
   margin-left: 20px;
@@ -23807,7 +23820,8 @@ button.doc-label-x:hover:not(:disabled) {
   }
 }
 /* Focused by the screen itself once the ticks are gone, never by Tab. */
-.studio-lib:focus {
+.studio-lib:focus,
+.studio-imports:focus {
   outline: none;
 }
 .studio-sources .studio-pick > input[type="checkbox"] {

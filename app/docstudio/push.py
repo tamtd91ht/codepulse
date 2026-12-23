@@ -265,14 +265,22 @@ def run(
     if unread:
         # What was not read did not enter the knowledge: it waits again. Only while this run is
         # still the import's own, in the same transaction as the move below.
-        ours = select(BizImport.id).where(
-            BizImport.id == import_id,
-            BizImport.requested_at == token,
-            BizImport.status.in_(jobs.IMPORT_ACTIVE),
+        # The import is locked before its sources, as a discard does: never one against the other.
+        ours = session.scalar(
+            select(BizImport.id)
+            .where(
+                BizImport.id == import_id,
+                BizImport.requested_at == token,
+                BizImport.status.in_(jobs.IMPORT_ACTIVE),
+            )
+            .with_for_update()
         )
+        if ours is None:
+            session.rollback()
+            return "superseded"
         session.execute(
             update(BizSourceVersion)
-            .where(BizSourceVersion.id.in_(unread), BizSourceVersion.import_id.in_(ours))
+            .where(BizSourceVersion.id.in_(unread), BizSourceVersion.import_id == ours)
             .values(import_id=None)
         )
     now = datetime.now(UTC)

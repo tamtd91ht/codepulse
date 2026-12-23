@@ -13,7 +13,7 @@ import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
-import { SourceLibrary, refreshSources } from "@/components/DocStudioSources";
+import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -613,6 +613,8 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
 
 /* ---------------- Import: the source library (§10) and what was sent from it ---------------- */
 
+const importText = (i: ImportBrief) => i.summary ?? i.sources.map((s) => s.name ?? s.url).join(", ");
+
 function ImportsTab({
   project,
   initialSource,
@@ -624,6 +626,21 @@ function ImportsTab({
 }) {
   const list = useApi<ImportBrief[]>(`/docstudio/${project.id}/imports`, { refreshInterval: pollImports });
   const [open, setOpen] = useState<number | null>(null);
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const [message, setMessage] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Only what can still be dropped is ticked, whatever happened since.
+  const free = (list.data ?? []).filter((i) => i.can_discard);
+  const picked = new Map(free.filter((i) => ticked.has(i.id)).map((i) => [i.id, `#${i.id} · ${importText(i)}`]));
+  const pick = (id: number) => {
+    const next = new Set(picked.keys());
+    if (!next.delete(id)) next.add(id);
+    setTicked(next);
+  };
+  const clear = () => {
+    setTicked(new Set());
+    box.current?.focus({ preventScroll: true }); // the buttons go away with the ticks
+  };
   return (
     <>
       <SourceLibrary
@@ -635,7 +652,33 @@ function ImportsTab({
           list.mutate();
         }}
       />
-      <Card title="Các lần import" collapsible={false}>
+      <div className="studio-imports" ref={box} tabIndex={-1}>
+      <Card
+        title="Các lần import"
+        collapsible={false}
+        actions={
+          picked.size > 0 && (
+            <DeletePicked
+              url={`/docstudio/${project.id}/imports/discard`}
+              names={picked}
+              verb="Huỷ"
+              noun="lần import"
+              note="Các nguồn của chúng trở lại Chưa vào kho."
+              onSettled={() => {
+                void list.mutate();
+                void refreshSources(project.id);
+              }}
+              onClear={clear}
+              onDone={(text) => {
+                setMessage(text);
+                clear();
+              }}
+              onFailed={setMessage}
+            />
+          )
+        }
+      >
+        <Message text={message} onClose={() => setMessage(null)} />
         {list.error || !list.data ? (
           <Loading error={list.error} />
         ) : list.data.length === 0 ? (
@@ -644,10 +687,24 @@ function ImportsTab({
           </EmptyState>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className={picked.size ? "picking" : undefined}>
               <thead>
                 <tr>
-                  <th>#</th>
+                  <th>
+                    {free.length > 0 ? (
+                      <span className="studio-pick">
+                        <input
+                          type="checkbox"
+                          checked={picked.size === free.length}
+                          aria-label="Chọn mọi lần import huỷ được"
+                          onChange={() => (picked.size === free.length ? setTicked(new Set()) : setTicked(new Set(free.map((i) => i.id))))}
+                        />
+                        <span>#</span>
+                      </span>
+                    ) : (
+                      "#"
+                    )}
+                  </th>
                   <th>Trạng thái</th>
                   <th>Nội dung</th>
                   <th>Mục</th>
@@ -657,17 +714,29 @@ function ImportsTab({
               <tbody>
                 {list.data.map((i) => (
                   <tr key={i.id} className="clickable" onClick={() => setOpen(i.id)}>
-                    <td>
-                      <button type="button" className="ghost sm" onClick={() => setOpen(i.id)}>
-                        #{i.id}
-                      </button>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <span className={free.length > 0 ? "studio-pick" : undefined}>
+                        {free.length > 0 && (
+                          <input
+                            type="checkbox"
+                            checked={picked.has(i.id)}
+                            disabled={!i.can_discard}
+                            aria-label={`Chọn import #${i.id}`}
+                            title={i.can_discard ? undefined : i.status === "applied" ? "Đã vào kho: không huỷ được" : "Bạn không có quyền huỷ import này"}
+                            onChange={() => pick(i.id)}
+                          />
+                        )}
+                        <button type="button" className="ghost sm" onClick={() => setOpen(i.id)}>
+                          #{i.id}
+                        </button>
+                      </span>
                     </td>
                     <td>
                       <Pill tone={IMPORT_STATUS[i.status]?.tone}>{IMPORT_STATUS[i.status]?.text ?? i.status}</Pill>
                       {i.applied_version && <span className="small muted"> → v{i.applied_version}</span>}
                     </td>
                     <td className="small">
-                      {i.summary ?? i.sources.map((s) => s.name ?? s.url).join(", ")}
+                      {importText(i)}
                       {i.error && <div className="muted">{i.error}</div>}
                     </td>
                     <td className="small">
@@ -684,6 +753,7 @@ function ImportsTab({
           </div>
         )}
       </Card>
+      </div>
       {open !== null && (
         <ImportDrawer
           key={open}

@@ -71,6 +71,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
+IMPORT_ENDED = ("applied", "discarded")
 CASE_TYPE = {k: v[1] for k, v in ai.CATEGORIES.items()}
 FRAMEWORK_LABEL = {
     "selenium_testng": "Java Selenium / TestNG",
@@ -173,6 +174,11 @@ class ImportBrief(BaseModel):
     decided_at: datetime | None
     decision_note: str | None
     running: bool
+    can_discard: bool
+
+
+class ImportsDiscard(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=LIST_LIMIT)
 
 
 class ImportOut(ImportBrief):
@@ -181,7 +187,6 @@ class ImportOut(ImportBrief):
     current_version: int | None
     can_edit: bool
     can_decide: bool
-    can_discard: bool
     model: str | None
     cost_usd: float | None
 
@@ -355,10 +360,16 @@ def _enqueue(
             job_timeout=jobs.timeout_of(row),
         )
     except Exception:
-        row.status = "failed"
-        row.error = "Không xếp hàng được; thử lại."
-        row.finished_at = datetime.now(UTC)
-        session.commit()
+        jobs.move(  # unless somebody dropped it meanwhile
+            session,
+            type(row),
+            row.id,
+            row.requested_at,
+            "failed",
+            ("queued",),
+            error="Không xếp hàng được; thử lại.",
+            finished_at=datetime.now(UTC),
+        )
         raise HTTPException(503, "could not queue the job") from None
 
 
@@ -374,7 +385,7 @@ def _counts(items: list[dict[str, Any]]) -> dict[str, int]:
 
 
 def _import_brief(
-    row: BizImport, names: dict[int, str], items: list[dict[str, Any]]
+    principal: Principal, row: BizImport, names: dict[int, str], items: list[dict[str, Any]]
 ) -> ImportBrief:
     return ImportBrief(
         id=row.id,
@@ -392,6 +403,7 @@ def _import_brief(
         decided_at=row.decided_at,
         decision_note=row.decision_note,
         running=jobs.running(row.status, row.requested_at, row.started_at),
+        can_discard=row.status not in IMPORT_ENDED and _may_discard(principal, row),
     )
 
 
@@ -415,14 +427,13 @@ def _import_out(session: Session, principal: Principal, row: BizImport) -> Impor
     head = kb.current(session, row.business_project_id)
     bp = row.business_project_id
     return ImportOut(
-        **_import_brief(row, names, items).model_dump(),
+        **_import_brief(principal, row, names, items).model_dump(),
         items=items,
         warnings=list(row.warnings or []),
         current_version=head.number if head else None,
         can_edit=(row.status == "ready" and ds.may_use(principal, bp))
         or (row.status == "review" and ds.may_approve(principal, bp)),
         can_decide=row.status == "review" and ds.may_approve(principal, bp),
-        can_discard=row.status not in ("applied", "discarded") and _may_discard(principal, row),
         model=row.model,
         cost_usd=float(row.cost_usd) if row.cost_usd is not None else None,
     )
@@ -972,7 +983,7 @@ def list_imports(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -
         | {r.submitted_by for r in rows}
         | {r.decided_by for r in rows},
     )
-    return [_import_brief(r, names, list(r.items or [])) for r in rows]
+    return [_import_brief(principal, r, names, list(r.items or [])) for r in rows]
 
 
 @router.post("/docstudio/{bp_id}/imports", response_model=ImportOut, status_code=201)
@@ -1346,31 +1357,59 @@ def return_import(
     return _import_out(session, principal, row)
 
 
+def _discard(session: Session, principal: Principal, rows: list[BizImport]) -> None:
+    """The rows are locked. Every check comes before the first change: all of them or none."""
+    if not all(_may_discard(principal, row) for row in rows):
+        raise HTTPException(
+            403, "cần quyền huỷ import của mình (docstudio.import_delete), hoặc quyền duyệt"
+        )
+    if any(row.status in IMPORT_ENDED for row in rows):
+        raise HTTPException(409, "import đã kết thúc")
+    for row in rows:
+        row.status = "discarded"
+        row.finished_at = row.finished_at or datetime.now(UTC)
+        _drop_images(session, row.id)
+        library.released(session, row)
+        audit(
+            session,
+            principal.user_id,
+            "docstudio.import.discard",
+            f"biz_import:{row.id}",
+            business_project_id=row.business_project_id,
+        )
+
+
 @router.post("/docstudio/imports/{import_id}/discard", response_model=ImportOut)
 def discard_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
     row = _import_for(session, principal, import_id)
     ds.lock(session, row.business_project_id)  # before the import, as an approval does
     session.refresh(row, with_for_update=True)
-    bp = row.business_project_id
-    if not _may_discard(principal, row):
-        raise HTTPException(
-            403, "cần quyền huỷ import của mình (docstudio.import_delete), hoặc quyền duyệt"
-        )
-    if row.status in ("applied", "discarded"):
-        raise HTTPException(409, "import đã kết thúc")
-    row.status = "discarded"
-    row.finished_at = row.finished_at or datetime.now(UTC)
-    _drop_images(session, row.id)
-    library.released(session, row)
-    audit(
-        session,
-        principal.user_id,
-        "docstudio.import.discard",
-        f"biz_import:{row.id}",
-        business_project_id=bp,
-    )
+    _discard(session, principal, [row])
     session.commit()
     return _import_out(session, principal, row)
+
+
+@router.post("/docstudio/{bp_id}/imports/discard", status_code=204)
+def discard_imports(
+    bp_id: int, body: ImportsDiscard, principal: CurrentPrincipal, session: SessionDep
+) -> None:
+    """Several imports of the dự án dropped at once: all of them or none."""
+    ds.project_for(session, principal, bp_id)
+    ds.lock(session, bp_id)
+    ids = set(body.ids)
+    rows = list(
+        session.scalars(
+            select(BizImport)
+            .where(BizImport.business_project_id == bp_id, BizImport.id.in_(ids))
+            .order_by(BizImport.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    if len(rows) != len(ids):
+        raise HTTPException(409, "có import không còn ở đây: tải lại rồi chọn lại")
+    _discard(session, principal, rows)
+    session.commit()
 
 
 @router.post("/docstudio/imports/{import_id}/retry", response_model=ImportOut)

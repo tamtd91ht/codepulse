@@ -141,6 +141,7 @@ cờ không phủ hết mọi thứ. Danh sách tài liệu và ma trận hiện
 | GET/POST | `/docstudio/{bp}/imports` | danh sách / tạo import (`urls`, `files`, `images`, `instruction`) | view / use |
 | GET | `/docstudio/imports/{id}` | chi tiết | view |
 | PATCH | `/docstudio/imports/{id}/items` `{items: [{id, decision, label?, resolution?, body?}]}` | chọn từng mục | use (approve khi đang chờ duyệt) |
+| POST | `/docstudio/{bp}/imports/discard` `{ids}` | huỷ nhiều import, tất cả hoặc không import nào; có import đã kết thúc → 409 | như `/discard` từng import |
 | POST | `/docstudio/imports/{id}/submit` · `/approve` · `/return` · `/discard` · `/retry` | | use / approve / approve / người gửi hoặc approve / use |
 | GET/POST | `/docstudio/{bp}/docs` | danh sách / sinh (`kind`, `scope`, `parent_id`, `instruction`, `target_id`) | view / use |
 | GET/PATCH/DELETE | `/docstudio/docs/{id}` | xem / sửa (`title`, `body`, `cases`, `files`) / bỏ nháp | view / use / use |
@@ -237,7 +238,7 @@ còn lại → *Chưa vào kho*.
 
 **Chọn nhiều để xoá** (người dùng 2026-12-23, thay nút *Xoá nhiều*): ô tick hiện bên trái khi rê chuột vào một mục của
 cây hoặc một nguồn (màn cảm ứng: luôn hiện). Có mục đã tick thì đầu thẻ hiện số đã chọn, biểu tượng xoá và *Bỏ chọn*.
-Mục không xoá được thì ô tick mờ, kèm lý do.
+Mục không xoá được thì ô tick mờ, kèm lý do. Bảng *Các lần import* cũng vậy: huỷ nhiều lần import chưa kết thúc cùng lúc.
 
 ### 10.5 Giới hạn và an toàn
 

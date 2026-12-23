@@ -192,9 +192,13 @@ export function SourceLibrary({
           collapsible={false}
           actions={
             names.size > 0 ? (
-              <DeleteSources
-                projectId={project.id}
+              <DeletePicked
+                url={`/docstudio/${project.id}/sources/delete`}
                 names={names}
+                verb="Xoá"
+                noun="nguồn"
+                note="Các mục nghiệp vụ đã vào kho từ những nguồn này vẫn giữ nguyên."
+                onSettled={() => void refreshSources(project.id)}
                 onClear={() => {
                   pickSources(NO_NAMES);
                   keepFocus();
@@ -442,16 +446,26 @@ function DeleteNodes({
   );
 }
 
-/** In the place's header while sources are ticked: hides them in one go, all or none (§10.4). */
-function DeleteSources({
-  projectId,
+/** In a card's header while rows are ticked: the server takes them all or none (§10.4). */
+export function DeletePicked({
+  url,
   names,
+  verb,
+  noun,
+  note,
+  onSettled,
   onClear,
   onDone,
   onFailed,
 }: {
-  projectId: number;
+  /** Takes `{ids}`. */
+  url: string;
   names: ReadonlyMap<number, string>;
+  verb: "Xoá" | "Huỷ";
+  noun: string;
+  note: string;
+  /** Read again, also after a refusal: somebody else changed them. */
+  onSettled: () => void;
   onClear: () => void;
   onDone: (text: string) => void;
   onFailed: (text: string) => void;
@@ -459,31 +473,32 @@ function DeleteSources({
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const count = names.size;
+  const what = `${count} ${noun}`;
   const close = () => setAsking(false);
 
   async function remove() {
     setBusy(true);
     try {
-      await api.post(`/docstudio/${projectId}/sources/delete`, { ids: [...names.keys()] });
-      onDone(`Đã xoá ${count} nguồn.`); // the parent takes this away with the picks
+      await api.post(url, { ids: [...names.keys()] });
+      onDone(`Đã ${verb.toLowerCase()} ${what}.`); // the parent takes this away with the picks
     } catch (e) {
       setAsking(false);
       onFailed(errorText(e));
       setBusy(false);
     }
-    void refreshSources(projectId); // also after a refusal: somebody else changed them
+    onSettled();
   }
 
   return (
     <>
       <span className="studio-picked-bar">
         <strong className="small">{count} đã chọn</strong>
-        <IconButton icon="remove" tone="danger" label={`Xoá ${count} nguồn đã chọn`} onClick={() => setAsking(true)} />
+        <IconButton icon="remove" tone="danger" label={`${verb} ${what} đã chọn`} onClick={() => setAsking(true)} />
         <IconButton icon="close" label="Bỏ chọn" onClick={onClear} />
       </span>
       {asking && (
         <Modal
-          title={`Xoá ${count} nguồn?`}
+          title={`${verb} ${what}?`}
           onClose={close}
           busy={busy}
           width={480}
@@ -493,7 +508,7 @@ function DeleteSources({
                 Đóng
               </button>
               <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
-                {busy ? "Đang xoá…" : `Xoá ${count} nguồn`}
+                {busy ? `Đang ${verb.toLowerCase()}…` : `${verb} ${what}`}
               </button>
             </>
           }
@@ -503,7 +518,7 @@ function DeleteSources({
               <li key={id}>{name}</li>
             ))}
           </ul>
-          <p className="small muted">Các mục nghiệp vụ đã vào kho từ những nguồn này vẫn giữ nguyên.</p>
+          <p className="small muted">{note}</p>
         </Modal>
       )}
     </>

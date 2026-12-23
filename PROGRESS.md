@@ -391,3 +391,4 @@
 - 2026-12-23 10.37 DocStudio › Import: nút *Xoá nhiều* ở cây (`POST /docstudio/{bp}/nodes/delete`). Quyết định: tất cả hoặc không mục nào; nguồn bên trong chỉ bị xoá khi tick rõ và có `docstudio.source_delete`; mục đã vào kho không xoá ở đây.
 - 2026-12-23 10.38 DocStudio › Kho nghiệp vụ: nút *Thêm quy tắc* nhập tay, không qua AI (`POST /docstudio/{bp}/kb/items`, migration `d9e3b5a71c64`). Quyết định: quyền riêng `docstudio.kb_add` chép từ quyền duyệt vì quy tắc vào thẳng kho; trùng mã / tên thì từ chối, không ghi đè.
 - 2026-12-23 10.39 DocStudio › Import: bỏ nút *Xoá nhiều*; ô tick hiện khi rê chuột ở cây và ở danh sách nguồn, biểu tượng xoá hiện trên đầu thẻ (`POST /docstudio/{bp}/sources/delete`, tất cả hoặc không nguồn nào).
+- 2026-12-23 10.40 Bảng *Các lần import*: ô tick khi rê chuột, huỷ nhiều lần import cùng lúc (`POST /docstudio/{bp}/imports/discard`, tất cả hoặc không lần nào); lần đã vào kho giữ nguyên.

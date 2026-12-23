@@ -264,6 +264,31 @@ def test_screenshots_as_import_sources(
     assert db_session.scalar(select(BizImportImage).where(BizImportImage.id == shot["id"])) is None
 
 
+def test_several_imports_are_dropped_together_or_not_at_all(
+    client: TestClient, world: World, as_user: Any, db_session: Session, qa: Any
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, admin = as_user(qa), as_user(world.admin)
+    done = imported(client, db_session, an, bp, items_answer())
+    approve_all(client, an, admin, done)
+    one, two = (imported(client, db_session, an, bp, items_answer())["id"] for _ in range(2))
+    listed = f"{API}/{bp}/imports"
+    seen = {i["id"]: i["can_discard"] for i in client.get(listed, headers=an).json()}
+    assert seen == {done["id"]: False, one: True, two: True}
+
+    grant(db_session, world.binh, bp)
+    give(db_session, world.binh, {"docstudio.use": "all", "docstudio.import_delete": "all"})
+    db_session.commit()
+    url = f"{listed}/discard"
+    assert client.post(url, json={"ids": [one]}, headers=as_user(world.binh)).status_code == 403
+    assert client.post(url, json={"ids": [one, done["id"]]}, headers=an).status_code == 409
+    assert client.post(url, json={"ids": [one, 999_999]}, headers=an).status_code == 409
+    assert len(client.get(listed, headers=an).json()) == 3
+    assert client.post(url, json={"ids": [one, two, two]}, headers=an).status_code == 204
+    assert [i["id"] for i in client.get(listed, headers=an).json()] == [done["id"]]
+
+
 def test_conflict_needs_a_resolution(
     client: TestClient, world: World, as_user: Any, db_session: Session, qa: Any
 ) -> None:

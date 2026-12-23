@@ -125,6 +125,7 @@ export interface ImportBrief {
   decided_at: string | null;
   decision_note: string | null;
   running: boolean;
+  can_discard: boolean;
 }
 
 export interface ImportDetail extends ImportBrief {
@@ -133,7 +134,6 @@ export interface ImportDetail extends ImportBrief {
   current_version: number | null;
   can_edit: boolean;
   can_decide: boolean;
-  can_discard: boolean;
   model: string | null;
   cost_usd: number | null;
 }
