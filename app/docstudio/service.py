@@ -110,6 +110,26 @@ def lock(session: Session, bp_id: int) -> None:
     )
 
 
+HAND_ADDS_PER_DAY = 200  # rules a person types in: each one writes a whole version
+
+
+def check_hand_adds(session: Session, user_id: int | None) -> None:
+    done = session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(
+            AuditLog.actor_user_id == user_id,
+            AuditLog.action == "docstudio.kb.add",
+            AuditLog.at >= datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    if int(done or 0) >= HAND_ADDS_PER_DAY:
+        raise HTTPException(
+            429,
+            f"tối đa {HAND_ADDS_PER_DAY} quy tắc nhập tay mỗi ngày: dùng Import",
+        )
+
+
 def check_quota(session: Session, user_id: int | None) -> None:
     """docs/specs/35 §4: RUNS_PER_DAY AI runs a person a day (imports and documents), at most
     ACTIVE_PER_USER at once."""

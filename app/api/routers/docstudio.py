@@ -131,6 +131,15 @@ class RollbackIn(BaseModel):
     note: str | None = Field(default=None, max_length=300)
 
 
+class RuleIn(BaseModel):
+    """§3.1: a rule written by hand, under a node of the tree or (none) for the whole dự án."""
+
+    node_id: int | None = None
+    code: str | None = Field(default=None, max_length=kb.CODE_MAX)
+    title: str = Field(min_length=1, max_length=kb.TITLE_MAX)
+    body: str = Field(default="", max_length=kb.BODY_MAX)
+
+
 class ItemEditIn(BaseModel):
     """§3.1: `version` is the knowledge the person was looking at, refused when it moved on."""
 
@@ -809,6 +818,39 @@ def _seen(session: Session, bp_id: int, version: int) -> list[dict[str, Any]]:
     if head is None or head.number != version:
         raise HTTPException(409, "kho vừa có phiên bản mới: tải lại rồi thử lại")
     return list(head.items or [])
+
+
+@router.post("/docstudio/{bp_id}/kb/items", response_model=VersionOut, status_code=201)
+def add_kb_rule(
+    bp_id: int, body: RuleIn, principal: CurrentPrincipal, session: SessionDep
+) -> VersionOut:
+    """§3.1: one rule typed in, no AI and no approval, as a new version. It never replaces an
+    item, so it does not ask which version the person was looking at."""
+    ds.project_for(session, principal, bp_id, need="docstudio.kb_add")
+    title, code = kb.clean_text(body.title, kb.TITLE_MAX), (body.code or "").strip()
+    if not title:
+        raise HTTPException(422, "nhập tên quy tắc")
+    if code and kb.rule_code(code) is None:
+        raise HTTPException(422, "mã quy tắc gồm chữ rồi số, ví dụ R1, AC-2, BR.10")
+    ds.lock(session, bp_id)
+    ds.check_hand_adds(session, principal.user_id)
+    place = kb.COMMON_KEY
+    if body.node_id is not None:
+        try:
+            place = library.node_of(session, bp_id, body.node_id).key
+        except library.Refused as exc:
+            raise HTTPException(409, f"{exc}: tải lại rồi chọn lại") from None
+    try:
+        items, item = kb.add_rule(
+            kb.current_items(session, bp_id), place, code=code or None, title=title, body=body.body
+        )
+    except kb.Taken as exc:
+        old = exc.args[0]
+        named = f"{old['code']} · {old['title']}" if old.get("code") else old["title"]
+        by_code = code and old.get("code")
+        hint = "dùng mã khác" if by_code else "đặt tên khác hẳn (tên trùng hoặc quá giống)"
+        raise HTTPException(409, f"ở đây đã có “{named}”: sửa quy tắc đó, hoặc {hint}") from None
+    return _by_hand(session, principal, bp_id, items, "add", item, f"Thêm “{item['title']}”")
 
 
 @router.patch("/docstudio/{bp_id}/kb/items", response_model=VersionOut)

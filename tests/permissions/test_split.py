@@ -36,6 +36,7 @@ SPLITS = (
     "ffebf49b0943",
     "b70ec6b7c618",
     "c4a7e19d52f8",
+    "d9e3b5a71c64",
 )
 
 
@@ -209,3 +210,13 @@ def test_the_content_split_changes_no_builtin_set_but_adds_the_parts() -> None:
     tester = after["tester"]
     assert "tests.suites" in tester and "tests.milestone_delete" in tester
     assert not {"tests.suite_delete", "tests.section_delete", "tests.plan_delete"} & set(tester)
+
+
+def test_adding_rules_by_hand_goes_to_whoever_approves_them() -> None:
+    """d9e3b5a71c64: a rule typed in skips the approval, so only approvers get the right."""
+    before = _migration("c4a7e19d52f8").BUILTIN
+    after = _migration("d9e3b5a71c64").BUILTIN
+    for role, items in after.items():
+        added = {k: v for k, v in items.items() if k not in before[role]}
+        scope = before[role].get("docstudio.approve")
+        assert added == ({"docstudio.kb_add": scope} if scope else {}), role

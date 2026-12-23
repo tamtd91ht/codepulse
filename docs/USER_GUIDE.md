@@ -231,6 +231,10 @@ Mục chỉ vào kho khi được duyệt. Mục *Trùng* được duyệt chỉ
 / mục). Ở *Lịch sử phiên bản*: **Xem** một phiên bản cũ, **So với bản trước** để thấy mục thêm / đổi / bỏ,
 **Rollback** (người duyệt) để tạo phiên bản mới giống phiên bản cũ.
 
+Bấm **Thêm quy tắc** để nhập tay một quy tắc đã rõ, không qua AI: chọn nơi áp dụng (module, chức năng hoặc *Chung
+toàn dự án*), nhập mã (nếu có), tên và nội dung. Quy tắc vào kho ngay, không chờ duyệt, nên mặc định chỉ người duyệt
+có nút này.
+
 Mở một mục trong bản hiện hành để **Sửa** hoặc **Xoá**. Mỗi lần lưu là một phiên bản kho mới nên luôn quay lại
 được. Xoá module hoặc chức năng thì xoá cả các mục bên trong. Tài liệu và testcase dựa vào mục đó sẽ hiện cần sinh
 lại / cần rà soát.

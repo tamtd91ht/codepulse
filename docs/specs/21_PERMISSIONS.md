@@ -829,7 +829,7 @@ Hồ sơ trả `can.return` / `can.review` / `can.share` theo `evidence.close`, 
 | Module, chức năng (cây) | `docstudio.node_add` | `docstudio.node_edit` | `docstudio.node_delete` |
 | Nguồn | `docstudio.source_add` | `docstudio.source_edit` (thay bản, đọc lại, chuyển, theo dõi) | `docstudio.source_delete` (ẩn) |
 | Import | `docstudio.use` | `docstudio.use` (chọn mục) / `docstudio.approve` khi chờ duyệt | `docstudio.import_delete` (của mình) / `docstudio.approve` |
-| Mục trong kho | duyệt import (`docstudio.approve`) | `docstudio.kb_edit` **mới** | `docstudio.kb_delete` **mới** |
+| Mục trong kho | duyệt import (`docstudio.approve`), hoặc nhập tay `docstudio.kb_add` (§18.3.9) | `docstudio.kb_edit` **mới** | `docstudio.kb_delete` **mới** |
 | Tài liệu sinh ra | `docstudio.generate`, `docstudio.generate_tests` | `docstudio.draft` | `docstudio.doc_delete` (bản đã duyệt cần thêm `docstudio.doc_approve`) |
 | Góp ý | `docstudio.draft` hoặc `docstudio.doc_approve` | người viết **mới** | người viết, hoặc `docstudio.comment_moderate` **mới** |
 | Mẫu BRD / SRS, repo automation | `docstudio.config` | `docstudio.config` | `docstudio.config` |
@@ -876,6 +876,11 @@ Hồ sơ trả `can.return` / `can.review` / `can.share` theo `evidence.close`, 
 - **Cố ý không sửa / xoá:** kết quả test, lịch sử, audit, bản export phản ánh, điểm DPI đã khoá.
 - Giữ một quyền cấu hình cho cả thêm, sửa, xoá: trường, trạng thái, cấu hình môi trường (`tests.config`), cấu hình Task
   (`tasks.config`), mẫu BRD / SRS (`docstudio.config`), và các mục trong Admin.
+
+#### 18.3.9 DocStudio: thêm quy tắc bằng tay (người dùng 2026-12-23, migration `d9e3b5a71c64`)
+
+`docstudio.kb_add` tách từ `docstudio.approve`, chép ở mọi bộ, cùng phạm vi: quy tắc nhập tay vào thẳng kho không qua
+duyệt, nên mặc định chỉ người duyệt có. Tester không có; admin cấp thêm nếu cần.
 
 ### 18.4 Ẩn / hiện và kiểm ở server
 

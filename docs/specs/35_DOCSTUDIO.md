@@ -49,7 +49,12 @@ Rollback về bản *n* = phiên bản mới chép bản *n* (không xoá lịch
 
 - `PATCH /docstudio/{bp}/kb/items` `{version, key, title, body}` (`docstudio.kb_edit`) và
   `DELETE /docstudio/{bp}/kb/items?key=&version=` (`docstudio.kb_delete`). Chỉ trên bản hiện hành.
-- Mỗi lần sửa / xoá là một phiên bản kho mới; bản cũ giữ nguyên, so sánh và rollback được.
+- **Thêm quy tắc bằng tay** (người dùng 2026-12-23): `POST /docstudio/{bp}/kb/items` `{node_id, code, title, body}`
+  (`docstudio.kb_add`), không qua AI, không qua duyệt. `node_id` là module (quy tắc vào mục *Chung* của module) hoặc chức
+  năng trong cây; trống = *Chung toàn dự án*. `key` dựng như import nên import sau có cùng mã hoặc cùng
+  tên sẽ gặp đúng mục này. Cùng nơi mà trùng mã, hoặc trùng tên khi một bên không có mã → 409, không ghi đè. Tối đa
+  200 quy tắc / người / ngày. Nguồn ghi *Nhập tay*. Module / chức năng mới vẫn thêm ở cây (tab Import).
+- Mỗi lần thêm / sửa / xoá là một phiên bản kho mới; bản cũ giữ nguyên, so sánh và rollback được.
 - `version` là bản người dùng đang xem; kho đã đổi thì 409, không ghi đè.
 - Sửa giữ nguyên `key`, mã (R1, AC-2: `key` tạo từ mã) và nguồn. Tên module / chức năng trong cây nguồn luôn theo
   kho, kể cả sau rollback.

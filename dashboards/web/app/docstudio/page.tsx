@@ -54,6 +54,7 @@ import {
   itemsUnder,
   studioHolds,
 } from "@/lib/docstudio";
+import { type SourceTree, placeName } from "@/lib/docstudioSources";
 import { dateTime } from "@/lib/format";
 
 type Tab = "kb" | "imports" | "docs" | "trace" | "config";
@@ -287,6 +288,110 @@ function EditItem({
   );
 }
 
+/** A rule typed straight into the knowledge: no AI, no approval, a new version (§3.1). */
+function AddRule({
+  projectId,
+  onClose,
+  onAdded,
+  onConflict,
+}: {
+  projectId: number;
+  onClose: () => void;
+  onAdded: (text: string) => void;
+  /** Somebody else changed the knowledge or the tree: look again. */
+  onConflict: () => void;
+}) {
+  const tree = useApi<SourceTree>(`/docstudio/${projectId}/tree`);
+  const [place, setPlace] = useState("");
+  const [code, setCode] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const nodes = tree.data?.nodes ?? [];
+  // A place deleted meanwhile is no longer chosen.
+  const chosen = place === "common" || nodes.some((n) => String(n.id) === place) ? place : "";
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const out = await api.post<KbVersion>(`/docstudio/${projectId}/kb/items`, {
+        node_id: chosen === "common" ? null : Number(chosen),
+        code: code.trim() || null,
+        title: title.trim(),
+        body: body.trim(),
+      });
+      onAdded(`Đã thêm “${title.trim()}” ở phiên bản ${out.number}.`);
+    } catch (err) {
+      setError(errorText(err));
+      setBusy(false);
+      if (err instanceof ApiError && err.status === 409) onConflict();
+    }
+  }
+
+  return (
+    <Modal
+      title="Thêm quy tắc"
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <>
+          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
+            Đóng
+          </button>
+          <button type="submit" form="studio-add-rule" className="primary" disabled={busy || !chosen || !title.trim()}>
+            {busy ? "Đang thêm…" : "Thêm vào kho"}
+          </button>
+        </>
+      }
+    >
+      {!tree.data ? (
+        <Loading error={tree.error} rows={4} />
+      ) : (
+        <form id="studio-add-rule" className="stack" onSubmit={save}>
+          {error && <Alert tone="error">{error}</Alert>}
+          <label className="adm-field">
+            <span className="small muted">Áp dụng cho *</span>
+            <select value={chosen} disabled={busy} onChange={(e) => setPlace(e.target.value)}>
+              <option value="">Chọn module hoặc chức năng</option>
+              <option value="common">Chung toàn dự án</option>
+              {nodes.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {placeName("node", n.id, nodes)}
+                  {n.kind === "module" ? " (mọi chức năng)" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="small muted">Chưa có module hoặc chức năng cần dùng? Thêm ở cây trong tab Import.</span>
+          </label>
+          <label className="adm-field">
+            <span className="small muted">Mã (không bắt buộc)</span>
+            <input value={code} maxLength={20} placeholder="R1, AC-2" disabled={busy} onChange={(e) => setCode(e.target.value)} />
+          </label>
+          <label className="adm-field">
+            <span className="small muted">Tên *</span>
+            <input value={title} maxLength={300} placeholder="Khoá tài khoản" disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <label className="adm-field">
+            <span className="small muted">Nội dung</span>
+            <textarea
+              rows={6}
+              value={body}
+              maxLength={8000}
+              placeholder="Sai mật khẩu 5 lần liên tiếp thì khoá 15 phút."
+              disabled={busy}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
+          <p className="small muted">Quy tắc vào kho ngay ở một phiên bản mới, không qua AI và không chờ duyệt.</p>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
 function KbTab({ project, initialItem }: { project: StudioProject; initialItem: string | null }) {
   const [picked, setPicked] = useState<number | null>(null);
   const kb = useApi<Kb>(`/docstudio/${project.id}/kb${picked ? `?version=${picked}` : ""}`, { keepPreviousData: true });
@@ -302,6 +407,7 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
 
   // With the version it was opened from: one saved meanwhile must not be overwritten.
   const [editing, setEditing] = useState<{ item: KbItem; version: number } | null>(null);
+  const [adding, setAdding] = useState(false);
   const seen = kb.data?.version ?? 0;
   const latest = kb.data?.version != null && kb.data.version === kb.data.current;
 
@@ -365,10 +471,31 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
       <Card
         title={kb.data?.version ? `Phiên bản ${kb.data.version}${kb.data.version === kb.data.current ? " (hiện hành)" : ""}` : "Kho nghiệp vụ"}
         subtitle={kb.data?.note ?? undefined}
-        actions={<input type="search" placeholder="Tìm mục" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm mục nghiệp vụ" />}
+        actions={
+          <>
+            <input type="search" placeholder="Tìm mục" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm mục nghiệp vụ" />
+            {kb.data && kb.data.version === kb.data.current && studioHolds(project, "docstudio.kb_add") && (
+              <button type="button" className="primary sm" onClick={() => setAdding(true)}>
+                <Icon name="plus" size={14} /> Thêm quy tắc
+              </button>
+            )}
+          </>
+        }
         collapsible={false}
       >
         <Message text={message} onClose={() => setMessage(null)} />
+        {adding && (
+          <AddRule
+            projectId={project.id}
+            onClose={() => setAdding(false)}
+            onConflict={() => void reload()}
+            onAdded={(text) => {
+              setAdding(false);
+              setMessage(text);
+              void reload();
+            }}
+          />
+        )}
         {editing && (
           <EditItem item={editing.item} onClose={() => setEditing(null)} onSave={(body) => saveItem(editing.item, editing.version, body)} />
         )}
@@ -376,7 +503,7 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
           <Loading error={kb.error} rows={6} />
         ) : kb.data.items.length === 0 ? (
           <EmptyState icon="book" title="Kho nghiệp vụ trống">
-            Vào mục Import, đưa tài liệu nghiệp vụ (BRD, đặc tả, biên bản) để AI tách mục; mục chỉ vào kho khi được duyệt.
+            Vào mục Import, đưa tài liệu nghiệp vụ (BRD, đặc tả, biên bản) để AI tách mục; mục chỉ vào kho khi được duyệt.{studioHolds(project, "docstudio.kb_add") ? " Hoặc bấm Thêm quy tắc để nhập tay." : ""}
           </EmptyState>
         ) : (
           <ItemTree

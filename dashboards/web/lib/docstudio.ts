@@ -40,6 +40,7 @@ const SPLIT_FROM: Record<string, "can_use" | "can_approve"> = {
   "docstudio.source_edit": "can_use",
   "docstudio.source_delete": "can_use",
   "docstudio.import_delete": "can_use",
+  "docstudio.kb_add": "can_approve",
   "docstudio.kb_edit": "can_approve",
   "docstudio.kb_delete": "can_approve",
   "docstudio.comment_moderate": "can_approve",

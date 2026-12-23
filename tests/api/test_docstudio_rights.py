@@ -72,6 +72,50 @@ def test_an_item_is_changed_and_deleted_each_with_its_right(
     assert sorted(logged) == ["docstudio.kb.delete", "docstudio.kb.edit", "docstudio.kb.edit"]
 
 
+def test_a_rule_is_added_by_hand_with_its_own_right(
+    client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
+) -> None:
+    url = f"{API}/{bp}/kb/items"
+    give(db_session, world.an, {"docstudio.kb_add": "all"})
+    give(db_session, world.binh, {"docstudio.kb_edit": "all", "docstudio.kb_delete": "all"})
+    db_session.commit()
+    an, binh = as_user(world.an), as_user(world.binh)
+    ids = {n["key"]: n["id"] for n in client.get(f"{API}/{bp}/tree", headers=an).json()["nodes"]}
+    body = {"node_id": ids[FUNCTION], "code": "R2", "title": "Hết phiên", "body": "30 phút"}
+    refused = client.post(url, json=body, headers=binh)
+    assert refused.status_code == 403 and "docstudio.kb_add" in refused.text
+    assert client.post(url, json={**body, "code": "x y"}, headers=an).status_code == 422
+    assert client.post(url, json={**body, "title": "  "}, headers=an).status_code == 422
+    assert client.post(url, json={**body, "node_id": 999_999}, headers=an).status_code == 409
+    done = client.post(url, json=body, headers=an)
+    assert done.status_code == 201 and done.json()["number"] == 2, done.text
+    # What is there already is never replaced.
+    taken = client.post(url, json={**body, "code": "R1", "body": "Sai 1 lần"}, headers=an)
+    assert taken.status_code == 409 and "R1 · Khoá" in taken.text
+    for node_id in (ids[MODULE], None):
+        shared = {"node_id": node_id, "title": "Tiền tệ", "body": "VND"}
+        assert client.post(url, json=shared, headers=an).status_code == 201
+    items = {i["key"]: i for i in client.get(f"{API}/{bp}/kb", headers=an).json()["items"]}
+    assert items[f"{FUNCTION}/r-r2"]["source"]["name"] == "Nhập tay"
+    assert items[RULE]["body"] == "Sai 5 lần"
+    assert f"{MODULE}/chung/r-tien-te" in items
+    assert items[kb.COMMON_KEY]["title"] == "Chung toàn dự án"
+    assert f"{kb.COMMON_KEY}/chung/r-tien-te" in items
+    # The shared parts are no places of the tree.
+    tree = client.get(f"{API}/{bp}/tree", headers=an).json()["nodes"]
+    assert {n["key"] for n in tree} == set(ids)
+
+
+def test_the_first_rule_starts_the_knowledge(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp_id = world.project.business_project_id
+    made = client.post(
+        f"{API}/{bp_id}/kb/items", json={"title": "Múi giờ"}, headers=as_user(world.admin)
+    )
+    assert made.status_code == 201 and made.json()["number"] == 1, made.text
+
+
 def test_an_older_import_does_not_undo_a_correction(
     client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
 ) -> None:

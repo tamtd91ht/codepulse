@@ -18,6 +18,7 @@ RESOLUTIONS = ("keep_old", "take_new", "edited")
 # §10: rules of a whole module sit in its function "Chung"; those of the whole dự án in a module.
 SHARED = "chung"
 COMMON_KEY = "chung-toan-du-an"
+BY_HAND = "Nhập tay"  # the source of a rule typed in the knowledge itself
 COMMON_TITLE = "Chung toàn dự án"
 SLUG_MAX = 60
 TITLE_MAX = 300
@@ -254,6 +255,34 @@ class Comparison:
 
 class Unchanged(ValueError):
     """An edit that says what the item says already."""
+
+
+class Taken(ValueError):
+    """That place has the rule already: `args[0]` is it."""
+
+
+def add_rule(
+    items: list[dict[str, Any]], place: str, *, code: str | None, title: str, body: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The knowledge with one rule written by hand under `place`: the key of a function, of a
+    module (its shared rules) or COMMON_KEY. The key is made as an import makes it, so a later
+    import naming it the same finds it. Never over another item, nor a second time under another
+    key: an import may have kept an older key when it gave a rule its code (Taken)."""
+    under = place if "/" in place else f"{place}/{SHARED}"
+    key = f"{under}/{rule_part(code or title)}"
+    code = rule_code(code)
+    for old in items:
+        if old["kind"] != "rule" or old.get("parent") != under:
+            continue
+        theirs = old.get("code")
+        # A code on one side only, or none: the same name is the same rule.
+        mine, other = (code, theirs) if code and theirs else (title, old["title"])
+        if slug(mine) == slug(other) or old["key"] == key:
+            raise Taken(old)
+    new = make_item(
+        kind="rule", key=key, title=title, body=body, code=code, source={"name": BY_HAND}
+    )
+    return [*items, new], new
 
 
 def edit_item(

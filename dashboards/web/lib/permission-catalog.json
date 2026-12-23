@@ -40,13 +40,13 @@
       "role": "project_manager",
       "name": "Quản lý dự án",
       "description": "Có quyền manage ở dự án: thấy và xử lý việc của mọi người trong dự án đó.",
-      "count": 96
+      "count": 97
     },
     {
       "role": "manage_all",
       "name": "Quản lý tổng",
       "description": "Quản lý mọi dự án (không phải admin: không vào màn Quản trị).",
-      "count": 98
+      "count": 99
     },
     {
       "role": "project_admin",
@@ -1132,6 +1132,22 @@
             "project_manager": "project",
             "manage_all": "all",
             "tester": "all"
+          }
+        },
+        {
+          "key": "docstudio.kb_add",
+          "label": "Thêm quy tắc vào kho nghiệp vụ bằng tay (không qua duyệt)",
+          "scopes": [
+            "project",
+            "all"
+          ],
+          "sensitive": false,
+          "sensitive_from": null,
+          "managed_team": false,
+          "project_set": true,
+          "defaults": {
+            "project_manager": "project",
+            "manage_all": "all"
           }
         },
         {

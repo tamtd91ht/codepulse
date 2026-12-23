@@ -192,3 +192,28 @@ def test_a_pick_does_not_outlive_the_text_it_was_made_against() -> None:
     assert [p["label"] for p in picks] == ["changed", "new", "changed", "conflict", "new"]
     assert [p["decision"] for p in picks] == [None, None, "approve", None, "approve"]
     assert picks[0]["existing"]["body"] == "tay" and picks[3]["resolution"] is None
+
+
+def test_a_rule_written_by_hand_gets_the_key_an_import_would_give_it() -> None:
+    items = [kb.make_item(kind="module", key="a", title="A")]
+    after, rule = kb.add_rule(items, "a/b", code="R1", title="Khoá", body="5 lần")
+    assert (rule["key"], rule["code"]) == (kb.item_key("a", "b", "R1"), "R1")
+    assert rule["source"]["name"] == "Nhập tay" and after[0] is items[0] and len(items) == 1
+    # A module's rule and the whole dự án's sit in the shared part; without a code: the title.
+    assert kb.add_rule(items, "a", code=None, title="Tiền tệ", body="")[1]["key"] == (
+        "a/chung/r-tien-te"
+    )
+    common = kb.add_rule(items, kb.COMMON_KEY, code=None, title="Tiền tệ", body="")[1]
+    assert common["key"] == f"{kb.COMMON_KEY}/{kb.SHARED}/r-tien-te"
+    with pytest.raises(kb.Taken) as taken:
+        kb.add_rule(after, "a/b", code="r1", title="Khác", body="")
+    assert taken.value.args[0] == rule
+    # The same name without the code is that rule; with another code it is another one.
+    with pytest.raises(kb.Taken):
+        kb.add_rule(after, "a/b", code=None, title="khoá", body="")
+    assert kb.add_rule(after, "a/b", code="R2", title="Khoá", body="")[1]["code"] == "R2"
+    # An import gave a rule its code and kept its key: the code is taken all the same.
+    kept = kb.make_item(kind="rule", key="a/b/r-phien", title="Phiên", code="R9")
+    with pytest.raises(kb.Taken):
+        kb.add_rule([kept], "a/b", code="R9", title="Khác", body="")
+    assert kb.add_rule([kept], "a/c", code="R9", title="Khác", body="")[1]["key"] == "a/c/r-r9"
