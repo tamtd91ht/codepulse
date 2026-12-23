@@ -187,6 +187,14 @@ export function togglePicked(nodes: TreeNode[], picked: ReadonlySet<number>, nod
   return next;
 }
 
+/** The ticks that still stand after the tree changed: what is gone or in the knowledge now is
+ *  dropped, and a module that got a function nobody ticked is no longer ticked. */
+export function standingPicks(nodes: TreeNode[], picked: ReadonlySet<number>): Set<number> {
+  const live = new Set(nodes.filter((n) => picked.has(n.id) && !n.in_kb).map((n) => n.id));
+  for (const n of nodes) if (n.parent_id !== null && !live.has(n.id)) live.delete(n.parent_id);
+  return live;
+}
+
 /** What deleting them takes along; a module's counts already include its functions'. */
 export function pickedTotals(nodes: TreeNode[], picked: ReadonlySet<number>): { nodes: TreeNode[]; sources: number; held: number } {
   const chosen = nodes.filter((n) => picked.has(n.id) && !n.in_kb);

@@ -26,6 +26,7 @@ import {
   pickedTotals,
   placeName,
   rereadable,
+  standingPicks,
   statusText,
   suggestionText,
   togglePicked,
@@ -49,6 +50,8 @@ interface At {
 
 const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
 const NO_NODES: TreeNode[] = [];
+const NO_PICKS: ReadonlySet<number> = new Set();
+const NO_NAMES: ReadonlyMap<number, string> = new Map();
 // Module-level, so SWR does not restart its timer on each render.
 const pollTree = (t?: SourceTree) =>
   t && [t.inbox, t.common, ...t.nodes.map((n) => n.counts)].some((c) => c.working) ? 5000 : 0;
@@ -84,8 +87,9 @@ export function SourceLibrary({
   const [open, setOpen] = useState<number | null>(initialSource);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Ticked to be deleted together; null: not choosing several.
-  const [picked, setPicked] = useState<ReadonlySet<number> | null>(null);
+  // Modules / functions ticked, and the sources ticked in the place shown (id → name).
+  const [ticked, setPicked] = useState<ReadonlySet<number>>(NO_PICKS);
+  const [sourcePicks, setSourcePicks] = useState<{ key: string; names: ReadonlyMap<number, string> }>({ key: "", names: NO_NAMES });
   const nodes = tree.data?.nodes ?? NO_NODES;
   // Until somebody chooses: what waits to be placed, else the first module.
   const first: At =
@@ -104,6 +108,15 @@ export function SourceLibrary({
   }, [initialSource]);
   const node = nodes.find((n) => n.id === at.node_id) ?? null;
   const counts = tree.data ? (at.place === "inbox" ? tree.data.inbox : at.place === "common" ? tree.data.common : node?.counts) : undefined;
+
+  const picked = standingPicks(nodes, ticked);
+  const placeKey = `${at.place}-${at.node_id}`;
+  const names = sourcePicks.key === placeKey ? sourcePicks.names : NO_NAMES;
+  const pickSources = (next: ReadonlyMap<number, string>) => setSourcePicks({ key: placeKey, names: next });
+  const pickedNodes = picked.size;
+  // The buttons that acted go away with the ticks: the keyboard goes on from here.
+  const box = useRef<HTMLDivElement>(null);
+  const keepFocus = () => box.current?.focus({ preventScroll: true });
 
   async function push() {
     setBusy(true);
@@ -124,22 +137,37 @@ export function SourceLibrary({
   return (
     <>
       <Stale error={tree.error} onRetry={() => void tree.mutate()} />
-      <div className="studio-lib">
-        <Card title="Cây nghiệp vụ" collapsible={false}>
-          <TreeList tree={tree.data} at={at} onChoose={setChosen} picked={picked} onPick={(n) => setPicked((now) => now && togglePicked(nodes, now, n))} />
-          {studioHolds(project, "docstudio.node_delete") && nodes.length > 0 && (
-            <DeleteNodes
-              project={project}
-              nodes={nodes}
-              picked={picked}
-              onPicked={setPicked}
-              onDone={(text) => {
-                setMessage(text);
-                void refreshSources(project.id);
-              }}
-            />
-          )}
-          {!picked && studioHolds(project, "docstudio.node_add") && (
+      <div className="studio-lib" ref={box} tabIndex={-1}>
+        <Card
+          title={pickedNodes ? `${pickedNodes} đã chọn` : "Cây nghiệp vụ"}
+          collapsible={false}
+          actions={
+            pickedNodes > 0 && (
+              <DeleteNodes
+                project={project}
+                nodes={nodes}
+                picked={picked}
+                onPicked={(next) => {
+                  setPicked(next);
+                  if (!next.size) keepFocus();
+                }}
+                onFailed={setMessage}
+                onDone={(text) => {
+                  setMessage(text);
+                  void refreshSources(project.id);
+                }}
+              />
+            )
+          }
+        >
+          <TreeList
+            tree={tree.data}
+            at={at}
+            onChoose={setChosen}
+            picked={picked}
+            onPick={studioHolds(project, "docstudio.node_delete") ? (n) => setPicked(togglePicked(nodes, picked, n)) : undefined}
+          />
+          {studioHolds(project, "docstudio.node_add") && (
             <AddNode
               projectId={project.id}
               module={node ? (nodes.find((n) => n.id === (node.parent_id ?? node.id)) ?? null) : null}
@@ -163,6 +191,22 @@ export function SourceLibrary({
           }
           collapsible={false}
           actions={
+            names.size > 0 ? (
+              <DeleteSources
+                projectId={project.id}
+                names={names}
+                onClear={() => {
+                  pickSources(NO_NAMES);
+                  keepFocus();
+                }}
+                onDone={(text) => {
+                  pickSources(NO_NAMES);
+                  setMessage(text);
+                  keepFocus();
+                }}
+                onFailed={setMessage}
+              />
+            ) : (
             <>
               {node && !node.in_kb && <NodeActions project={project} node={node} onDone={() => void refreshSources(project.id)} onError={setMessage} />}
               {studioHolds(project, "docstudio.source_add") && (
@@ -182,10 +226,19 @@ export function SourceLibrary({
                 </button>
               )}
             </>
+            )
           }
         >
           <Message text={message} onClose={() => setMessage(null)} />
-          <SourceList key={`${at.place}-${at.node_id}`} project={project} at={at} nodes={nodes} onOpen={setOpen} />
+          <SourceList
+            key={placeKey}
+            project={project}
+            at={at}
+            nodes={nodes}
+            onOpen={setOpen}
+            picked={names}
+            onPicked={studioHolds(project, "docstudio.source_delete") ? pickSources : undefined}
+          />
         </Card>
       </div>
       {adding && (
@@ -239,14 +292,15 @@ function TreeList({
   tree: SourceTree;
   at: At;
   onChoose: (at: At) => void;
-  picked: ReadonlySet<number> | null;
-  onPick: (node: TreeNode) => void;
+  picked: ReadonlySet<number>;
+  /** Absent without the right to delete. */
+  onPick?: (node: TreeNode) => void;
 }) {
   const row = (name: string, place: Place, id: number | null, counts: Counts, node?: TreeNode) => {
     const active = at.place === place && at.node_id === id;
     return (
-      <li key={`${place}-${id}`} className={picked ? "studio-picking" : undefined}>
-        {picked && node && (
+      <li key={`${place}-${id}`} className={onPick ? "studio-pick" : undefined}>
+        {onPick && node && (
           <input
             type="checkbox"
             checked={picked.has(node.id)}
@@ -272,7 +326,7 @@ function TreeList({
     );
   };
   return (
-    <ul className="studio-nodes">
+    <ul className={`studio-nodes${picked.size ? " picking" : ""}`}>
       {row("Chưa phân loại", "inbox", null, tree.inbox)}
       {row("Chung toàn dự án", "common", null, tree.common)}
       {tree.nodes.map((n) => row(n.name, "node", n.id, n.counts, n))}
@@ -280,61 +334,46 @@ function TreeList({
   );
 }
 
-/** "Chọn nhiều": ticks modules / functions and deletes them in one go, all or none (§10.4). */
+/** Beside the tree's title while something is ticked: deletes it in one go, all or none (§10.4). */
 function DeleteNodes({
   project,
   nodes,
   picked,
   onPicked,
   onDone,
+  onFailed,
 }: {
   project: StudioProject;
   nodes: TreeNode[];
-  picked: ReadonlySet<number> | null;
-  onPicked: (picked: ReadonlySet<number> | null) => void;
+  picked: ReadonlySet<number>;
+  onPicked: (picked: ReadonlySet<number>) => void;
   onDone: (text: string) => void;
+  /** Said outside: the dialog may go with its ticks when the tree is read again. */
+  onFailed: (text: string) => void;
 }) {
   const [asking, setAsking] = useState(false);
   const [withSources, setWithSources] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
   const free = nodes.filter((n) => !n.in_kb);
 
-  if (!picked)
-    return (
-      <div className="row-actions">
-        <button
-          type="button"
-          className="ghost sm"
-          disabled={!free.length}
-          title={free.length ? undefined : "Mọi mục đã có trong kho: xoá ở tab Kho nghiệp vụ trước"}
-          onClick={() => onPicked(new Set())}
-        >
-          <Icon name="remove" size={14} /> Xoá nhiều
-        </button>
-      </div>
-    );
   const chosen = pickedTotals(nodes, picked);
   const count = chosen.nodes.length;
   const mayTake = studioHolds(project, "docstudio.source_delete");
-  const close = () => {
-    setAsking(false);
-    setMessage(null);
-  };
+  const close = () => setAsking(false);
 
   async function remove() {
     setBusy(true);
-    setMessage(null);
     try {
       const out = await api.post<{ nodes: number; sources: number }>(`/docstudio/${project.id}/nodes/delete`, {
         ids: chosen.nodes.map((n) => n.id),
         sources: withSources ? chosen.sources : 0,
       });
       setAsking(false);
-      onPicked(null);
+      onPicked(NO_PICKS);
       onDone(`Đã xoá ${out.nodes} mục${out.sources ? ` và ${out.sources} nguồn` : ""}.`);
     } catch (e) {
-      setMessage(errorText(e));
+      setAsking(false);
+      onFailed(errorText(e));
       void refreshSources(project.id); // somebody else may have changed the tree
     } finally {
       setBusy(false);
@@ -343,26 +382,23 @@ function DeleteNodes({
 
   return (
     <>
-      {free.length < nodes.length && <p className="small muted">Mục đã có trong kho không chọn được: xoá ở tab Kho nghiệp vụ trước.</p>}
-      <div className="row-actions">
-        <button
-          type="button"
-          className="danger sm"
-          disabled={!count}
+      <span className="studio-picked-bar">
+        {count < free.length && (
+          <button type="button" className="ghost sm" onClick={() => onPicked(new Set(free.map((n) => n.id)))}>
+            Tất cả
+          </button>
+        )}
+        <IconButton
+          icon="remove"
+          tone="danger"
+          label={`Xoá ${count} mục đã chọn`}
           onClick={() => {
             setWithSources(false);
             setAsking(true);
           }}
-        >
-          Xoá ({count})
-        </button>
-        <button type="button" className="ghost sm" onClick={() => onPicked(count === free.length ? new Set() : new Set(free.map((n) => n.id)))}>
-          {count === free.length ? "Bỏ chọn" : "Chọn tất cả"}
-        </button>
-        <button type="button" className="ghost sm" onClick={() => onPicked(null)}>
-          Huỷ
-        </button>
-      </div>
+        />
+        <IconButton icon="close" label="Bỏ chọn" onClick={() => onPicked(NO_PICKS)} />
+      </span>
       {asking && (
         <Modal
           title={`Xoá ${count} mục khỏi cây?`}
@@ -385,7 +421,6 @@ function DeleteNodes({
             </>
           }
         >
-          <Message text={message} onClose={() => setMessage(null)} />
           <ul className="studio-picked">
             {chosen.nodes.map((n) => (
               <li key={n.id}>{placeName("node", n.id, nodes)}</li>
@@ -401,6 +436,74 @@ function DeleteNodes({
               bên trong
             </label>
           ) : null}
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** In the place's header while sources are ticked: hides them in one go, all or none (§10.4). */
+function DeleteSources({
+  projectId,
+  names,
+  onClear,
+  onDone,
+  onFailed,
+}: {
+  projectId: number;
+  names: ReadonlyMap<number, string>;
+  onClear: () => void;
+  onDone: (text: string) => void;
+  onFailed: (text: string) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const count = names.size;
+  const close = () => setAsking(false);
+
+  async function remove() {
+    setBusy(true);
+    try {
+      await api.post(`/docstudio/${projectId}/sources/delete`, { ids: [...names.keys()] });
+      onDone(`Đã xoá ${count} nguồn.`); // the parent takes this away with the picks
+    } catch (e) {
+      setAsking(false);
+      onFailed(errorText(e));
+      setBusy(false);
+    }
+    void refreshSources(projectId); // also after a refusal: somebody else changed them
+  }
+
+  return (
+    <>
+      <span className="studio-picked-bar">
+        <strong className="small">{count} đã chọn</strong>
+        <IconButton icon="remove" tone="danger" label={`Xoá ${count} nguồn đã chọn`} onClick={() => setAsking(true)} />
+        <IconButton icon="close" label="Bỏ chọn" onClick={onClear} />
+      </span>
+      {asking && (
+        <Modal
+          title={`Xoá ${count} nguồn?`}
+          onClose={close}
+          busy={busy}
+          width={480}
+          footer={
+            <>
+              <button type="button" className="ghost" onClick={close} disabled={busy}>
+                Đóng
+              </button>
+              <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+                {busy ? "Đang xoá…" : `Xoá ${count} nguồn`}
+              </button>
+            </>
+          }
+        >
+          <ul className="studio-picked">
+            {[...names].map(([id, name]) => (
+              <li key={id}>{name}</li>
+            ))}
+          </ul>
+          <p className="small muted">Các mục nghiệp vụ đã vào kho từ những nguồn này vẫn giữ nguyên.</p>
         </Modal>
       )}
     </>
@@ -513,11 +616,17 @@ function SourceList({
   at,
   nodes,
   onOpen,
+  picked,
+  onPicked,
 }: {
   project: StudioProject;
   at: At;
   nodes: TreeNode[];
   onOpen: (id: number) => void;
+  /** The sources ticked, by name. */
+  picked: ReadonlyMap<number, string>;
+  /** Absent without the right to delete. */
+  onPicked?: (picked: ReadonlyMap<number, string>) => void;
 }) {
   const path = `/docstudio/${project.id}/sources?place=${at.place}${at.node_id ? `&node_id=${at.node_id}` : ""}`;
   const list = useApi<StudioSource[]>(path, { refreshInterval: pollSources });
@@ -525,15 +634,28 @@ function SourceList({
   const [moving, setMoving] = useState<StudioSource | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  if (!list.data) return <Loading error={list.error} rows={4} />;
-  const types = SOURCE_TYPES.filter((t) => list.data?.some((s) => s.type === t));
+  const { data } = list;
+  const types = SOURCE_TYPES.filter((t) => data?.some((s) => s.type === t));
   // A type whose last source went away no longer filters.
   const only = type !== "all" && types.length > 1 && types.includes(type) ? type : "all";
+  // What went away, is out of sight, or is being read or approved now is no longer ticked.
+  useEffect(() => {
+    if (!data || !onPicked || !picked.size) return;
+    const kept = [...picked].filter(([id]) => data.some((s) => s.id === id && !locked(s) && (only === "all" || s.type === only)));
+    if (kept.length < picked.size) onPicked(new Map(kept));
+  }, [data, picked, onPicked, only]);
+  if (!list.data) return <Loading error={list.error} rows={4} />;
   const shown = list.data.filter((s) => only === "all" || s.type === only);
 
   /** A place not there yet is made on the way: that takes the right to add one. */
   const canAccept = (g: StudioSource["suggestion"]) =>
     g?.place === "common" || Boolean(g?.node_id) || studioHolds(project, "docstudio.node_add");
+
+  function pick(s: StudioSource) {
+    const next = new Map(picked);
+    if (!next.delete(s.id)) next.set(s.id, s.name);
+    onPicked?.(next);
+  }
 
   async function accept(s: StudioSource) {
     if (!s.suggestion) return;
@@ -563,7 +685,10 @@ function SourceList({
           <Segmented
             label="Lọc theo loại nguồn"
             value={only}
-            onChange={setType}
+            onChange={(t) => {
+              setType(t);
+              onPicked?.(NO_NAMES); // nothing out of sight stays ticked
+            }}
             options={[
               { value: "all", label: `Tất cả (${list.data.length})` },
               ...types.map((t) => ({ value: t, label: `${TYPE_LABEL[t]} (${list.data?.filter((s) => s.type === t).length})` })),
@@ -571,11 +696,21 @@ function SourceList({
           />
         </div>
       )}
-      <ul className="studio-sources">
+      <ul className={`studio-sources${picked.size ? " picking" : ""}`}>
         {shown.map((s) => {
           const proposed = suggestionText(s.suggestion, nodes);
           return (
-            <li key={s.id}>
+            <li key={s.id} className={onPicked ? "studio-pick" : undefined}>
+              {onPicked && (
+                <input
+                  type="checkbox"
+                  checked={picked.has(s.id)}
+                  disabled={locked(s)}
+                  aria-label={`Chọn nguồn ${s.name}`}
+                  title={locked(s) ? "Đang xử lý hoặc chờ duyệt: chưa xoá được" : undefined}
+                  onChange={() => pick(s)}
+                />
+              )}
               <div className="studio-source-main">
                 <button type="button" className="link-btn studio-source-name" onClick={() => onOpen(s.id)}>
                   {s.name}

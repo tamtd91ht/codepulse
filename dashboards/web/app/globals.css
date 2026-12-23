@@ -23704,6 +23704,10 @@ button.doc-label-x:hover:not(:disabled) {
 .studio-lib > .card {
   margin: 0;
 }
+/* Room for the icon buttons that appear with a tick, so the rows below do not move. */
+.studio-lib > .card > .card-head {
+  min-height: 40px;
+}
 /* On a phone the page's tabs scroll sideways, filters and choices wrap; none widens the page. */
 .studio-tabs .segmented {
   max-width: 100%;
@@ -23749,20 +23753,73 @@ button.doc-label-x:hover:not(:disabled) {
   min-width: 0;
   white-space: normal;
 }
-/* Choosing several: a tick before each module / function; the two fixed places keep the indent. */
-.studio-picking {
+/* A tick appears left of a row under the pointer; once one is ticked, or on a touch screen, all
+   of them show. Its room is always kept, so nothing moves. */
+.studio-pick {
   display: flex;
   align-items: center;
   gap: 4px;
 }
-.studio-picking > input {
+.studio-pick > input[type="checkbox"] {
   flex: none;
   width: 16px;
   height: 16px;
   margin: 0;
+  opacity: 0;
 }
-.studio-picking > .studio-node:first-child {
+.studio-pick:hover > input[type="checkbox"],
+.studio-pick > input[type="checkbox"]:focus-visible,
+.picking > .studio-pick > input[type="checkbox"] {
+  opacity: 1;
+}
+.studio-pick > input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+.studio-pick:hover > input[type="checkbox"]:disabled,
+.picking > .studio-pick > input[type="checkbox"]:disabled {
+  opacity: 0.35;
+}
+@media (hover: none) {
+  .studio-pick > input[type="checkbox"] {
+    opacity: 1;
+  }
+  .studio-pick > input[type="checkbox"]:disabled {
+    opacity: 0.35;
+  }
+}
+.studio-pick:has(> input[type="checkbox"]:checked) {
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.studio-pick > .studio-node:first-child {
   margin-left: 20px;
+}
+@media (pointer: coarse) {
+  .studio-pick {
+    gap: 8px;
+  }
+  .studio-pick > input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+  }
+  .studio-pick > .studio-node:first-child {
+    margin-left: 32px;
+  }
+}
+/* Focused by the screen itself once the ticks are gone, never by Tab. */
+.studio-lib:focus {
+  outline: none;
+}
+.studio-sources .studio-pick > input[type="checkbox"] {
+  margin-top: 3px;
+}
+.studio-sources .studio-pick > .studio-source-main {
+  flex: 1;
+}
+.studio-picked-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .studio-picked {
   max-height: 40vh;

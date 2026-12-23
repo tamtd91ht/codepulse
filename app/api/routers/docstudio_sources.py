@@ -91,6 +91,10 @@ class NodesDeleted(BaseModel):
     sources: int
 
 
+class SourcesDelete(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=library.MAX_SOURCES)
+
+
 class SourceOut(BaseModel):
     id: int
     place: str
@@ -844,6 +848,31 @@ def delete_source(source_id: int, principal: CurrentPrincipal, session: SessionD
         raise _refused(exc) from None
     row.deleted_at, row.watch = datetime.now(UTC), False
     _log(session, principal, "delete", row)
+    session.commit()
+
+
+@router.post("/docstudio/{bp_id}/sources/delete", status_code=204)
+def delete_sources(
+    bp_id: int, body: SourcesDelete, principal: CurrentPrincipal, session: SessionDep
+) -> None:
+    """Several sources hidden at once, as `delete_source` does one: all of them or none."""
+    ds.project_for(session, principal, bp_id, need="docstudio.source_delete")
+    ds.lock(session, bp_id)
+    ids = set(body.ids)
+    entries = library.entries_of(
+        session, BizSource.business_project_id == bp_id, BizSource.id.in_(ids)
+    )
+    if len(entries) != len(ids):
+        raise HTTPException(409, "có nguồn không còn ở đây: tải lại rồi chọn lại")
+    try:
+        for item in entries:
+            library.busy(item)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    now = datetime.now(UTC)
+    for item in entries:
+        item.source.deleted_at, item.source.watch = now, False
+        _log(session, principal, "delete", item.source)
     session.commit()
 
 

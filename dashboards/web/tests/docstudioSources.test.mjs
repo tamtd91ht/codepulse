@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { acceptBody, fits, pickedTotals, placeName, rereadable, statusText, suggestionText, togglePicked, unsettled } from "../lib/docstudioSources.ts";
+import { acceptBody, fits, pickedTotals, placeName, rereadable, standingPicks, statusText, suggestionText, togglePicked, unsettled } from "../lib/docstudioSources.ts";
 
 const counts = { total: 0, pending: 0, ready: 0, working: 0, review: 0 };
 const nodes = [
@@ -56,6 +56,9 @@ test("a module is ticked with its functions, what the knowledge holds is not", (
   assert.deepEqual([...all].sort(), [3, 4]);
   assert.deepEqual([...togglePicked(tree, all, by(4))], []); // the function stays, so does its module
   assert.deepEqual([...togglePicked(tree, new Set(), by(1))], []);
+  assert.deepEqual([...standingPicks(tree, new Set([1, 3, 4, 9]))].sort(), [3, 4]); // gone or in the knowledge
+  const grown = [...tree, { id: 6, parent_id: 3, kind: "function", name: "Mới", key: "don-hang/moi", in_kb: false, counts: c(0) }];
+  assert.deepEqual([...standingPicks(grown, all)], [4]);
   const both = togglePicked(tree, all, by(5));
   const got = pickedTotals(tree, both);
   assert.deepEqual([got.nodes.length, got.sources, got.held], [3, 4, 1]); // the module's count holds its function's

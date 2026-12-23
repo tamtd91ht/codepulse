@@ -360,6 +360,41 @@ def test_several_nodes_go_together_or_not_at_all(
     assert client.post(url, json={"ids": [other]}, headers=binh).status_code == 200
 
 
+def test_several_sources_go_together_or_not_at_all(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    bp: int,
+    an: dict[str, str],
+) -> None:
+    def source(name: str, place: str) -> int:
+        body = {"place": place, "type": "doc", "name": name, "text": name}
+        got = client.post(f"{API}/{bp}/sources", json=body, headers=an)
+        assert got.status_code == 201, got.text
+        return int(got.json()["id"])
+
+    one, two, held = source("A", "inbox"), source("B", "inbox"), source("C", "common")
+    pushed = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an)
+    assert pushed.status_code == 201, pushed.text
+    grant(db_session, world.binh, bp)
+    give(db_session, world.binh, {"docstudio.use": "all"})
+    db_session.commit()
+    url = f"{API}/{bp}/sources/delete"
+    refused = client.post(url, json={"ids": [one]}, headers=as_user(world.binh))
+    assert refused.status_code == 403 and "docstudio.source_delete" in refused.text
+    refused = client.post(url, json={"ids": [one, held]}, headers=an)
+    assert refused.status_code == 409 and "đang được xử lý" in refused.text
+    assert client.post(url, json={"ids": [one, 999_999]}, headers=an).status_code == 409
+    inbox = f"{API}/{bp}/sources?place=inbox"
+    assert {s["id"] for s in client.get(inbox, headers=an).json()} == {one, two}
+    assert client.post(url, json={"ids": [one, two, two]}, headers=an).status_code == 204
+    assert client.get(inbox, headers=an).json() == []
+    db_session.expire_all()
+    kept = db_session.get(BizSource, one)
+    assert kept is not None and kept.deleted_at is not None
+
+
 def test_watched_page_tells_once(
     client: TestClient, world: World, db_session: Session, bp: int, an: dict[str, str]
 ) -> None:

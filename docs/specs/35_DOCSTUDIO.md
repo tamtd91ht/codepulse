@@ -227,12 +227,17 @@ còn lại → *Chưa vào kho*.
 | GET | `/{bp}/tree` | cây, số nguồn, số chưa vào kho | view |
 | POST / PATCH / DELETE | `/{bp}/nodes`, `/nodes/{id}` | `node_add` / `node_edit` / `node_delete` |
 | POST | `/{bp}/nodes/delete` `{ids, sources}`: xoá nhiều mục, tất cả hoặc không mục nào. Chọn module thì gửi cả chức năng của nó. Mục đã có trong kho, hoặc còn nguồn đang xử lý / chờ duyệt → 409. `sources` là số nguồn bên trong người dùng đã xác nhận xoá (bị ẩn như xoá từng nguồn); khác số thực tế → 409 | `node_delete`, thêm `source_delete` khi `sources` > 0 |
+| POST | `/{bp}/sources/delete` `{ids}`: ẩn nhiều nguồn, tất cả hoặc không nguồn nào; nguồn đang xử lý / chờ duyệt → 409 | `source_delete` |
 | GET | `/{bp}/sources?place=&node_id=` | view |
 | POST | `/{bp}/sources` (văn bản, link, Figma, code) · `/{bp}/sources/upload` (file, ảnh) | use |
 | GET | `/sources/{id}` (các bản) · `/source-versions/{id}` · `/source-versions/{id}/image` | view |
 | POST | `/sources/{id}/versions` · `/sources/{id}/versions/upload` · `/sources/{id}/move` · `/sources/{id}/reread` | use |
 | PATCH / DELETE | `/sources/{id}` (tên, ghi chú, theo dõi) | use |
 | POST | `/{bp}/push` `{place, node_id, note}` | use |
+
+**Chọn nhiều để xoá** (người dùng 2026-12-23, thay nút *Xoá nhiều*): ô tick hiện bên trái khi rê chuột vào một mục của
+cây hoặc một nguồn (màn cảm ứng: luôn hiện). Có mục đã tick thì đầu thẻ hiện số đã chọn, biểu tượng xoá và *Bỏ chọn*.
+Mục không xoá được thì ô tick mờ, kèm lý do.
 
 ### 10.5 Giới hạn và an toàn
 
