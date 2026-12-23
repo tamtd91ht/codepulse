@@ -23744,6 +23744,35 @@ button.doc-label-x:hover:not(:disabled) {
   background: transparent;
   color: var(--text);
   text-align: left;
+  height: auto;
+  min-height: 36px;
+  min-width: 0;
+  white-space: normal;
+}
+/* Choosing several: a tick before each module / function; the two fixed places keep the indent. */
+.studio-picking {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.studio-picking > input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.studio-picking > .studio-node:first-child {
+  margin-left: 20px;
+}
+.studio-picked {
+  max-height: 40vh;
+  overflow-y: auto;
+  margin: 0 0 12px;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.studio-node > :not(.studio-node-name) {
+  flex: none;
 }
 .studio-node:hover {
   background: var(--surface-2);

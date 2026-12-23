@@ -198,6 +198,9 @@ lịch sử.
 1. Bên trái là **cây nghiệp vụ**: *Chưa phân loại*, *Chung toàn dự án*, rồi các module và chức năng. Bấm **+
    Module** hoặc **+ Chức năng** để thêm. Mục đã có trong kho thì sửa hoặc xoá ở tab
    *Kho nghiệp vụ*.
+   Dọn cây: bấm **Xoá nhiều** dưới cây, tick các module / chức năng rồi bấm **Xoá**. Tick module là chọn cả chức
+   năng bên trong; còn nguồn bên trong thì phải tick *Xoá cả nguồn*. Mục đã có trong kho phải xoá ở tab *Kho
+   nghiệp vụ* trước.
 2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
    - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
    - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).

@@ -307,6 +307,59 @@ def test_an_unplaced_source_is_suggested_a_place(
     assert kept is not None and kept.deleted_at is not None
 
 
+def test_several_nodes_go_together_or_not_at_all(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    bp: int,
+    an: dict[str, str],
+) -> None:
+    def node(name: str, parent: int | None = None) -> int:
+        got = client.post(f"{API}/{bp}/nodes", json={"name": name, "parent_id": parent}, headers=an)
+        assert got.status_code == 201, got.text
+        return int(got.json()["id"])
+
+    orders, stock, other = node("Đơn hàng"), node("Kho hàng"), node("Khác")
+    cancel = node("Huỷ đơn", orders)
+    body = {"place": "node", "node_id": cancel, "type": "doc", "name": "Huỷ", "text": "Huỷ 24h"}
+    source = client.post(f"{API}/{bp}/sources", json=body, headers=an).json()["id"]
+    # Somebody who may delete nodes, not sources.
+    grant(db_session, world.binh, bp)
+    give(db_session, world.binh, {"docstudio.use": "all", "docstudio.node_delete": "all"})
+    db_session.commit()
+    binh = as_user(world.binh)
+    url = f"{API}/{bp}/nodes/delete"
+    ids = [orders, stock, cancel]
+
+    refused = client.post(url, json={"ids": ids}, headers=an)
+    assert refused.status_code == 409 and "1 nguồn" in refused.text
+    refused = client.post(url, json={"ids": ids, "sources": 1}, headers=binh)
+    assert refused.status_code == 403 and "docstudio.source_delete" in refused.text
+    assert client.post(url, json={"ids": [stock, 999_999]}, headers=an).status_code == 409
+    # Only what was shown: a function or a source that came meanwhile stops it.
+    assert client.post(url, json={"ids": [orders], "sources": 1}, headers=an).status_code == 409
+    assert client.post(url, json={"ids": ids, "sources": 2}, headers=an).status_code == 409
+    assert client.post(url, json={"ids": []}, headers=an).status_code == 422
+    left = {n["id"] for n in client.get(f"{API}/{bp}/tree", headers=an).json()["nodes"]}
+    assert left == {orders, stock, other, cancel}
+
+    import_id = client.post(f"{API}/{bp}/push", json=body, headers=an).json()["import_id"]
+    working = client.post(url, json={"ids": ids, "sources": 1}, headers=an)
+    assert working.status_code == 409 and "đang được xử lý" in working.text
+    dropped = client.post(f"{API}/imports/{import_id}/discard", headers=an)
+    assert dropped.status_code == 200, dropped.text
+    done = client.post(url, json={"ids": ids, "sources": 1}, headers=an)
+    assert done.status_code == 200, done.text
+    assert done.json() == {"nodes": 3, "sources": 1}
+    left = {n["id"] for n in client.get(f"{API}/{bp}/tree", headers=an).json()["nodes"]}
+    assert left == {other}
+    db_session.expire_all()
+    kept = db_session.get(BizSource, source)
+    assert kept is not None and kept.deleted_at is not None and kept.place == "inbox"
+    assert client.post(url, json={"ids": [other]}, headers=binh).status_code == 200
+
+
 def test_watched_page_tells_once(
     client: TestClient, world: World, db_session: Session, bp: int, an: dict[str, str]
 ) -> None:

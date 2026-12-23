@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { acceptBody, fits, placeName, rereadable, statusText, suggestionText, unsettled } from "../lib/docstudioSources.ts";
+import { acceptBody, fits, pickedTotals, placeName, rereadable, statusText, suggestionText, togglePicked, unsettled } from "../lib/docstudioSources.ts";
 
 const counts = { total: 0, pending: 0, ready: 0, working: 0, review: 0 };
 const nodes = [
@@ -41,4 +41,22 @@ test("files go only where they belong", () => {
   assert.equal(fits("doc", png), false);
   assert.equal(fits("mockup", { name: "a.HTML", type: "text/html" }), true);
   assert.equal(fits("code", { name: "a.py", type: "" }), false);
+});
+
+test("a module is ticked with its functions, what the knowledge holds is not", () => {
+  const c = (total, review = 0) => ({ ...counts, total, review });
+  const tree = [
+    ...nodes,
+    { id: 3, parent_id: null, kind: "module", name: "Đơn hàng", key: "don-hang", in_kb: false, counts: c(3, 1) },
+    { id: 4, parent_id: 3, kind: "function", name: "Huỷ", key: "don-hang/huy", in_kb: false, counts: c(2, 1) },
+    { id: 5, parent_id: 1, kind: "function", name: "Quên", key: "tai-khoan/quen", in_kb: false, counts: c(1) },
+  ];
+  const by = (id) => tree.find((n) => n.id === id);
+  const all = togglePicked(tree, new Set(), by(3));
+  assert.deepEqual([...all].sort(), [3, 4]);
+  assert.deepEqual([...togglePicked(tree, all, by(4))], []); // the function stays, so does its module
+  assert.deepEqual([...togglePicked(tree, new Set(), by(1))], []);
+  const both = togglePicked(tree, all, by(5));
+  const got = pickedTotals(tree, both);
+  assert.deepEqual([got.nodes.length, got.sources, got.held], [3, 4, 1]); // the module's count holds its function's
 });

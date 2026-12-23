@@ -80,6 +80,17 @@ class NodePatch(BaseModel):
     name: str = Field(min_length=1, max_length=kb.TITLE_MAX)
 
 
+class NodesDelete(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=library.MAX_NODES)
+    # How many sources inside go too, as the user was shown (docstudio.source_delete).
+    sources: int = Field(default=0, ge=0, le=library.MAX_SOURCES)
+
+
+class NodesDeleted(BaseModel):
+    nodes: int
+    sources: int
+
+
 class SourceOut(BaseModel):
     id: int
     place: str
@@ -554,22 +565,47 @@ def rename_node(
     return _node_ref(node)
 
 
+def _log_nodes(session: Session, principal: Principal, gone: list[BizNode]) -> None:
+    for node in gone:
+        audit(
+            session,
+            principal.user_id,
+            "docstudio.node.delete",
+            f"biz_node:{node.id}",
+            business_project_id=node.business_project_id,
+            key=node.key,
+        )
+
+
 @router.delete("/docstudio/nodes/{node_id}", status_code=204)
 def delete_node(node_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     node = _node(session, principal, node_id, "docstudio.node_delete")
     try:
-        library.delete_node(session, node)
+        gone = library.delete_node(session, node)
     except library.Refused as exc:
         raise _refused(exc) from None
-    audit(
-        session,
-        principal.user_id,
-        "docstudio.node.delete",
-        f"biz_node:{node_id}",
-        business_project_id=node.business_project_id,
-        key=node.key,
-    )
+    _log_nodes(session, principal, gone)
     session.commit()
+
+
+@router.post("/docstudio/{bp_id}/nodes/delete", response_model=NodesDeleted)
+def delete_nodes(
+    bp_id: int, body: NodesDelete, principal: CurrentPrincipal, session: SessionDep
+) -> NodesDeleted:
+    """Several modules / functions at once: all of them or none."""
+    ds.project_for(session, principal, bp_id, need="docstudio.node_delete")
+    if body.sources and not ds.may(principal, "docstudio.source_delete", bp_id):
+        raise ds.denied("docstudio.source_delete")
+    ds.lock(session, bp_id)
+    try:
+        gone, taken = library.delete_nodes(session, bp_id, body.ids, sources=body.sources)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    for source, key in taken:
+        _log(session, principal, "delete", source, node=key)
+    _log_nodes(session, principal, gone)
+    session.commit()
+    return NodesDeleted(nodes=len(gone), sources=len(taken))
 
 
 # -- sources --------------------------------------------------------------------------------------

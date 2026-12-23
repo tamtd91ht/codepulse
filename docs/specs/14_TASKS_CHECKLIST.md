@@ -143,5 +143,6 @@
 - [x] 10.34 DocStudio: theo dõi trang công khai, link Figma (35 §10)
 - [x] 10.35 DocStudio: sửa / xoá mục trong kho, góp ý; quyền thêm, sửa, xoá riêng cho từng nội dung (21 §18.3.7, 35 §3.1)
 - [x] 10.36 Mọi module: quyền xoá riêng từng nội dung; sửa baseline, giờ làm, bằng chứng, mẫu Task, lịch gửi (21 §18.3.8)
+- [x] 10.37 DocStudio › Import: xoá nhiều module / chức năng trong cây một lần (35 §10.4)
 - [ ] **Demo**: push 2 commit → `/review-push` trong Claude Code → thông báo review xong trên web; nhập 3 file quy tắc vào một dự án → review sau ghi "Tệp quy tắc …" trong Căn cứ review; tải 1 Word + 1 PDF vào Tài liệu dự án, tìm không dấu, sửa và khôi phục phiên bản; dán 1 link wiki + 1 link README GitLab → bản nháp → so sánh → lưu
 

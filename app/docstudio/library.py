@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.docstudio import kb
@@ -147,21 +147,52 @@ def rename_node(session: Session, node: BizNode, name: str) -> None:
     node.name = name
 
 
-def delete_node(session: Session, node: BizNode) -> None:
-    """Only an empty one the knowledge does not hold. Hidden sources keep their history."""
-    _not_in_kb(session, node)
+def delete_node(session: Session, node: BizNode) -> list[BizNode]:
+    """Only an empty one the knowledge does not hold; a module with its functions."""
     ids = [node.id, *(c.id for c in under(session, node))]
-    left = session.scalar(
-        select(func.count())
-        .select_from(BizSource)
-        .where(BizSource.node_id.in_(ids), BizSource.deleted_at.is_(None))
+    return delete_nodes(session, node.business_project_id, ids, sources=0)[0]
+
+
+def delete_nodes(
+    session: Session, bp_id: int, ids: list[int], *, sources: int
+) -> tuple[list[BizNode], list[tuple[BizSource, str]]]:
+    """These modules / functions and the `sources` inside them: exactly what the user was shown,
+    all of it or nothing. One the knowledge holds stays (it is deleted there first). Deleted
+    sources are hidden and keep their history (§10.1). Returns what went, each source with the
+    key of the node it was under."""
+    tree_nodes = {n.id: n for n in nodes(session, bp_id)}
+    wanted = set(ids)
+    if not wanted <= tree_nodes.keys():
+        raise Refused("có mục không còn trong cây: tải lại rồi chọn lại")
+    if any(n.parent_id in wanted and n.id not in wanted for n in tree_nodes.values()):
+        raise Refused("module đã chọn còn chức năng chưa chọn: tải lại rồi chọn lại")
+    gone = [n for n in tree_nodes.values() if n.id in wanted]
+    keys = {i["key"] for i in kb.current_items(session, bp_id)}
+    kept = [n.name for n in gone if n.key in keys]
+    if kept:
+        raise Refused(f"{_names(kept)} đã có trong kho nghiệp vụ: xoá ở tab Kho nghiệp vụ trước")
+    inside = entries_of(session, BizSource.node_id.in_(wanted))
+    if inside and not sources:
+        raise Refused(f"còn {len(inside)} nguồn bên trong: chuyển hoặc xoá nguồn trước")
+    if len(inside) != sources:
+        raise Refused(f"bên trong hiện có {len(inside)} nguồn, không phải {sources}: xem lại")
+    for item in inside:
+        busy(item)
+    taken = [(item.source, tree_nodes[item.source.node_id or 0].key) for item in inside]
+    now = datetime.now(UTC)
+    for source, _ in taken:
+        source.deleted_at, source.watch = now, False
+    session.flush()
+    session.execute(  # every source left there is hidden: it outlives the node
+        update(BizSource).where(BizSource.node_id.in_(wanted)).values(place="inbox", node_id=None)
     )
-    if left:
-        raise Refused(f"còn {left} nguồn bên trong: chuyển hoặc xoá nguồn trước")
-    session.execute(
-        update(BizSource).where(BizSource.node_id.in_(ids)).values(place="inbox", node_id=None)
-    )
-    session.delete(node)
+    session.execute(delete(BizNode).where(BizNode.id.in_(wanted)))
+    return gone, taken
+
+
+def _names(names: list[str], shown: int = 3) -> str:
+    more = len(names) - shown
+    return ", ".join(f"“{n}”" for n in names[:shown]) + (f" và {more} mục khác" if more > 0 else "")
 
 
 def _idle(session: Session, node_ids: list[int]) -> None:

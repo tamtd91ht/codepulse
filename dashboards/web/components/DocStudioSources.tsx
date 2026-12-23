@@ -23,10 +23,12 @@ import {
   acceptBody,
   fits,
   locked,
+  pickedTotals,
   placeName,
   rereadable,
   statusText,
   suggestionText,
+  togglePicked,
   unsettled,
   type Counts,
   type Env,
@@ -82,6 +84,8 @@ export function SourceLibrary({
   const [open, setOpen] = useState<number | null>(initialSource);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Ticked to be deleted together; null: not choosing several.
+  const [picked, setPicked] = useState<ReadonlySet<number> | null>(null);
   const nodes = tree.data?.nodes ?? NO_NODES;
   // Until somebody chooses: what waits to be placed, else the first module.
   const first: At =
@@ -122,8 +126,20 @@ export function SourceLibrary({
       <Stale error={tree.error} onRetry={() => void tree.mutate()} />
       <div className="studio-lib">
         <Card title="Cây nghiệp vụ" collapsible={false}>
-          <TreeList tree={tree.data} at={at} onChoose={setChosen} />
-          {studioHolds(project, "docstudio.node_add") && (
+          <TreeList tree={tree.data} at={at} onChoose={setChosen} picked={picked} onPick={(n) => setPicked((now) => now && togglePicked(nodes, now, n))} />
+          {studioHolds(project, "docstudio.node_delete") && nodes.length > 0 && (
+            <DeleteNodes
+              project={project}
+              nodes={nodes}
+              picked={picked}
+              onPicked={setPicked}
+              onDone={(text) => {
+                setMessage(text);
+                void refreshSources(project.id);
+              }}
+            />
+          )}
+          {!picked && studioHolds(project, "docstudio.node_add") && (
             <AddNode
               projectId={project.id}
               module={node ? (nodes.find((n) => n.id === (node.parent_id ?? node.id)) ?? null) : null}
@@ -213,14 +229,36 @@ function Stale({ error, onRetry }: { error: unknown; onRetry: () => void }) {
 
 /* ---------------- the tree ---------------- */
 
-function TreeList({ tree, at, onChoose }: { tree: SourceTree; at: At; onChoose: (at: At) => void }) {
-  const row = (name: string, place: Place, id: number | null, counts: Counts, inner = false) => {
+function TreeList({
+  tree,
+  at,
+  onChoose,
+  picked,
+  onPick,
+}: {
+  tree: SourceTree;
+  at: At;
+  onChoose: (at: At) => void;
+  picked: ReadonlySet<number> | null;
+  onPick: (node: TreeNode) => void;
+}) {
+  const row = (name: string, place: Place, id: number | null, counts: Counts, node?: TreeNode) => {
     const active = at.place === place && at.node_id === id;
     return (
-      <li key={`${place}-${id}`}>
+      <li key={`${place}-${id}`} className={picked ? "studio-picking" : undefined}>
+        {picked && node && (
+          <input
+            type="checkbox"
+            checked={picked.has(node.id)}
+            disabled={node.in_kb}
+            aria-label={`Chọn ${node.parent_id === null ? "module" : "chức năng"} ${name}`}
+            title={node.in_kb ? "Đã có trong kho: xoá ở tab Kho nghiệp vụ trước" : undefined}
+            onChange={() => onPick(node)}
+          />
+        )}
         <button
           type="button"
-          className={`studio-node${active ? " active" : ""}${inner ? " inner" : ""}`}
+          className={`studio-node${active ? " active" : ""}${node && node.parent_id !== null ? " inner" : ""}`}
           aria-current={active ? "true" : undefined}
           onClick={() => onChoose({ place, node_id: id })}
         >
@@ -237,8 +275,135 @@ function TreeList({ tree, at, onChoose }: { tree: SourceTree; at: At; onChoose: 
     <ul className="studio-nodes">
       {row("Chưa phân loại", "inbox", null, tree.inbox)}
       {row("Chung toàn dự án", "common", null, tree.common)}
-      {tree.nodes.map((n) => row(n.name, "node", n.id, n.counts, n.parent_id !== null))}
+      {tree.nodes.map((n) => row(n.name, "node", n.id, n.counts, n))}
     </ul>
+  );
+}
+
+/** "Chọn nhiều": ticks modules / functions and deletes them in one go, all or none (§10.4). */
+function DeleteNodes({
+  project,
+  nodes,
+  picked,
+  onPicked,
+  onDone,
+}: {
+  project: StudioProject;
+  nodes: TreeNode[];
+  picked: ReadonlySet<number> | null;
+  onPicked: (picked: ReadonlySet<number> | null) => void;
+  onDone: (text: string) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [withSources, setWithSources] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const free = nodes.filter((n) => !n.in_kb);
+
+  if (!picked)
+    return (
+      <div className="row-actions">
+        <button
+          type="button"
+          className="ghost sm"
+          disabled={!free.length}
+          title={free.length ? undefined : "Mọi mục đã có trong kho: xoá ở tab Kho nghiệp vụ trước"}
+          onClick={() => onPicked(new Set())}
+        >
+          <Icon name="remove" size={14} /> Xoá nhiều
+        </button>
+      </div>
+    );
+  const chosen = pickedTotals(nodes, picked);
+  const count = chosen.nodes.length;
+  const mayTake = studioHolds(project, "docstudio.source_delete");
+  const close = () => {
+    setAsking(false);
+    setMessage(null);
+  };
+
+  async function remove() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const out = await api.post<{ nodes: number; sources: number }>(`/docstudio/${project.id}/nodes/delete`, {
+        ids: chosen.nodes.map((n) => n.id),
+        sources: withSources ? chosen.sources : 0,
+      });
+      setAsking(false);
+      onPicked(null);
+      onDone(`Đã xoá ${out.nodes} mục${out.sources ? ` và ${out.sources} nguồn` : ""}.`);
+    } catch (e) {
+      setMessage(errorText(e));
+      void refreshSources(project.id); // somebody else may have changed the tree
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      {free.length < nodes.length && <p className="small muted">Mục đã có trong kho không chọn được: xoá ở tab Kho nghiệp vụ trước.</p>}
+      <div className="row-actions">
+        <button
+          type="button"
+          className="danger sm"
+          disabled={!count}
+          onClick={() => {
+            setWithSources(false);
+            setAsking(true);
+          }}
+        >
+          Xoá ({count})
+        </button>
+        <button type="button" className="ghost sm" onClick={() => onPicked(count === free.length ? new Set() : new Set(free.map((n) => n.id)))}>
+          {count === free.length ? "Bỏ chọn" : "Chọn tất cả"}
+        </button>
+        <button type="button" className="ghost sm" onClick={() => onPicked(null)}>
+          Huỷ
+        </button>
+      </div>
+      {asking && (
+        <Modal
+          title={`Xoá ${count} mục khỏi cây?`}
+          onClose={close}
+          busy={busy}
+          width={480}
+          footer={
+            <>
+              <button type="button" className="ghost" onClick={close} disabled={busy}>
+                Đóng
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={busy || !count || chosen.held > 0 || (chosen.sources > 0 && !(mayTake && withSources))}
+                onClick={() => void remove()}
+              >
+                {busy ? "Đang xoá…" : `Xoá ${count} mục`}
+              </button>
+            </>
+          }
+        >
+          <Message text={message} onClose={() => setMessage(null)} />
+          <ul className="studio-picked">
+            {chosen.nodes.map((n) => (
+              <li key={n.id}>{placeName("node", n.id, nodes)}</li>
+            ))}
+          </ul>
+          {chosen.held > 0 ? (
+            <Alert tone="warning">{chosen.held} nguồn bên trong đang xử lý hoặc chờ duyệt: đợi xong hoặc bỏ import trước.</Alert>
+          ) : chosen.sources > 0 && !mayTake ? (
+            <Alert tone="warning">Còn {chosen.sources} nguồn bên trong và bạn không có quyền xoá nguồn: chuyển chúng đi trước.</Alert>
+          ) : chosen.sources > 0 ? (
+            <label className="inline-check">
+              <input type="checkbox" checked={withSources} disabled={busy} onChange={(e) => setWithSources(e.target.checked)} /> Xoá cả {chosen.sources} nguồn
+              bên trong
+            </label>
+          ) : null}
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -334,7 +499,7 @@ function NodeActions({
         icon="remove"
         label={`Xoá ${node.name}`}
         onClick={() => {
-          if (window.confirm(`Xoá “${node.name}” khỏi cây?`)) void run(() => api.delete(`/docstudio/nodes/${node.id}`));
+          if (window.confirm(`Xoá “${node.name}”${node.kind === "module" ? " và các chức năng bên trong" : ""} khỏi cây?`)) void run(() => api.delete(`/docstudio/nodes/${node.id}`));
         }}
       />)}
     </>

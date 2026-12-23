@@ -171,3 +171,30 @@ export function fits(type: SourceType, file: { name: string; type: string }): bo
   if (type === "mockup") return image || /\.html?$/i.test(file.name);
   return type === "doc" && !image;
 }
+
+/* ---------------- several modules / functions deleted at once ---------------- */
+
+/** One ticked or unticked. A module goes with its functions, so ticking it ticks them, and a
+ *  function kept keeps its module. What the knowledge holds is never ticked. */
+export function togglePicked(nodes: TreeNode[], picked: ReadonlySet<number>, node: TreeNode): Set<number> {
+  const next = new Set(picked);
+  if (node.in_kb) return next;
+  const family = nodes.filter((n) => n.id === node.id || n.parent_id === node.id);
+  if (next.has(node.id)) {
+    for (const n of family) next.delete(n.id);
+    if (node.parent_id !== null) next.delete(node.parent_id);
+  } else if (family.every((n) => !n.in_kb)) for (const n of family) next.add(n.id);
+  return next;
+}
+
+/** What deleting them takes along; a module's counts already include its functions'. */
+export function pickedTotals(nodes: TreeNode[], picked: ReadonlySet<number>): { nodes: TreeNode[]; sources: number; held: number } {
+  const chosen = nodes.filter((n) => picked.has(n.id) && !n.in_kb);
+  const ids = new Set(chosen.map((n) => n.id));
+  const tops = chosen.filter((n) => n.parent_id === null || !ids.has(n.parent_id));
+  return {
+    nodes: chosen,
+    sources: tops.reduce((sum, n) => sum + n.counts.total, 0),
+    held: tops.reduce((sum, n) => sum + n.counts.working + n.counts.review, 0),
+  };
+}

@@ -1211,9 +1211,13 @@ def delete_section(
     approval.check_delete_suite(session, principal, suite, "tests.section_delete")
     session.refresh(suite, with_for_update=True)
     name = section.name
-    sections, cases = tc.delete_section(session, section)
-    if cases:  # they go with it; refused, nothing is committed
+    scope = tc.section_scope(session, section)
+    # No case is moved in between here and the delete.
+    session.execute(select(TestSection.id).where(TestSection.id.in_(scope)).with_for_update())
+    inside = select(TestCase.id).where(TestCase.section_id.in_(scope))
+    if session.scalar(inside.limit(1)) is not None:  # its cases go with it
         _check_delete(session, principal, suite)
+    sections, cases = tc.delete_section(session, section)
     audit(
         session,
         principal.user_id,

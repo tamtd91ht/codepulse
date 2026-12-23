@@ -220,7 +220,8 @@ còn lại → *Chưa vào kho*.
 | Method | Path | Quyền |
 |---|---|---|
 | GET | `/{bp}/tree` | cây, số nguồn, số chưa vào kho | view |
-| POST / PATCH / DELETE | `/{bp}/nodes`, `/nodes/{id}` | use |
+| POST / PATCH / DELETE | `/{bp}/nodes`, `/nodes/{id}` | `node_add` / `node_edit` / `node_delete` |
+| POST | `/{bp}/nodes/delete` `{ids, sources}`: xoá nhiều mục, tất cả hoặc không mục nào. Chọn module thì gửi cả chức năng của nó. Mục đã có trong kho, hoặc còn nguồn đang xử lý / chờ duyệt → 409. `sources` là số nguồn bên trong người dùng đã xác nhận xoá (bị ẩn như xoá từng nguồn); khác số thực tế → 409 | `node_delete`, thêm `source_delete` khi `sources` > 0 |
 | GET | `/{bp}/sources?place=&node_id=` | view |
 | POST | `/{bp}/sources` (văn bản, link, Figma, code) · `/{bp}/sources/upload` (file, ảnh) | use |
 | GET | `/sources/{id}` (các bản) · `/source-versions/{id}` · `/source-versions/{id}/image` | view |
