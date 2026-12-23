@@ -196,6 +196,10 @@ def test_a_function_only_spoken_of_keeps_its_name() -> None:
     read = ai.read_import(answer, [(MODULE, "a")], {})
     names = {i["key"]: (i["kind"], i["title"]) for i in read.items}
     assert names["tai-khoan/tao-don-hang"] == ("function", "Tạo đơn hàng")
+    # Put in a function by the user: the tree names it, not the model.
+    login = {"summary": "", "items": [raw(1, function="Login", code="R1", body="x")]}
+    keys = [i["key"] for i in ai.read_import(login, [(FUNCTION, "a")], {}).items]
+    assert keys == ["tai-khoan/dang-nhap/r-r1"]
 
 
 def test_merge_keeps_both_texts_and_says_so() -> None:

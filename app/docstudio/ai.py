@@ -250,6 +250,7 @@ def read_import(
         reason = kb.clean_text(raw.get("reason"), 500)
         claimed = str(raw["label"]) if raw.get("label") in kb.LABELS else "new"
         meant = known.get(matches or "")  # before it may be dropped below
+        free = False  # may name a function of its own
         if not title or (not module and not given):
             continue
         if given:
@@ -258,6 +259,7 @@ def read_import(
                 unplaced += 1
                 continue
             place, source["name"] = origin
+            free = place.function_key is None
             put = place.put(kind, function, raw.get("code") or None, title)
             if put is None:
                 continue
@@ -281,7 +283,8 @@ def read_import(
             meant = None
         if claimed == "duplicate" and not body and matches and meant is not None:
             key = meant["key"]  # the very item, whatever its code or name here
-        if given and kind == "rule" and function and not (matches and meant):
+        # A source put in a function keeps the tree's name for it, whatever the model calls it.
+        if free and kind == "rule" and function and not (matches and meant):
             named.setdefault(key.rsplit("/", 1)[0], (function, str(source["name"])))
         item = kb.make_item(
             kind=kind,
