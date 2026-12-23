@@ -18,8 +18,8 @@ test("durations", () => {
 
 test("work going on says how far it is", () => {
   const said = workText(work, now);
-  assert.equal(said.text, "AI đang phân tích phần 2/4: BRD.docx");
-  assert.equal(said.detail, "đã tách 12 mục · phần này đã chạy 1 phút 20 giây · vẫn đang hoạt động");
+  assert.equal(said.text, "AI đang phân tích (xong 1/4 phần): BRD.docx");
+  assert.equal(said.detail, "đã tách 12 mục · phần đang chạy lâu nhất: 1 phút 20 giây · vẫn đang hoạt động");
   assert.match(workText({ ...work, since: work.requested_at }, now).detail, /tối đa khoảng 20 phút/);
   assert.match(workText({ ...work, state: "unknown" }, now).detail, /chưa kiểm tra được tình trạng/);
 });

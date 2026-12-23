@@ -92,6 +92,12 @@ tối đa 2000 ký tự). `source_name`: tên file / link; `source_where`: trang
 `matches` là `key` của mục cũ; `reason` một câu giải thích nhãn.
 5. Không bỏ sót quy tắc; không tách một câu thành nhiều mục vô nghĩa. Tối đa {MAX_ITEMS} mục.
 6. `summary`: một câu về nội dung đã đọc. `warnings`: chỗ tài liệu tự mâu thuẫn, mơ hồ, thiếu.
+7. Viết gọn: `title` tối đa 12 từ; trường không có gì để ghi thì bỏ hẳn; `reason` chỉ ghi khi \
+`label` là `changed` hoặc `conflict`. Mục `duplicate` thì bỏ `body` (hệ thống lấy từ kho), nên chỉ \
+ghi `duplicate` khi đã so từng số liệu, đơn vị, điều kiện, đối tượng, ngoại lệ và thông báo với \
+`body` của đúng mục đó và tất cả đều khớp. Khác hay thêm bớt một chi tiết, hoặc kho chỉ cho thấy \
+tên mục hay một phần `body` (kết thúc bằng `…`), thì không phải \
+`duplicate`: ghi `changed` / `conflict` / `new` với `body` đầy đủ.
 """
 
 IMPORT_SCHEMA: dict[str, Any] = {
@@ -184,7 +190,14 @@ def absorb(first: dict[str, Any], item: dict[str, Any]) -> str | None:
     """A second item on the key of `first`: both texts are kept and a conflict is never lost.
     The warning to show when the two say different things."""
     note = None
-    if item["body"] and item["body"] not in first["body"]:
+    if item["body"] and first.get("filled") and not item.get("filled"):
+        # What a source says stands instead of the text put there from the knowledge.
+        first.update({k: v for k, v in item.items() if k != "id"})
+        first["filled"] = False
+        return None
+    if item["body"] and not item.get("filled") and first.get("decision") == "skip":
+        first["decision"] = None  # it has its text now
+    if item["body"] and not item.get("filled") and item["body"] not in first["body"]:
         if first["body"]:
             note = f"“{first['title']}”: hai nguồn ghi khác nhau, đã gộp; kiểm tra lại."
         add_body(first, item["body"])
@@ -194,10 +207,30 @@ def absorb(first: dict[str, Any], item: dict[str, Any]) -> str | None:
     return note
 
 
-def read_import(output: Any, given: list[tuple["Place", str]] | None = None) -> ReadImport:
+def _in_knowledge(
+    item: dict[str, Any], old: dict[str, Any], out: ReadImport, claimed: str
+) -> dict[str, Any]:
+    """An item that came without its text, for one the knowledge has with a text: the text of the
+    knowledge, never an empty one over it. Said when the model meant something else by it."""
+    if claimed in ("changed", "conflict"):
+        out.warnings.append(
+            f"“{old['title']}”: AI báo có khác biệt nhưng không ghi nội dung mới; "
+            "đang giữ nội dung trong kho, xem lại nguồn."
+        )
+    return {**item, **{k: old[k] for k in ("title", "body", "code", "hash")}, "filled": True}
+
+
+def read_import(
+    output: Any,
+    given: list[tuple["Place", str]] | None = None,
+    known: dict[str, dict[str, Any]] | None = None,
+) -> ReadImport:
     """The proposals of an import, each with a server-made key and hash; labels are settled
     against the knowledge afterwards (`kb.settle_labels`). `given`: the (place, name) of each
-    source of a push in the order of the prompt; every item is held to its source's place."""
+    source of a push in the order of the prompt; every item is held to its source's place.
+    `known`: the knowledge by key, where the text of a duplicate comes from."""
+    known = known or {}
+    named: dict[str, tuple[str, str]] = {}  # functions only spoken of: key -> (name, source)
     if not isinstance(output, dict) or not isinstance(output.get("items"), list):
         raise ValueError("thiếu danh sách mục")
     out = ReadImport(
@@ -215,6 +248,8 @@ def read_import(output: Any, given: list[tuple["Place", str]] | None = None) -> 
         source = {"name": raw.get("source_name"), "where": raw.get("source_where")}
         matches = kb.clean_text(raw.get("matches"), 400) or None
         reason = kb.clean_text(raw.get("reason"), 500)
+        claimed = str(raw["label"]) if raw.get("label") in kb.LABELS else "new"
+        meant = known.get(matches or "")  # before it may be dropped below
         if not title or (not module and not given):
             continue
         if given:
@@ -231,6 +266,8 @@ def read_import(output: Any, given: list[tuple["Place", str]] | None = None) -> 
                 # Another place's item is never written from here: only said.
                 reason = kb.clean_text(f"AI thấy liên quan mục `{matches}`. {reason}", 500)
                 matches = None
+                # The rule of this place under the same code is not that one: its text stays.
+                meant = known.get(key) or meant
         elif kind == "module":
             key = kb.item_key(module)
         elif kind == "function":
@@ -239,21 +276,42 @@ def read_import(output: Any, given: list[tuple["Place", str]] | None = None) -> 
             if not function:
                 function = "Chung"
             key = kb.item_key(module, function, raw.get("code") or title)
+        body = str(raw.get("body") or "").strip()
+        if meant is not None and meant["kind"] != kind:
+            meant = None
+        if claimed == "duplicate" and not body and matches and meant is not None:
+            key = meant["key"]  # the very item, whatever its code or name here
+        if given and kind == "rule" and function and not (matches and meant):
+            named.setdefault(key.rsplit("/", 1)[0], (function, str(source["name"])))
         item = kb.make_item(
             kind=kind,
             key=key,
             title=title,
-            body=str(raw.get("body") or ""),
+            body=body,
             code=raw.get("code"),
             source=source,
         )
+        old, decision = meant or known.get(key), None
+        if (
+            not body
+            and old is not None
+            and old["kind"] == kind
+            and (old["body"] or claimed == "duplicate")
+        ):
+            item = _in_knowledge(item, old, out, claimed)
+        elif not body and kind == "rule" and claimed != "new":
+            decision = "skip"  # the approver looks before a name without a text goes in
+            out.warnings.append(
+                f"“{title}”: AI báo đã có trong kho nhưng không chỉ đúng mục nào; "
+                "mục này chưa có nội dung, xem lại nguồn."
+            )
         item.update(
             {
                 "id": len(seen) + 1,
-                "label": raw.get("label") if raw.get("label") in kb.LABELS else "new",
+                "label": claimed,
                 "matches": matches,
                 "reason": reason,
-                "decision": None,
+                "decision": decision,
                 "resolution": None,
                 "edited_body": None,
             }
@@ -269,6 +327,14 @@ def read_import(output: Any, given: list[tuple["Place", str]] | None = None) -> 
             break
     if unplaced:
         out.warnings.append(f"Bỏ {unplaced} mục AI không nói rõ lấy từ nguồn nào.")
+    if given:
+        for key, (name, source_name) in named.items():
+            if key in seen or key in known or key.endswith(f"/{kb.SHARED}"):
+                continue
+            # The model did not list it: it still goes in under its name, not its key.
+            stub = kb.make_item(kind="function", key=key, title=name, source={"name": source_name})
+            blank = dict.fromkeys(("matches", "decision", "resolution", "edited_body"))
+            seen[key] = {**stub, **blank, "id": len(seen) + 1, "label": "new", "reason": ""}
     out.items = list(seen.values())
     if not out.items:
         raise ValueError("không tách được mục nghiệp vụ nào")
@@ -348,17 +414,19 @@ SOURCE_LABEL = {
 
 PUSH_SYSTEM = (
     IMPORT_SYSTEM
-    + """7. Mỗi nguồn có số `n` và `place` (nơi người dùng đã gắn nó). Mỗi mục ghi `source_n` là \
-số của nguồn chứa nó, và thuộc đúng `place` đó: `module` ghi tên module của `place`; `place` đã \
-có chức năng thì `function` là chức năng đó; `place` chỉ là module thì `function` là chức năng \
-nguồn nói tới, để trống nếu quy tắc áp dụng cho cả module.
-8. Nguồn là source code: rút quy tắc nghiệp vụ mà code đang thực hiện (điều kiện, giới hạn, \
+    + """8. Mỗi nguồn có số `n` và `place` (nơi người dùng đã gắn nó). Mỗi mục ghi `source_n` là \
+số của nguồn chứa nó, và thuộc đúng `place` đó, nên không ghi module và tên file. `place` đã có \
+chức năng thì bỏ `function`; `place` chỉ là module thì `function` là chức năng nguồn nói tới, để \
+trống nếu quy tắc áp dụng cho cả module. Chỉ ghi mục `module` / `function` khi nguồn mô tả chính \
+nó (mục đích, luồng), không ghi để làm tiêu đề.
+9. Nguồn là source code: rút quy tắc nghiệp vụ mà code đang thực hiện (điều kiện, giới hạn, \
 trạng thái, thông báo, phân quyền), không mô tả kỹ thuật; `source_where` là tên file. Nguồn là \
 bản thiết kế hoặc ảnh chụp: rút trường dữ liệu, ràng buộc, thông báo, luồng thao tác nhìn thấy.
-9. Hai nguồn nói trái nhau: tách theo nguồn mới hơn và ghi chỗ trái nhau vào `warnings`.
+10. Hai nguồn nói trái nhau: tách theo nguồn mới hơn và ghi chỗ trái nhau vào `warnings`.
 """
 )
 
+_ITEM: dict[str, Any] = IMPORT_SCHEMA["properties"]["items"]["items"]
 PUSH_SCHEMA: dict[str, Any] = {
     **IMPORT_SCHEMA,
     "properties": {
@@ -366,10 +434,14 @@ PUSH_SCHEMA: dict[str, Any] = {
         "items": {
             "type": "array",
             "items": {
-                **IMPORT_SCHEMA["properties"]["items"]["items"],
+                **_ITEM,
                 "properties": {
                     "source_n": {"type": "integer"},
-                    **IMPORT_SCHEMA["properties"]["items"]["items"]["properties"],
+                    **{
+                        name: kind
+                        for name, kind in _ITEM["properties"].items()
+                        if name not in ("module", "source_name")  # the server knows both
+                    },
                 },
                 "required": ["source_n", "kind", "title", "label"],
             },

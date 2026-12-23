@@ -46,7 +46,7 @@ def test_split_keeps_every_word_and_the_estimate_holds() -> None:
     assert "".join(parts) == text
     assert all(len(p) <= library.PIECE_CHARS for p in parts)
     assert len(parts) <= library.pieces(len(text))
-    assert library.split("x" * 150_000) and len(library.split("x" * 150_000)) == 3
+    assert len(library.split("x" * 50_000)) == 3
     assert library.split("ngắn") == ["ngắn"] and library.split("") == []
 
 
@@ -105,6 +105,7 @@ def test_items_stay_where_their_source_was_put() -> None:
     assert set(items) == {
         "tai-khoan/dang-nhap/r-r1",
         "tai-khoan/dang-nhap",
+        "tai-khoan/quen-mat-khau",  # only spoken of: added under its name
         "tai-khoan/quen-mat-khau/r-r2",
         "tai-khoan/chung/r-r3",
         "chung-toan-du-an/chung/r-r4",
@@ -113,6 +114,88 @@ def test_items_stay_where_their_source_was_put() -> None:
     assert items["tai-khoan/dang-nhap/r-r1"]["source"]["name"] == "a.docx"
     shared = items["chung-toan-du-an/chung/r-r4"]
     assert shared["matches"] is None and "tai-khoan/dang-nhap/r-r1" in shared["reason"]
+
+
+def test_a_duplicate_takes_its_text_from_the_knowledge() -> None:
+    def item(key: str, title: str, body: str, kind: str = "rule") -> dict[str, Any]:
+        return kb.make_item(kind=kind, key=key, title=title, body=body)
+
+    known = kb.by_key(
+        [
+            item("tai-khoan/dang-nhap", "Đăng nhập", "Mô tả", "function"),
+            item("tai-khoan/dang-nhap/r-r1", "Khoá tài khoản", "Sai 5 lần thì khoá"),
+            item("tai-khoan/dang-nhap/r-r2", "OTP", "OTP 6 số"),
+            item("chung-toan-du-an/chung/r-r9", "Múi giờ", "Múi giờ +7"),
+        ]
+    )
+    answer = {
+        "summary": "x",
+        "items": [
+            raw(1, title="Khoá", label="duplicate", matches="tai-khoan/dang-nhap/r-r1"),
+            raw(1, kind="function", title="Login"),  # a heading never empties the description
+            raw(1, code="R2", title="OTP", label="changed", matches="tai-khoan/dang-nhap/r-r2"),
+            raw(1, code="R9", label="duplicate", matches="chung-toan-du-an/chung/r-r9"),
+            raw(1, code="R7", title="Lạ", label="duplicate", matches="khong/co"),
+        ],
+    }
+    read = ai.read_import(answer, [(FUNCTION, "a.docx")], known)
+    kb.settle_labels(read.items, list(known.values()))
+    items = {i["key"]: i for i in read.items}
+    lock = items["tai-khoan/dang-nhap/r-r1"]
+    assert (lock["label"], lock["title"]) == ("duplicate", "Khoá tài khoản")
+    assert lock["body"] == "Sai 5 lần thì khoá"
+    assert items["tai-khoan/dang-nhap"]["body"] == "Mô tả"
+    otp = items["tai-khoan/dang-nhap/r-r2"]
+    assert (otp["label"], otp["body"]) == ("duplicate", "OTP 6 số")
+    # Another place's rule: proposed here with its text, that place is not written.
+    shared = items["tai-khoan/dang-nhap/r-r9"]
+    assert (shared["label"], shared["body"], shared["matches"]) == ("new", "Múi giờ +7", None)
+    lost = items["tai-khoan/dang-nhap/r-r7"]
+    assert (lost["label"], lost["body"], lost["decision"]) == ("new", "", "skip")
+    assert len(read.warnings) == 2 and "OTP" in read.warnings[0] and "Lạ" in read.warnings[1]
+
+
+def test_a_text_from_the_knowledge_never_mixes_with_a_source() -> None:
+    def item(key: str, body: str) -> dict[str, Any]:
+        return kb.make_item(kind="rule", key=key, title=key, body=body)
+
+    lock = "tai-khoan/dang-nhap/r-r1"
+    known = kb.by_key([item(lock, "Sai 5 lần"), item("chung-toan-du-an/chung/r-r1", "Múi giờ +7")])
+
+    def read(*items: dict[str, Any], place: ai.Place = FUNCTION) -> list[dict[str, Any]]:
+        return ai.read_import({"summary": "", "items": list(items)}, [(place, "a")], known).items
+
+    # The same code in another place: this place's rule keeps its own text.
+    other = raw(1, code="R1", label="duplicate", matches="chung-toan-du-an/chung/r-r1")
+    (kept,) = read(other)
+    assert (kept["key"], kept["body"]) == (lock, "Sai 5 lần")
+    # Two parts, one with the new text and one that only names the rule, in either order.
+    said = raw(1, code="R1", body="Sai 3 lần", label="changed", matches=lock)
+    named = raw(1, code="R1", label="duplicate", matches=lock)
+    for parts in ((said, named), (named, said)):
+        found: dict[str, dict[str, Any]] = {}
+        for part in parts:
+            assert push.merge(found, read(part)) == []
+        items = list(found.values())
+        kb.settle_labels(items, list(known.values()))
+        assert [(i["body"], i["label"]) for i in items] == [("Sai 3 lần", "changed")]
+        assert "filled" not in items[0]
+    # Named only at first, its text in a later part: no longer left out.
+    lost = raw(1, code="R8", label="duplicate", matches="khong/co")
+    found = {}
+    push.merge(found, read(lost))
+    push.merge(found, read(raw(1, code="R8", body="Mới")))
+    assert [(i["body"], i["decision"]) for i in found.values()] == [("Mới", None)]
+    # A rule found under its own function adds no function of another name.
+    alias = {**named, "function": "Login"}
+    assert [i["key"] for i in read(alias, place=MODULE)] == [lock]
+
+
+def test_a_function_only_spoken_of_keeps_its_name() -> None:
+    answer = {"summary": "", "items": [raw(1, function="Tạo đơn hàng", code="R1", body="x")]}
+    read = ai.read_import(answer, [(MODULE, "a")], {})
+    names = {i["key"]: (i["kind"], i["title"]) for i in read.items}
+    assert names["tai-khoan/tao-don-hang"] == ("function", "Tạo đơn hàng")
 
 
 def test_merge_keeps_both_texts_and_says_so() -> None:

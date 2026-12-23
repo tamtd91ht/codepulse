@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.config import Settings
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, Shot, WebFetch, fetch_all
-from app.docstudio import ai, kb, templates, trace
+from app.docstudio import ai, kb, library, templates, trace
 from app.models import BizDoc, BizImport, BizImportImage, BusinessProject
 from app.review.providers.base import LLMProvider, ReviewPrompt
 
@@ -35,9 +35,10 @@ JOB_TIMEOUT_S = 1_320
 
 
 def timeout_of(row: BizImport | BizDoc) -> int:
-    """A push of many sources makes several model calls (§10): its job may live as long."""
+    """A push of many sources makes several model calls (§10), some at once: its job may live
+    as long, and one round more (a retry keeps the count of when it was asked)."""
     calls = (row.input or {}).get("batches") if isinstance(row, BizImport) else None
-    return JOB_TIMEOUT_S * max(1, int(calls or 1))
+    return JOB_TIMEOUT_S * (1 + -(-int(calls) // library.PARALLEL) if calls else 1)
 
 
 def job_id(prefix: str, row_id: int, requested_at: datetime) -> str:
@@ -211,7 +212,7 @@ def run_import(
         audit_cost(cost, answer.model)
         session.commit()
     try:
-        read = ai.read_import(answer.output)
+        read = ai.read_import(answer.output, known=kb.by_key(current))
     except (ValueError, TypeError) as exc:
         return fail(
             f"AI trả về kết quả không dùng được ({exc}); thử lại.",

@@ -242,9 +242,14 @@ Mục không xoá được thì ô tick mờ, kèm lý do. Bảng *Các lần im
 
 ### 10.5 Giới hạn và an toàn
 
-- Một lần đưa vào kho: 20 nguồn, 6 lượt gọi AI (150.000 ký tự và 5 ảnh mỗi lượt), lấy nguồn cũ nhất trước; phần
-  còn lại chờ lần sau. Tính một lượt vào giới hạn 20 lượt AI / người / ngày; đề xuất nơi gắn có giới hạn riêng
+- Một lần đưa vào kho: 20 nguồn, 36 lượt gọi AI (24.000 ký tự và 5 ảnh mỗi lượt), lấy nguồn cũ nhất trước; phần
+  còn lại chờ lần sau. Hai lượt chạy cùng lúc; kết quả gộp theo thứ tự nguồn. Một lượt lỗi thì cả import lỗi, không
+  gọi thêm lượt mới; lượt đang chạy vẫn được ghi chi phí. Tính một lượt vào giới hạn 20 lượt AI / người / ngày; đề xuất nơi gắn có giới hạn riêng
   (100 / người / ngày, audit `docstudio.suggest`).
+- AI trả lời gọn vì thời gian chờ là thời gian AI viết: không lặp tên module và tên file, chỉ ghi lý do cho mục *đã
+  đổi* / *mâu thuẫn*, mục *trùng* không chép lại nội dung mà máy chủ lấy từ kho. Mục không kèm nội dung không bao giờ
+  ghi đè nội dung đang có; AI báo *đã đổi* mà không ghi nội dung thì có cảnh báo; báo trùng mà không chỉ đúng mục
+  nào thì mặc định *bỏ qua*, kèm cảnh báo.
 - Mỗi dự án 1.000 nguồn, 500 nút, 1 GB; mỗi nguồn 100 bản; mỗi người thêm 300 nguồn / bản mỗi ngày.
 - Nguồn không đọc được, hoặc phần AI trả kết quả hỏng, được trả về *Chưa vào kho* kèm cảnh báo; không bao giờ bị
   ghi là đã vào kho.
@@ -262,12 +267,12 @@ Trạng thái trong DB không cho biết job còn sống hay không, nên mỗi 
 | Trạng thái | Khi nào | Màn hình hiện |
 |---|---|---|
 | chờ | job còn trong hàng đợi | số việc phía trước, đã chờ bao lâu; không có worker nào chạy thì nói rõ |
-| đang chạy | worker báo nhịp mỗi 30 giây | bước, phần n/m, tên nguồn, số mục đã tách, thời gian của phần này |
+| đang chạy | worker báo nhịp mỗi 30 giây | bước, số phần đã xong / tổng, tên nguồn, số mục đã tách, thời gian của phần đang chạy lâu nhất |
 | đã dừng | job không còn, đã kết thúc, hoặc mất nhịp quá 3 phút | đã dừng giữa chừng |
 | chưa rõ | không đọc được Redis | bước và thời gian, không kết luận là đã dừng |
 
 - `GET /docstudio/{bp}/work` (quyền xem): các việc chưa xong. Màn hình chỉ gọi khi có việc chưa xong, 4 giây một lần.
-- `biz_imports.progress`: worker ghi trước mỗi lượt gọi AI. Trong một lượt gọi không có phần trăm.
+- `biz_imports.progress`: worker ghi khi một lượt gọi AI bắt đầu hoặc xong. Trong một lượt gọi không có phần trăm.
 - Job `docstudio-lost` mỗi phút: việc đã dừng (sau 2 phút kể từ lúc yêu cầu) chuyển sang lỗi, kèm chỗ dừng, để chạy lại.
   Không đọc được Redis thì không đổi gì. Không tự chạy lại, vì mỗi lần chạy tốn tiền AI. Lần chạy command do job dọn
   của phần Command (13) kết thúc.

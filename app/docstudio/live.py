@@ -119,12 +119,12 @@ def served(queue: Any, tier_name: str) -> bool | None:
 
 
 def stopped_at(progress: dict[str, Any] | None) -> str:
-    """Where it stopped, for the message: " ở phần 2/4"."""
+    """Where it stopped, for the message: " khi mới xong 1/4 phần"."""
     said = progress or {}
     total = int(said.get("total") or 0)
     if said.get("step") != "ai" or total < 2:
         return ""
-    return f" ở phần {min(int(said.get('done') or 0) + 1, total)}/{total}"
+    return f" khi mới xong {min(int(said.get('done') or 0), total)}/{total} phần"
 
 
 def sweep(

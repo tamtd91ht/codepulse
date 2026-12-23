@@ -1,5 +1,6 @@
 """DocStudio work that waits, goes on or lost its worker (docs/specs/35 §11)."""
 
+import threading
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -126,7 +127,7 @@ def test_lost_work_is_ended_and_live_work_left_alone(
     assert done == {"imports": 1, "docs": 1, "sources": 1, "suggestions": 1}
     db_session.expire_all()
     assert row.status == doc.status == version.state == "failed" and fresh.status == "queued"
-    assert row.error and "phần 2/3" in row.error and "Chạy lại" in row.error
+    assert row.error and "1/3 phần" in row.error and "Chạy lại" in row.error
     assert source.suggestion == {"status": "skipped"}
     left = client.get(f"{API}/{bp}/work", headers=an).json()["work"]
     assert [(w["kind"], w["id"]) for w in left] == [("import", fresh.id)]
@@ -156,14 +157,82 @@ def test_a_push_says_how_far_it_is(
         push_module, "batches", lambda items: [[p] for c in whole(items) for p in c]
     )
     seen: list[tuple[Any, ...]] = []
+    together = threading.Barrier(2, timeout=20)  # each call waits for the other: both at once
+    moved = jobs.move
+
+    def move(session: Session, table: Any, row_id: int, *args: Any, **values: Any) -> bool:
+        said = values.get("progress") or {}
+        if said.get("step") == "ai":
+            seen.append((said["done"], said["total"], said["names"]))
+        return moved(session, table, row_id, *args, **values)
+
+    monkeypatch.setattr(jobs, "move", move)
 
     def answer(prompt: Any) -> dict[str, Any]:
-        db_session.expire_all()
-        said = db_session.get(BizImport, row.id).progress  # type: ignore[union-attr]
-        assert said is not None
-        seen.append((said["step"], said["done"], said["total"], said["names"], said["items"] > 0))
+        together.wait()
         return items_answer()
 
+    costs: list[float] = []
+
+    def run() -> str:
+        return jobs.run_import(
+            db_session,
+            row.id,
+            row.requested_at,
+            web=lambda url: ("", ""),
+            gitlab=lambda conn: None,  # type: ignore[arg-type,return-value]
+            provider=lambda: FakeLLMProvider(responder=answer),
+            over_budget=lambda: False,
+            audit_cost=lambda cost, model: costs.append(cost),
+        )
+
+    assert run() == "review"
+    assert seen[:2] == [(0, 2, ["A"]), (0, 2, ["A", "B"])]
+    assert len(costs) == 2
+
+
+def test_a_failed_part_ends_the_push_and_the_other_is_still_paid(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    bp: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    an = as_user(world.an)
+    for name in ("A", "B", "C"):
+        body = {"place": "common", "type": "doc", "name": name, "text": name}
+        assert client.post(f"{API}/{bp}/sources", json=body, headers=an).status_code == 201
+    pushed = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an)
+    row = db_session.get(BizImport, pushed.json()["import_id"])
+    assert row is not None
+    whole = push_module.batches
+    monkeypatch.setattr(
+        push_module, "batches", lambda items: [[p] for c in whole(items) for p in c]
+    )
+    together = threading.Barrier(2, timeout=20)
+    asked: list[str] = []
+    failed = threading.Event()
+    moved = jobs.move
+
+    def move(session: Session, table: Any, row_id: int, token: Any, status: str, *a: Any, **v: Any):  # type: ignore[no-untyped-def]
+        done = moved(session, table, row_id, token, status, *a, **v)
+        if status == "failed":
+            failed.set()
+        return done
+
+    monkeypatch.setattr(jobs, "move", move)
+
+    def answer(prompt: Any) -> dict[str, Any]:
+        name = next(n for n in "ABC" if f'name="{n}"' in prompt.user)
+        asked.append(name)
+        together.wait()
+        if name == "A":
+            raise RuntimeError("down")
+        assert failed.wait(20)  # B ends only after the import has failed
+        return items_answer()
+
+    costs: list[float] = []
     status = jobs.run_import(
         db_session,
         row.id,
@@ -172,7 +241,9 @@ def test_a_push_says_how_far_it_is(
         gitlab=lambda conn: None,  # type: ignore[arg-type,return-value]
         provider=lambda: FakeLLMProvider(responder=answer),
         over_budget=lambda: False,
-        audit_cost=lambda cost, model: None,
+        audit_cost=lambda cost, model: costs.append(cost),
     )
-    assert status == "review"
-    assert seen == [("ai", 0, 2, ["A"], False), ("ai", 1, 2, ["B"], True)]
+    assert status == "failed" and len(costs) == 1
+    db_session.expire_all()
+    assert row.cost_usd and float(row.cost_usd) == costs[0]
+    assert sorted(asked) == ["A", "B"]  # C was never asked

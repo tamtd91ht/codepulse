@@ -40,7 +40,7 @@ const doing = (w: StudioWork): string => {
   if (w.step === "command") return "Command đang viết script trên repo";
   if (w.kind === "doc") return "AI đang viết";
   if (w.kind === "source") return "AI đang xem nên gắn vào đâu";
-  const part = w.total > 1 ? ` phần ${Math.min(w.done + 1, w.total)}/${w.total}` : "";
+  const part = w.total > 1 ? ` (xong ${Math.min(w.done, w.total)}/${w.total} phần)` : "";
   return `AI đang phân tích${part}${w.names.length ? `: ${w.names.join(", ")}` : ""}`;
 };
 
@@ -73,7 +73,7 @@ export function workText(w: StudioWork, now: string): WorkText {
     text: doing(w),
     detail: [
       w.items ? `đã tách ${w.items} mục` : "",
-      `${w.total > 1 && w.step === "ai" ? "phần này đã chạy" : "đã chạy"} ${lasted(w.since, now)}`,
+      `${w.total > 1 && w.step === "ai" ? "phần đang chạy lâu nhất:" : "đã chạy"} ${lasted(w.since, now)}`,
       long ? "mỗi lượt AI tối đa khoảng 20 phút" : "",
       w.state === "working" ? "vẫn đang hoạt động" : "chưa kiểm tra được tình trạng",
     ]

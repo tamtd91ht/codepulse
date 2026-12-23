@@ -18,10 +18,13 @@ VERSIONS_MAX = 100  # of one source
 ADDS_PER_DAY = 300  # versions a person adds, uploads included
 STORED_MAX = 1024 * 1024 * 1024  # bytes of pictures and texts of a dự án, hidden ones too
 PUSH_SOURCES = 20  # sent together (§10.1)
-PIECE_CHARS = 60_000  # a longer text goes in pieces
-BATCH_CHARS = 150_000  # texts of one model call
+# A call lasts as long as the model writes, about as much as it reads (§10.5): small calls, some
+# at once, end long before the 10 minutes one may take.
+PIECE_CHARS = 20_000  # a longer text goes in pieces
+BATCH_CHARS = 24_000  # texts of one model call
 BATCH_IMAGES = 5
-MAX_BATCHES = 6  # model calls of one push
+MAX_BATCHES = 36  # model calls of one push
+PARALLEL = 2  # of them at once
 READ_STALE = timedelta(minutes=30)  # a source still "queued" after this lost its worker
 
 IMPORT_ACTIVE = ("queued", "fetching", "writing")  # as app.docstudio.jobs (which imports this)

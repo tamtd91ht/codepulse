@@ -1,9 +1,12 @@
 """'Đưa vào kho' (docs/specs/35 §10.3): the waiting sources of a module, a function or the shared
-part become one import. Long texts go in pieces over several model calls; what comes back is
-held to the place each source was put in, and waits for the approver at once."""
+part become one import. Long texts go in pieces over several model calls, some at once;
+what comes back is held to the place each source was put in, and waits for the approver."""
 
 import logging
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -16,7 +19,7 @@ from app.docs.synthesis import IMAGE_EXT, ClientFactory, LinkError, Shot
 from app.docstudio import ai, jobs, kb, library, reading
 from app.models import BizImport, BizNode, BizSource, BizSourceVersion, BusinessProject
 from app.review.prepare import redact
-from app.review.providers.base import LLMProvider
+from app.review.providers.base import LLMProvider, ReviewResult
 
 log = logging.getLogger(__name__)
 
@@ -186,7 +189,7 @@ def run(
             "done": done,
             "total": total,
             "names": list(dict.fromkeys(n[:80] for n in names))[:3],
-            "items": len(found),
+            "items": 0,
             "at": datetime.now(UTC).isoformat(),
         }
 
@@ -207,19 +210,13 @@ def run(
     near, far = ai.split_knowledge(current, sorted({i.place.root for i in items}))
     warnings = [f"{i.name}: {i.error or i.partly}" for i in items if i.error or i.partly]
     unread = {i.version_id for i in items if i.error}
-    summaries: list[str] = []
+    base, known = head.number if head else 0, kb.by_key(current)
     cost, model = 0.0, None
+    reads: dict[int, ai.ReadImport] = {}
     empty = 0
-    for n, call in enumerate(calls):
-        now = datetime.now(UTC)
-        # The stale window counts from each call.
-        started = {"sources": facts, "base_version": head.number if head else 0, "started_at": now}
-        step = at_step("ai", n, len(calls), [p.item.name for p in call])
-        if not move("writing", progress=step, **started):
-            return "superseded"
-        if over_budget():
-            return fail("Đã dùng hết ngân sách LLM của tháng.", cost_usd=cost, model=model)
-        session.rollback()  # no transaction held while the model works
+
+    def ask(call: list[Part]) -> Callable[[], ReviewResult]:
+        """One model call, ready for a thread of its own: nothing in it touches our session."""
         shots = [p.item.shot for p in call if p.item.shot is not None]
         prompt = ai.push_prompt(
             project=project,
@@ -243,26 +240,84 @@ def run(
             far=far,
             instruction=given.get("instruction"),
         )
-        try:
-            answer = jobs.ask(provider(), prompt, shots)
-        except Exception as exc:
-            log.warning("docstudio push LLM call failed", extra={"error": exc.__class__.__name__})
-            return fail("AI không trả lời được (lỗi LLM); thử lại sau.", cost_usd=cost, model=model)
-        model = answer.model
-        if answer.cost_usd:
-            cost += float(answer.cost_usd)
-            audit_cost(float(answer.cost_usd), answer.model)
+        context = copy_context()  # the job's id in the log lines
+        return lambda: context.run(lambda: jobs.ask(provider(), prompt, shots))
+
+    todo = deque(enumerate(calls))
+    running: dict[Future[ReviewResult], tuple[int, datetime]] = {}
+    ended: str | None = None  # how the import ended before its last call
+
+    def going(*starting: int) -> bool:
+        """Say what runs now; False once the import is no longer ours."""
+        now = datetime.now(UTC)
+        numbers = sorted([n for n, _ in running.values()] + list(starting))
+        progress = at_step(
+            "ai", len(reads) + empty, len(calls), [p.item.name for n in numbers for p in calls[n]]
+        )
+        progress["items"] = sum(len(r.items) for r in reads.values())
+        progress["at"] = min([at for _, at in running.values()], default=now).isoformat()
+        # The stale window counts from here.
+        return move("writing", sources=facts, base_version=base, started_at=now, progress=progress)
+
+    pool = ThreadPoolExecutor(max_workers=library.PARALLEL, thread_name_prefix="docstudio-ai")
+    try:
+        while running or (todo and ended is None):
+            while todo and ended is None and len(running) < library.PARALLEL:
+                n, call = todo.popleft()
+                if not going(n):
+                    ended = "superseded"
+                elif over_budget():
+                    ended = fail("Đã dùng hết ngân sách LLM của tháng.", cost_usd=cost, model=model)
+                else:
+                    running[pool.submit(ask(call))] = (n, datetime.now(UTC))
+            session.rollback()  # no transaction held while the model works
+            # Also after the end: what still runs is paid for, so it is written down.
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in finished:
+                n, _at = running.pop(future)
+                try:
+                    answer = future.result()
+                except Exception as exc:
+                    log.warning(
+                        "docstudio push LLM call failed", extra={"error": exc.__class__.__name__}
+                    )
+                    ended = ended or fail(
+                        "AI không trả lời được (lỗi LLM); thử lại sau.", cost_usd=cost, model=model
+                    )
+                    continue
+                model = answer.model
+                if answer.cost_usd:
+                    cost += float(answer.cost_usd)
+                    audit_cost(float(answer.cost_usd), answer.model)
+                    session.commit()
+                places = [(p.item.place, p.item.name) for p in calls[n]]
+                try:
+                    reads[n] = ai.read_import(answer.output, places, known)
+                except (ValueError, TypeError) as exc:
+                    empty += 1
+                    unread |= {p.item.version_id for p in calls[n]}
+                    log.warning("docstudio push answer unusable", extra={"error": str(exc)[:200]})
+            if ended is None and running and not todo and not going():
+                ended = "superseded"
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    if ended is not None:
+        if ended == "failed" and cost:  # with what was still running when it failed
+            session.execute(
+                update(BizImport)
+                .where(
+                    BizImport.id == import_id,
+                    BizImport.requested_at == token,
+                    BizImport.status == "failed",
+                )
+                .values(cost_usd=cost)
+            )
             session.commit()
-        try:
-            read = ai.read_import(answer.output, [(p.item.place, p.item.name) for p in call])
-        except (ValueError, TypeError) as exc:
-            empty += 1
-            unread |= {p.item.version_id for p in call}
-            log.warning("docstudio push answer unusable", extra={"error": str(exc)[:200]})
-            continue
-        if read.summary:
-            summaries.append(read.summary)
-        warnings += read.warnings + merge(found, read.items)
+        return ended
+    # In the order of the sources, whichever call came back first.
+    summaries = [reads[n].summary for n in sorted(reads) if reads[n].summary]
+    for n in sorted(reads):
+        warnings += reads[n].warnings + merge(found, reads[n].items)
     if not found:
         return fail("AI không tách được mục nghiệp vụ nào; thử lại.", cost_usd=cost, model=model)
     if empty:
@@ -275,7 +330,7 @@ def run(
     kb.settle_labels(result, current)
     for n, item in enumerate(result, start=1):
         # Everything is picked; a conflict still has to be settled before the approval passes.
-        item["id"], item["decision"] = n, "approve"
+        item["id"], item["decision"] = n, item["decision"] or "approve"
     if unread:
         # What was not read did not enter the knowledge: it waits again. Only while this run is
         # still the import's own, in the same transaction as the move below.

@@ -62,7 +62,7 @@ def test_an_unreadable_queue_never_says_lost() -> None:
 
 
 def test_where_it_stopped() -> None:
-    assert live.stopped_at({"step": "ai", "done": 1, "total": 4}) == " ở phần 2/4"
+    assert live.stopped_at({"step": "ai", "done": 1, "total": 4}) == " khi mới xong 1/4 phần"
     assert live.stopped_at({"step": "ai", "done": 0, "total": 1}) == ""
     assert live.stopped_at({"step": "reading", "done": 0, "total": 3}) == ""
     assert live.stopped_at(None) == ""

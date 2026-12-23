@@ -412,6 +412,7 @@ def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> 
     the knowledge does not hold is new."""
     keys = by_key(kb)
     for p in proposals:
+        p.pop("filled", None)  # only for putting the answers together (ai.absorb)
         matched = p.get("matches")
         if matched and (matched not in keys or keys[matched]["kind"] != p["kind"]):
             matched = None  # a rule never replaces a module (or the other way round)
