@@ -2,8 +2,11 @@
 
 /** Items of the business knowledge (docs/specs/35 §3), shown as the tree they form. */
 
+import { useState } from "react";
+
+import { Modal } from "@/components/CriteriaParts";
 import { Icon } from "@/components/icons";
-import { Pill } from "@/components/ui";
+import { Alert, Pill } from "@/components/ui";
 import { KIND_LABEL, depth, treeOrder, type KbItem } from "@/lib/docstudio";
 
 export function ItemTree({
@@ -59,5 +62,62 @@ export function ItemTree({
         </li>
       ))}
     </ul>
+  );
+}
+
+/** One item corrected by hand (docs/specs/35 §3.1): saving makes a new version. */
+export function EditItem({
+  item,
+  onClose,
+  onSave,
+}: {
+  item: KbItem;
+  onClose: () => void;
+  onSave: (body: { title: string; body: string }) => Promise<string | null>;
+}) {
+  const [title, setTitle] = useState(item.title);
+  const [body, setBody] = useState(item.body);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const same = title.trim() === item.title && body.trim() === item.body;
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    const refused = await onSave({ title: title.trim(), body: body.trim() });
+    if (refused === null) return; // closed by the parent
+    setError(refused);
+    setBusy(false);
+  }
+
+  return (
+    <Modal
+      title={`Sửa ${KIND_LABEL[item.kind].toLowerCase()}${item.code ? ` ${item.code}` : ""}`}
+      onClose={onClose}
+      busy={busy}
+      footer={
+        <>
+          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
+            Đóng
+          </button>
+          <button type="button" className="primary" disabled={busy || same || !title.trim()} onClick={() => void save()}>
+            {busy ? "Đang lưu…" : "Lưu"}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        {error && <Alert tone="error">{error}</Alert>}
+        <label className="adm-field">
+          <span className="small muted">Tên</span>
+          <input value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label className="adm-field">
+          <span className="small muted">Nội dung</span>
+          <textarea rows={8} value={body} maxLength={8000} disabled={busy} onChange={(e) => setBody(e.target.value)} />
+        </label>
+        <p className="small muted">Lưu tạo một phiên bản kho mới. Tài liệu và testcase dựa vào mục này sẽ được báo cần xem lại.</p>
+      </div>
+    </Modal>
   );
 }

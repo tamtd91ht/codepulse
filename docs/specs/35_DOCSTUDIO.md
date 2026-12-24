@@ -407,3 +407,21 @@ Loại tài liệu `acceptance` (migration mở rộng CHECK của `biz_docs.kin
 Sửa, gửi duyệt, duyệt, tạo bản nháp mới, xuất docx / md như BRD / SRS. Không là cột trong ma trận truy vết. Số liệu là
 ảnh chụp lúc tạo: muốn số mới thì *Sinh lại*.
 
+### 12.9 Dọn kho: sửa / xoá mục tại chỗ, xoá nguồn và import kèm mục của chúng
+
+Yêu cầu của người dùng 24/12/2026; thay câu "mục đã vào kho luôn giữ nguyên" của §10.1 bằng một lựa chọn.
+
+- **Tab Import, "Đã có trong kho"**: mỗi mục có *Sửa* (`docstudio.kb_edit`) và *Xoá* (`docstudio.kb_delete`) như ở tab Kho
+  nghiệp vụ, và nút *Xoá cả N mục khỏi kho* cho mọi mục kho đang giữ ở module / chức năng đang xem.
+- `POST /{bp}/kb/items/delete` `{version, keys}`: các mục nêu tên rời kho trong **một** phiên bản mới. Module / chức năng
+  còn giữ một mục không nêu tên thì ở lại. `version` cũ → 409.
+- **Xoá nguồn** `DELETE /sources/{id}?items=true`, `POST /{bp}/sources/delete` `{ids, items}`: mặc định như cũ (nguồn ẩn,
+  kho giữ nguyên). Với `items` (cần thêm `docstudio.kb_delete`): các mục kho **ghi tên nguồn đó** và nằm ở nơi nguồn được
+  gắn (chức năng / module / Chung) rời kho trong một phiên bản mới. Mục đã được nguồn khác đọc lại sau đó mang tên nguồn
+  kia nên ở lại.
+- **Xoá import đã vào kho** `POST /imports/{id}/discard` `{items}`, `POST /{bp}/imports/discard` `{ids, items}`: import
+  `applied` (hoặc đã duyệt một phần) giờ cũng rời danh sách (`discarded`), quyền như huỷ import. Không `items`: kho và
+  trạng thái nguồn giữ nguyên. Với `items` (cần `docstudio.kb_delete`): các mục import **thêm mới** rời kho trong một phiên
+  bản mới và nguồn của nó trở lại *Chưa vào kho*; mục import chỉ **sửa** thì giữ (muốn hoàn lại thì *Quay về phiên bản*).
+- Không gì bị xoá hẳn: mọi thay đổi kho là một phiên bản mới, phiên bản cũ vẫn giữ các mục; nguồn và import chỉ bị ẩn.
+

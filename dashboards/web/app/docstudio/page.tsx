@@ -17,7 +17,7 @@ import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerat
 import { ApprovedLibrary } from "@/components/DocStudioLibrary";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
-import { ItemTree } from "@/components/StudioItems";
+import { EditItem, ItemTree } from "@/components/StudioItems";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -210,62 +210,6 @@ function DocStudio() {
 /* ---------------- Kho nghiệp vụ ---------------- */
 
 /** One item of the knowledge corrected by hand; saving makes a new version (§3.1). */
-function EditItem({
-  item,
-  onClose,
-  onSave,
-}: {
-  item: KbItem;
-  onClose: () => void;
-  onSave: (body: { title: string; body: string }) => Promise<string | null>;
-}) {
-  const [title, setTitle] = useState(item.title);
-  const [body, setBody] = useState(item.body);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const same = title.trim() === item.title && body.trim() === item.body;
-
-  async function save() {
-    setBusy(true);
-    setError(null);
-    const refused = await onSave({ title: title.trim(), body: body.trim() });
-    if (refused === null) return; // closed by the parent
-    setError(refused);
-    setBusy(false);
-  }
-
-  return (
-    <Modal
-      title={`Sửa ${KIND_LABEL[item.kind].toLowerCase()}${item.code ? ` ${item.code}` : ""}`}
-      onClose={onClose}
-      busy={busy}
-      footer={
-        <>
-          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
-            Đóng
-          </button>
-          <button type="button" className="primary" disabled={busy || same || !title.trim()} onClick={() => void save()}>
-            {busy ? "Đang lưu…" : "Lưu"}
-          </button>
-        </>
-      }
-    >
-      <div className="stack">
-        {error && <Alert tone="error">{error}</Alert>}
-        <label className="adm-field">
-          <span className="small muted">Tên</span>
-          <input value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label className="adm-field">
-          <span className="small muted">Nội dung</span>
-          <textarea rows={8} value={body} maxLength={8000} disabled={busy} onChange={(e) => setBody(e.target.value)} />
-        </label>
-        <p className="small muted">Lưu tạo một phiên bản kho mới. Tài liệu và testcase dựa vào mục này sẽ được báo cần xem lại.</p>
-      </div>
-    </Modal>
-  );
-}
-
 /** A rule typed straight into the knowledge: no AI, no approval, a new version (§3.1). */
 function AddRule({
   projectId,
@@ -724,9 +668,14 @@ function ImportsTab({
             <DeletePicked
               url={`/docstudio/${project.id}/imports/discard`}
               names={picked}
-              verb="Huỷ"
+              verb="Xoá"
               noun="lần import"
-              note="Các nguồn của chúng trở lại Chưa vào kho."
+              note="Import chưa vào kho: nguồn của nó trở lại Chưa vào kho. Import đã vào kho: rời danh sách, các mục trong kho giữ nguyên trừ khi chọn gỡ."
+              option={
+                studioHolds(project, "docstudio.kb_delete") && free.some((i) => ticked.has(i.id) && (i.status === "applied" || i.packages.applied > 0))
+                  ? { label: "Gỡ luôn các mục những import này đã thêm vào kho", hint: "Chỉ mục import thêm mới; mục nó sửa thì giữ. Tạo một phiên bản kho mới và nguồn trở lại Chưa vào kho.", on: false }
+                  : undefined
+              }
               onSettled={() => {
                 void list.mutate();
                 void refreshSources(project.id);
@@ -786,7 +735,7 @@ function ImportsTab({
                             checked={picked.has(i.id)}
                             disabled={!i.can_discard}
                             aria-label={`Chọn import #${i.id}`}
-                            title={i.can_discard ? undefined : i.status === "applied" ? "Đã vào kho: không huỷ được" : "Bạn không có quyền huỷ import này"}
+                            title={i.can_discard ? undefined : "Bạn không có quyền xoá import này"}
                             onChange={() => pick(i.id)}
                           />
                         )}
@@ -871,6 +820,11 @@ function ImportDrawer({
       await row.mutate(out, { revalidate: false });
       onChanged();
       if (path === "approve") void refreshProjects();
+      if (path === "discard") {
+        void mutateGlobal(`/docstudio/${project.id}/kb`);
+        void refreshSources(project.id);
+        void refreshProjects();
+      }
       if (done) setMessage(done);
     } catch (e) {
       setMessage(errorText(e));
@@ -949,10 +903,22 @@ function ImportDrawer({
                 className="ghost sm"
                 disabled={busy}
                 onClick={() => {
-                  if (window.confirm("Huỷ import này? Các nguồn của nó trở lại Chưa vào kho.")) void act("discard", undefined, "Đã huỷ import.");
+                  // docs/specs/35 §12.9: one in the knowledge leaves the list; its items only when asked.
+                  const inKb = data.status === "applied" || data.packages.applied > 0;
+                  if (!inKb) {
+                    if (window.confirm("Huỷ import này? Các nguồn của nó trở lại Chưa vào kho.")) void act("discard", undefined, "Đã huỷ import.");
+                    return;
+                  }
+                  if (!window.confirm(`Xoá import #${data.id} khỏi danh sách?`)) return;
+                  const items =
+                    studioHolds(project, "docstudio.kb_delete") &&
+                    window.confirm(
+                      "Gỡ luôn các mục import này đã thêm vào kho?\n\nOK: gỡ các mục nó thêm mới (tạo phiên bản kho mới; nguồn trở lại Chưa vào kho).\nCancel: chỉ xoá import khỏi danh sách, kho giữ nguyên.",
+                    );
+                  void act("discard", { items }, items ? "Đã xoá import và gỡ các mục nó thêm vào kho." : "Đã xoá import khỏi danh sách.").then(onClose);
                 }}
               >
-                Huỷ import
+                {data.status === "applied" || data.packages.applied > 0 ? "Xoá import" : "Huỷ import"}
               </button>
             )}
           </>

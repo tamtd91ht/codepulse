@@ -90,7 +90,6 @@ BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
 COMMAND_QUEUE = "commands"  # as get_command_queue
-IMPORT_ENDED = ("applied", "discarded")
 CASE_TYPE = {k: v[1] for k, v in ai.CATEGORIES.items()}
 FRAMEWORK_LABEL = {
     "selenium_testng": "Java Selenium / TestNG",
@@ -227,8 +226,21 @@ class WorkListOut(BaseModel):
     work: list[WorkOut]
 
 
-class ImportsDiscard(BaseModel):
+class DiscardIn(BaseModel):
+    """§12.9: `items` also takes out of the knowledge what the import added to it."""
+
+    items: bool = False
+
+
+class ImportsDiscard(DiscardIn):
     ids: list[int] = Field(min_length=1, max_length=LIST_LIMIT)
+
+
+class ItemsDeleteIn(BaseModel):
+    """§12.9: several items out at once; `version` is the knowledge the person was looking at."""
+
+    version: int = Field(ge=1)
+    keys: list[str] = Field(min_length=1, max_length=5000)
 
 
 class ImportOut(ImportBrief):
@@ -506,7 +518,7 @@ def _import_brief(
         decided_at=row.decided_at,
         decision_note=row.decision_note,
         running=jobs.running(row.status, row.requested_at, row.started_at),
-        can_discard=row.status not in IMPORT_ENDED and _may_discard(principal, row),
+        can_discard=row.status != "discarded" and _may_discard(principal, row),
     )
 
 
@@ -1028,6 +1040,21 @@ def delete_kb_item(
     more = f" và {len(gone) - 1} mục bên trong" if len(gone) > 1 else ""
     note = f"Xoá “{item['title']}”{more}"
     return _by_hand(session, principal, bp_id, left, "delete", item, note, removed=len(gone))
+
+
+@router.post("/docstudio/{bp_id}/kb/items/delete", response_model=VersionOut)
+def delete_kb_items(
+    bp_id: int, body: ItemsDeleteIn, principal: CurrentPrincipal, session: SessionDep
+) -> VersionOut:
+    """§12.9: the items named leave the knowledge as one new version. A module or a function
+    that still holds an item not named stays."""
+    ds.project_for(session, principal, bp_id, need="docstudio.kb_delete")
+    items = _seen(session, bp_id, body.version)
+    left, gone = kb.without(items, body.keys)
+    if not gone:
+        raise HTTPException(404, "không mục nào trong số này còn trong kho")
+    note = f"Xoá {len(gone)} mục"
+    return _by_hand(session, principal, bp_id, left, "delete", gone[0], note, removed=len(gone))
 
 
 def _by_hand(
@@ -1690,34 +1717,91 @@ def return_import(
     return _import_out(session, principal, row)
 
 
-def _discard(session: Session, principal: Principal, rows: list[BizImport]) -> None:
-    """The rows are locked. Every check comes before the first change: all of them or none."""
+def _added(row: BizImport) -> list[str]:
+    """The keys an import put in the knowledge as new items. What it changed was there before
+    it and is not its own to take out: a rollback is how a change is undone."""
+    whole = row.status == "applied"
+    return [
+        i["key"]
+        for i in row.items or []
+        if i.get("decision") == "approve"
+        and i.get("label") == "new"
+        and not i.get("matches")
+        and (whole or i.get("stage") == "applied")
+    ]
+
+
+def _discard(
+    session: Session, principal: Principal, rows: list[BizImport], *, items: bool = False
+) -> int:
+    """The rows are locked, the dự án too. Every check comes before the first change: all of
+    them or none. An import already in the knowledge leaves the list and keeps what it put
+    there, unless `items` (§12.9): then what it added goes too, as one new version, and its
+    sources wait again. How many items went."""
     if not all(_may_discard(principal, row) for row in rows):
         raise HTTPException(
             403, "cần quyền huỷ import của mình (docstudio.import_delete), hoặc quyền duyệt"
         )
-    if any(row.status in IMPORT_ENDED for row in rows):
-        raise HTTPException(409, "import đã kết thúc")
+    if any(row.status == "discarded" for row in rows):
+        raise HTTPException(409, "import đã được huỷ")
+    removed = 0
+    if items and rows:
+        bp_id = rows[0].business_project_id
+        if not ds.may(principal, "docstudio.kb_delete", bp_id):
+            raise ds.denied("docstudio.kb_delete")
+        keys = [k for row in rows for k in _added(row)]
+        left, gone = kb.without(kb.current_items(session, bp_id), keys)
+        if gone:
+            removed = len(gone)
+            named = ", ".join(f"#{row.id}" for row in rows[:10])
+            version = kb.save_version(
+                session,
+                bp_id,
+                left,
+                user_id=principal.user_id,
+                note=f"Xoá import {named}: gỡ {removed} mục nó đã thêm",
+            )
+            audit(
+                session,
+                principal.user_id,
+                "docstudio.kb.delete",
+                f"business_project:{bp_id}",
+                business_project_id=bp_id,
+                version=version.number,
+                removed=removed,
+                imports=[row.id for row in rows],
+            )
     for row in rows:
+        was = row.status
         row.status = "discarded"
         row.finished_at = row.finished_at or datetime.now(UTC)
         _drop_images(session, row.id)
-        library.released(session, row)
+        if items or was != "applied":
+            # Not in the knowledge (any more): its sources wait again.
+            library.released(session, row, forget=items)
         audit(
             session,
             principal.user_id,
             "docstudio.import.discard",
             f"biz_import:{row.id}",
             business_project_id=row.business_project_id,
+            was=was,
+            items=items,
         )
+    return removed
 
 
 @router.post("/docstudio/imports/{import_id}/discard", response_model=ImportOut)
-def discard_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
+def discard_import(
+    import_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    body: DiscardIn | None = None,
+) -> ImportOut:
     row = _import_for(session, principal, import_id)
     ds.lock(session, row.business_project_id)  # before the import, as an approval does
     session.refresh(row, with_for_update=True)
-    _discard(session, principal, [row])
+    _discard(session, principal, [row], items=bool(body and body.items))
     session.commit()
     return _import_out(session, principal, row)
 
@@ -1741,7 +1825,7 @@ def discard_imports(
     )
     if len(rows) != len(ids):
         raise HTTPException(409, "có import không còn ở đây: tải lại rồi chọn lại")
-    _discard(session, principal, rows)
+    _discard(session, principal, rows, items=body.items)
     session.commit()
 
 

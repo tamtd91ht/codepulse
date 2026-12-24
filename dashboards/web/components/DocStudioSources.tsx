@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
-import { ItemTree } from "@/components/StudioItems";
+import { EditItem, ItemTree } from "@/components/StudioItems";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
@@ -116,6 +116,50 @@ export function SourceLibrary({
   const kbKey = at.place === "common" ? COMMON_KEY : node?.in_kb ? node.key : null;
   const kb = useApi<Kb>(kbKey ? `/docstudio/${project.id}/kb` : null);
   const held = kbKey && kb.data ? itemsAt(kb.data.items, kbKey) : NO_ITEMS;
+  // docs/specs/35 §12.9: what the knowledge holds here is corrected and taken out here too.
+  const [editing, setEditing] = useState<KbItem | null>(null);
+  const [changing, setChanging] = useState(false);
+  const seen = kb.data?.version ?? null;
+  const afterKb = () => {
+    void kb.mutate();
+    void refreshSources(project.id);
+    void mutateGlobal("/docstudio/projects");
+  };
+  async function saveItem(item: KbItem, body: { title: string; body: string }): Promise<string | null> {
+    try {
+      const out = await api.patch<{ number: number }>(`/docstudio/${project.id}/kb/items`, { version: seen, key: item.key, ...body });
+      setMessage(`Đã lưu “${body.title}” ở phiên bản ${out.number}.`);
+      setEditing(null);
+      afterKb();
+      return null;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        void kb.mutate();
+        return "Kho vừa có phiên bản mới. Chép lại phần đã sửa, đóng và mở lại mục này.";
+      }
+      return errorText(e);
+    }
+  }
+  /** One item with all under it, or (no item) everything the knowledge holds here. */
+  async function removeItems(item: KbItem | null) {
+    const inside = item ? held.filter((i) => i.key.startsWith(`${item.key}/`)).length : 0;
+    const what = item ? (inside ? `“${item.title}” và ${inside} mục bên trong` : `“${item.title}”`) : `cả ${held.length} mục ở đây`;
+    if (!window.confirm(`Xoá ${what} khỏi kho? Một phiên bản kho mới được tạo; phiên bản cũ vẫn giữ các mục này và có thể quay về.`)) return;
+    setChanging(true);
+    try {
+      const out = item
+        ? await api.delete<{ number: number }>(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`)
+        : await api.post<{ number: number }>(`/docstudio/${project.id}/kb/items/delete`, { version: seen, keys: held.map((i) => i.key) });
+      setMessage(`Đã xoá ${what} khỏi kho ở phiên bản ${out.number}.`);
+    } catch (e) {
+      setMessage(e instanceof ApiError && e.status === 409 ? "Kho vừa có phiên bản mới: xem lại danh sách rồi thử lại." : errorText(e));
+    } finally {
+      afterKb();
+      setChanging(false);
+    }
+  }
+  const mayEdit = seen !== null && studioHolds(project, "docstudio.kb_edit");
+  const mayDelete = seen !== null && studioHolds(project, "docstudio.kb_delete");
   const above = node?.parent_id ? (nodes.find((n) => n.id === node.parent_id) ?? null) : null;
 
   const picked = standingPicks(nodes, ticked);
@@ -214,7 +258,12 @@ export function SourceLibrary({
                 names={names}
                 verb="Xoá"
                 noun="nguồn"
-                note="Các mục nghiệp vụ đã vào kho từ những nguồn này vẫn giữ nguyên."
+                note="Không chọn gỡ thì các mục nghiệp vụ đã vào kho từ những nguồn này vẫn giữ nguyên."
+                option={
+                  studioHolds(project, "docstudio.kb_delete")
+                    ? { label: "Gỡ luôn các mục những nguồn này đã đưa vào kho", hint: "Tạo một phiên bản kho mới; phiên bản cũ vẫn giữ các mục và có thể quay về.", on: true }
+                    : undefined
+                }
                 onSettled={() => void refreshSources(project.id)}
                 onClear={() => {
                   pickSources(NO_NAMES);
@@ -285,13 +334,27 @@ export function SourceLibrary({
           )}
           {held.length > 0 && (
             <section className="studio-held" aria-label="Đã có trong kho">
-              <h3>Đã có trong kho ({held.length} mục)</h3>
+              <div className="row-actions">
+                <h3>Đã có trong kho ({held.length} mục)</h3>
+                {mayDelete && (
+                  <button type="button" className="ghost sm danger" disabled={changing} onClick={() => void removeItems(null)}>
+                    <Icon name="remove" size={14} /> {changing ? "Đang xoá…" : `Xoá cả ${held.length} mục khỏi kho`}
+                  </button>
+                )}
+              </div>
               <Stale error={kb.error} onRetry={() => void kb.mutate()} />
-              <ItemTree items={held} top={depth(kbKey ?? "") + 1} />
+              <ItemTree
+                items={held}
+                top={depth(kbKey ?? "") + 1}
+                busy={changing}
+                onEdit={mayEdit ? setEditing : undefined}
+                onDelete={mayDelete ? (item) => void removeItems(item) : undefined}
+              />
             </section>
           )}
         </Card>
       </div>
+      {editing && <EditItem key={editing.key} item={editing} onClose={() => setEditing(null)} onSave={(body) => saveItem(editing, body)} />}
       {adding && (
         <AddSource
           project={project}
@@ -536,13 +599,16 @@ export function DeletePicked({
   verb,
   noun,
   note,
+  option,
   onSettled,
   onClear,
   onDone,
   onFailed,
 }: {
-  /** Takes `{ids}`. */
+  /** Takes `{ids}`, and `items: true` when the option is ticked. */
   url: string;
+  /** docs/specs/35 §12.9: what they put in the knowledge goes too; `on` is how it starts. */
+  option?: { label: string; hint: string; on: boolean };
   names: ReadonlyMap<number, string>;
   verb: "Xoá" | "Huỷ";
   noun: string;
@@ -555,6 +621,7 @@ export function DeletePicked({
 }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [withItems, setWithItems] = useState(option?.on ?? false);
   const count = names.size;
   const what = `${count} ${noun}`;
   const close = () => setAsking(false);
@@ -562,7 +629,7 @@ export function DeletePicked({
   async function remove() {
     setBusy(true);
     try {
-      await api.post(url, { ids: [...names.keys()] });
+      await api.post(url, { ids: [...names.keys()], ...(option ? { items: withItems } : {}) });
       onDone(`Đã ${verb.toLowerCase()} ${what}.`); // the parent takes this away with the picks
     } catch (e) {
       setAsking(false);
@@ -601,6 +668,15 @@ export function DeletePicked({
               <li key={id}>{name}</li>
             ))}
           </ul>
+          {option && (
+            <label className="gen-radio">
+              <input type="checkbox" checked={withItems} disabled={busy} onChange={(e) => setWithItems(e.target.checked)} />
+              <span>
+                {option.label}
+                <span className="small muted">{option.hint}</span>
+              </span>
+            </label>
+          )}
           <p className="small muted">{note}</p>
         </Modal>
       )}
@@ -1574,10 +1650,17 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
                   className="ghost sm"
                   disabled={busy}
                   onClick={async () => {
-                    if (!window.confirm(`Xoá nguồn “${s.name}”? Các mục đã vào kho vẫn giữ nguyên.`)) return;
+                    if (!window.confirm(`Xoá nguồn “${s.name}”?`)) return;
+                    // docs/specs/35 §12.9: what it put in the knowledge goes only when asked.
+                    const items =
+                      studioHolds(project, "docstudio.kb_delete") &&
+                      window.confirm(
+                        `Gỡ luôn các mục “${s.name}” đã đưa vào kho?\n\nOK: gỡ các mục đó (tạo phiên bản kho mới, phiên bản cũ vẫn giữ).\nCancel: chỉ xoá nguồn, các mục trong kho giữ nguyên.`,
+                      );
                     setBusy(true);
                     try {
-                      await api.delete(`/docstudio/sources/${id}`);
+                      await api.delete(`/docstudio/sources/${id}${items ? "?items=true" : ""}`);
+                      if (items) void mutateGlobal(`/docstudio/${project.id}/kb`);
                       onClose(); // the drawer would otherwise ask again for a source that is gone
                     } catch (e) {
                       setBusy(false);

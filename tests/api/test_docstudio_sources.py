@@ -209,6 +209,12 @@ def test_from_sources_to_the_knowledge(
     assert [s["id"] for s in listed] == [source["id"]]
     assert client.get(f"{API}/{bp}/kb", headers=an).json()["version"] == 1
 
+    # §12.9: with `items`, what the source put in the knowledge goes with it, as a new version.
+    with_items = f"{API}/sources/{source['id']}?items=true"
+    assert client.delete(with_items, headers=an).status_code == 403  # no docstudio.kb_delete
+    assert client.delete(with_items, headers=admin).status_code == 204
+    assert client.get(f"{API}/{bp}/sources", params=place, headers=an).json() == []
+
 
 def test_a_failed_push_runs_again_only_on_the_same_sources(
     client: TestClient, db_session: Session, bp: int, an: dict[str, str]

@@ -490,8 +490,12 @@ def applied(session: Session, row: BizImport, number: int) -> None:
     )
 
 
-def released(session: Session, row: BizImport) -> None:
-    """The import was dropped: its sources wait again."""
+def released(session: Session, row: BizImport, *, forget: bool = False) -> None:
+    """The import was dropped: its sources wait again. `forget`: also those it had put in the
+    knowledge, when what they put there was taken out with it."""
+    values: dict[str, Any] = {"import_id": None}
+    if forget:
+        values["kb_version"] = None
     session.execute(
-        update(BizSourceVersion).where(BizSourceVersion.import_id == row.id).values(import_id=None)
+        update(BizSourceVersion).where(BizSourceVersion.import_id == row.id).values(**values)
     )

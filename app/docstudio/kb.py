@@ -4,6 +4,7 @@ keys stable across imports, comparing two versions, rolling back, applying an ap
 import hashlib
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -314,6 +315,33 @@ def remove_item(
     gone = [i for i in items if i["key"] == key or i["key"].startswith(key + "/")]
     keys = {i["key"] for i in gone}
     return [i for i in items if i["key"] not in keys], gone
+
+
+def without(
+    items: list[dict[str, Any]], keys: Iterable[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(the knowledge without the items named, what went). Only what is named goes: a module
+    or a function that still holds an item not named stays, since that item needs its place."""
+    wanted = set(keys)
+    staying = [i["key"] for i in items if i["key"] not in wanted]
+    held = {k for k in wanted if any(s.startswith(k + "/") for s in staying)}
+    gone = [i for i in items if i["key"] in wanted and i["key"] not in held]
+    out = {i["key"] for i in gone}
+    return [i for i in items if i["key"] not in out], gone
+
+
+def from_source(items: list[dict[str, Any]], name: str, root: str | None) -> list[str]:
+    """The keys of what a source of this name put under `root` (anywhere when None): an item
+    says which source it was last read from, by name."""
+    name = clean_text(name, SOURCE_MAX)
+    if not name:
+        return []
+    return [
+        i["key"]
+        for i in items
+        if (i.get("source") or {}).get("name") == name
+        and (root is None or i["key"] == root or i["key"].startswith(root + "/"))
+    ]
 
 
 def compare(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> Comparison:

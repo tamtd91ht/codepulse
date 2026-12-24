@@ -332,18 +332,29 @@ def test_several_imports_are_dropped_together_or_not_at_all(
     one, two = (imported(client, db_session, an, bp, items_answer())["id"] for _ in range(2))
     listed = f"{API}/{bp}/imports"
     seen = {i["id"]: i["can_discard"] for i in client.get(listed, headers=an).json()}
-    assert seen == {done["id"]: False, one: True, two: True}
+    assert seen == {done["id"]: True, one: True, two: True}  # §12.9
 
     grant(db_session, world.binh, bp)
     give(db_session, world.binh, {"docstudio.use": "all", "docstudio.import_delete": "all"})
     db_session.commit()
     url = f"{listed}/discard"
     assert client.post(url, json={"ids": [one]}, headers=as_user(world.binh)).status_code == 403
-    assert client.post(url, json={"ids": [one, done["id"]]}, headers=an).status_code == 409
     assert client.post(url, json={"ids": [one, 999_999]}, headers=an).status_code == 409
     assert len(client.get(listed, headers=an).json()) == 3
     assert client.post(url, json={"ids": [one, two, two]}, headers=an).status_code == 204
+    assert client.post(url, json={"ids": [one]}, headers=an).status_code == 409  # gone already
     assert [i["id"] for i in client.get(listed, headers=an).json()] == [done["id"]]
+
+    # §12.9: one already in the knowledge leaves the list too; what it added goes only on
+    # request, as a new version, and needs the right to delete from the knowledge.
+    kept = client.get(f"{API}/{bp}/kb", headers=an).json()
+    assert kept["items"] and client.get(listed, headers=an).json()[0]["can_discard"]
+    with_items = {"ids": [done["id"]], "items": True}
+    assert client.post(url, json=with_items, headers=an).status_code == 403
+    assert client.post(url, json=with_items, headers=admin).status_code == 204
+    after = client.get(f"{API}/{bp}/kb", headers=an).json()
+    assert after["items"] == [] and after["version"] == kept["version"] + 1
+    assert client.get(listed, headers=an).json() == []
 
 
 def test_conflict_needs_a_resolution(

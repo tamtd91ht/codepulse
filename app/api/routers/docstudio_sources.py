@@ -93,6 +93,8 @@ class NodesDeleted(BaseModel):
 
 class SourcesDelete(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=library.MAX_SOURCES)
+    # §12.9: what these sources put in the knowledge goes with them.
+    items: bool = False
 
 
 class SourceOut(BaseModel):
@@ -879,16 +881,64 @@ def edit_source(
 
 
 @router.delete("/docstudio/sources/{source_id}", status_code=204)
-def delete_source(source_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
-    """Hidden, not erased (§10.1): what it put in the knowledge stays there."""
+def delete_source(
+    source_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    items: Annotated[bool, Query()] = False,
+) -> None:
+    """Hidden, not erased (§10.1). What it put in the knowledge stays there, unless `items`
+    (§12.9): then that goes too, as a new version."""
     row = _source(session, principal, source_id, need="docstudio.source_delete")
     try:
         library.busy(library.entry(session, row))
     except library.Refused as exc:
         raise _refused(exc) from None
+    if items:
+        _forget(session, principal, row.business_project_id, [row])
     row.deleted_at, row.watch = datetime.now(UTC), False
     _log(session, principal, "delete", row)
     session.commit()
+
+
+def _forget(session: Session, principal: Principal, bp_id: int, rows: list[BizSource]) -> int:
+    """§12.9: the items these sources put in the knowledge leave it as one new version; the
+    dự án is locked. An item is a source's when it names the source and sits where the source
+    is. How many went."""
+    if not ds.may(principal, "docstudio.kb_delete", bp_id):
+        raise ds.denied("docstudio.kb_delete")
+    current = kb.current_items(session, bp_id)
+    keys: list[str] = []
+    for row in rows:
+        root: str | None = None
+        if row.place == "common":
+            root = kb.COMMON_KEY
+        elif row.node_id is not None:
+            node = session.get(BizNode, row.node_id)
+            root = node.key if node else None
+        keys += kb.from_source(current, row.name, root)
+    left, gone = kb.without(current, keys)
+    if not gone:
+        return 0
+    named = f"“{rows[0].name[:80]}”" if len(rows) == 1 else f"{len(rows)} nguồn"
+    version = kb.save_version(
+        session,
+        bp_id,
+        left,
+        user_id=principal.user_id,
+        note=f"Xoá nguồn {named}: gỡ {len(gone)} mục của nó",
+    )
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.kb.delete",
+        f"business_project:{bp_id}",
+        business_project_id=bp_id,
+        version=version.number,
+        removed=len(gone),
+        sources=[row.id for row in rows][:50],
+    )
+    return len(gone)
 
 
 @router.post("/docstudio/{bp_id}/sources/delete", status_code=204)
@@ -909,6 +959,8 @@ def delete_sources(
             library.busy(item)
     except library.Refused as exc:
         raise _refused(exc) from None
+    if body.items:
+        _forget(session, principal, bp_id, [item.source for item in entries])
     now = datetime.now(UTC)
     for item in entries:
         item.source.deleted_at, item.source.watch = now, False
