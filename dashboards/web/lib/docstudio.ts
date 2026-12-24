@@ -234,6 +234,15 @@ export interface DocDetail extends DocBrief {
   can_comment: boolean;
   can_edit: boolean;
   can_approve: boolean;
+  /** docs/specs/35 §12.3: to the approver, back from them, sent back by them, a new draft. */
+  can_submit: boolean;
+  can_withdraw: boolean;
+  can_return: boolean;
+  can_clone: boolean;
+  submitted_by: string | null;
+  submitted_at: string | null;
+  returned_by: string | null;
+  return_note: string | null;
   can_push: boolean;
   can_mr: boolean;
   can_regenerate: boolean;
@@ -315,11 +324,16 @@ export const IMPORT_STATUS: Record<string, { text: string; tone?: "good" | "info
   discarded: { text: "Đã bỏ" },
 };
 
+/** A document with a content to read and export, approved or not yet. */
+export const DOC_WRITTEN = ["draft", "review", "returned", "approved"];
+
 export const DOC_STATUS: Record<string, { text: string; tone?: "good" | "info" | "warn" | "bad" }> = {
   queued: { text: "Đang chờ", tone: "info" },
   writing: { text: "AI đang viết", tone: "info" },
   running: { text: "Command đang chạy", tone: "info" },
   draft: { text: "Nháp", tone: "warn" },
+  review: { text: "Chờ duyệt", tone: "info" },
+  returned: { text: "Trả lại", tone: "bad" },
   approved: { text: "Đã duyệt", tone: "good" },
   failed: { text: "Lỗi", tone: "bad" },
   discarded: { text: "Đã bỏ" },

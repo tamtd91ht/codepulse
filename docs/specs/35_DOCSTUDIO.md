@@ -309,3 +309,29 @@ Những gì ứng dụng có mà mockup không vẽ (script automation, duyệt 
 rollback, góp ý, theo dõi trang, tiến độ việc nền) được giữ. Khác biệt cố ý với mockup: Trang UI vẫn là ảnh chụp kèm
 link (§10.1); *Sinh lại* vẫn tạo bản nháp mới chứ không ghi đè; tạo / quản lý dự án vẫn ở Admin.
 
+- **Sinh tài liệu** (12.2): bước 1 chọn một hoặc nhiều định dạng (BRD, SRS, Test case manual; *Script automation* chọn
+  riêng vì nó sinh từ một bộ test case), bước 2 cây Module › Chức năng › Quy tắc có ô ba trạng thái, tìm kiếm, *Chọn tất
+  cả*, nhãn tài liệu đã có; *Gộp* (mỗi định dạng một tài liệu) hoặc *Tách theo chức năng* (mỗi mục × mỗi định dạng), tối
+  đa 20 tài liệu một lần, mỗi tài liệu một `POST /{bp}/docs`; lỗi giữa chừng thì báo đã tạo được bao nhiêu. Bảng
+  *Tài liệu đã sinh* lọc Tất cả / Nháp / Chờ duyệt / Đã duyệt.
+- **Kho nghiệp vụ** (12.3): mặc định là *Tài liệu đã duyệt* xếp theo module / chức năng (tài liệu phạm vi quy tắc treo ở
+  chức năng cha, phạm vi trống là *Toàn bộ kho*), lọc theo loại, ẩn chức năng chưa có tài liệu, nhãn ＋BRD / ＋SRS / ＋TC
+  mở *Sinh tài liệu* đã chọn sẵn (không tự sinh), bảng tổng quan độ phủ, xem nhanh một tài liệu. Phân đoạn *Mục nghiệp
+  vụ & lịch sử* giữ nguyên màn mục kho, sửa tay, phiên bản, rollback.
+
+### 12.3 Gửi duyệt, trả lại, bản nháp mới (12.5)
+
+Trạng thái tài liệu thêm `review` (Chờ duyệt) và `returned` (Trả lại); migration thêm `submitted_by/at`, `returned_by`,
+`return_note`.
+
+| Thao tác | Ai (quyền) | Từ → đến |
+|---|---|---|
+| `POST /docs/{id}/submit` *Gửi duyệt* | `docstudio.draft` | `draft` / `returned` → `review` |
+| `POST /docs/{id}/withdraw` *Rút lại để sửa* | `docstudio.draft` | `review` → `draft` |
+| `POST /docs/{id}/return` `{note}` *Trả lại* | `docstudio.doc_approve` | `review` → `returned`, lý do bắt buộc |
+| `POST /docs/{id}/approve` *Duyệt* | `docstudio.doc_approve` | `draft` / `review` → `approved` (người duyệt vẫn duyệt thẳng một bản nháp được, như trước) |
+| `POST /docs/{id}/clone` *Tạo bản nháp mới* | `docstudio.draft` | bản `approved` giữ nguyên; bản mới `draft` cùng nội dung, tên thêm "(bản sửa)" |
+
+Đang `review` thì không sửa được và người không có quyền duyệt không xoá được (409, rút lại trước). Người gửi / người trả lại và lý do chỉ trả về khi tài liệu đang ở đúng trạng thái đó. Sửa bản `returned` đưa nó về `draft`. Xuất, truy vết, làm ngữ
+cảnh và *Sinh lại* coi `review` / `returned` như bản nháp.
+

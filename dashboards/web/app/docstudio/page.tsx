@@ -13,6 +13,8 @@ import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
+import { ApprovedLibrary } from "@/components/DocStudioLibrary";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
 import { ItemTree } from "@/components/StudioItems";
@@ -23,6 +25,7 @@ import {
   CATEGORY,
   DOC_KIND,
   DOC_STATUS,
+  DOC_WRITTEN,
   FRAMEWORKS,
   IMPORT_STATUS,
   KIND_LABEL,
@@ -105,10 +108,15 @@ function DocStudio() {
     setTab("imports");
   }, [linkedSource, linkedProject]);
   const project = list.find((p) => p.id === projectId) ?? null;
+  // From the library of Kho nghiệp vụ: a document to open, or a format and a function to make.
+  // Each is for the dự án it came from and is used once: coming back to the tab, or choosing
+  // another dự án, starts from what the person did last, not from the library's last press.
+  const [openDoc, setOpenDoc] = useState<{ project: number; id: number } | null>(null);
+  const [preset, setPreset] = useState<GeneratePreset | null>(null);
   const tabs: { value: Tab; label: string }[] = [
     { value: "kb", label: "Kho nghiệp vụ" },
     { value: "imports", label: "Import" },
-    { value: "docs", label: "Tài liệu" },
+    { value: "docs", label: "Sinh tài liệu" },
     { value: "trace", label: "Truy vết" },
     ...(projects.data?.can_config ? [{ value: "config" as Tab, label: "Cấu hình" }] : []),
   ];
@@ -159,7 +167,20 @@ function DocStudio() {
           </div>
           {/* Keyed by dự án: drawers, picks and forms never carry over to another one. */}
           <div key={project.id}>
-            {tab === "kb" && <KbTab project={project} initialItem={project.id === linkedProject ? linkedItem : null} />}
+            {tab === "kb" && (
+              <KbArea
+                project={project}
+                initialItem={project.id === linkedProject ? linkedItem : null}
+                onOpen={(id) => {
+                  setOpenDoc({ project: project.id, id });
+                  setTab("docs");
+                }}
+                onGenerate={(kind, key) => {
+                  setPreset({ kind, key, at: Date.now(), project: project.id });
+                  setTab("docs");
+                }}
+              />
+            )}
             {tab === "imports" && (
               <ImportsTab
                 project={project}
@@ -169,7 +190,14 @@ function DocStudio() {
                 }}
               />
             )}
-            {tab === "docs" && <DocsTab project={project} initialDoc={project.id === linkedProject ? linkedDoc : null} />}
+            {tab === "docs" && (
+              <DocsTab
+                project={project}
+                initialDoc={openDoc?.project === project.id ? openDoc.id : project.id === linkedProject ? linkedDoc : null}
+                preset={preset?.project === project.id ? preset : null}
+                onTaken={(what) => (what === "doc" ? setOpenDoc(null) : setPreset(null))}
+              />
+            )}
             {tab === "trace" && <TraceTab project={project} />}
             {tab === "config" && <ConfigTab project={project} />}
           </div>
@@ -339,6 +367,42 @@ function AddRule({
         </form>
       )}
     </Modal>
+  );
+}
+
+/** The approved documents by function (the mockup's Kho nghiệp vụ), and beside them what the
+ * app keeps of the knowledge itself: its items, edits by hand, versions and rollback. */
+function KbArea({
+  project,
+  initialItem,
+  onOpen,
+  onGenerate,
+}: {
+  project: StudioProject;
+  initialItem: string | null;
+  onOpen: (id: number) => void;
+  onGenerate: (kind: DocKind, key: string) => void;
+}) {
+  const [view, setView] = useState<"docs" | "items">(initialItem ? "items" : "docs");
+  return (
+    <>
+      <div className="toolbar">
+        <Segmented
+          label="Xem kho"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: "docs", label: "Tài liệu đã duyệt" },
+            { value: "items", label: "Mục nghiệp vụ & lịch sử" },
+          ]}
+        />
+      </div>
+      {view === "docs" ? (
+        <ApprovedLibrary project={project} onOpen={onOpen} onGenerate={onGenerate} onHistory={() => setView("items")} />
+      ) : (
+        <KbTab project={project} initialItem={initialItem} />
+      )}
+    </>
   );
 }
 
@@ -986,178 +1050,73 @@ function ProposalRow({
 
 /* ---------------- Tài liệu ---------------- */
 
-function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBrief[]; onMade: (id: number) => void }) {
-  const kb = useApi<Kb>(`/docstudio/${project.id}/kb`);
-  const targets = useApi<Target[]>(`/docstudio/targets?business_project_id=${project.id}`);
-  // docs/specs/21 §18: only the kinds this person may generate.
-  const kinds = (Object.keys(DOC_KIND) as DocKind[]).filter((k) => studioHolds(project, generateRight(k)));
-  const [kind, setKind] = useState<DocKind>(kinds[0] ?? "brd");
-  const [scope, setScope] = useState<string[]>([]);
-  const [parent, setParent] = useState<number | null>(null);
-  const [target, setTarget] = useState<number | null>(null);
-  const [instruction, setInstruction] = useState("");
-  // docs/specs/35 §12: a model writes only when the person ticks it; a script always needs one.
-  const [useAi, setUseAi] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const scopes = treeOrder((kb.data?.items ?? []).filter((i) => i.kind !== "rule"));
-  const parents = docs.filter((d) =>
-    kind === "srs"
-      ? d.kind === "brd" && ["draft", "approved"].includes(d.status)
-      : kind === "testcases"
-        ? ["brd", "srs"].includes(d.kind) && ["draft", "approved"].includes(d.status)
-        : kind === "automation"
-          ? d.kind === "testcases" && d.status === "approved"
-          : false,
-  );
+const DOC_FILTERS: { value: string; label: string }[] = [
+  { value: "all", label: "Tất cả" },
+  { value: "draft", label: "Nháp" },
+  { value: "review", label: "Chờ duyệt" },
+  { value: "approved", label: "Đã duyệt" },
+];
+/** "Nháp" also holds what the approver sent back: it is the drafter's to change again. */
+const inFilter = (status: string, filter: string) => filter === "all" || status === filter || (filter === "draft" && status === "returned");
 
-  async function make() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const out = await api.post<DocDetail>(`/docstudio/${project.id}/docs`, {
-        kind,
-        scope,
-        parent_id: parent,
-        target_id: kind === "automation" ? target : null,
-        instruction: useAi || kind === "automation" ? instruction.trim() || null : null,
-        ai: useAi,
-      });
-      setScope([]);
-      setInstruction("");
-      onMade(out.id);
-    } catch (e) {
-      setMessage(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Card title="Sinh tài liệu" subtitle="Từ kho nghiệp vụ hiện hành; bản sinh ra là nháp, cần người duyệt." id="studio-new-doc">
-      <div className="stack studio-options">
-        <Message text={message} onClose={() => setMessage(null)} />
-        {kb.error && <Alert tone="error">Không tải được kho nghiệp vụ: {kb.error.message}</Alert>}
-        {targets.error && kind === "automation" && <Alert tone="error">Không tải được repo automation: {targets.error.message}</Alert>}
-        <Segmented
-          label="Loại tài liệu"
-          value={kind}
-          onChange={(k) => {
-            setKind(k);
-            setParent(null);
-          }}
-          options={kinds.map((k) => ({ value: k, label: DOC_KIND[k] }))}
-        />
-        {kind !== "automation" && (
-          <label className="adm-field">
-            <span className="small muted">Phạm vi (module / chức năng; bỏ trống = toàn bộ kho)</span>
-            <select
-              multiple
-              size={Math.min(8, Math.max(3, scopes.length))}
-              value={scope}
-              onChange={(e) => setScope(Array.from(e.target.selectedOptions).map((o) => o.value))}
-            >
-              {scopes.map((i) => (
-                <option key={i.key} value={i.key}>
-                  {"  ".repeat(depth(i.key))}
-                  {i.title}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {kind !== "brd" && (
-          <label className="adm-field">
-            <span className="small muted">
-              {kind === "automation" ? "Bộ test case đã duyệt" : kind === "srs" ? "Từ BRD (tuỳ chọn)" : "Kèm BRD / SRS làm ngữ cảnh (tuỳ chọn)"}
-            </span>
-            <select value={parent ?? ""} onChange={(e) => setParent(e.target.value ? Number(e.target.value) : null)}>
-              <option value="">{kind === "automation" ? "Chọn…" : "Không"}</option>
-              {parents.map((d) => (
-                <option key={d.id} value={d.id}>
-                  #{d.id} {d.title}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {kind === "automation" && (
-          <label className="adm-field">
-            <span className="small muted">Repo automation</span>
-            <select value={target ?? ""} onChange={(e) => setTarget(e.target.value ? Number(e.target.value) : null)}>
-              <option value="">Chọn…</option>
-              {(targets.data ?? []).map((t) => (
-                <option key={t.id} value={t.id} disabled={!t.usable}>
-                  {t.name} · {t.framework_label} · {t.repo}
-                  {t.blocked ? ` (${t.blocked})` : ""}
-                </option>
-              ))}
-            </select>
-            {targets.data && targets.data.length === 0 && (
-              <span className="small muted">Chưa có repo automation; admin cấu hình ở mục Cấu hình.</span>
-            )}
-          </label>
-        )}
-        {kind !== "automation" && (
-          <label className="inline-check">
-            <input type="checkbox" checked={useAi} disabled={busy} onChange={(e) => setUseAi(e.target.checked)} />
-            <span>
-              Dùng AI viết nội dung
-              <span className="small muted">
-                {useAi
-                  ? " · tốn ngân sách LLM, vài phút mới xong"
-                  : kind === "testcases"
-                    ? " · không tick: mỗi quy tắc một ca rỗng đã gắn Rx để bạn viết bước"
-                    : " · không tick: khung mẫu với bảng quy tắc điền sẵn từ kho, phần còn lại bạn viết"}
-              </span>
-            </span>
-          </label>
-        )}
-        {(useAi || kind === "automation") && (
-          <label className="adm-field">
-            <span className="small muted">Yêu cầu thêm cho AI (tuỳ chọn)</span>
-            <input value={instruction} maxLength={1000} onChange={(e) => setInstruction(e.target.value)} />
-          </label>
-        )}
-        <div>
-          <button
-            type="button"
-            className="primary"
-            disabled={busy || !kb.data?.items.length || (kind === "automation" && (!parent || !target))}
-            onClick={make}
-          >
-            {busy ? "Đang gửi…" : `${useAi || kind === "automation" ? "Sinh" : "Tạo khung"} ${DOC_KIND[kind]}`}
-          </button>
-          {kb.data && !kb.data.items.length && <span className="small muted"> Kho trống: import nghiệp vụ trước.</span>}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: number | null }) {
+function DocsTab({
+  project,
+  initialDoc,
+  preset,
+  onTaken,
+}: {
+  project: StudioProject;
+  initialDoc: number | null;
+  preset: GeneratePreset | null;
+  /** The document to open, or the preset, has been used. */
+  onTaken: (what: "doc" | "preset") => void;
+}) {
+  const [filter, setFilter] = useState("all");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => onTaken("doc"), []);
+  const [note, setNote] = useState<string | null>(null);
   const docs = useApi<DocBrief[]>(`/docstudio/${project.id}/docs`, { refreshInterval: pollDocs });
   const workOf = useStudioWork(project.id, Boolean(docs.data?.some((d) => unfinished(d.status))));
   const [open, setOpen] = useState<number | null>(initialDoc);
+  const shownDocs = (docs.data ?? []).filter((d) => inFilter(d.status, filter));
   return (
     <>
       {(studioHolds(project, "docstudio.generate") || studioHolds(project, "docstudio.generate_tests")) && (
-        <NewDoc
+        <GenerateDocs
           project={project}
           docs={docs.data ?? []}
-          onMade={(id) => {
-            setOpen(id);
+          preset={preset}
+          onPresetTaken={() => onTaken("preset")}
+          onMade={(ids) => {
             docs.mutate();
+            // One document opens at once; several are found in the list below.
+            if (ids.length === 1) setOpen(ids[0]);
+            else setNote(`Đã tạo ${ids.length} tài liệu; mở từng tài liệu ở bảng bên dưới.`);
           }}
         />
       )}
-      <Card title="Tài liệu" collapsible={false}>
+      <Message text={note} onClose={() => setNote(null)} />
+      <Card
+        title="Tài liệu đã sinh"
+        collapsible={false}
+        actions={
+          <div className="filter-chips">
+            {DOC_FILTERS.map((f) => (
+              <button key={f.value} type="button" className={`fchip${filter === f.value ? " active" : ""}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
+                {f.label} <span className="n">{(docs.data ?? []).filter((d) => inFilter(d.status, f.value)).length}</span>
+              </button>
+            ))}
+          </div>
+        }
+      >
         {docs.error || !docs.data ? (
           <Loading error={docs.error} />
         ) : docs.data.length === 0 ? (
           <EmptyState icon="file" title="Chưa có tài liệu nào">
-            {project.can_use ? "Chọn loại và phạm vi ở trên để sinh." : "Tài liệu sinh từ kho sẽ hiện ở đây."}
+            {project.can_use ? "Chọn định dạng và chức năng ở trên để sinh." : "Tài liệu sinh từ kho sẽ hiện ở đây."}
           </EmptyState>
+        ) : shownDocs.length === 0 ? (
+          <p className="muted small">Không có tài liệu.</p>
         ) : (
           <div className="table-wrap">
             <table>
@@ -1167,10 +1126,11 @@ function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: 
                   <th>Trạng thái</th>
                   <th>Kho</th>
                   <th>Người tạo</th>
+                  <th aria-label="Mở" />
                 </tr>
               </thead>
               <tbody>
-                {docs.data.map((d) => (
+                {shownDocs.map((d) => (
                   <tr key={d.id} className="clickable" onClick={() => setOpen(d.id)}>
                     <td>
                       <Pill>{DOC_KIND[d.kind]}</Pill>{" "}
@@ -1178,6 +1138,7 @@ function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: 
                         {d.title}
                       </button>
                       <div className="small muted">
+                        {d.by_ai ? "" : "Khung không dùng AI · "}
                         {d.cases !== null ? `${d.cases} ca` : ""}
                         {d.files !== null ? `${d.files} file` : ""}
                         {d.mr_url ? " · đã có MR" : ""}
@@ -1198,6 +1159,11 @@ function DocsTab({ project, initialDoc }: { project: StudioProject; initialDoc: 
                     <td className="small">
                       {d.requested_by ?? "—"}
                       <div className="muted">{dateTime(d.requested_at)}</div>
+                    </td>
+                    <td>
+                      <button type="button" className="ghost sm" onClick={() => setOpen(d.id)}>
+                        Mở
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -1400,6 +1366,50 @@ function DocDrawer({
       actions={
         d && (
           <>
+            {d.can_submit && editing === null && (
+              <button
+                type="button"
+                className={d.can_approve ? "sm" : "primary sm"}
+                disabled={busy}
+                onClick={() => post("submit", {}, "Đã gửi người duyệt; rút lại nếu cần sửa tiếp.")}
+              >
+                Gửi duyệt
+              </button>
+            )}
+            {d.can_withdraw && (
+              <button type="button" className="sm" disabled={busy} onClick={() => post("withdraw", {}, "Đã rút lại; tài liệu là bản nháp.")}>
+                Rút lại để sửa
+              </button>
+            )}
+            {d.can_return && (
+              <button
+                type="button"
+                className="sm"
+                disabled={busy}
+                onClick={() => {
+                  const note = window.prompt("Lý do trả lại", "");
+                  if (note === null) return;
+                  if (note.trim().length < 3) return setMessage("Cần ghi lý do trả lại.");
+                  void post("return", { note: note.trim() }, "Đã trả lại cho người soạn.");
+                }}
+              >
+                Trả lại
+              </button>
+            )}
+            {d.can_clone && (
+              <button
+                type="button"
+                className="ghost sm"
+                disabled={busy}
+                title="Bản đã duyệt giữ nguyên; bản mới là một nháp để sửa"
+                onClick={async () => {
+                  const out = await run(() => api.post<DocDetail>(`/docstudio/docs/${id}/clone`, {}));
+                  if (out) onOpen(out.id);
+                }}
+              >
+                Tạo bản nháp mới
+              </button>
+            )}
             {d.can_approve && editing === null && (
               <button
                 type="button"
@@ -1411,7 +1421,7 @@ function DocDrawer({
               </button>
             )}
             {exportsFor[d.kind].map((f) =>
-              ["draft", "approved"].includes(d.status) ? (
+              DOC_WRITTEN.includes(d.status) ? (
                 <a key={f} className="button sm" href={`/api/v1/docstudio/docs/${id}/export?format=${f}`}>
                   <Icon name="download" size={14} /> {f.toUpperCase()}
                 </a>
@@ -1468,6 +1478,16 @@ function DocDrawer({
       ) : (
         <div className="stack">
           <Message text={message} onClose={() => setMessage(null)} />
+          {d.status === "returned" && d.return_note && (
+            <Alert tone="error">
+              {d.returned_by ?? "Người duyệt"} trả lại: {d.return_note}
+            </Alert>
+          )}
+          {d.status === "review" && (
+            <p className="small muted">
+              Đang chờ duyệt{d.submitted_by ? ` · ${d.submitted_by} gửi${d.submitted_at ? ` lúc ${dateTime(d.submitted_at)}` : ""}` : ""}. Muốn sửa thì rút lại trước.
+            </p>
+          )}
           <div className="toolbar">
             <Pill tone={DOC_STATUS[d.status]?.tone}>{DOC_STATUS[d.status]?.text ?? d.status}</Pill>
             {d.stale && (

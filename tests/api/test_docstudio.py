@@ -340,8 +340,40 @@ def test_brd_testcases_testcase_module_and_trace(
     assert empty["status"] == "draft" and empty["result"]["cases"][0]["steps"] == []
     again = client.post(f"{API}/docs/{frame['id']}/regenerate", headers=an)
     assert again.status_code == 201 and again.json()["by_ai"] is False
-    for made_plain in (frame["id"], empty["id"], again.json()["id"]):
-        assert client.delete(f"{API}/docs/{made_plain}", headers=an).status_code == 204
+    # §12.3: to the approver and back. Nothing changes under the approver's eyes.
+    doc = f"{API}/docs/{frame['id']}"
+    sent = client.post(f"{doc}/submit", headers=an)
+    assert sent.status_code == 200 and sent.json()["status"] == "review", sent.text
+    assert sent.json()["submitted_by"] and sent.json()["can_discard"] is False
+    assert client.delete(doc, headers=an).status_code == 409  # not from under the approver
+    assert client.get(f"{API}/{bp}/docs?status=nope", headers=an).status_code == 422
+    assert client.patch(doc, json={"title": "Khác"}, headers=an).status_code == 409
+    assert (
+        client.post(f"{doc}/return", json={"note": "Thiếu luồng lỗi"}, headers=an).status_code
+        == 403
+    )
+    assert client.post(f"{doc}/return", json={"note": ""}, headers=admin).status_code == 422
+    back = client.post(f"{doc}/return", json={"note": "Thiếu luồng lỗi"}, headers=admin)
+    assert back.status_code == 200, back.text
+    assert back.json()["returned_by"]  # named, whoever they are to the document
+    assert back.json()["status"] == "returned" and back.json()["return_note"] == "Thiếu luồng lỗi"
+    fixed = client.patch(doc, json={"title": "BRD Tài khoản"}, headers=an)
+    assert fixed.status_code == 200 and fixed.json()["status"] == "draft"
+    assert client.post(f"{doc}/submit", headers=an).json()["status"] == "review"
+    assert client.post(f"{doc}/withdraw", headers=an).json()["status"] == "draft"
+    assert client.post(f"{doc}/withdraw", headers=an).status_code == 409
+    assert client.post(f"{doc}/clone", headers=an).status_code == 409  # only of an approved one
+    assert client.post(f"{doc}/submit", headers=an).status_code == 200
+    assert approve_doc(client, admin, frame["id"]).status_code == 200
+    copy = client.post(f"{doc}/clone", headers=an)
+    assert copy.status_code == 201, copy.text
+    assert copy.json()["status"] == "draft" and copy.json()["title"] == "BRD Tài khoản (bản sửa)"
+    assert copy.json()["body"] == client.get(doc, headers=an).json()["body"]
+    assert client.get(doc, headers=an).json()["status"] == "approved"  # the original stays
+    only = client.get(f"{API}/{bp}/docs?status=approved", headers=an).json()
+    assert [d["id"] for d in only] == [frame["id"]]  # the library asks for these alone
+    for made_plain in (frame["id"], empty["id"], again.json()["id"], copy.json()["id"]):
+        assert client.delete(f"{API}/docs/{made_plain}", headers=admin).status_code == 204
 
     made = client.post(
         f"{API}/{bp}/docs", json={"kind": "brd", "scope": ["tai-khoan"], "ai": True}, headers=an

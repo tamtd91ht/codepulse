@@ -70,6 +70,7 @@ from app.models import (
     TestSuite,
     User,
 )
+from app.models.docstudio import DOC_WRITTEN
 from app.testcases import approval as tc_approval
 from app.testcases import service as tc
 from app.testcases import sources as case_sources
@@ -140,6 +141,9 @@ class CompareOut(BaseModel):
     removed: int
     changed: int
     changes: list[dict[str, Any]]
+
+
+EDITABLE = ("draft", "returned", "approved")  # not while the approver reads it (§12.3)
 
 
 class RollbackIn(BaseModel):
@@ -298,6 +302,14 @@ class DocOut(DocBrief):
     can_comment: bool
     can_edit: bool
     can_approve: bool
+    can_submit: bool  # §12.3: to the approver
+    can_withdraw: bool  # back from the approver, to change it
+    can_return: bool  # the approver sends it back with a reason
+    can_clone: bool  # a new draft of an approved document, which stays as it is
+    submitted_by: str | None
+    submitted_at: datetime | None
+    returned_by: str | None
+    return_note: str | None
     can_push: bool  # into Testcase: an approved test case set, approver holding tests.edit
     can_mr: bool  # an approved automation document without its MR yet, approver
     can_regenerate: bool
@@ -489,7 +501,7 @@ def content_hash(doc: BizDoc) -> str:
 
 
 def _staleness(doc: BizDoc, current: dict[str, dict[str, Any]]) -> trace.Staleness:
-    if doc.status not in ("draft", "approved") or not doc.refs:
+    if doc.status not in DOC_WRITTEN or not doc.refs:
         return trace.Staleness()
     return trace.staleness(dict(doc.refs), current)
 
@@ -646,7 +658,8 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
     )
     names = _names(
         session,
-        {doc.requested_by, doc.approved_by, doc.edited_by} | {c.user_id for c in comments},
+        {doc.requested_by, doc.approved_by, doc.edited_by, doc.submitted_by, doc.returned_by}
+        | {c.user_id for c in comments},
     )
     target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
     return DocOut(
@@ -676,8 +689,20 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
             for c in comments
         ],
         can_comment=ds.may_comment(principal, bp),
-        can_edit=doc.status in ("draft", "approved") and ds.may(principal, "docstudio.draft", bp),
-        can_approve=doc.status == "draft" and ds.may(principal, "docstudio.doc_approve", bp),
+        can_edit=doc.status in EDITABLE and ds.may(principal, "docstudio.draft", bp),
+        can_approve=doc.status in ("draft", "review")
+        and ds.may(principal, "docstudio.doc_approve", bp),
+        can_submit=doc.status in ("draft", "returned") and ds.may(principal, "docstudio.draft", bp),
+        can_withdraw=doc.status == "review" and ds.may(principal, "docstudio.draft", bp),
+        can_return=doc.status == "review" and ds.may(principal, "docstudio.doc_approve", bp),
+        can_clone=doc.status == "approved"
+        and doc.kind != "automation"
+        and ds.may(principal, "docstudio.draft", bp),
+        # Of the state it is in now: an approved document does not still say it was sent back.
+        submitted_by=names.get(doc.submitted_by or 0) if doc.status == "review" else None,
+        submitted_at=doc.submitted_at if doc.status == "review" else None,
+        returned_by=names.get(doc.returned_by or 0) if doc.status == "returned" else None,
+        return_note=doc.return_note if doc.status == "returned" else None,
         can_push=doc.kind == "testcases"
         and doc.status == "approved"
         and not doc.case_ids
@@ -688,12 +713,15 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         and doc.status == "approved"
         and not doc.mr_url
         and ds.may(principal, "docstudio.mr", bp),
-        can_regenerate=doc.status in ("draft", "approved", "failed")
+        can_regenerate=doc.status in (*DOC_WRITTEN, "failed")
         and ds.may(principal, _generate_right(doc.kind), bp),
         can_discard=ds.may(principal, "docstudio.doc_delete", bp)
         and doc.status != "discarded"
         and not _in_progress(doc)
-        and (doc.status != "approved" or ds.may(principal, "docstudio.doc_approve", bp)),
+        and (
+            doc.status not in ("approved", "review")
+            or ds.may(principal, "docstudio.doc_approve", bp)
+        ),
         model=doc.model,
         cost_usd=float(doc.cost_usd) if doc.cost_usd is not None else None,
     )
@@ -1683,6 +1711,9 @@ def list_docs(
     session: SessionDep,
     settings: SettingsDep,
     kind: Annotated[str | None, Query(max_length=20)] = None,
+    status: Annotated[
+        Literal["draft", "review", "returned", "approved", "failed"] | None, Query()
+    ] = None,
 ) -> list[DocBrief]:
     ds.project_for(session, principal, bp_id)
     query = (
@@ -1693,6 +1724,9 @@ def list_docs(
     )
     if kind:
         query = query.where(BizDoc.kind == kind)
+    if status:
+        # The library of approved documents: its newest 100, not the newest 100 of any kind.
+        query = query.where(BizDoc.status == status)
     rows = list(session.scalars(query))
     for doc in rows:
         if doc.status == "running":
@@ -1721,7 +1755,7 @@ def _check_parent(
     parent = session.get(BizDoc, parent_id, options=[undefer(BizDoc.result)])
     if parent is None or parent.business_project_id != bp_id or parent.kind not in kinds:
         raise HTTPException(422, "tài liệu nguồn không hợp lệ")
-    if parent.status not in ("draft", "approved"):
+    if parent.status not in DOC_WRITTEN:
         raise HTTPException(422, "tài liệu nguồn chưa có nội dung")
     return parent
 
@@ -1992,6 +2026,8 @@ def _editable(
 ) -> BizDoc:
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
+    # The refresh leaves the deferred content unloaded, and the brief counts cases from it.
+    session.refresh(doc, ["body", "result"])
     if not ds.may(principal, need, doc.business_project_id):
         raise ds.denied(need)
     return doc
@@ -2007,7 +2043,9 @@ def edit_doc(
 ) -> DocOut:
     """§5: editing an approved document sends it back to draft (it needs approving again)."""
     doc = _editable(session, principal, doc_id)
-    if doc.status not in ("draft", "approved"):
+    if doc.status == "review":
+        raise HTTPException(409, "tài liệu đang chờ duyệt: rút lại rồi mới sửa")
+    if doc.status not in EDITABLE:
         raise HTTPException(409, "tài liệu chưa sẵn sàng để sửa")
     given = body.model_fields_set
     if "title" in given and body.title:
@@ -2053,7 +2091,8 @@ def edit_doc(
                 raise HTTPException(422, "tổng dung lượng file quá 2 MB")
             files.append({"path": path, "content": content, "size": len(content.encode())})
         doc.result = {**(doc.result or {}), "files": files}
-    if doc.status == "approved":
+    if doc.status in ("approved", "returned"):
+        # Changed after it was approved, or after it came back: a draft to send again.
         doc.status = "draft"
         doc.approved_by, doc.approved_at = None, None
     doc.edited_by = principal.user_id
@@ -2077,6 +2116,11 @@ def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -
         principal, "docstudio.doc_approve", doc.business_project_id
     ):
         raise HTTPException(403, "tài liệu đã duyệt: cần thêm quyền duyệt tài liệu để xoá")
+    if doc.status == "review" and not ds.may(
+        principal, "docstudio.doc_approve", doc.business_project_id
+    ):
+        # §12.3: not from under the approver who is reading it.
+        raise HTTPException(409, "tài liệu đang chờ duyệt: rút lại rồi mới xoá")
     if _in_progress(doc):
         raise HTTPException(409, "tài liệu đang được sinh; đợi xong rồi xoá")
     if doc.status == "discarded":
@@ -2106,8 +2150,8 @@ def approve_doc(
     session.refresh(doc, with_for_update=True)
     if not ds.may(principal, "docstudio.doc_approve", doc.business_project_id):
         raise ds.denied("docstudio.doc_approve")
-    if doc.status != "draft":
-        raise HTTPException(409, "chỉ duyệt được bản nháp")
+    if doc.status not in ("draft", "review"):
+        raise HTTPException(409, "chỉ duyệt được bản nháp hoặc bản đang chờ duyệt")
     if body.content_hash != content_hash(doc):
         raise HTTPException(409, "tài liệu vừa được sửa; tải lại và xem bản mới trước khi duyệt")
     doc.status = "approved"
@@ -2119,6 +2163,116 @@ def approve_doc(
         f"biz_doc:{doc.id}",
         business_project_id=doc.business_project_id,
         kind=doc.kind,
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+class ReturnDocIn(BaseModel):
+    note: str = Field(min_length=3, max_length=1000)
+
+
+def _moved(
+    session: Session, settings: Settings, principal: Principal, doc: BizDoc, action: str
+) -> DocOut:
+    audit(
+        session,
+        principal.user_id,
+        f"docstudio.doc.{action}",
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+        kind=doc.kind,
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+@router.post("/docstudio/docs/{doc_id}/submit", response_model=DocOut)
+def submit_doc(
+    doc_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> DocOut:
+    """§12.3 "Gửi duyệt": a draft, or one that came back, goes to the approver and is not
+    changed until it is approved, returned or withdrawn."""
+    doc = _editable(session, principal, doc_id)
+    if doc.status not in ("draft", "returned"):
+        raise HTTPException(409, "chỉ gửi duyệt được bản nháp")
+    doc.status = "review"
+    doc.submitted_by, doc.submitted_at = principal.user_id, datetime.now(UTC)
+    return _moved(session, settings, principal, doc, "submit")
+
+
+@router.post("/docstudio/docs/{doc_id}/withdraw", response_model=DocOut)
+def withdraw_doc(
+    doc_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> DocOut:
+    """ "Rút lại để sửa": back to a draft, whoever of the drafters asks."""
+    doc = _editable(session, principal, doc_id)
+    if doc.status != "review":
+        raise HTTPException(409, "tài liệu không ở trạng thái chờ duyệt")
+    doc.status = "draft"
+    return _moved(session, settings, principal, doc, "withdraw")
+
+
+@router.post("/docstudio/docs/{doc_id}/return", response_model=DocOut)
+def return_doc(
+    doc_id: int,
+    body: ReturnDocIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    """ "Trả lại": the approver says what is missing; the drafter changes it and sends again."""
+    doc = _editable(session, principal, doc_id, "docstudio.doc_approve")
+    if doc.status != "review":
+        raise HTTPException(409, "chỉ trả lại được tài liệu đang chờ duyệt")
+    doc.status = "returned"
+    doc.returned_by, doc.return_note = principal.user_id, " ".join(body.note.split())
+    return _moved(session, settings, principal, doc, "return")
+
+
+@router.post("/docstudio/docs/{doc_id}/clone", response_model=DocOut, status_code=201)
+def clone_doc(
+    doc_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> DocOut:
+    """ "Tạo bản nháp mới": a draft with the content of an approved document, which stays
+    approved as it is (changing it in place would take its approval away)."""
+    old = _editable(session, principal, doc_id)
+    if old.status != "approved" or old.kind == "automation":
+        raise HTTPException(409, "chỉ tạo bản nháp mới từ BRD / SRS / test case đã duyệt")
+    ds.check_plain(session, principal.user_id)
+    now = datetime.now(UTC)
+    suffix = " (bản sửa)"
+    base = old.title.removesuffix(suffix)[: 200 - len(suffix)]
+    doc = BizDoc(
+        business_project_id=old.business_project_id,
+        kind=old.kind,
+        title=base + suffix,
+        status="draft",
+        by_ai=old.by_ai,
+        scope=list(old.scope or []),
+        parent_id=old.parent_id,
+        instruction=old.instruction,
+        body=old.body,
+        result=dict(old.result) if old.result else None,
+        warnings=[f"Tạo từ tài liệu đã duyệt #{old.id}."],
+        refs=dict(old.refs or {}),
+        base_version=old.base_version,
+        model=old.model,
+        requested_by=principal.user_id,
+        requested_at=now,
+        started_at=now,
+        finished_at=now,
+    )
+    session.add(doc)
+    session.flush()
+    audit(
+        session,
+        principal.user_id,
+        ds.PLAIN_ACTION,
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+        kind=doc.kind,
+        clone_of=old.id,
     )
     session.commit()
     return _doc_out(session, settings, principal, doc)
@@ -2235,7 +2389,7 @@ def export_doc(
     format: Annotated[Literal["docx", "csv", "xlsx", "md"], Query()] = "docx",
 ) -> Response:
     doc = _doc_for(session, principal, doc_id)
-    if doc.status not in ("draft", "approved"):
+    if doc.status not in DOC_WRITTEN:
         raise HTTPException(409, "tài liệu chưa có nội dung")
     name = kb.slug(doc.title) or f"tai-lieu-{doc.id}"
     if doc.kind in ("brd", "srs"):
@@ -2501,7 +2655,7 @@ def trace_matrix(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -
     docs = list(
         session.scalars(
             select(BizDoc)
-            .where(BizDoc.business_project_id == bp_id, BizDoc.status.in_(("draft", "approved")))
+            .where(BizDoc.business_project_id == bp_id, BizDoc.status.in_(DOC_WRITTEN))
             .order_by(BizDoc.id.desc())
             .limit(500)
         )

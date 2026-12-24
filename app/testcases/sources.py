@@ -18,7 +18,7 @@ from app.docstudio import kb
 from app.models import BizDoc, ProjectDocument, TestAiRun, TestCase, TestCaseSource
 
 STUDIO_KINDS = ("brd", "srs")
-STUDIO_STATUSES = ("draft", "approved")
+STUDIO_STATUSES = ("draft", "review", "returned", "approved")
 SECTIONS_MAX = 40
 SCOPE_MAX = 40
 REFS_MAX = 20

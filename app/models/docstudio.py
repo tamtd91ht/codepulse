@@ -36,7 +36,19 @@ IMPORT_STATUSES = (
     "discarded",
 )
 DOC_KINDS = ("brd", "srs", "testcases", "automation")
-DOC_STATUSES = ("queued", "writing", "running", "draft", "approved", "failed", "discarded")
+DOC_STATUSES = (
+    "queued",
+    "writing",
+    "running",
+    "draft",
+    "review",  # sent to the approver (§12.3)
+    "returned",  # sent back with a reason
+    "approved",
+    "failed",
+    "discarded",
+)
+DOC_OPEN = ("draft", "review", "returned")  # written, not approved yet
+DOC_WRITTEN = (*DOC_OPEN, "approved")  # has a content to read, export, trace
 FRAMEWORKS = ("selenium_testng", "playwright_ts", "appium_wdio")
 
 
@@ -201,7 +213,8 @@ class BizDoc(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('brd','srs','testcases','automation')", name="kind"),
         CheckConstraint(
-            "status IN ('queued','writing','running','draft','approved','failed','discarded')",
+            "status IN ('queued','writing','running','draft','review','returned','approved',"
+            "'failed','discarded')",
             name="status",
         ),
         Index("ix_biz_docs_bp_id", "business_project_id", "id"),
@@ -245,6 +258,11 @@ class BizDoc(TimestampMixin, Base):
     edited_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # §12.3: who sent it to the approver, and why it came back.
+    submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    returned_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    return_note: Mapped[str | None]
 
 
 class BizDocComment(Base):

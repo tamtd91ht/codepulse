@@ -1,0 +1,549 @@
+"use client";
+
+/** "Sinh tài liệu" of DocStudio as the mockup lays it out (docs/specs/35 §12.2): step 1 the
+ * formats, one or several; step 2 the modules / functions / rules they are made from; then one
+ * document a format, or one a chosen item. A model writes only when ticked (§12.1). */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { Icon, type IconName } from "@/components/icons";
+import { Alert, Card, Loading, Message, Pill } from "@/components/ui";
+import { ApiError, api, useApi } from "@/lib/api";
+import {
+  DOC_KIND,
+  DOC_WRITTEN,
+  KIND_LABEL,
+  type DocBrief,
+  type DocDetail,
+  type DocKind,
+  type Kb,
+  type KbItem,
+  type StudioProject,
+  type Target,
+  generateRight,
+  studioHolds,
+  treeOrder,
+} from "@/lib/docstudio";
+
+const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
+
+type Format = Exclude<DocKind, "automation">;
+const FORMATS: { kind: DocKind; label: string; icon: IconName; hint: string }[] = [
+  { kind: "brd", label: "BRD", icon: "file", hint: "Tài liệu yêu cầu nghiệp vụ theo Mẫu BRD dự án · .docx" },
+  { kind: "srs", label: "SRS", icon: "code", hint: "Đặc tả yêu cầu phần mềm theo Mẫu SRS · .docx" },
+  { kind: "testcases", label: "Test case manual", icon: "check", hint: "Mỗi ca bám một quy tắc Rx / AC · CSV, Excel" },
+  { kind: "automation", label: "Script automation", icon: "terminal", hint: "Từ một bộ test case đã duyệt, chạy command .claude trên repo automation" },
+];
+const SHORT: Record<Format, string> = { brd: "BRD", srs: "SRS", testcases: "TC" };
+/** Documents asked for at once: each is a request. With AI each is a run that takes minutes,
+ * and the API lets a person have three of them going (jobs.ACTIVE_PER_USER). */
+const MAX_AT_ONCE = 20;
+const AI_AT_ONCE = 3;
+const SCOPE_MAX = 200; // DocIn.scope
+const LIST_CAP = 100; // GET /docs
+
+interface Node {
+  item: KbItem;
+  children: Node[];
+}
+
+/** The knowledge as a tree; an item whose parent is not in it hangs from its nearest ancestor. */
+function build(items: KbItem[]): Node[] {
+  const byKey = new Map<string, Node>();
+  const roots: Node[] = [];
+  for (const item of treeOrder(items)) {
+    const node: Node = { item, children: [] };
+    byKey.set(item.key, node);
+    let up = item.key;
+    let parent: Node | undefined;
+    while (!parent && up.includes("/")) {
+      up = up.slice(0, up.lastIndexOf("/"));
+      parent = byKey.get(up);
+    }
+    (parent ? parent.children : roots).push(node);
+  }
+  return roots;
+}
+
+type Tick = "on" | "part" | "";
+
+/** Per item, counted once for a knowledge: the leaves under it and the rules it holds. */
+interface Facts {
+  leaves: Map<string, string[]>;
+  rules: Map<string, number>;
+}
+function factsOf(roots: Node[]): Facts {
+  const out: Facts = { leaves: new Map(), rules: new Map() };
+  const walk = (n: Node): [string[], number] => {
+    let mine: string[] = n.children.length ? [] : [n.item.key];
+    let rules = n.item.kind === "rule" ? 1 : 0;
+    for (const c of n.children) {
+      const [l, r] = walk(c);
+      mine = mine.concat(l);
+      rules += r;
+    }
+    out.leaves.set(n.item.key, mine);
+    out.rules.set(n.item.key, rules);
+    return [mine, rules];
+  };
+  roots.forEach(walk);
+  return out;
+}
+
+/** Every item's tick, in one pass from the leaves up. */
+function ticksOf(roots: Node[], facts: Facts, picked: ReadonlySet<string>): Map<string, Tick> {
+  const out = new Map<string, Tick>();
+  const walk = (n: Node): number => {
+    const got = n.children.length ? n.children.reduce((sum, c) => sum + walk(c), 0) : picked.has(n.item.key) ? 1 : 0;
+    const all = facts.leaves.get(n.item.key)?.length ?? 0;
+    out.set(n.item.key, got === 0 ? "" : got === all ? "on" : "part");
+    return got;
+  };
+  roots.forEach(walk);
+  return out;
+}
+
+/** The fewest items that say the same as the ticked leaves: a whole module is one item. */
+function scopeOf(roots: Node[], ticks: ReadonlyMap<string, Tick>): Node[] {
+  const out: Node[] = [];
+  const walk = (n: Node) => {
+    const t = ticks.get(n.item.key);
+    if (t === "on") out.push(n);
+    else if (t === "part") n.children.forEach(walk);
+  };
+  roots.forEach(walk);
+  return out;
+}
+
+function Check({ state, label, onChange, disabled }: { state: Tick; label: string; onChange: () => void; disabled?: boolean }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === "part";
+  }, [state]);
+  return <input ref={ref} type="checkbox" aria-label={label} checked={state === "on"} disabled={disabled} onChange={onChange} />;
+}
+
+export interface GeneratePreset {
+  kind: DocKind;
+  key: string;
+  /** Changes with every "＋": the same choice twice is still applied. */
+  at: number;
+  /** The dự án it was pressed in: it means nothing in another. */
+  project: number;
+}
+
+export function GenerateDocs({
+  project,
+  docs,
+  preset,
+  onPresetTaken,
+  onMade,
+}: {
+  project: StudioProject;
+  docs: DocBrief[];
+  /** From the "＋" of the library: this format and this function, already chosen. */
+  preset?: GeneratePreset | null;
+  /** The preset was applied: it is not applied again when this form is shown another time. */
+  onPresetTaken?: () => void;
+  onMade: (ids: number[]) => void;
+}) {
+  const kb = useApi<Kb>(`/docstudio/${project.id}/kb`);
+  const allowed = FORMATS.filter((f) => studioHolds(project, generateRight(f.kind)));
+  const [formats, setFormats] = useState<ReadonlySet<DocKind>>(new Set(allowed[0] ? [allowed[0].kind] : []));
+  // The repos are for a script only: asked for when that format is chosen.
+  const targets = useApi<Target[]>(formats.has("automation") ? `/docstudio/targets?business_project_id=${project.id}` : null);
+  /** What a run stopped by an error left unsent: sent by "Tạo tiếp", never the finished ones again. */
+  const [rest, setRest] = useState<Record<string, unknown>[] | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
+  const [query, setQuery] = useState("");
+  const [split, setSplit] = useState<"merge" | "split">("merge");
+  const [useAi, setUseAi] = useState(false);
+  const [instruction, setInstruction] = useState("");
+  const [context, setContext] = useState<number | null>(null);
+  const [parent, setParent] = useState<number | null>(null);
+  const [target, setTarget] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const items = kb.data?.items;
+  const roots = useMemo(() => build(items ?? []), [items]);
+  const byKey = useMemo(() => {
+    const map = new Map<string, Node>();
+    const walk = (n: Node) => {
+      map.set(n.item.key, n);
+      n.children.forEach(walk);
+    };
+    roots.forEach(walk);
+    return map;
+  }, [roots]);
+  const shown = open ?? new Set(roots.map((r) => r.item.key));
+  const facts = useMemo(() => factsOf(roots), [roots]);
+  const ticks = useMemo(() => ticksOf(roots, facts, picked), [roots, facts, picked]);
+  const chosen = useMemo(() => scopeOf(roots, ticks), [roots, ticks]);
+  const everything = useMemo(() => roots.flatMap((r) => facts.leaves.get(r.item.key) ?? []), [roots, facts]);
+  /** The documents there are for an item: its own scope, an ancestor's, or the whole knowledge. */
+  const hasMap = useMemo(() => {
+    const written = docs.filter((d) => d.kind !== "automation" && DOC_WRITTEN.includes(d.status));
+    const out = new Map<string, Format[]>();
+    if (!written.length) return out;
+    for (const key of byKey.keys()) {
+      const kinds = (Object.keys(SHORT) as Format[]).filter((k) =>
+        written.some((d) => d.kind === k && (d.scope.length === 0 || d.scope.some((s) => key === s || key.startsWith(`${s}/`)))),
+      );
+      if (kinds.length) out.set(key, kinds);
+    }
+    return out;
+  }, [docs, byKey]);
+
+  const presetAt = preset?.at;
+  useEffect(() => {
+    if (!preset || preset.project !== project.id || !byKey.size) return;
+    const node = byKey.get(preset.key);
+    if (allowed.some((f) => f.kind === preset.kind)) {
+      setFormats(new Set([preset.kind]));
+      if (node) {
+        setPicked(new Set(facts.leaves.get(preset.key) ?? []));
+        const up = new Set<string>();
+        preset.key.split("/").forEach((_, i, parts) => up.add(parts.slice(0, i + 1).join("/")));
+        setOpen(up);
+      }
+    }
+    onPresetTaken?.(); // once: coming back to this tab keeps what the person chose since
+    // Only when a new "＋" was pressed, or the knowledge it points into arrived.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetAt, byKey.size > 0]);
+  // Another choice is another plan: what was left of the last one is no longer offered.
+  useEffect(() => setRest(null), [picked, formats, split, useAi]);
+
+  const auto = formats.has("automation");
+  const kinds = FORMATS.filter((f) => f.kind !== "automation" && formats.has(f.kind)).map((f) => f.kind as Format);
+  const count = auto ? 1 : split === "merge" ? kinds.length : kinds.length * chosen.length;
+
+  function toggleFormat(kind: DocKind) {
+    setFormats((now) => {
+      // A script is made from a test case set, not from the tree: it is chosen alone.
+      if (kind === "automation") return now.has(kind) ? new Set() : new Set([kind]);
+      const next = new Set(now);
+      next.delete("automation");
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  }
+
+  function toggle(n: Node) {
+    const mine = facts.leaves.get(n.item.key) ?? [];
+    setPicked((now) => {
+      const next = new Set(now);
+      const all = mine.every((k) => next.has(k));
+      mine.forEach((k) => (all ? next.delete(k) : next.add(k)));
+      return next;
+    });
+  }
+
+  const allTick: Tick = chosen.length === 0 ? "" : roots.every((r) => ticks.get(r.item.key) === "on") ? "on" : "part";
+
+  const q = query.trim().toLowerCase();
+  const own = (n: Node): boolean => `${n.item.title} ${n.item.code ?? ""}`.toLowerCase().includes(q);
+  const matches = (n: Node): boolean => !q || own(n) || n.children.some(matches);
+
+  /** `all`: under an item found by its own name, everything it holds is shown. */
+  function rows(nodes: Node[], level: number, all = false): React.ReactNode[] {
+    return (all ? nodes : nodes.filter(matches)).flatMap((n) => {
+      const state = ticks.get(n.item.key) ?? "";
+      const folded = n.children.length > 0;
+      const isOpen = shown.has(n.item.key) || Boolean(q);
+      const name = `${n.item.code ? `${n.item.code} · ` : ""}${n.item.title}`;
+      const row = (
+        <li key={n.item.key} className={`gen-row${state === "on" ? " picked" : ""}`}>
+          <Check state={state} label={`Chọn ${name}`} disabled={busy} onChange={() => toggle(n)} />
+          <span className="gen-name" style={{ paddingLeft: level * 20 }}>
+            {folded ? (
+              <button
+                type="button"
+                className="ghost sm gen-fold"
+                aria-expanded={isOpen}
+                aria-label={`${isOpen ? "Thu gọn" : "Mở"} ${n.item.title}`}
+                onClick={() => {
+                  const next = new Set(shown);
+                  if (next.has(n.item.key)) next.delete(n.item.key);
+                  else next.add(n.item.key);
+                  setOpen(next);
+                }}
+              >
+                {isOpen ? "▾" : "▸"}
+              </button>
+            ) : (
+              <span className="gen-fold" aria-hidden />
+            )}
+            <Pill tone={n.item.kind === "module" ? "primary" : undefined}>{KIND_LABEL[n.item.kind]}</Pill>
+            {/* The tick is the control; the name is a wider place to press, not a second stop. */}
+            <button type="button" className="gen-title" tabIndex={-1} disabled={busy} onClick={() => toggle(n)}>
+              {n.item.code && <strong>{n.item.code} · </strong>}
+              {n.item.title}
+            </button>
+            {folded && <span className="small muted">{facts.rules.get(n.item.key) ?? 0} quy tắc</span>}
+          </span>
+          <span className="gen-has">
+            {(hasMap.get(n.item.key) ?? []).map((k) => (
+              <Pill key={k} tone="good" title={`Đã có ${DOC_KIND[k]} phủ mục này`}>
+                {SHORT[k]}
+              </Pill>
+            ))}
+          </span>
+        </li>
+      );
+      return folded && isOpen ? [row, ...rows(n.children, level + 1, all || (Boolean(q) && own(n)))] : [row];
+    });
+  }
+
+  const contexts = docs.filter((d) => ["brd", "srs"].includes(d.kind) && DOC_WRITTEN.includes(d.status));
+  const sets = docs.filter((d) => d.kind === "testcases" && d.status === "approved");
+  const wantsContext = useAi && (kinds.includes("srs") || kinds.includes("testcases")) && contexts.length > 0;
+  const contextDoc = wantsContext ? contexts.find((d) => d.id === context) : undefined;
+
+  async function make(todo?: Record<string, unknown>[]) {
+    setBusy(true);
+    setMessage(null);
+    const made: number[] = [];
+    let failed: string | null = null;
+    const plan: Record<string, unknown>[] = todo ?? [];
+    if (todo) {
+      // the rest of a plan an error stopped
+    } else if (auto) {
+      plan.push({ kind: "automation", scope: [], parent_id: parent, target_id: target, instruction: instruction.trim() || null, ai: true });
+    } else {
+      const scopes = split === "merge" ? [chosen.map((n) => n.item.key)] : chosen.map((n) => [n.item.key]);
+      for (const scope of scopes) {
+        for (const kind of kinds) {
+          // An SRS is written from a BRD; test cases may read either.
+          const fits = contextDoc && (kind === "testcases" || (kind === "srs" && contextDoc.kind === "brd"));
+          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: useAi ? instruction.trim() || null : null, ai: useAi });
+        }
+      }
+    }
+    for (const body of plan) {
+      try {
+        const out = await api.post<DocDetail>(`/docstudio/${project.id}/docs`, body);
+        made.push(out.id);
+      } catch (e) {
+        failed = errorText(e);
+        break; // a limit reached stops the rest too
+      }
+    }
+    setBusy(false);
+    if (failed) {
+      setMessage(`${made.length ? `Đã tạo ${made.length} / ${plan.length} tài liệu. ` : ""}${failed}`);
+      setRest(plan.slice(made.length));
+    } else {
+      setPicked(new Set()); // which also ends what was left
+      setRest(null);
+      setInstruction("");
+    }
+    if (made.length) onMade(made);
+  }
+
+  const empty = Boolean(kb.data && !kb.data.items.length);
+  const cap = useAi ? AI_AT_ONCE : MAX_AT_ONCE;
+  const tooWide = split === "merge" && chosen.length > SCOPE_MAX;
+  const ready = auto ? Boolean(parent && target) : chosen.length > 0 && kinds.length > 0 && count <= cap && !tooWide;
+  const verb = auto || useAi ? "Sinh" : "Tạo khung";
+  return (
+    <Card
+      title="Sinh tài liệu"
+      subtitle={`Từ kho nghiệp vụ đã duyệt${kb.data?.version ? ` (v${kb.data.version})` : ""}. Bản sinh ra là nháp: xem, sửa trực tiếp rồi chờ người duyệt.`}
+      collapsible={false}
+    >
+      <div className="stack">
+        <Message text={message} onClose={() => setMessage(null)} />
+        {rest && rest.length > 0 && (
+          <div>
+            <button type="button" className="sm" disabled={busy} onClick={() => make(rest)}>
+              Tạo tiếp {rest.length} tài liệu còn lại
+            </button>
+          </div>
+        )}
+        {kb.error && <Alert tone="error">Không tải được kho nghiệp vụ: {kb.error.message}</Alert>}
+        {docs.length >= LIST_CAP && <p className="small muted">Nhãn “Đã có tài liệu” và các danh sách chọn chỉ xét {LIST_CAP} tài liệu mới nhất của dự án.</p>}
+        <h3 className="gen-step">
+          <span className="gen-step-n">1</span>Chọn định dạng tài liệu <span className="muted">— chọn một hoặc nhiều</span>
+        </h3>
+        <div className="gen-formats">
+          {allowed.map((f) => (
+            <button key={f.kind} type="button" className={`gen-format${formats.has(f.kind) ? " active" : ""}`} aria-pressed={formats.has(f.kind)} disabled={busy} onClick={() => toggleFormat(f.kind)}>
+              <span className="gen-format-name">
+                <Icon name={f.icon} size={16} /> {f.label}
+              </span>
+              <span className="small muted">{f.hint}</span>
+            </button>
+          ))}
+        </div>
+
+        {auto ? (
+          <>
+            <h3 className="gen-step">
+              <span className="gen-step-n">2</span>Chọn bộ test case và repo automation
+            </h3>
+            {targets.error && <Alert tone="error">Không tải được repo automation: {targets.error.message}</Alert>}
+            <div className="grid two">
+              <label className="adm-field">
+                <span className="small muted">Bộ test case đã duyệt</span>
+                <select value={parent ?? ""} onChange={(e) => setParent(e.target.value ? Number(e.target.value) : null)}>
+                  <option value="">Chọn…</option>
+                  {sets.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      #{d.id} {d.title}
+                    </option>
+                  ))}
+                </select>
+                {sets.length === 0 && <span className="small muted">Chưa có bộ test case nào được duyệt.</span>}
+              </label>
+              <label className="adm-field">
+                <span className="small muted">Repo automation</span>
+                <select value={target ?? ""} onChange={(e) => setTarget(e.target.value ? Number(e.target.value) : null)}>
+                  <option value="">Chọn…</option>
+                  {(targets.data ?? []).map((t) => (
+                    <option key={t.id} value={t.id} disabled={!t.usable}>
+                      {t.name} · {t.framework_label} · {t.repo}
+                      {t.blocked ? ` (${t.blocked})` : ""}
+                    </option>
+                  ))}
+                </select>
+                {targets.data && targets.data.length === 0 && <span className="small muted">Chưa có repo automation; admin cấu hình ở mục Cấu hình.</span>}
+              </label>
+            </div>
+            <label className="adm-field">
+              <span className="small muted">Yêu cầu thêm (tuỳ chọn)</span>
+              <input value={instruction} maxLength={1000} onChange={(e) => setInstruction(e.target.value)} />
+            </label>
+            <p className="small muted">Script luôn do một lần chạy command .claude (AI) viết; tốn ngân sách LLM.</p>
+            <div>
+              <button type="button" className="primary" disabled={busy || !ready} onClick={() => make()}>
+                <Icon name="sparkle" size={14} /> {busy ? "Đang gửi…" : "Sinh script automation"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h3 className="gen-step">
+              <span className="gen-step-n">2</span>Chọn chức năng cần sinh <span className="muted">— chọn một hoặc nhiều module / chức năng / quy tắc</span>
+            </h3>
+            {kb.error ? null : !kb.data ? (
+              <Loading rows={6} />
+            ) : kinds.length === 0 ? (
+              <p className="gen-hint muted">Chọn ít nhất một định dạng tài liệu ở bước 1 để hiển thị cây chức năng.</p>
+            ) : empty ? (
+              <p className="gen-hint muted">Kho nghiệp vụ trống: thêm nguồn ở tab Import và duyệt vào kho trước.</p>
+            ) : (
+              <div className="gen-area">
+                <div className="gen-box">
+                  <div className="gen-tools">
+                    <input type="search" value={query} placeholder="Tìm chức năng, quy tắc…" aria-label="Tìm chức năng, quy tắc" onChange={(e) => setQuery(e.target.value)} />
+                    <span className="small muted">Chỉ hiện mục đã được duyệt vào kho</span>
+                  </div>
+                  <div className="gen-head">
+                    <Check state={allTick} label="Chọn tất cả" disabled={busy} onChange={() => setPicked(allTick === "on" ? new Set() : new Set(everything))} />
+                    <span>Chọn tất cả{q ? " (cả mục đang bị ẩn bởi ô tìm)" : ""}</span>
+                    <span className="gen-has">Đã có tài liệu</span>
+                  </div>
+                  <ul className="gen-tree">{rows(roots, 0)}</ul>
+                  {q && !roots.some(matches) && <p className="small muted">Không tìm thấy.</p>}
+                </div>
+                <div className="gen-box">
+                  <h4>
+                    Phạm vi đã chọn <span className="muted">({chosen.length})</span>
+                  </h4>
+                  {chosen.length === 0 ? (
+                    <p className="small muted">Chưa chọn chức năng nào.</p>
+                  ) : (
+                    <ul className="gen-chosen">
+                      {chosen.map((n) => (
+                        <li key={n.item.key}>
+                          <Pill>{KIND_LABEL[n.item.kind]}</Pill>
+                          <span className="gen-chosen-name">
+                            {n.item.code ? `${n.item.code} · ` : ""}
+                            {n.item.title}
+                          </span>
+                          <button type="button" className="ghost sm" aria-label={`Bỏ ${n.item.title}`} disabled={busy} onClick={() => toggle(n)}>
+                            <Icon name="close" size={12} />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <h4 id="gen-split-label">Cách tạo tài liệu</h4>
+                  <div role="radiogroup" aria-labelledby="gen-split-label" className="stack">
+                  <label className="gen-radio">
+                    <input type="radio" name="gen-split" checked={split === "merge"} disabled={busy} onChange={() => setSplit("merge")} />
+                    <span>
+                      Gộp<span className="small muted">Mỗi định dạng 1 tài liệu chứa toàn bộ phạm vi</span>
+                    </span>
+                  </label>
+                  <label className="gen-radio">
+                    <input type="radio" name="gen-split" checked={split === "split"} disabled={busy} onChange={() => setSplit("split")} />
+                    <span>
+                      Tách theo chức năng<span className="small muted">Mỗi mục đã chọn × mỗi định dạng = 1 tài liệu</span>
+                    </span>
+                  </label>
+                  </div>
+                  <h4>Nội dung</h4>
+                  <label className="gen-radio">
+                    <input type="checkbox" checked={useAi} disabled={busy} onChange={(e) => setUseAi(e.target.checked)} />
+                    <span>
+                      Dùng AI viết nội dung
+                      <span className="small muted">
+                        {useAi
+                          ? "Tốn ngân sách LLM; mỗi tài liệu vài phút mới xong"
+                          : "Không tick: khung mẫu với bảng quy tắc điền sẵn từ kho; test case là mỗi quy tắc một ca rỗng đã gắn Rx"}
+                      </span>
+                    </span>
+                  </label>
+                  {wantsContext && (
+                    <label className="adm-field">
+                      <span className="small muted">Kèm BRD / SRS làm ngữ cảnh (tuỳ chọn)</span>
+                      <select value={context ?? ""} onChange={(e) => setContext(e.target.value ? Number(e.target.value) : null)}>
+                        <option value="">Không</option>
+                        {contexts.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            #{d.id} {d.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {useAi && (
+                    <label className="adm-field">
+                      <span className="small muted">Yêu cầu thêm (tuỳ chọn)</span>
+                      <input value={instruction} maxLength={1000} placeholder="Vd. ưu tiên ca Negative, viết ngắn gọn" onChange={(e) => setInstruction(e.target.value)} />
+                    </label>
+                  )}
+                  <p className="gen-plan small">
+                    {chosen.length === 0 ? (
+                      "Chọn chức năng ở cây bên trái."
+                    ) : tooWide ? (
+                      `Một tài liệu gộp nhận tối đa ${SCOPE_MAX} mục (đang chọn ${chosen.length}): chọn cả chức năng / module thay cho từng quy tắc, hoặc Tách.`
+                    ) : count > cap ? (
+                      useAi ? (
+                        `${count} tài liệu là quá nhiều cho một lần dùng AI (tối đa ${AI_AT_ONCE} tài liệu đang viết cùng lúc): chọn ít hơn, Gộp, hoặc bỏ tick AI.`
+                      ) : (
+                        `${count} tài liệu là quá nhiều cho một lần (tối đa ${MAX_AT_ONCE}): chọn ít mục hơn hoặc Gộp.`
+                      )
+                    ) : (
+                      <>
+                        Sẽ tạo <strong>{count}</strong> tài liệu: {kinds.map((k) => DOC_KIND[k] + (split === "split" ? ` ×${chosen.length}` : "")).join(", ")}
+                      </>
+                    )}
+                  </p>
+                  <button type="button" className="primary gen-go" disabled={busy || !ready} onClick={() => make()}>
+                    {useAi && <Icon name="sparkle" size={14} />} {busy ? "Đang gửi…" : `${verb}${count ? ` ${count}` : ""} tài liệu`}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
