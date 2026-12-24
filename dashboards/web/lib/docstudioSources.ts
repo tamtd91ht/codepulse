@@ -1,7 +1,7 @@
 /** DocStudio's source library (docs/specs/35 §10): shapes of the API, labels, small rules. */
 
 export type SourceType = "doc" | "mockup" | "ui" | "code" | "web" | "image";
-export type SourceStatus = "new" | "working" | "review" | "in_kb" | "unreadable";
+export type SourceStatus = "new" | "working" | "review" | "in_kb" | "unreadable" | "split";
 export type Place = "inbox" | "common" | "node";
 
 export interface Counts {
@@ -122,6 +122,8 @@ export const STATUS: Record<SourceStatus, { text: string; tone?: "good" | "bad" 
   review: { text: "Chờ duyệt", tone: "warn" },
   in_kb: { text: "Đã vào kho", tone: "good" },
   unreadable: { text: "Không đọc được", tone: "bad" },
+  // docs/specs/35 §12.6: cut into parts that go into the knowledge for it.
+  split: { text: "Đã chia nhỏ", tone: "info" },
 };
 
 export const statusText = (s: Pick<StudioSource, "status" | "kb_version">) =>

@@ -24,7 +24,7 @@ from app.api.security import CurrentPrincipal, Principal
 from app.assistant import importers
 from app.config import Settings, get_settings
 from app.docs import synthesis
-from app.docstudio import ai, figma, kb, library, reading
+from app.docstudio import ai, figma, kb, library, reading, split
 from app.docstudio import service as ds
 from app.models import BizImport, BizNode, BizSource, BizSourceVersion, Project
 from app.workers.queues import review_queue
@@ -175,6 +175,35 @@ class MoveIn(BaseModel):
     node_id: int | None = None
     module: str | None = Field(default=None, max_length=kb.TITLE_MAX)
     function: str | None = Field(default=None, max_length=kb.TITLE_MAX)
+
+
+class PartOut(BaseModel):
+    n: int
+    heading: str
+    chars: int
+    line: int
+    node_id: int | None  # the function of that name, when the tree has one
+
+
+class PartsOut(BaseModel):
+    parts: list[PartOut]
+    module_id: int | None  # where the source is now, when that is a module or a function of one
+
+
+class PartTo(BaseModel):
+    n: int = Field(ge=1, le=split.MAX_PARTS)
+    place: Literal["common", "node", "new"]
+    node_id: int | None = None
+    name: str | None = Field(default=None, max_length=kb.TITLE_MAX)  # of a new function
+
+
+class SplitIn(BaseModel):
+    """The module the parts go under (one there is, or the name of a new one), and each part
+    kept with where it goes. A part not named is left out."""
+
+    module_id: int | None = None
+    module: str | None = Field(default=None, max_length=kb.TITLE_MAX)
+    parts: list[PartTo] = Field(min_length=1, max_length=split.MAX_PARTS)
 
 
 class PushIn(BaseModel):
@@ -929,6 +958,131 @@ def move_source(
         _log(session, principal, "move", row, place=row.place, node=row.node_id)
     session.commit()
     return _one(session, principal, row)
+
+
+def _splittable(session: Session, row: BizSource) -> tuple[library.Entry, list[split.Part]]:
+    entry = library.entry(session, row)
+    try:
+        library.busy(entry)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    if row.type not in ("doc", "web") or entry.version.state != "ready":
+        raise HTTPException(422, "chỉ chia nhỏ được tài liệu hoặc trang web đã đọc xong")
+    if entry.status == library.SPLIT:
+        raise HTTPException(409, "nguồn này đã được chia nhỏ")
+    text = session.scalar(
+        select(BizSourceVersion.text).where(BizSourceVersion.id == entry.version.id)
+    )
+    return entry, split.parts(text or "")
+
+
+@router.get("/docstudio/sources/{source_id}/parts", response_model=PartsOut)
+def source_parts(source_id: int, principal: CurrentPrincipal, session: SessionDep) -> PartsOut:
+    """§12.6: the parts a document's own headings cut it into. No model is asked."""
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
+    _, found = _splittable(session, row)
+    nodes = library.nodes(session, row.business_project_id)
+    here = next((n for n in nodes if n.id == row.node_id), None)
+    module_id = (here.parent_id or here.id) if here else None
+    # A function of the same name: of the source's own module first.
+    by_name: dict[str, int] = {}
+    for node in sorted(nodes, key=lambda n: n.parent_id != module_id):
+        if node.kind == "function":
+            by_name.setdefault(kb.slug(node.name), node.id)
+    return PartsOut(
+        module_id=module_id,
+        parts=[
+            PartOut(
+                n=n,
+                heading=p.heading,
+                chars=len(p.text),
+                line=p.line,
+                node_id=by_name.get(kb.slug(p.heading)),
+            )
+            for n, p in enumerate(found, start=1)
+        ],
+    )
+
+
+@router.post("/docstudio/sources/{source_id}/split", response_model=list[SourceOut])
+def split_source(
+    source_id: int, body: SplitIn, principal: CurrentPrincipal, session: SessionDep
+) -> list[SourceOut]:
+    """§12.6: each part kept becomes a source of its own at its function; the whole stays at
+    the module, marked as cut, and is not pushed again."""
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
+    bp = row.business_project_id
+    if not ds.may(principal, "docstudio.source_add", bp):
+        raise ds.denied("docstudio.source_add")
+    ds.lock(session, bp)
+    entry, found = _splittable(session, row)
+    if len({p.n for p in body.parts}) != len(body.parts) or any(
+        p.n > len(found) for p in body.parts
+    ):
+        raise HTTPException(422, "phần không có trong tài liệu, hoặc bị nêu hai lần")
+    kept = session.scalar(
+        select(func.count())
+        .select_from(BizSource)
+        .where(BizSource.business_project_id == bp, BizSource.deleted_at.is_(None))
+    )
+    if int(kept or 0) + len(body.parts) > library.MAX_SOURCES:
+        raise HTTPException(409, f"tối đa {library.MAX_SOURCES} nguồn mỗi dự án: xoá bớt nguồn cũ")
+    may_add = ds.may(principal, "docstudio.node_add", bp)
+    try:
+        module: BizNode | None = None
+        if body.module_id is not None:
+            module = library.node_of(session, bp, body.module_id)
+            if module.kind != "module":
+                raise library.Refused("chọn một module để chứa các phần")
+        elif body.module:
+            if not library.has_node(session, bp, body.module, None) and not may_add:
+                raise ds.denied("docstudio.node_add")
+            module = library.add_node(session, bp, body.module, None, principal.user_id)
+        made: list[BizSource] = []
+        total = len(body.parts)
+        for j, to in enumerate(sorted(body.parts, key=lambda p: p.n), start=1):
+            part = found[to.n - 1]
+            node: BizNode | None = None
+            if to.place == "node":
+                node = library.node_of(session, bp, to.node_id)
+            elif to.place == "new":
+                name = to.name or part.heading
+                if module is None:
+                    raise library.Refused("chức năng mới cần một module chứa nó")
+                if not library.has_node(session, bp, module.name, name) and not may_add:
+                    raise ds.denied("docstudio.node_add")
+                node = library.add_node(session, bp, name, module.id, principal.user_id)
+            source = BizSource(
+                business_project_id=bp,
+                place="common" if to.place == "common" else "node",
+                node_id=node.id if node else None,
+                type="doc",
+                name=kb.clean_text(f"{row.name} · Phần {j}/{total}: {part.heading}", kb.TITLE_MAX),
+                note=row.note,
+                created_by=principal.user_id,
+            )
+            session.add(source)
+            session.flush()
+            library.add_version(
+                session,
+                source,
+                principal.user_id,
+                meta={"split_of": row.id, "part": to.n, "line": part.line},
+                text=part.text,
+                digest=reading.digest(part.text),
+            )
+            made.append(source)
+    except library.Refused as exc:
+        raise _refused(exc) from None
+    # The whole: at the module, to be looked up; this content of it is not pushed again.
+    if module is not None:
+        row.place, row.node_id = "node", module.id
+    row.suggestion = None
+    entry.version.import_id = entry.version.kb_version = None
+    entry.version.meta = {**(entry.version.meta or {}), "split": total}
+    _log(session, principal, "split", row, parts=total)
+    session.commit()
+    return _outs(session, principal, [library.entry(session, s) for s in made])
 
 
 @router.post("/docstudio/sources/{source_id}/versions", response_model=SourceOut, status_code=201)

@@ -916,6 +916,162 @@ function SourceList({
   );
 }
 
+interface SourcePart {
+  n: number;
+  heading: string;
+  chars: number;
+  line: number;
+  node_id: number | null;
+}
+
+/** docs/specs/35 §12.6: a document cut by its own headings, each part put at its function. */
+function SplitSource({
+  source,
+  project,
+  nodes,
+  onClose,
+  onDone,
+}: {
+  source: StudioSource;
+  project: StudioProject;
+  nodes: TreeNode[];
+  onClose: () => void;
+  onDone: (made: number) => void;
+}) {
+  const found = useApi<{ parts: SourcePart[]; module_id: number | null }>(`/docstudio/sources/${source.id}/parts`);
+  const modules = nodes.filter((n) => n.parent_id === null);
+  const canAdd = studioHolds(project, "docstudio.node_add");
+  // "" until the parts arrive; "new" = a module named here.
+  const [module, setModule] = useState<string>("");
+  const [moduleName, setModuleName] = useState("");
+  // Per part: "" left out, "common", "new" (a function named after it), or a node's id.
+  const [to, setTo] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const parts = found.data?.parts;
+  useEffect(() => {
+    if (!found.data) return;
+    setModule(String(found.data.module_id ?? modules[0]?.id ?? (canAdd ? "new" : "")));
+    setTo(Object.fromEntries(found.data.parts.map((p) => [p.n, p.node_id ? String(p.node_id) : canAdd ? "new" : ""])));
+    // Once, when the parts arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found.data]);
+  const kept = (parts ?? []).filter((p) => to[p.n]);
+  const needsModule = kept.some((p) => to[p.n] === "new");
+  const ready = kept.length > 0 && (!needsModule || (module === "new" ? moduleName.trim() !== "" : module !== ""));
+
+  async function cut() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const made = await api.post<StudioSource[]>(`/docstudio/sources/${source.id}/split`, {
+        ...(module === "new" ? { module: moduleName.trim() } : module ? { module_id: Number(module) } : {}),
+        parts: kept.map((p) => {
+          const v = to[p.n];
+          return v === "common" ? { n: p.n, place: "common" } : v === "new" ? { n: p.n, place: "new", name: p.heading } : { n: p.n, place: "node", node_id: Number(v) };
+        }),
+      });
+      await refreshSources(project.id);
+      onDone(made.length);
+    } catch (e) {
+      setMessage(errorText(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Chia nhỏ tài liệu theo chức năng"
+      onClose={onClose}
+      busy={busy}
+      width={760}
+      footer={
+        <>
+          <button type="button" className="ghost" onClick={onClose} disabled={busy}>
+            Giữ nguyên 1 nguồn
+          </button>
+          <button type="button" className="primary" onClick={cut} disabled={busy || !ready}>
+            {busy ? "Đang chia…" : `Chia thành ${kept.length} nguồn`}
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <Message text={message} onClose={() => setMessage(null)} />
+        <p className="small muted">
+          <strong>{source.name}</strong> được tách theo các tiêu đề của chính nó (không dùng AI). Mỗi phần giữ lại trở thành một nguồn riêng gắn vào chức năng bạn chọn; tài liệu gốc được giữ ở module để tra cứu và không vào kho lần nữa.
+        </p>
+        {found.error ? (
+          <Alert tone="error">{errorText(found.error)}</Alert>
+        ) : !parts ? (
+          <Loading rows={4} />
+        ) : parts.length === 0 ? (
+          <p className="muted">Không tìm thấy từ hai tiêu đề trở lên trong tài liệu này (dạng “# Tiêu đề”, “1. Tiêu đề”, “Chương 2: …”): không có gì để chia.</p>
+        ) : (
+          <>
+            <div className="grid two">
+              <label className="adm-field">
+                <span className="small muted">Module chứa các chức năng mới</span>
+                <select value={module} disabled={busy} onChange={(e) => setModule(e.target.value)}>
+                  {modules.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                  {canAdd && <option value="new">＋ Tạo module mới…</option>}
+                </select>
+              </label>
+              {module === "new" && (
+                <label className="adm-field">
+                  <span className="small muted">Tên module mới</span>
+                  <input value={moduleName} maxLength={120} disabled={busy} onChange={(e) => setModuleName(e.target.value)} />
+                </label>
+              )}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Phần (theo tiêu đề trong tài liệu)</th>
+                    <th>Vị trí</th>
+                    <th>Gắn vào chức năng</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parts.map((p) => (
+                    <tr key={p.n} className={to[p.n] ? undefined : "muted"}>
+                      <td>
+                        Phần {p.n}: {p.heading}
+                      </td>
+                      <td className="small muted">
+                        dòng {p.line} · {p.chars.toLocaleString("vi-VN")} ký tự
+                      </td>
+                      <td>
+                        <select aria-label={`Gắn phần ${p.n}`} value={to[p.n] ?? ""} disabled={busy} onChange={(e) => setTo({ ...to, [p.n]: e.target.value })}>
+                          <option value="">— Không gắn (bỏ phần này) —</option>
+                          <option value="common">Chung toàn dự án</option>
+                          {canAdd && <option value="new">＋ {p.heading} (chức năng mới)</option>}
+                          {nodes
+                            .filter((n) => n.parent_id !== null)
+                            .map((n) => (
+                              <option key={n.id} value={n.id}>
+                                {placeName("node", n.id, nodes)}
+                              </option>
+                            ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 function MoveSource({
   source,
   project,
@@ -1331,6 +1487,7 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
   const [shown, setShown] = useState<number | null>(null);
   const [replacing, setReplacing] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [splitting, setSplitting] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -1404,6 +1561,11 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
                   <button type="button" className="ghost sm" disabled={busy} onClick={() => setMoving(true)}>
                     Chuyển
                   </button>
+                  {(s.type === "doc" || s.type === "web") && (s.status === "new" || s.status === "in_kb") && (
+                    <button type="button" className="ghost sm" disabled={busy} title="Tách theo tiêu đề trong tài liệu; mỗi phần thành một nguồn gắn vào đúng chức năng" onClick={() => setSplitting(true)}>
+                      Chia nhỏ theo chức năng
+                    </button>
+                  )}
                 </>
               )}
               {deletable && (
@@ -1492,6 +1654,19 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
         </div>
       )}
       {moving && s && <MoveSource source={s} project={project} nodes={nodes} onClose={() => setMoving(false)} />}
+      {splitting && s && (
+        <SplitSource
+          source={s}
+          project={project}
+          nodes={nodes}
+          onClose={() => setSplitting(false)}
+          onDone={(n) => {
+            setSplitting(false);
+            setMessage(`Đã chia thành ${n} nguồn theo chức năng; tài liệu gốc được giữ ở module để tra cứu.`);
+            void row.mutate();
+          }}
+        />
+      )}
     </Drawer>
   );
 }

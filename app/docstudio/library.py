@@ -31,6 +31,7 @@ IMPORT_ACTIVE = ("queued", "fetching", "writing")  # as app.docstudio.jobs (whic
 
 # The status of a source (§10.2), worked out, never stored.
 NEW, WORKING, REVIEW, IN_KB, UNREADABLE = "new", "working", "review", "in_kb", "unreadable"
+SPLIT = "split"  # §12.6: cut into parts that go in for it; kept to be looked up, never pushed
 FAILED_READ = "Không đọc được (việc đọc bị dừng); bấm Đọc lại."
 
 
@@ -227,6 +228,8 @@ def status_of(
         return UNREADABLE if lost else WORKING
     if version.state == "failed":
         return UNREADABLE
+    if (version.meta or {}).get("split"):
+        return SPLIT  # this content; a new version of the source waits again
     if version.kb_version is not None:
         return IN_KB
     if import_status in IMPORT_ACTIVE:

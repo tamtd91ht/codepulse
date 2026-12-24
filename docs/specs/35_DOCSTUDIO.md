@@ -362,3 +362,19 @@ và `/return` nhận thêm `modules: [key]` (bỏ trống = mọi gói còn lạ
 - `ImportBrief.packages = {total, applied, returned}`; `applied_version` là phiên bản kho của lần duyệt gói gần nhất.
 - Huỷ một import đã duyệt một phần: các nguồn chờ lại như mọi lần huỷ; phần đã vào kho giữ nguyên.
 
+### 12.6 Chia nhỏ một nguồn theo chức năng (phần còn lại của 12.6)
+
+Một tài liệu dài (nguồn `doc` hoặc `web` đã đọc xong) được cắt theo **tiêu đề của chính nó**, không gọi model:
+mức `#` cao nhất xuất hiện từ hai lần, hoặc các dòng đánh số cấp một (`1. …`, `II. …`, `Chương 2: …`); tối đa 40 phần.
+Đoạn trước tiêu đề đầu là *Phần mở đầu* khi dài từ 200 ký tự, ngắn hơn thì đi cùng phần đầu.
+
+- `GET /sources/{id}/parts` → `{module_id, parts: [{n, heading, chars, line, node_id}]}`; `node_id` là chức năng trùng tên
+  tiêu đề nếu cây đã có. Dưới hai tiêu đề → danh sách rỗng.
+- `POST /sources/{id}/split` `{module_id | module, parts: [{n, place: common | node | new, node_id?, name?}]}`: mỗi phần
+  giữ lại thành một nguồn `doc` mới tên `<nguồn> · Phần j/n: <tiêu đề>` ở nơi đã chọn (`new` tạo chức năng trong module,
+  cần `docstudio.node_add`); phần không nêu bị bỏ. Cần `docstudio.source_edit` và `docstudio.source_add`.
+- Nguồn gốc chuyển về module, bản hiện tại mang `meta.split = n` và có trạng thái `split` (*Đã chia nhỏ*): vẫn xem được,
+  không được đưa vào kho; *Thay bản mới* cho nó một bản chờ vào kho như thường. Chia lại một nguồn đã chia → 409.
+
+Khác mockup: mockup để AI đề xuất cách chia; ở đây cách chia đọc từ tiêu đề, người dùng chọn nơi gắn.
+

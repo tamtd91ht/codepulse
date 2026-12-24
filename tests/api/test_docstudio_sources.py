@@ -533,3 +533,59 @@ def test_a_place_is_suggested_only_when_asked(
     assert queue.jobs[-1][0] == "app.docstudio.reading.source_job"
     twice = client.post(f"{API}/sources/{source['id']}/suggest", headers=an)
     assert twice.status_code == 409
+
+
+def test_a_document_is_cut_by_its_headings(
+    client: TestClient, db_session: Session, bp: int, an: dict[str, str]
+) -> None:
+    """docs/specs/35 §12.6: each part a source at its function, the whole kept and not pushed."""
+    module = client.post(f"{API}/{bp}/nodes", json={"name": "Tài khoản"}, headers=an).json()
+    login = client.post(
+        f"{API}/{bp}/nodes", json={"name": "Đăng nhập", "parent_id": module["id"]}, headers=an
+    ).json()
+    text = "# Đặc tả\n\n## Đăng nhập\nSai 5 lần thì khoá\n\n## Quên mật khẩu\nGửi mã qua email\n"
+    whole = client.post(
+        f"{API}/{bp}/sources",
+        json={"place": "node", "node_id": module["id"], "type": "doc", "name": "SRS", "text": text},
+        headers=an,
+    )
+    assert whole.status_code == 201, whole.text
+    at = f"{API}/sources/{whole.json()['id']}"
+    found = client.get(f"{at}/parts", headers=an)
+    assert found.status_code == 200, found.text
+    assert found.json()["module_id"] == module["id"]
+    assert [(p["heading"], p["node_id"]) for p in found.json()["parts"]] == [
+        ("Đăng nhập", login["id"]),
+        ("Quên mật khẩu", None),
+    ]
+    db_session.commit()
+    bad = client.post(f"{at}/split", json={"parts": [{"n": 3, "place": "common"}]}, headers=an)
+    assert bad.status_code == 422
+    made = client.post(
+        f"{at}/split",
+        json={
+            "module_id": module["id"],
+            "parts": [
+                {"n": 1, "place": "node", "node_id": login["id"]},
+                {"n": 2, "place": "new", "name": "Quên mật khẩu"},
+            ],
+        },
+        headers=an,
+    )
+    assert made.status_code == 200, made.text
+    names = [s["name"] for s in made.json()]
+    assert names == ["SRS · Phần 1/2: Đăng nhập", "SRS · Phần 2/2: Quên mật khẩu"]
+    assert {s["status"] for s in made.json()} == {"new"}
+    assert client.get(at, headers=an).json()["status"] == "split"
+    tree = client.get(f"{API}/{bp}/tree", headers=an).json()
+    assert "tai-khoan/quen-mat-khau" in {n["key"] for n in tree["nodes"]}
+    counts = next(n["counts"] for n in tree["nodes"] if n["id"] == module["id"])
+    assert counts["total"] == 3 and counts["ready"] == 2  # the whole is kept, not pushed
+    assert (
+        client.post(
+            f"{at}/split", json={"parts": [{"n": 1, "place": "common"}]}, headers=an
+        ).status_code
+        == 409
+    )
+    again = client.get(f"{at}/parts", headers=an)
+    assert again.status_code == 409
