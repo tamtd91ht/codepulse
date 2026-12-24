@@ -141,6 +141,10 @@ class BusinessProjectIn(BaseModel):
     description: str | None = Field(default=None, max_length=500)
     # Omitted = keep the current rules; "" or null when present = clear them.
     review_rules: str | None = Field(default=None, max_length=RULES_MAX)
+    # Days an open critical / high finding may stay open (docs/specs/36 §4). Omitted = keep;
+    # null when present = back to the settings' default.
+    due_days_critical: int | None = Field(default=None, ge=1, le=365)
+    due_days_high: int | None = Field(default=None, ge=1, le=365)
 
 
 class BusinessProjectOut(ORM):
@@ -148,6 +152,8 @@ class BusinessProjectOut(ORM):
     name: str
     description: str | None
     review_rules: str | None = None
+    due_days_critical: int | None = None
+    due_days_high: int | None = None
     repos: int = 0  # tracked repos assigned to it
     grants: int = 0  # people granted it (docs/specs/09 "Phân quyền theo dự án")
     # Optional shared .claude repo (see app/review/claude_repo.py).
@@ -581,6 +587,13 @@ class BoardFindingOut(FindingOut):
     # When the change was made (Review.counted_at: the commit's time, an MR's opening): what
     # found_from/found_to filter on (user 2026-11-06: a date column and a date filter).
     committed_at: datetime | None = None
+    # docs/specs/36 §4: where the finding stands (open | disputed | close_pending |
+    # awaiting_merge | proposed, else its status), its deadline by severity, how many days
+    # past it, and whether closing it takes rotating a secret.
+    process: str = "open"
+    due_at: datetime | None = None
+    overdue_days: int = 0
+    needs_rotation: bool = False
 
 
 class ReviewOut(ORM):

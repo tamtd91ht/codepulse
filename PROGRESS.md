@@ -406,4 +406,7 @@
 - 2026-12-24 11.3 Phân tích khiếu nại có cấu trúc (36 §3, migration `b4d6f8a0c2e3`): cơ chế, mức đề xuất, hướng xử lý, bảng từng luận điểm (đã kiểm đúng / sai / lead cần xác minh kèm cách kiểm). Bằng chứng AI tự tìm trong repo chỉ tính khi AI đã mở file đó trong lượt chạy.
 - 2026-12-24 11.6 Chạy lại hàng tồn (36 §3): trang Duyệt khiếu nại có ô chọn + "Nhờ AI phân tích N khiếu nại" (`POST /disputes/ai-check`); Đóng finding dùng nút chạy nhiều có sẵn. Hệ thống không tự chạy lại hàng tồn (D6).
 - 2026-12-24 11.9 Gộp finding trùng vùng dòng trong một review (36 §4): cùng file, cùng loại, vùng dòng chồng nhau thì giữ finding mạnh hơn và ghi tiêu đề finding kia vào mô tả; không còn trừ điểm hai lần cho một lỗi. Chỉ áp cho review mới.
+- 2026-12-24 11.10 Job `finding-rescan` lúc 0h00 mỗi ngày (36 §4, migration `c5e7a9b1d3f4`): finding critical / high đang mở được đối chiếu với nhánh mặc định, bước GitLab không tốn tiền trước, AI sau (tối đa 10 finding mỗi đêm, trong ngân sách tháng). Kết quả là đề xuất "đã sửa" chờ lead xác nhận; job không tự đóng.
+- 2026-12-24 11.11 Critical Board (36 §4, migration `d6f8b0c2e4a5`): cột trạng thái (gồm đang khiếu nại, chờ đóng), hạn 7 / 30 ngày theo mức, cờ "cần thu hồi secret" lên đầu, "cùng gốc ×N", tổng theo repo / người; job `finding-due` 8h00 nhắc tác giả trước hạn 2 ngày, báo lead khi quá hạn, báo manager dự án khi quá gấp đôi.
+  Còn lại: hạn riêng theo dự án mới đặt được qua API, chưa có ô nhập trên trang quản trị.
 

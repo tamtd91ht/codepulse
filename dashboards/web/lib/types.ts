@@ -308,6 +308,13 @@ export interface BoardFinding extends Finding {
   age_days: number;
   /** When the change was made: the commit's time (an MR: when it was opened). */
   committed_at?: string | null;
+  /** Where it stands: open, disputed, close_pending, awaiting_merge, proposed, or its status. */
+  process?: string;
+  /** Its deadline by severity (docs/specs/36 §4); null once closed. */
+  due_at?: string | null;
+  overdue_days?: number;
+  /** A secret reached the repository: closing takes rotating it. */
+  needs_rotation?: boolean;
 }
 
 export interface Review {
@@ -843,7 +850,8 @@ export interface FindingClosure {
   updated_at: string;
   decided_at: string | null;
   /** Where the request came from: the web form, or Claude Code through the MCP server (docs/specs/26 §8). */
-  via?: "web" | "mcp";
+  /** "system": a proposal of the nightly re-scan (docs/specs/36 §4), with no requester. */
+  via?: "web" | "mcp" | "system";
   /** What an MCP request carried besides the commits; null for the web form. */
   meta?: ClosureMeta | null;
 }

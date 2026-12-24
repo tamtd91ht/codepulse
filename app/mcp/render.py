@@ -225,7 +225,9 @@ def _request_data(view: FindingView, allowed: bool) -> dict[str, Any] | None:
     return {
         "id": c.id,
         "status": c.status,
-        "status_label": REQUEST_LABELS.get(c.status, c.status),
+        "status_label": "Hệ thống đề xuất đóng: đã sửa"
+        if c.status == "proposed" and c.closed_as == "fixed"
+        else REQUEST_LABELS.get(c.status, c.status),
         "via": c.via,
         "created_at": _iso(c.created_at),
         "decided_at": _iso(c.decided_at),

@@ -78,7 +78,12 @@ from app.notifications import inbox
 from app.permissions.catalog import BY_KEY
 from app.review.masking import looks_secret
 from app.review.resolve import close_finding, mark_fixed
-from app.review.status import SEVERE, carry_decision, settle_open_requests
+from app.review.status import (
+    SEVERE,
+    carry_decision,
+    settle_open_requests,
+    yield_system_proposal,
+)
 from app.scoring.rescore import rescore_copies, rescore_review
 from app.workers.queues import review_queue
 
@@ -546,7 +551,9 @@ def check_close_request(
         raise HTTPException(422, "chỉ yêu cầu đóng được finding critical/high")
     if finding.status != "open":
         raise HTTPException(409, f"finding đang ở trạng thái {finding.status}")
-    if _in_flight(session, finding.id) is not None:
+    waiting = _in_flight(session, finding.id)
+    # A proposal of the nightly re-scan is nobody's request: the author's own replaces it.
+    if waiting is not None and not (waiting.via == "system" and waiting.status == "proposed"):
         raise HTTPException(409, "finding này đã có một yêu cầu đóng đang chờ")
     used, limit = quota(session, principal.user_id)
     if limit == 0:
@@ -596,6 +603,7 @@ def create_close_request(
     # (several findings, an MCP agent in a loop) cannot pass the 24-hour limit together.
     session.execute(select(User.id).where(User.id == principal.user_id).with_for_update())
     finding, _review = check_close_request(session, principal, finding_id)
+    yield_system_proposal(session, finding.id)
     closure = FindingClosure(
         finding_id=finding.id,
         kind="request",
@@ -957,6 +965,38 @@ def confirm_proposal(
     finding = session.get(ReviewFinding, closure.finding_id)
     if finding is None:
         raise HTTPException(404, "finding not found")
+    if closure.via == "system" and closure.closed_as == "fixed":
+        # A proposal of the nightly re-scan (docs/specs/36 §4): the code on the default branch
+        # no longer has the problem. Confirmed, the finding is closed as fixed: its severity
+        # and its place in the score stay, as for any fix.
+        if not _move(
+            session,
+            closure,
+            ("proposed",),
+            status="closed",
+            decided_by=principal.user_id,
+            decided_at=datetime.now(UTC),
+        ):
+            raise HTTPException(409, "đề xuất đã được xử lý; tải lại trang")
+        if not mark_fixed(session, finding, "fixed"):
+            session.rollback()
+            raise HTTPException(409, f"finding đang ở trạng thái {finding.status}, không còn mở")
+        said = (body.note or "").strip()
+        if said:
+            closure.reason = f"{closure.reason or ''}\nNgười duyệt: {said}".strip()[:1000]
+        audit(
+            session,
+            principal.user_id,
+            "finding.close_request.confirm",
+            f"finding:{closure.finding_id}",
+            closure_id=closure.id,
+            outcome="fixed",
+            rescan=True,
+        )
+        session.refresh(closure)
+        inbox.finding_closed(session, finding, closure, principal.user_id)
+        session.commit()
+        return closure
     author, bp_id = _owner(session, closure)
     far = _lowers_far(principal, author, bp_id)
     outcome = body.outcome or _default_settle(finding.severity, closure.suggested_severity, far)
@@ -1020,7 +1060,8 @@ def close_by_admin(
         session,
         waiting,
         ("pending", "proposed", "unmet", "awaiting_merge"),
-        status="rejected",
+        # The re-scan's own proposal was refused by no one: it may propose again one day.
+        status="cancelled" if waiting.via == "system" else "rejected",
         decided_by=principal.user_id,
         decided_at=datetime.now(UTC),
         reason="Admin đã đóng thủ công finding này.",
@@ -1191,6 +1232,7 @@ def reopen_by_admin(
         rescore = True
     # A request left waiting while the finding was closed another way (a later review, a
     # dispute) is answered now: reopened, the finding needs a new request with today's code.
+    yield_system_proposal(session, finding.id)
     session.execute(
         update(FindingClosure)
         .where(

@@ -56,8 +56,10 @@ from app.jira.commit_links import commit_issues
 from app.jira.links import mr_issues
 from app.models import (
     Account,
+    BusinessProject,
     Commit,
     Connection,
+    FindingClosure,
     MergeRequest,
     Project,
     Review,
@@ -66,8 +68,9 @@ from app.models import (
     TeamMember,
     User,
 )
-from app.models.review import CHANGE_TIME_UNKNOWN
+from app.models.review import CHANGE_TIME_UNKNOWN, CLOSURE_OPEN
 from app.permissions.catalog import BY_KEY
+from app.review.due import due_at, needs_rotation
 from app.review.rubric import RUBRIC_VERSION
 from app.review.service import TOO_LARGE
 from app.scoring.criteria_store import review_scores
@@ -737,7 +740,14 @@ def list_findings(
     settings: Annotated[Settings, Depends(get_settings)],
     severity: Annotated[list[str] | None, Query()] = None,
     status: Literal[
-        "open", "fixed", "disputed", "accepted_risk", "false_positive", "any", "counted"
+        "open",
+        "unresolved",
+        "fixed",
+        "disputed",
+        "accepted_risk",
+        "false_positive",
+        "any",
+        "counted",
     ] = "open",
     project_id: int | None = None,
     business_project_id: int | None = None,
@@ -774,6 +784,9 @@ def list_findings(
             or_(ReviewFinding.status.is_(None), ReviewFinding.status != "false_positive"),
             Review.author_user_id.in_(select(User.id).where(User.active.is_not(False))),
         )
+    elif status == "unresolved":
+        # Still someone's to deal with: open, or disputed and waiting for a decision.
+        query = query.where(ReviewFinding.status.in_(("open", "disputed")))
     elif status != "any":
         query = query.where(ReviewFinding.status == status)
     # The period of the change (Review.counted_at), as the score cards that link here count it.
@@ -818,9 +831,40 @@ def list_findings(
     rows = session.execute(query.order_by(ReviewFinding.id.desc()).limit(limit + 1)).tuples().all()
     now = datetime.now(UTC)
     items = []
+    # The close request in flight per finding (one at most): where the finding stands.
+    in_flight = dict(
+        session.execute(
+            select(FindingClosure.finding_id, FindingClosure.status).where(
+                FindingClosure.finding_id.in_([f.id for f, _, _ in rows[:limit]]),
+                FindingClosure.status.in_(CLOSURE_OPEN),
+            )
+        )
+        .tuples()
+        .all()
+    )
+    bps: dict[int | None, BusinessProject | None] = {None: None}
     for finding, review, user in rows[:limit]:
         project, url, label = _target(session, review)
         opened = review.counted_at or now  # open since the change was committed
+        bp_id = project.business_project_id if project else None
+        if bp_id not in bps:
+            bps[bp_id] = session.get(BusinessProject, bp_id)
+        unresolved = finding.status in ("open", "disputed")
+        deadline = (
+            due_at(finding.severity, review.counted_at, bps[bp_id], settings)
+            if unresolved
+            else None
+        )
+        waiting = in_flight.get(finding.id)
+        process = (
+            finding.status
+            if finding.status != "open"
+            else waiting
+            if waiting in ("awaiting_merge", "proposed")
+            else "close_pending"
+            if waiting
+            else "open"
+        )
         items.append(
             {
                 **FindingOut.model_validate(finding).model_dump(),
@@ -831,6 +875,10 @@ def list_findings(
                 "web_url": url,
                 "age_days": max(0, (now - opened).days),
                 "committed_at": review.counted_at,
+                "process": process or "open",
+                "due_at": deadline,
+                "overdue_days": max(0, (now - deadline).days) if deadline and now > deadline else 0,
+                "needs_rotation": unresolved and needs_rotation(finding),
             }
         )
     more = len(rows) > limit

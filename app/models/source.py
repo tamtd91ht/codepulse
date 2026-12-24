@@ -32,6 +32,10 @@ class BusinessProject(TimestampMixin, Base):
     description: Mapped[str | None]
     # Team rules (markdown) put into every review prompt of this dự án (docs/specs/17).
     review_rules: Mapped[str | None]
+    # Days an open critical / high finding of this dự án may stay open (docs/specs/36 §4);
+    # None: the settings' defaults.
+    due_days_critical: Mapped[int | None]
+    due_days_high: Mapped[int | None]
     # Optional shared .claude repo (skills, agents, rules, CLAUDE.md for every repo of the dự án;
     # outside the spec, requested by the user, see PROGRESS.md). Read by the deep review at
     # `claude_repo_ref` (NULL = its default branch). `claude_repo_include`: extra globs,

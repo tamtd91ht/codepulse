@@ -239,6 +239,32 @@ def carry_severity(session: Session, finding: ReviewFinding) -> list[int]:
     return sorted({int(rid) for rid in result.scalars() if rid is not None})
 
 
+def yield_system_proposal(session: Session, finding_id: int) -> int:
+    """A proposal of the nightly re-scan (docs/specs/36 §4) gives way to what the author does
+    with the finding themselves (their own close request, a dispute): it has no requester to
+    withdraw it, and it holds the finding's one in-flight slot. `cancelled`, not `rejected`:
+    nobody refused it."""
+    from datetime import UTC, datetime
+
+    from app.models import FindingClosure
+
+    result = session.execute(
+        update(FindingClosure)
+        .where(
+            FindingClosure.finding_id == finding_id,
+            FindingClosure.via == "system",
+            FindingClosure.status == "proposed",
+        )
+        .values(
+            status="cancelled",
+            decided_at=datetime.now(UTC),
+            reason="Tác giả đã tự gửi yêu cầu đóng hoặc khiếu nại cho finding này.",
+        )
+        .execution_options(synchronize_session="fetch")
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
 def decided_before(session: Session, review: Review) -> dict[str, tuple[str, str]]:
     """fingerprint -> (status, severity) of the findings already decided wrong / accepted in
     the other reviews of this MR / commit: a new review applies them to what it reports again.

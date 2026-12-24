@@ -19,11 +19,13 @@ from app.presence import SWEEP_S as PRESENCE_SWEEP_S
 from app.presence import sweep_job as presence_sweep_job
 from app.reporting.jobs import send_reports_job
 from app.retention import purge_job
+from app.review.due import remind_job as due_remind_job
 from app.review.llm_recovery import TICK_MIN
 from app.scoring.aggregate import aggregate_job
 from app.telegram.poller import telegram_tick_job
 from app.workers.closure_merge import TICK_MIN as MERGE_TICK_MIN
 from app.workers.closure_merge import watch_merges_job
+from app.workers.finding_rescan import enqueue_rescan_job
 from app.workers.llm_jobs import llm_watch_job
 from app.workers.orphan_jobs import SWEEP_MIN, requeue_orphans_job
 from app.workers.task_automation_jobs import TICK_MIN as TASK_TICK_MIN
@@ -311,6 +313,11 @@ def build_scheduler(
         max_instances=1,
         coalesce=True,
     )
+    # docs/specs/36 §4: open critical/high findings looked at again on the default branch,
+    # at 00:00 every day (user 2026-12-24).
+    scheduler.add_job(enqueue_rescan_job, "cron", hour=0, minute=0, id="finding-rescan", **common)
+    # docs/specs/36 §4: deadlines of open critical/high findings; the day's reminders at 08:00.
+    scheduler.add_job(due_remind_job, "cron", hour=8, minute=0, id="finding-due", **common)
     # docs/specs/20 (9.12): after the upgrade, fill the Insights data of existing repos once.
     scheduler.add_job(
         backfill_once_job,

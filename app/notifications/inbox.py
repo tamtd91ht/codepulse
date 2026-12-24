@@ -51,7 +51,7 @@ CLOSED_AS = {
 # (no column: rows written before the filter existed are grouped too). A busy group, mostly the
 # task updates, then no longer buries the others.
 GROUPS = ("review", "dispute", "task", "auto", "other")
-REVIEW_KINDS = frozenset({"review_done", "review_failed", "finding_closed"})
+REVIEW_KINDS = frozenset({"review_done", "review_failed", "finding_closed", "finding_due"})
 DISPUTE_KINDS = frozenset({"dispute_new", "dispute_decided", "dispute_update"})
 # Reminders, urgent alerts and summaries: sent by a schedule or a rule about one's work as a
 # whole. What happens on a task of one's own (unblocked, an MR to review, a testcase failed)

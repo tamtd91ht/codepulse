@@ -527,6 +527,7 @@ export default function ClosuresPage() {
                               <SubmissionButton closure={c} />
                             </div>
                           )}
+                          {c.via === "system" && <div className="small muted">Hệ thống quét lại định kỳ</div>}
                           {c.via === "mcp" && (
                             <div className="small">
                               <ViaMcpBadge closure={c} />
@@ -717,7 +718,13 @@ function Detail({
               </div>
             )}
             {c.status === "checking" && <div className="muted small">Đang lấy diff và hỏi model, thường dưới 1 phút…</div>}
-            {c.status === "proposed" && (
+            {c.status === "proposed" && c.via === "system" && (
+              <div className="small">
+                Hệ thống quét lại định kỳ: lỗi không còn thấy trên nhánh mặc định. Không ai gửi yêu cầu này; finding chỉ
+                được đóng (“Đã sửa”, giữ mức và điểm) khi bạn xác nhận. Từ chối thì hệ thống không đề xuất lại.
+              </div>
+            )}
+            {c.status === "proposed" && c.via !== "system" && (
               <div className="small">
                 Model thấy phản biện được code hiện tại chứng minh. Finding chỉ được đóng (“Chấp nhận rủi ro”) khi manager
                 hoặc admin xác nhận: hãy mở file bằng chứng trên GitLab và chắc đó là cấu hình đang chạy thật.

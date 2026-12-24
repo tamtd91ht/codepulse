@@ -136,11 +136,42 @@
   dòng) là một vấn đề: giữ finding mạnh hơn (mức, rồi độ tin cậy), ghi tiêu đề finding kia vào mô
   tả ("Cùng vùng dòng, review còn nêu: …"). Finding tính điểm không gộp với ghi chú `info`. Chỉ
   áp cho review mới; review cũ không đổi.
-- 11.10 Quét lại finding critical / high đang mở trên nhánh mặc định: bước không tốn tiền trước
-  (file không còn, đoạn code bị gắn cờ không còn), AI sau, kết quả vào trạng thái `proposed`. Job lúc
-  0h00 mỗi ngày (D6), cũ nhất trước, có trần số finding mỗi lượt và theo ngân sách LLM tháng.
-- 11.11 Critical Board: cột trạng thái (kể cả đang khiếu nại, chờ đóng), hạn theo mức, nhóm theo
-  gốc, tổng theo repo / người, cờ "cần thu hồi secret" lên đầu. Hạn và người nhận theo D1.
+- 11.10 Quét lại finding critical / high đang mở (`app/workers/finding_rescan.py`, migration
+  `c5e7a9b1d3f4`). Job `finding-rescan` lúc 0h00 mỗi ngày (giờ `REPORT_TZ`, D6), chạy trên worker.
+  - Chọn: finding `open`, critical / high, của lượt review hiện hành, chưa có yêu cầu đóng đang
+    chờ, chưa bị người duyệt từ chối một đề xuất của hệ thống; cũ nhất (chưa quét, rồi quét lâu
+    nhất) trước; tối đa `RESCAN_MAX_FINDINGS` (200) mỗi đêm; mỗi finding quét lại sau
+    `RESCAN_EVERY_DAYS` (7) ngày.
+  - Bước không tốn tiền (chỉ GitLab): thay đổi gây ra finding phải đã ở nhánh mặc định (MR đã
+    merge vào nhánh đó, hoặc commit nằm trong lịch sử của nó), không thì bỏ qua. Rồi đọc file của
+    finding trên nhánh mặc định: file không còn → đề xuất; mọi dòng bị gắn cờ (dòng `+` của đoạn
+    trích, bỏ dòng ngắn hơn 8 ký tự) còn nguyên → vẫn còn lỗi, không làm gì; có dòng đã mất → hỏi AI.
+  - Bước AI: tối đa `RESCAN_MAX_AI` (10) finding mỗi đêm (0 = chỉ chạy bước không tốn tiền),
+    không vượt ngân sách LLM tháng, không chạy với repo `allow_external_llm = false` hay file nhạy
+    cảm. Cùng bước kiểm của Yêu cầu đóng (`resolve.check` trên file hiện tại), tiền tính vào ngân sách.
+  - Kết quả "đã sửa" đủ chắc và có bằng chứng trong file → một yêu cầu đóng ở trạng thái
+    `proposed`, `via = system`, không có người gửi. Nó hiện ở "Chờ duyệt"; lead / manager / admin
+    của tác giả **xác nhận** (finding đóng "đã sửa", giữ mức và điểm) hoặc **từ chối** (hệ thống
+    không đề xuất lại). Job không tự đóng finding nào.
+  - Tắt: `RESCAN_ENABLED=false`.
+- 11.11 Critical Board (`GET /findings`, `app/review/due.py`, migration `d6f8b0c2e4a5`; hạn và
+  người nhận theo D1):
+  - Mặc định hiện finding **chưa xong** (`status=unresolved`: đang mở và đang khiếu nại), không
+    chỉ finding `open`. Cột **Trạng thái**: chưa xử lý / đang khiếu nại / đã gửi yêu cầu đóng /
+    chờ hợp nhất / chờ lead xác nhận đóng.
+  - Cột **Hạn**: ngày commit + số ngày theo mức — critical `FINDING_DUE_DAYS_CRITICAL` (7), high
+    `FINDING_DUE_DAYS_HIGH` (30); mỗi dự án đặt riêng được (`business_projects.due_days_critical`
+    / `due_days_high`, qua `PATCH /business-projects/{id}`; chưa có ô nhập trên trang quản trị).
+    Quá hạn hiện "Quá N ngày".
+  - Cờ **Cần thu hồi secret** (finding bảo mật nói về secret / token / mật khẩu / key nằm trong
+    code) xếp đầu bảng; rồi quá hạn lâu nhất; rồi cũ nhất.
+  - "Cùng gốc ×N" khi cùng repo, cùng file, cùng tiêu đề xuất hiện ở nhiều review; tổng theo repo
+    và theo người ở đầu bảng; số quá hạn và số cần thu hồi secret ở tiêu đề.
+  - Nhắc hạn: job `finding-due` 8h00 mỗi ngày (`REPORT_TZ`). Còn `FINDING_DUE_SOON_DAYS` (2) ngày:
+    báo tác giả. Quá hạn: báo người duyệt của tác giả (lead / manager). Quá gấp đôi hạn: báo thêm
+    manager của dự án. Mỗi finding mỗi mức báo một lần; mỗi người nhận **một** thông báo gộp cho
+    mỗi mức ("N finding … quá hạn"), không phải mỗi finding một thông báo. Người phụ trách vẫn là
+    tác giả commit. Tắt: `FINDING_DUE_REMINDERS=false`.
 
 ## 5. Đợt 3 – hoàn thiện (task 11.12)
 

@@ -134,6 +134,39 @@ export function ConfirmSettle({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const needsReason = severity === "critical" && value === "low";
+  // A proposal of the nightly re-scan: the code no longer has the problem. Nothing to choose:
+  // confirmed, the finding is closed as fixed (severity and score stay).
+  if (closure.via === "system")
+    return (
+      <div style={{ display: "grid", gap: 6 }}>
+        <div>
+          <button
+            type="button"
+            className="primary sm"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                await api.post(`/close-requests/${closure.id}/confirm`, {});
+                await onDone("Đã đóng: đã sửa (giữ mức và điểm).");
+              } catch (err) {
+                setError(err instanceof ApiError ? err.message : String(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Xác nhận đã sửa
+          </button>
+        </div>
+        {error && (
+          <span className="error small" role="alert">
+            {error}
+          </span>
+        )}
+      </div>
+    );
   return (
     <form
       style={{ display: "grid", gap: 8, maxWidth: 520 }}
@@ -491,14 +524,21 @@ function ClosureNoteBody({
     return (
       <div className="small" style={{ marginTop: 8, display: "grid", gap: 4 }}>
         <span>
-          <Pill tone="info">Đề xuất chấp nhận rủi ro</Pill>{" "}
-          <span className="muted">
-            Phản biện được code chứng minh
-            {closure.suggested_severity ? ` (AI đề xuất hạ xuống ${closure.suggested_severity})` : ""};{" "}
-            {closure.can_decide
-              ? "hãy mở file bằng chứng trên GitLab, chọn mức mới rồi xác nhận (hoặc từ chối)."
-              : `chờ ${WHO_DECIDES} xác nhận và chọn mức mới.`}
-          </span>
+          <Pill tone="info">{closure.via === "system" ? "Hệ thống đề xuất đóng: đã sửa" : "Đề xuất chấp nhận rủi ro"}</Pill>{" "}
+          {closure.via === "system" ? (
+            <span className="muted">
+              Lượt quét định kỳ thấy lỗi không còn trên nhánh mặc định;{" "}
+              {closure.can_decide ? "hãy mở file trên GitLab rồi xác nhận (hoặc từ chối)." : `chờ ${WHO_DECIDES} xác nhận.`}
+            </span>
+          ) : (
+            <span className="muted">
+              Phản biện được code chứng minh
+              {closure.suggested_severity ? ` (AI đề xuất hạ xuống ${closure.suggested_severity})` : ""};{" "}
+              {closure.can_decide
+                ? "hãy mở file bằng chứng trên GitLab, chọn mức mới rồi xác nhận (hoặc từ chối)."
+                : `chờ ${WHO_DECIDES} xác nhận và chọn mức mới.`}
+            </span>
+          )}
         </span>
         {closure.reason && (
           <span className="muted" style={{ whiteSpace: "pre-line" }}>

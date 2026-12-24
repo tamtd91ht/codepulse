@@ -466,6 +466,10 @@ def update_business_project(
     old_name = bp.name
     bp.name, bp.description = body.name, body.description
     rules_changed = "review_rules" in body.model_fields_set
+    # The dự án's own deadlines for open findings: who sets it up (admin, its Lead / Manager).
+    for field in ("due_days_critical", "due_days_high"):
+        if field in body.model_fields_set:
+            setattr(bp, field, getattr(body, field))
     if rules_changed:
         bp.review_rules = (body.review_rules or "").strip() or None
     try:

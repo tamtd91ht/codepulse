@@ -36,7 +36,12 @@ from app.models import (
 )
 from app.models.review import CLOSURE_OPEN
 from app.notifications import inbox
-from app.review.status import carry_decision, carry_severity, settle_open_requests
+from app.review.status import (
+    carry_decision,
+    carry_severity,
+    settle_open_requests,
+    yield_system_proposal,
+)
 from app.scoring.rescore import rescore_copies, rescore_review
 from app.scoring.verdict import assess
 from app.workers.dispute_jobs import running as ai_running
@@ -214,6 +219,7 @@ def raise_dispute(
         .values(status="cancelled", decided_at=datetime.now(UTC))
         .execution_options(synchronize_session=False)
     )
+    yield_system_proposal(session, finding.id)  # the re-scan's proposal is nobody's request
     # One flow at a time: a request to close it as fixed is waiting or being checked.
     pending_close = select(FindingClosure.id).where(
         FindingClosure.finding_id == finding.id, FindingClosure.status.in_(CLOSURE_OPEN)

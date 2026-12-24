@@ -77,6 +77,18 @@ const STATUS_LABEL: Record<string, string> = {
   false_positive: "Không phải lỗi",
 };
 
+/** Where a finding stands (docs/specs/36 §4): the board says who has the next move. */
+const PROCESS: Record<string, { label: string; tone: "good" | "bad" | "warn" | "info" }> = {
+  open: { label: "Chưa xử lý", tone: "bad" },
+  disputed: { label: "Đang khiếu nại", tone: "info" },
+  close_pending: { label: "Đã gửi yêu cầu đóng", tone: "info" },
+  awaiting_merge: { label: "Chờ hợp nhất", tone: "info" },
+  proposed: { label: "Chờ lead xác nhận đóng", tone: "warn" },
+  fixed: { label: "Đã sửa", tone: "good" },
+  accepted_risk: { label: "Chấp nhận rủi ro", tone: "good" },
+  false_positive: { label: "Không phải lỗi", tone: "good" },
+};
+
 const ALL_TIME: DayRange = { from: "", to: "" };
 
 /** The days a [from, to) pair of instants covers, in the viewer's time zone ("": all time). */
@@ -111,7 +123,8 @@ export default function CriticalBoard() {
       business_project_id: scope.bp,
       project_id: scope.repoId,
       user_id: scope.userId,
-      status: scope.status,
+      // Not in a period's count: everything still to deal with, disputed included.
+      status: scope.status || "unresolved",
       found_from: scope.from,
       found_to: scope.to,
     })}${severities.map((s) => `&severity=${s}`).join("")}`;
@@ -135,7 +148,23 @@ export default function CriticalBoard() {
   const rows = [...(data?.items ?? []), ...(extra?.items ?? [])]
     .filter((f) => !person || String(f.author_user_id) === person)
     .filter((f) => !project || f.project === project)
-    .sort((a, b) => b.age_days - a.age_days);
+    // A leaked secret first, then what is furthest past its deadline, then the oldest.
+    .sort(
+      (a, b) =>
+        Number(!!b.needs_rotation) - Number(!!a.needs_rotation) ||
+        (b.overdue_days ?? 0) - (a.overdue_days ?? 0) ||
+        b.age_days - a.age_days,
+    );
+  const overdue = rows.filter((f) => (f.overdue_days ?? 0) > 0).length;
+  const rotate = rows.filter((f) => f.needs_rotation).length;
+  // The same problem reported by several reviews (file and title): one root, counted once.
+  const rootOf = (f: BoardFinding) => `${f.project}\u0000${f.file_path}\u0000${f.title}`;
+  const roots = new Map<string, number>();
+  for (const f of rows) roots.set(rootOf(f), (roots.get(rootOf(f)) ?? 0) + 1);
+  const tally = (key: (f: BoardFinding) => string | null) =>
+    [...rows.reduce((m, f) => m.set(key(f) ?? "—", (m.get(key(f) ?? "—") ?? 0) + 1), new Map<string, number>())]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6);
   const people = [
     ...new Map([
       // The person a link came for stays selectable even with nothing listed.
@@ -207,7 +236,7 @@ export default function CriticalBoard() {
             ? "Tìm thấy trong kỳ, tính như chỉ số team/thành viên: bỏ finding đã duyệt là không phải lỗi, tính theo team của người viết vào ngày review. Chỉ số được tổng hợp định kỳ, danh sách thì cập nhật ngay nên có thể lệch nếu có thay đổi sau lần tổng hợp gần nhất."
             : found
             ? "Tìm thấy trong kỳ, kể cả đã sửa hoặc khiếu nại sau đó."
-            : "Lâu nhất xếp trước. Bấm vào vấn đề để xem review và trích đoạn code.",
+            : "Cần thu hồi secret xếp đầu, rồi quá hạn lâu nhất. Gồm cả finding đang khiếu nại hoặc chờ đóng. Bấm vào vấn đề để xem review và trích đoạn code.",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -218,6 +247,8 @@ export default function CriticalBoard() {
               {scope?.severity !== "critical" && (
                 <Pill tone={rows.length - critical ? "warn" : "good"}>{rows.length - critical} high</Pill>
               )}
+              {!found && overdue > 0 && <Pill tone="bad">{overdue} quá hạn</Pill>}
+              {!found && rotate > 0 && <Pill tone="bad">{rotate} cần thu hồi secret</Pill>}
             </>
           )
         }
@@ -266,6 +297,22 @@ export default function CriticalBoard() {
           Danh sách chỉ gồm finding bạn được quyền xem; số trên dashboard tính cho mọi người nên có thể lớn hơn.
         </p>
       )}
+      {data && rows.length > 0 && !found && (
+        <p className="muted small" style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+          <span>
+            <strong>Theo repo:</strong>{" "}
+            {tally((f) => f.project)
+              .map(([name, n]) => `${name.split("/").pop()} ${n}`)
+              .join(" · ")}
+          </span>
+          <span>
+            <strong>Theo người:</strong>{" "}
+            {tally((f) => f.author)
+              .map(([name, n]) => `${name} ${n}`)
+              .join(" · ")}
+          </span>
+        </p>
+      )}
       {!data ? (
         <Loading error={error} rows={5} />
       ) : rows.length === 0 ? (
@@ -285,8 +332,10 @@ export default function CriticalBoard() {
                   <th>Vị trí</th>
                   <th>Người</th>
                   <th>Thay đổi</th>
+                  <th>Trạng thái</th>
                   <th title="Thời điểm commit; với MR là lúc mở MR">Ngày commit</th>
                   <th className="num">Tồn tại</th>
+                  <th title="Critical 7 ngày, high 30 ngày kể từ ngày commit (dự án có thể đặt hạn riêng)">Hạn</th>
                 </tr>
               </thead>
               <tbody>
@@ -296,11 +345,21 @@ export default function CriticalBoard() {
                       <SeverityBadge severity={f.severity} />
                     </td>
                     <td style={{ whiteSpace: "normal", minWidth: 240 }}>
-                      <Link href={`/reviews/${f.review_id}`}>{f.title}</Link>
-                      {f.status && f.status !== "open" && (
+                      <Link href={`/reviews/${f.review_id}#finding-${f.id}`}>{f.title}</Link>
+                      {f.needs_rotation && (
                         <>
                           {" "}
-                          <Pill tone={f.status === "fixed" ? "good" : "info"}>{STATUS_LABEL[f.status] ?? f.status}</Pill>
+                          <span title="Secret đã vào repo coi như đã lộ: sửa code chưa đủ, phải thu hồi và cấp lại secret.">
+                            <Pill tone="bad">Cần thu hồi secret</Pill>
+                          </span>
+                        </>
+                      )}
+                      {(roots.get(rootOf(f)) ?? 1) > 1 && (
+                        <>
+                          {" "}
+                          <span className="muted small" title="Cùng file và cùng tiêu đề ở nhiều review: một gốc, sửa một lần.">
+                            cùng gốc ×{roots.get(rootOf(f))}
+                          </span>
                         </>
                       )}
                       {" "}
@@ -313,8 +372,14 @@ export default function CriticalBoard() {
                     </td>
                     <td>{f.author_user_id ? <Link href={`/members/${f.author_user_id}`}>{f.author ?? "—"}</Link> : (f.author ?? "—")}</td>
                     <td>{f.web_url ? <ExternalLink href={f.web_url}>{f.target}</ExternalLink> : f.target}</td>
+                    <td>
+                      <Pill tone={PROCESS[f.process ?? "open"]?.tone ?? "info"}>{PROCESS[f.process ?? "open"]?.label ?? f.process}</Pill>
+                    </td>
                     <td>{date(f.committed_at ?? null)}</td>
-                    <td className={`num${f.age_days >= 14 ? " bad" : ""}`}>{f.age_days} ngày</td>
+                    <td className="num">{f.age_days} ngày</td>
+                    <td className={(f.overdue_days ?? 0) > 0 ? "bad" : undefined} style={{ whiteSpace: "nowrap" }}>
+                      {!f.due_at ? "—" : (f.overdue_days ?? 0) > 0 ? `Quá ${f.overdue_days} ngày` : date(f.due_at)}
+                    </td>
                   </tr>
                 ))}
               </tbody>

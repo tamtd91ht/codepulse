@@ -238,6 +238,22 @@ class Settings(BaseSettings):
     # often a down LLM is probed.
     llm_auto_resume: bool = False
     llm_probe_interval_min: int = Field(default=30, ge=5, le=240)
+
+    # The nightly re-scan of open critical/high findings (docs/specs/36 §4): how many findings
+    # one night looks at (GitLab only, free), how many of those may go to the model (0: the free
+    # step only), and after how many days a finding is looked at again.
+    rescan_enabled: bool = True
+    rescan_max_findings: int = Field(default=200, ge=0, le=5000)
+    rescan_max_ai: int = Field(default=10, ge=0, le=500)
+    rescan_every_days: int = Field(default=7, ge=1, le=90)
+
+    # Deadlines of open findings on the Critical Board (docs/specs/36 §4, user 2026-12-24):
+    # days from the change, per severity (a dự án may set its own), and how many days before
+    # the deadline the author is reminded.
+    finding_due_days_critical: int = Field(default=7, ge=1, le=365)
+    finding_due_days_high: int = Field(default=30, ge=1, le=365)
+    finding_due_soon_days: int = Field(default=2, ge=0, le=30)
+    finding_due_reminders: bool = True
     # Several Claude accounts (app/review/llm_accounts.py): an account that hit its usage limit
     # without saying when it resets is tried again after this many minutes, doubling on every
     # further failure up to 8x; a failed login waits 8x.

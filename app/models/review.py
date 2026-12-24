@@ -168,6 +168,10 @@ class ReviewFinding(TimestampMixin, Base):
     message: Mapped[str | None]
     suggestion: Mapped[str | None]
     code_excerpt: Mapped[str | None]
+    # When the nightly re-scan last looked at it on the default branch (docs/specs/36 §4).
+    rescanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The last reminder about its deadline (app/review/due.py): soon | overdue | escalated.
+    due_notice: Mapped[str | None]
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
     fingerprint: Mapped[str | None]
     # open|fixed|disputed|accepted_risk|false_positive|rejected (refuted by the verification)
@@ -321,7 +325,7 @@ class FindingClosure(TimestampMixin, Base):
         CheckConstraint(
             "closed_as IN ('fixed','accepted_risk','false_positive')", name="closed_as"
         ),
-        CheckConstraint("via IN ('web','mcp')", name="via"),
+        CheckConstraint("via IN ('web','mcp','system')", name="via"),
         Index("ix_finding_closures_created_at", "created_at"),
         # One request in flight per finding: a double click must not pay twice.
         Index(
@@ -374,7 +378,8 @@ class FindingClosure(TimestampMixin, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Where a request came from (docs/specs/26 §8): the dashboard form ("web") or Claude Code
     # through the MCP server ("mcp"); `meta` holds what the MCP client sent with it:
-    # {files_changed, tests, token_id, token_name, client}.
+    # {files_changed, tests, token_id, token_name, client}. "system": a proposal of the nightly
+    # re-scan (app/workers/finding_rescan.py), no requester, for a decider to confirm.
     via: Mapped[str] = mapped_column(server_default="web", default="web")
     meta: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
