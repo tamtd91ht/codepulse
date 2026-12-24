@@ -135,11 +135,24 @@ export default function DisputesPage() {
     }
   }
 
-  async function askAiMany(ids: number[]) {
-    if (!ids.length || !window.confirm(`Nhờ AI phân tích ${ids.length} khiếu nại? Mỗi khiếu nại là một lần gọi model (tốn ngân sách LLM).`)) return;
+  // `again`: how many of them already have an analysis, which the new run replaces.
+  async function askAiMany(ids: number[], again?: number) {
+    const ask =
+      again === undefined
+        ? `Nhờ AI phân tích ${ids.length} khiếu nại? Mỗi khiếu nại là một lần gọi model (tốn ngân sách LLM).`
+        : `Phân tích lại toàn bộ ${ids.length} khiếu nại đang chờ duyệt?\n\n` +
+          `Mỗi khiếu nại là một lần gọi model (tốn ngân sách LLM)` +
+          (again > 0 ? `; ${again} khiếu nại đã có phân tích sẽ bị thay bằng kết quả mới.` : ".");
+    if (!ids.length || !window.confirm(ask)) return;
     setSending(true);
     try {
-      const out = await api.post<{ started: number[]; failed: { id: number; error: string }[] }>("/disputes/ai-check", { ids: ids.slice(0, 100) });
+      const out: { started: number[]; failed: { id: number; error: string }[] } = { started: [], failed: [] };
+      // The endpoint takes 100 at a time.
+      for (let at = 0; at < ids.length; at += 100) {
+        const part = await api.post<typeof out>("/disputes/ai-check", { ids: ids.slice(at, at + 100) });
+        out.started.push(...part.started);
+        out.failed.push(...part.failed);
+      }
       const why = out.failed
         .slice(0, 5)
         .map((x) => `#${x.id}: ${x.error}`)
@@ -177,6 +190,7 @@ export default function DisputesPage() {
   const chosen = pickable.filter((d) => picked.has(d.id));
   const forAi = chosen.filter((d) => d.can_ai_check);
   const forDecision = chosen.filter((d) => d.can_decide);
+  const allAi = status === "pending" ? rows.filter((d) => d.can_ai_check) : [];
   const counts = data && status === "all" ? tally(rows) : null;
   const title = mine ? "Khiếu nại của tôi" : isLead ? "Duyệt khiếu nại" : "Khiếu nại trong dự án";
 
@@ -237,6 +251,24 @@ export default function DisputesPage() {
         </Card>
       ) : (
         <Card flush>
+          {allAi.length > 0 && chosen.length === 0 && (
+            <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px" }}>
+              <button
+                className="sm"
+                disabled={sending}
+                onClick={() =>
+                  askAiMany(
+                    allAi.map((d) => d.id),
+                    allAi.filter((d) => d.ai_status === "done").length,
+                  )
+                }
+                title="AI mở mã nguồn của repo để kiểm lại từng khiếu nại đang chờ duyệt; mỗi khiếu nại một lần gọi model."
+              >
+                {sending ? "Đang gửi…" : `Phân tích lại toàn bộ (${allAi.length})`}
+              </button>
+              <span className="muted small">Chạy AI cho mọi khiếu nại đang chờ duyệt trong danh sách; sẽ hỏi lại trước khi chạy.</span>
+            </div>
+          )}
           {chosen.length > 0 && (
             <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px" }} role="status">
               <span>

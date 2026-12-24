@@ -236,6 +236,11 @@
   trong 30 ngày (mọi repo); form Yêu cầu review nhân với số commit đang chọn. Là con số định
   hướng: chi phí thật theo kích thước từng thay đổi.
 
+- **Phân tích lại toàn bộ** (user 2026-12-24): trang Duyệt khiếu nại, khi chưa chọn dòng nào, có nút
+  "Phân tích lại toàn bộ (N)" cho mọi khiếu nại đang chờ duyệt mà người xem được nhờ AI; hỏi xác
+  nhận (số khiếu nại, tốn ngân sách LLM, bao nhiêu phân tích cũ bị thay) rồi gọi
+  `POST /disputes/ai-check` theo lô 100. Không thêm API.
+
 ## 6. [DECISION]
 
 Đã chốt 2026-12-24:

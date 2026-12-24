@@ -415,4 +415,4 @@
   Sau review: quy tắc 11.7 không hạ dưới medium, mẫu đường dẫn quá rộng bị từ chối, đổi quy tắc ghi audit; sổ không che secret, không che finding nặng hơn mức đã chấp nhận. Còn: chưa có màn hình soạn quy tắc mức độ (chỉ API).
 - 2026-12-24 11.12 Hoàn thiện (36 §5): duyệt nhiều khiếu nại một lượt (`POST /disputes/decide`), nhãn "Do người gửi cung cấp" cho bằng chứng MCP, nhãn "Tạm tính" cạnh điểm review còn finding chờ quyết định, ước tính chi phí ở form Yêu cầu review. Trần điểm giữ nguyên (D4). Còn: yêu cầu đóng chưa quyết theo lô; chưa chạy thử 11.2/11.3 với model thật.
 - 2026-12-24 Phase 11, phần còn lại (36 §5): quyết theo lô cho yêu cầu đóng (`POST /close-requests/decide`); finding bị hạ từ critical/high vẫn gửi được yêu cầu đóng; trang quản trị dự án có ô hạn xử lý và soạn quy tắc mức độ; đề xuất quét bị từ chối áp cho mọi bản sao của finding. Còn: chưa chạy thử 11.2/11.3 với model thật; job quét 0h00 đang tắt mặc định.
-
+- 2026-12-24 Duyệt khiếu nại: nút "Phân tích lại toàn bộ" (36 §5) có hỏi xác nhận, dùng `POST /disputes/ai-check` theo lô 100; chỉ đổi giao diện.
