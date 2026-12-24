@@ -142,6 +142,21 @@ export function BasisCard({
             {basis.loc_limit.max.toLocaleString("vi-VN")}.
           </Alert>
         )}
+        {(basis.severity_enforced?.length ?? 0) > 0 && (
+          <div>
+            <h4>Quy tắc mức độ đã áp ({basis.severity_enforced!.length})</h4>
+            <ul className="small">
+              {basis.severity_enforced!.map((r, i) => (
+                <li key={i}>
+                  <code>{r.rule}</code>: {r.title}{" "}
+                  <span className="muted">
+                    ({r.file_path}:{r.line_start}) hạ từ {r.from} xuống {r.to}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {basis.knowledge && (
           <KnowledgeSection knowledge={basis.knowledge} applied={basis.applied_rules ?? []} projectId={projectId} />
         )}

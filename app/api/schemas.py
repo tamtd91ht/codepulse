@@ -21,6 +21,7 @@ from pydantic import (
 
 from app.avatars import avatar_url
 from app.models.source import ALL_BRANCHES
+from app.review.severity_rules import MAX_RULES, PathRule
 
 # Git ref characters GitLab accepts in practice; no spaces, no "..", no leading "-".
 BRANCH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./+@-]{0,254}")
@@ -145,6 +146,9 @@ class BusinessProjectIn(BaseModel):
     # null when present = back to the settings' default.
     due_days_critical: int | None = Field(default=None, ge=1, le=365)
     due_days_high: int | None = Field(default=None, ge=1, le=365)
+    # The dự án's severity rules enforced in code (app/review/severity_rules.py). Omitted =
+    # keep; null or [] when present = none.
+    severity_rules: list[PathRule] | None = Field(default=None, max_length=MAX_RULES)
 
 
 class BusinessProjectOut(ORM):
@@ -154,6 +158,7 @@ class BusinessProjectOut(ORM):
     review_rules: str | None = None
     due_days_critical: int | None = None
     due_days_high: int | None = None
+    severity_rules: list[dict[str, Any]] | None = None
     repos: int = 0  # tracked repos assigned to it
     grants: int = 0  # people granted it (docs/specs/09 "Phân quyền theo dự án")
     # Optional shared .claude repo (see app/review/claude_repo.py).

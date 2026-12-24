@@ -86,6 +86,7 @@ from app.review.resolve import check, close_finding, current_files, recent_open,
 from app.review.rubric import RUBRIC_LENS, RUBRIC_VERSION
 from app.review.rules import collect_rules, rule_files
 from app.review.schema import AgentFinding, Intent, LLMFinding
+from app.review.severity_rules import enforce, project_rules
 from app.review.signals import detect_signals
 from app.review.status import decided_before, mark_fixed_findings, supersede_mr_reviews
 from app.review.testing_hint import testing_hint
@@ -1029,6 +1030,12 @@ class ReviewService:
             outcome = self._passes(review, project, target, prepared, sha, None, False)
         if outcome.failed is not None:
             return self._fail(review, outcome.failed)
+        # docs/specs/36 §4: severity rules applied by code to what the model returned.
+        bp = self._business(project)
+        enforced = enforce(outcome.findings, project_rules(bp.severity_rules if bp else None))
+        outcome.findings = enforced.findings
+        if enforced.applied and review.basis is not None:
+            review.basis["severity_enforced"] = enforced.applied[:50]
         return self._store(review, prepared, outcome)
 
     def _static_pass(

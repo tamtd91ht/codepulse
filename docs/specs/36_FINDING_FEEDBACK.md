@@ -125,8 +125,21 @@
 
 ## 4. Đợt 2 – giảm finding sai mức, dọn bảng (task 11.7–11.11)
 
-- 11.7 Quy tắc mức độ: lead thêm / sửa tay; sau khi model trả kết quả, code ép `lower_to` /
-  `raise_to` theo `when` và ghi quy tắc đã áp vào finding. Ngưỡng bộ đầu: **[DECISION]** D3.
+- 11.7 Quy tắc mức độ do code ép (`app/review/severity_rules.py`, migration `e7a9c1d3f5b6`; D3:
+  bộ đầu theo đường dẫn, chỉ hạ không nâng). Sau khi model trả kết quả, mỗi finding đang mở được
+  đối chiếu với quy tắc; quy tắc đầu tiên khớp và làm hạ mức thì áp, ghi vào mô tả finding ("Quy
+  tắc mức độ «id»: lý do — hạ từ X xuống Y") và vào căn cứ review (`basis.severity_enforced`).
+  - Quy tắc: `id`, `paths` (glob trên đường dẫn file, không phân biệt hoa thường), `categories`
+    (tuỳ chọn), `lower_to`, `reason`.
+  - Quy tắc của dự án (`business_projects.severity_rules`, tối đa 50) xét trước, lead / manager
+    đặt qua `PATCH /business-projects/{id}`; chưa có màn hình soạn trên trang quản trị.
+  - Quy tắc có sẵn `non-production-code`: file test, mock, fixture, ví dụ, tài liệu (`docs/`,
+    `*.md`), cấu hình chỉ dùng cho dev (`.env.dev*`, `.env.local*`, `.env.example`,
+    `application-dev.*`, `docker-compose.dev*`) → tối đa medium.
+  - Finding về secret nằm trong code **không** bị quy tắc có sẵn hạ (token trong file test vẫn
+    là token đã lộ); quy tắc của dự án chỉ hạ được loại này khi ghi rõ `categories: [security]`.
+  - Quy tắc mức độ trong tiền đề review (AI biên dịch từ `.claude`) vẫn chỉ là chữ trong prompt.
+  - Chỉ áp cho review mới.
 - 11.8 Sổ rủi ro đã chấp nhận (phạm vi repo / đường dẫn / quy tắc, điều kiện thoát, ngày xem lại),
   nạp vào căn cứ review; finding khớp sổ thành ghi chú, không chấm điểm; đóng nhờ phản biện tự thêm
   mục. Ai được thêm: **[DECISION]** D3.
@@ -188,11 +201,6 @@ chờ đóng, ước tính chi phí ở form Yêu cầu review.
 | D2 | Bước kiểm đọc được những repo nào | Mọi repo cùng dự án (trừ repo cấm LLM ngoài hoặc trong `REVIEW_EXCLUDE_PROJECTS`). |
 | D6 | Chạy lại hàng tồn và quét định kỳ | Chạy lại hàng tồn do người dùng tự bấm; thêm một job quét finding critical / high đang mở lúc 0h00 mỗi ngày. |
 | D7 | Commit sửa chưa vào nhánh mặc định | Chờ hợp nhất: trạng thái "chờ hợp nhất", ngoài hàng chờ của lead; khi commit vào nhánh mặc định thì tự kiểm lại trên code hiện tại rồi mới đóng (thay quyết định 2026-12-18). |
-
-Còn chờ:
-
-| # | Câu hỏi |
-|---|---|
-| D3 | Ngưỡng bộ quy tắc mức độ đầu tiên; ai được thêm vào sổ rủi ro, chu kỳ xem lại. |
-| D4 | Trần điểm: thêm ngưỡng độ tin cậy hay giữ nguyên. |
-| D5 | Đẩy thẳng nhánh mặc định: gom review theo lần đẩy hay giữ từng commit. |
+| D3 | Bộ quy tắc mức độ đầu tiên; sổ rủi ro | Quy tắc theo đường dẫn (code không chạy ở production → tối đa medium), chỉ hạ không nâng. Sổ rủi ro: lead / manager của dự án (và admin) thêm được, xem lại sau 90 ngày. |
+| D4 | Trần điểm | Giữ nguyên công thức; chỉ thêm điểm tạm tính để hiển thị. |
+| D5 | Đẩy thẳng nhánh mặc định | Giữ mỗi commit một review. |

@@ -160,7 +160,7 @@
 - [x] 11.5 Mã lý do không đạt của yêu cầu đóng (36 §3)
 - [x] 11.5a Commit sửa chưa vào nhánh mặc định: chờ hợp nhất rồi tự kiểm lại (36 §3, D7)
 - [x] 11.6 Nút chạy lại hàng tồn, người dùng tự bấm (36 §3, D6)
-- [ ] 11.7 Quy tắc mức độ thêm tay và được code ép (36 §4) – ngưỡng: `[DECISION]` D3
+- [x] 11.7 Quy tắc mức độ thêm tay và được code ép (36 §4) – ngưỡng: `[DECISION]` D3
 - [ ] 11.8 Sổ rủi ro đã chấp nhận (36 §4) – `[DECISION]` D3
 - [x] 11.9 Gộp finding trùng vùng dòng trong một review (36 §4)
 - [x] 11.10 Quét lại finding critical / high đang mở (36 §4), job 0h00 mỗi ngày (D6)

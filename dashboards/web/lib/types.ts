@@ -374,6 +374,8 @@ export interface BasisRule {
 
 /** What a review was checked against: names and fingerprints only. */
 export interface ReviewBasis {
+  /** Severity rules the code applied after the model answered (docs/specs/36 §4). */
+  severity_enforced?: { rule: string; file_path: string; line_start: number; title: string; from: string; to: string }[];
   /** .claude excerpts put in the prompt when there is no Tiền đề (app/review/service.py _guidance). */
   fast_guidance?: { path: string; source?: string; kind?: string }[];
   rubric?: { version: string; lens: string[] };

@@ -470,6 +470,8 @@ def update_business_project(
     for field in ("due_days_critical", "due_days_high"):
         if field in body.model_fields_set:
             setattr(bp, field, getattr(body, field))
+    if "severity_rules" in body.model_fields_set:
+        bp.severity_rules = [r.model_dump() for r in body.severity_rules or []] or None
     if rules_changed:
         bp.review_rules = (body.review_rules or "").strip() or None
     try:

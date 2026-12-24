@@ -36,6 +36,9 @@ class BusinessProject(TimestampMixin, Base):
     # None: the settings' defaults.
     due_days_critical: Mapped[int | None]
     due_days_high: Mapped[int | None]
+    # The dự án's own severity rules, enforced in code after the model answers
+    # (app/review/severity_rules.py): a list of {id, paths, categories, lower_to, reason}.
+    severity_rules: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     # Optional shared .claude repo (skills, agents, rules, CLAUDE.md for every repo of the dự án;
     # outside the spec, requested by the user, see PROGRESS.md). Read by the deep review at
     # `claude_repo_ref` (NULL = its default branch). `claude_repo_include`: extra globs,

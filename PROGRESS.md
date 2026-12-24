@@ -409,4 +409,6 @@
 - 2026-12-24 11.10 Job `finding-rescan` lúc 0h00 mỗi ngày (36 §4, migration `c5e7a9b1d3f4`): finding critical / high đang mở được đối chiếu với nhánh mặc định, bước GitLab không tốn tiền trước, AI sau (tối đa 10 finding mỗi đêm, trong ngân sách tháng). Kết quả là đề xuất "đã sửa" chờ lead xác nhận; job không tự đóng.
 - 2026-12-24 11.11 Critical Board (36 §4, migration `d6f8b0c2e4a5`): cột trạng thái (gồm đang khiếu nại, chờ đóng), hạn 7 / 30 ngày theo mức, cờ "cần thu hồi secret" lên đầu, "cùng gốc ×N", tổng theo repo / người; job `finding-due` 8h00 nhắc tác giả trước hạn 2 ngày, báo lead khi quá hạn, báo manager dự án khi quá gấp đôi.
   Còn lại: hạn riêng theo dự án mới đặt được qua API, chưa có ô nhập trên trang quản trị.
+- 2026-12-24 11.7 Quy tắc mức độ do code ép (36 §4, migration `e7a9c1d3f5b6`): finding ở code không chạy production (test, mock, ví dụ, tài liệu, cấu hình dev) tối đa medium; dự án có bộ quy tắc riêng (qua API). Quy tắc áp được ghi vào finding và căn cứ review. Finding về secret trong code không bị hạ.
+  Quyết định (D3, D4, D5): chỉ hạ không nâng; giữ trần điểm; giữ mỗi commit một review.
 
