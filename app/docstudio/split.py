@@ -11,8 +11,9 @@ MIN_INTRO = 200  # what stands before the first heading is a part of its own fro
 
 _MARKDOWN = re.compile(r"^(#{1,4})\s+(\S.*)$")
 # "1. Tên", "2) Tên", "I. Tên", "Chương 3: Tên", "Phần 2 - Tên": the first level only.
+# Roman numerals in capitals only ("i. ...", "c) ..." are the items of a list), and no indent.
 _NUMBERED = re.compile(
-    r"^(?:(?:chương|phần|mục)\s+)?(?:\d{1,2}|[IVXLC]{1,6})[.):\-]\s+(\S.{0,150})$", re.IGNORECASE
+    r"^(?:(?i:chương|phần|mục)\s+)?(?:\d{1,2}|[IVXLC]{1,6})[.):\-]\s+(\S.{0,150})$"
 )
 
 
@@ -27,11 +28,19 @@ def _marks(lines: list[str]) -> list[tuple[int, str]]:
     """The lines that start a part: the highest markdown level used twice or more, else the
     numbered lines of the first level."""
     found: dict[int, list[tuple[int, str]]] = {}
-    fenced = False
+    code: set[int] = set()  # the lines inside a fenced block: never a heading
+    fence = ""
     for n, line in enumerate(lines):
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-        match = None if fenced else _MARKDOWN.match(line)
+        start = line.lstrip()[:3]
+        if fence:
+            code.add(n)
+            if start == fence:
+                fence = ""
+        elif start in ("```", "~~~"):
+            fence = start
+            code.add(n)
+    for n, line in enumerate(lines):
+        match = None if n in code else _MARKDOWN.match(line)
         if match:
             found.setdefault(len(match.group(1)), []).append((n, match.group(2).strip(" #")))
     for level in sorted(found):
@@ -39,7 +48,7 @@ def _marks(lines: list[str]) -> list[tuple[int, str]]:
             return found[level]
     numbered = []
     for n, line in enumerate(lines):
-        match = _NUMBERED.match(line.strip())
+        match = None if n in code or line[:1].isspace() else _NUMBERED.match(line.rstrip())
         # A heading stands alone: a numbered sentence of a list ends with its full stop.
         if match and not line.rstrip().endswith((".", ";", ",")):
             numbered.append((n, match.group(1).strip()))

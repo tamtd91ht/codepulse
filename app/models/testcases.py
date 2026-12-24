@@ -41,7 +41,8 @@ PRIORITIES = ("critical", "high", "medium", "low")
 CASE_KINDS = ("manual", "automated")
 CASE_STATUSES = ("draft", "review", "approved", "obsolete")  # §15 G7 adds "review"
 CASE_SOURCES = ("manual", "import", "ai")
-REVISION_VIA = ("editor", "import", "ai", "restore", "bulk")
+# "sync": DocStudio writing an approved set over the cases it made (docs/specs/35 §12.7).
+REVISION_VIA = ("editor", "import", "ai", "restore", "bulk", "sync")
 TEMPLATES = ("text", "steps", "bdd", "exploratory")  # §15.12 G8 adds bdd, exploratory
 # TestRail's case types (docs/specs/30 §13.3).
 CASE_TYPES = (

@@ -212,6 +212,7 @@ class BizDoc(TimestampMixin, Base):
     __tablename__ = "biz_docs"
     __table_args__ = (
         CheckConstraint("kind IN ('brd','srs','testcases','automation','acceptance')", name="kind"),
+        CheckConstraint("case_form IS NULL OR case_form IN ('text','steps')", name="case_form"),
         CheckConstraint(
             "status IN ('queued','writing','running','draft','review','returned','approved',"
             "'failed','discarded')",

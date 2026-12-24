@@ -438,3 +438,18 @@ Yêu cầu của người dùng 24/12/2026; thay câu "mục đã vào kho luôn
 - **Biên bản nghiệm thu (§12.8)**: kết quả của một ca là của **lần chạy gần nhất** tính trên mọi dòng tham số của ca (một
   dòng Fail là Fail); mỗi ca chỉ tính một lần, ở chức năng của quy tắc đầu tiên nó bám; ngày lập theo `REPORT_TZ`.
 
+### 12.11 Sửa các lỗi nhỏ sau review (24/12/2026)
+
+- **Chia nhỏ (§12.6)**: số La Mã chỉ nhận chữ hoa và dòng không thụt lề ("a) …", "i. …" là mục của danh sách); dòng trong
+  khối mã (``` hoặc ~~~) không là tiêu đề. `GET /parts` trả `version_id`, `POST /split` gửi lại: nguồn có bản mới từ lúc
+  xem → 409. Các phần tính vào hạn mức thêm nguồn như mọi cách thêm khác. Không nêu module thì bản gốc về module của
+  chức năng đầu tiên nhận một phần. Nguồn **đã vào kho** vẫn chia được (như khi chuyển chỗ): giao diện cảnh báo nội
+  dung có thể vào kho hai lần và chỉ chỗ xoá mục cũ.
+- **Đồng bộ lại (§12.7)**: thay đổi do đồng bộ ghi vào lịch sử ca là `via = sync` (migration mở rộng CHECK), nên nhập lại
+  từ file hay BDD cũng được nhận là sửa tay. Ca đã chuyển sang bộ Testcase khác: không tạo lại, nêu trong `conflicts`.
+  Dạng Text mà các bước dài quá giới hạn một ô của Testcase → 422 (không cắt âm thầm); đổi dạng thì ô của dạng kia được
+  xoá trống. *Tạo bản nháp mới* của một bộ đã sang Testcase giữ liên kết: duyệt xong thì đồng bộ lại lên chính các ca đó.
+- **Sửa bộ test case**: ca gửi lên không có số nhận số kế tiếp chưa dùng; hai ca trùng số → 422.
+- **Biên bản nghiệm thu (§12.8)**: xét tới 500 tài liệu đã duyệt (trước là 100).
+- `biz_docs.case_form` có CHECK `text | steps`.
+

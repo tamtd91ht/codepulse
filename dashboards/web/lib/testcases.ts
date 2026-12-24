@@ -336,7 +336,7 @@ export interface Person {
 
 export interface Revision {
   number: number;
-  via: "editor" | "import" | "ai" | "restore" | "bulk" | (string & {});
+  via: "editor" | "import" | "ai" | "restore" | "bulk" | "sync" | (string & {});
   changed_by: Person | null;
   changed_at: string | null;
   snapshot: Record<string, unknown>;

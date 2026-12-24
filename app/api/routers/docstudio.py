@@ -370,7 +370,7 @@ class SyncCasesIn(BaseModel):
 def _hand_changed(session: Session, rows: list[TestCase]) -> set[int]:
     """The cases whose content a person changed since this screen last wrote them. A revision
     keeps the case as it was before a change, and this screen's changes are recorded as
-    "import": the first other revision after the last of those holds what this screen left, so
+    "sync": the first other revision after the last of those holds what this screen left, so
     a case is hand-changed when that differs from the case now. A change of status alone (an
     approval) is not one."""
     kept: dict[int, list[tuple[int, str, dict[str, Any]]]] = {}
@@ -397,8 +397,8 @@ def _hand_changed(session: Session, rows: list[TestCase]) -> set[int]:
     out: set[int] = set()
     for row in rows:
         revisions = kept.get(row.id) or []
-        last = max((n for n, via, _ in revisions if via == "import"), default=-1)
-        left = next((s for n, via, s in revisions if n > last and via != "import"), None)
+        last = max((n for n, via, _ in revisions if via == "sync"), default=-1)
+        left = next((s for n, via, s in revisions if n > last and via != "sync"), None)
         if left is not None and content(left) != content(tc.snapshot(row)):
             out.add(row.id)
     return out
@@ -2111,7 +2111,7 @@ def _acceptance_doc(
                 BizDoc.kind.in_(("brd", "srs", "testcases")),
             )
             .order_by(BizDoc.id.desc())
-            .limit(LIST_LIMIT)
+            .limit(500)
         )
         if covers(d)
     ]
@@ -2437,10 +2437,22 @@ def edit_doc(
         current = kb.by_key(kb.current_items(session, doc.business_project_id))
         valid = set(current)  # a case may only point at what the knowledge holds now
         cases = []
+        # A case keeps its number (it is the case's code in Testcase); one sent without a
+        # number takes the next one never used, and no two share one.
+        given_ids = [r.get("id") for r in body.cases if isinstance(r, dict)]
+        used = {int(i) for i in given_ids if isinstance(i, int)}
+        used |= {int(c["id"]) for c in (doc.result or {}).get("cases") or [] if "id" in c}
+        taken: set[int] = set()
         for n, raw in enumerate(body.cases, start=1):
+            if isinstance(raw, dict) and not isinstance(raw.get("id"), int):
+                raw = {**raw, "id": max(used, default=0) + 1}
+                used.add(raw["id"])
             case = ai.clean_case(raw, valid, n)
             if case is None:
                 raise HTTPException(422, f"ca {n}: cần tiêu đề và ít nhất một Rx/AC hợp lệ")
+            if case["id"] in taken:
+                raise HTTPException(422, f"ca {n}: số {case['id']} đã dùng cho một ca khác")
+            taken.add(case["id"])
             cases.append(case)
         if not cases:
             raise HTTPException(422, "bộ test case cần ít nhất một ca")
@@ -2627,6 +2639,9 @@ def clone_doc(
         status="draft",
         by_ai=old.by_ai,
         case_form=old.case_form,
+        # §12.10: approved in its turn, it goes over the cases the old one made.
+        suite_id=old.suite_id,
+        case_ids=list(old.case_ids or []),
         scope=list(old.scope or []),
         parent_id=old.parent_id,
         instruction=old.instruction,
@@ -2844,11 +2859,20 @@ def _case_fields(doc: BizDoc, case: dict[str, Any], codes: dict[str, str]) -> di
         out["expected"] = "\n".join(
             f"{i}. {s.get('expected')}" for i, s in enumerate(steps, 1) if s.get("expected")
         )
+        out["steps_list"] = []
+        if max(len(out["steps"]), len(out["expected"])) > tc.TEXT_MAX:
+            # Testcase would cut the text without a word: the last steps would be lost.
+            raise HTTPException(
+                422,
+                f"ca “{case['title'][:80]}”: các bước dài quá {tc.TEXT_MAX} ký tự ở dạng Text; "
+                "rút gọn ca hoặc tạo bộ ở dạng Steps",
+            )
     else:
         out["template"] = "steps"
         out["steps_list"] = [
             {"content": s.get("action") or "", "expected": s.get("expected") or ""} for s in steps
         ]
+        out["steps"] = out["expected"] = None
     return out
 
 
@@ -2876,12 +2900,10 @@ def sync_testcases(
         raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này (tests.edit)")
     suite = tc.suite_for(session, principal, doc.suite_id, edit=True)
     rows = list(
-        session.scalars(
-            select(TestCase)
-            .where(TestCase.id.in_(doc.case_ids), TestCase.suite_id == suite.id)
-            .with_for_update()
-        )
+        session.scalars(select(TestCase).where(TestCase.id.in_(doc.case_ids)).with_for_update())
     )
+    away = {row.code: row for row in rows if row.code and row.suite_id != suite.id}
+    rows = [row for row in rows if row.suite_id == suite.id]
     by_code = {row.code: row for row in rows if row.code}
     by_hand = _hand_changed(session, rows)
     wanted = [f"TC-{c.get('id')}" for c in (doc.result or {}).get("cases") or []]
@@ -2891,7 +2913,7 @@ def sync_testcases(
     codes = _codes(session, bp, dict(doc.refs or {}))
     names = kb.by_key(kb.current_items(session, bp))
     position = tc.next_position(session, suite.id)
-    ids = list(doc.case_ids)
+    ids = [row.id for row in rows] + [row.id for row in away.values()]
     updated = added = same = 0
     conflicts: list[str] = []
     seen: set[str] = set()
@@ -2901,6 +2923,10 @@ def sync_testcases(
             seen.add(code)
             fields = _case_fields(doc, case, codes)
             row = by_code.get(code)
+            if row is None and code in away:
+                moved = away[code]
+                conflicts.append(f"{code} · {moved.title} (đã chuyển sang bộ Testcase khác)"[:160])
+                continue
             if row is None:
                 if tc.code_taken(session, suite.id, code, None):
                     raise HTTPException(
@@ -2926,7 +2952,7 @@ def sync_testcases(
                 row,
                 tc.clean(fields, partial=True, current=row),
                 user_id=principal.user_id,
-                via="import",
+                via="sync",
             ):
                 updated += 1
             else:

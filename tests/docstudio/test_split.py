@@ -23,3 +23,24 @@ def test_nothing_to_cut_by() -> None:
     assert split.parts("một đoạn văn\nkhông có tiêu đề") == []
     assert split.parts("# Chỉ một tiêu đề\nnội dung") == []
     assert split.parts("```\n# a\n# b\n```\n") == []  # inside code, a comment
+
+
+def test_list_items_and_fenced_lines_are_not_headings() -> None:
+    text = "\n".join(
+        [
+            "I. Đăng nhập",
+            "a) nhập email",
+            "i. bấm nút",
+            "  1. Mở trang",
+            "~~~",
+            "II. trong khối mã",
+            "~~~",
+            "II. Quên mật khẩu",
+            "c) nhập email",
+        ]
+    )
+    assert [p.heading for p in split.parts(text)] == ["Đăng nhập", "Quên mật khẩu"]
+    assert [p.heading for p in split.parts("chương 1: Mở đầu\nx\nCHƯƠNG 2: Kết\ny")] == [
+        "Mở đầu",
+        "Kết",
+    ]

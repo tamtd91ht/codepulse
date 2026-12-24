@@ -136,6 +136,7 @@ const VIA_LABEL: Record<string, string> = {
   ai: "AI",
   restore: "Khôi phục",
   bulk: "Sửa hàng loạt",
+  sync: "Đồng bộ từ DocStudio",
   approve: "Duyệt",
   reject: "Từ chối",
   submit: "Gửi duyệt",

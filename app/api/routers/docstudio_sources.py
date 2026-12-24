@@ -188,6 +188,7 @@ class PartOut(BaseModel):
 
 
 class PartsOut(BaseModel):
+    version_id: int  # the content these parts are of: sent back with the split
     parts: list[PartOut]
     module_id: int | None  # where the source is now, when that is a module or a function of one
 
@@ -205,6 +206,8 @@ class SplitIn(BaseModel):
 
     module_id: int | None = None
     module: str | None = Field(default=None, max_length=kb.TITLE_MAX)
+    # The content the parts were shown of; refused when the source has a newer one since.
+    version_id: int | None = None
     parts: list[PartTo] = Field(min_length=1, max_length=split.MAX_PARTS + 1)
 
 
@@ -1032,7 +1035,7 @@ def _splittable(session: Session, row: BizSource) -> tuple[library.Entry, list[s
 def source_parts(source_id: int, principal: CurrentPrincipal, session: SessionDep) -> PartsOut:
     """§12.6: the parts a document's own headings cut it into. No model is asked."""
     row = _source(session, principal, source_id, need="docstudio.source_edit")
-    _, found = _splittable(session, row)
+    shown, found = _splittable(session, row)
     nodes = library.nodes(session, row.business_project_id)
     here = next((n for n in nodes if n.id == row.node_id), None)
     module_id = (here.parent_id or here.id) if here else None
@@ -1042,6 +1045,7 @@ def source_parts(source_id: int, principal: CurrentPrincipal, session: SessionDe
         if node.kind == "function":
             by_name.setdefault(kb.slug(node.name), node.id)
     return PartsOut(
+        version_id=shown.version.id,
         module_id=module_id,
         parts=[
             PartOut(
@@ -1068,6 +1072,9 @@ def split_source(
         raise ds.denied("docstudio.source_add")
     ds.lock(session, bp)
     entry, found = _splittable(session, row)
+    if body.version_id is not None and body.version_id != entry.version.id:
+        raise HTTPException(409, "nguồn vừa có bản mới: mở lại để xem các phần của bản đó")
+    _reads(session, principal, bp)  # the parts are content kept again: the same limits
     if len({p.n for p in body.parts}) != len(body.parts) or any(
         p.n > len(found) for p in body.parts
     ):
@@ -1127,6 +1134,11 @@ def split_source(
     except library.Refused as exc:
         raise _refused(exc) from None
     # The whole: at the module, to be looked up; this content of it is not pushed again.
+    if module is None:
+        # No module named: that of the first function a part went to.
+        first = next((session.get(BizNode, s.node_id) for s in made if s.node_id), None)
+        if first is not None:
+            module = session.get(BizNode, first.parent_id) if first.parent_id else first
     if module is not None:
         row.place, row.node_id = "node", module.id
     row.suggestion = None

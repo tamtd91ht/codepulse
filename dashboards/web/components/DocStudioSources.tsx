@@ -1014,7 +1014,7 @@ function SplitSource({
   onClose: () => void;
   onDone: (made: number) => void;
 }) {
-  const found = useApi<{ parts: SourcePart[]; module_id: number | null }>(`/docstudio/sources/${source.id}/parts`);
+  const found = useApi<{ version_id: number; parts: SourcePart[]; module_id: number | null }>(`/docstudio/sources/${source.id}/parts`);
   const modules = nodes.filter((n) => n.parent_id === null);
   const canAdd = studioHolds(project, "docstudio.node_add");
   // "" until the parts arrive; "new" = a module named here.
@@ -1042,6 +1042,7 @@ function SplitSource({
     try {
       const made = await api.post<StudioSource[]>(`/docstudio/sources/${source.id}/split`, {
         ...(module === "new" ? { module: moduleName.trim() } : module ? { module_id: Number(module) } : {}),
+        version_id: found.data?.version_id,
         parts: kept.map((p) => {
           const v = to[p.n];
           return v === "common" ? { n: p.n, place: "common" } : v === "new" ? { n: p.n, place: "new", name: p.heading } : { n: p.n, place: "node", node_id: Number(v) };
@@ -1073,6 +1074,11 @@ function SplitSource({
       }
     >
       <div className="stack">
+        {source.status === "in_kb" && (
+          <Alert tone="warning">
+            Nguồn này đã vào kho. Các phần sau khi chia sẽ chờ đưa vào kho lại, nên cùng nội dung có thể vào kho hai lần: xoá các mục cũ của nó ở “Đã có trong kho” trước khi đưa các phần vào.
+          </Alert>
+        )}
         <Message text={message} onClose={() => setMessage(null)} />
         <p className="small muted">
           <strong>{source.name}</strong> được tách theo các tiêu đề của chính nó (không dùng AI). Mỗi phần giữ lại trở thành một nguồn riêng gắn vào chức năng bạn chọn; tài liệu gốc được giữ ở module để tra cứu và không vào kho lần nữa.
