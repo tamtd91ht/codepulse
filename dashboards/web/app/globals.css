@@ -24348,3 +24348,24 @@ button.lib-add {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* DocStudio › Import (docs/specs/35 §12.2): the tree is searched and folded, a source's type
+   is a card. */
+.studio-node-search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.studio-nodes li.studio-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.studio-row > .studio-node {
+  flex: 1 1 auto;
+}
+.studio-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+

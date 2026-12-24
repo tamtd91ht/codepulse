@@ -639,6 +639,46 @@ function ImportsTab({
   onSourceClosed: () => void;
 }) {
   const list = useApi<ImportBrief[]>(`/docstudio/${project.id}/imports`, { refreshInterval: pollImports });
+  // The tree the library above shows (one request for both): the name of where an import came
+  // from, and every place with sources still to push.
+  const tree = useApi<SourceTree>(`/docstudio/${project.id}/tree`);
+  const nodes = tree.data?.nodes ?? [];
+  const places: { place: "common" | "node"; node_id: number | null; ready: number }[] = tree.data
+    ? [
+        { place: "common" as const, node_id: null, ready: tree.data.common.ready },
+        // A module's count holds its functions': one push a module takes them all.
+        ...nodes.filter((n) => n.parent_id === null).map((n) => ({ place: "node" as const, node_id: n.id, ready: n.counts.ready })),
+      ].filter((p) => p.ready > 0)
+    : [];
+  const waiting = places.reduce((sum, p) => sum + p.ready, 0);
+  const [pushing, setPushing] = useState(false);
+  async function pushAll() {
+    if (
+      !window.confirm(
+        `Đưa ${waiting} nguồn ở ${places.length} nơi vào kho, mỗi nơi một lần import chờ duyệt?\n\nKhông dùng AI: mỗi nguồn có chữ thành một mục nguyên văn; ảnh và code ở lại. Muốn AI tách mục thì đưa vào kho từng nơi với ô “Dùng AI tách mục”.`,
+      )
+    )
+      return;
+    setPushing(true);
+    setMessage(null);
+    let sent = 0;
+    let failed: string | null = null;
+    for (const p of places) {
+      try {
+        await api.post(`/docstudio/${project.id}/push`, { place: p.place, node_id: p.node_id, ai: false });
+        sent += 1;
+      } catch (e) {
+        // A place with only pictures or code has nothing a push without the model can take.
+        if (e instanceof ApiError && e.status === 422) continue;
+        failed = errorText(e);
+        break;
+      }
+    }
+    setPushing(false);
+    setMessage(`${sent ? `Đã tạo ${sent} lần import chờ duyệt.` : "Không nơi nào có nguồn đưa vào được khi không dùng AI."}${failed ? ` ${failed}` : ""}`);
+    void list.mutate();
+    void refreshSources(project.id);
+  }
   const [open, setOpen] = useState<number | null>(null);
   const workOf = useStudioWork(project.id, Boolean(list.data?.some((i) => unfinished(i.status))));
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
@@ -671,8 +711,16 @@ function ImportsTab({
       <Card
         title="Các lần import"
         collapsible={false}
+        subtitle="Mỗi lần đưa vào kho là một lần import chờ duyệt; mỗi lần duyệt tạo phiên bản kho mới của dự án."
         actions={
-          picked.size > 0 && (
+          picked.size === 0 ? (
+            studioHolds(project, "docstudio.use") &&
+            waiting > 0 && (
+              <button type="button" className="sm" disabled={pushing} onClick={pushAll}>
+                <Icon name="upload" size={14} /> {pushing ? "Đang gửi…" : `Đưa tất cả nguồn mới vào kho (${waiting})`}
+              </button>
+            )
+          ) : (
             <DeletePicked
               url={`/docstudio/${project.id}/imports/discard`}
               names={picked}
@@ -721,6 +769,7 @@ function ImportsTab({
                     )}
                   </th>
                   <th>Trạng thái</th>
+                  <th>Phạm vi</th>
                   <th>Nội dung</th>
                   <th>Mục</th>
                   <th>Người gửi</th>
@@ -750,6 +799,7 @@ function ImportsTab({
                       <Pill tone={IMPORT_STATUS[i.status]?.tone}>{IMPORT_STATUS[i.status]?.text ?? i.status}</Pill>
                       {i.applied_version && <span className="small muted"> → v{i.applied_version}</span>}
                     </td>
+                    <td className="small">{i.place ? placeName(i.place, i.node_id, nodes) : "—"}</td>
                     <td className="small">
                       {importText(i)}
                       {unfinished(i.status) && <WorkLine found={workOf("import", i.id)} compact />}

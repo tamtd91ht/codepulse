@@ -155,7 +155,8 @@ export function SourceLibrary({
       <Stale error={tree.error} onRetry={() => void tree.mutate()} />
       <div className="studio-lib" ref={box} tabIndex={-1}>
         <Card
-          title={pickedNodes ? `${pickedNodes} đã chọn` : "Cây nghiệp vụ"}
+          title={pickedNodes ? `${pickedNodes} đã chọn` : "Nguồn theo chức năng"}
+          subtitle={pickedNodes ? undefined : "Mỗi nguồn gắn vào một module hoặc chức năng."}
           collapsible={false}
           actions={
             pickedNodes > 0 && (
@@ -346,10 +347,23 @@ function TreeList({
   /** Absent without the right to delete. */
   onPick?: (node: TreeNode) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
+  const q = query.trim().toLowerCase();
+  const hit = (n: TreeNode) => n.name.toLowerCase().includes(q);
+  const kids = (n: TreeNode) => tree.nodes.filter((c) => c.parent_id === n.id);
+  // A module found by name shows its functions; a function found shows under its module.
+  const shown = tree.nodes.filter((n) => {
+    const parent = n.parent_id === null ? null : tree.nodes.find((m) => m.id === n.parent_id);
+    if (q) return hit(n) || (parent ? hit(parent) : kids(n).some(hit));
+    return !parent || !folded.has(parent.id) || (at.place === "node" && at.node_id === n.id);
+  });
   const row = (name: string, place: Place, id: number | null, counts: Counts, node?: TreeNode) => {
     const active = at.place === place && at.node_id === id;
+    const foldable = Boolean(node && node.parent_id === null && !q && kids(node).length);
+    const open = Boolean(node && !folded.has(node.id));
     return (
-      <li key={`${place}-${id}`} className={onPick ? "studio-pick" : undefined}>
+      <li key={`${place}-${id}`} className={`studio-row${onPick ? " studio-pick" : ""}`}>
         {onPick && node && (
           <input
             type="checkbox"
@@ -372,15 +386,38 @@ function TreeList({
             {counts.total}
           </span>
         </button>
+        {foldable && node && (
+          <button
+            type="button"
+            className="ghost sm gen-fold"
+            aria-expanded={open}
+            aria-label={`${open ? "Thu gọn" : "Mở"} ${name}`}
+            onClick={() =>
+              setFolded((now) => {
+                const next = new Set(now);
+                if (!next.delete(node.id)) next.add(node.id);
+                return next;
+              })
+            }
+          >
+            {open ? "▾" : "▸"}
+          </button>
+        )}
       </li>
     );
   };
   return (
-    <ul className={`studio-nodes${picked.size ? " picking" : ""}`}>
-      {row("Chưa phân loại", "inbox", null, tree.inbox)}
-      {row("Chung toàn dự án", "common", null, tree.common)}
-      {tree.nodes.map((n) => row(n.name, "node", n.id, n.counts, n))}
-    </ul>
+    <>
+      {tree.nodes.length > 0 && (
+        <input type="search" className="studio-node-search" value={query} placeholder="Tìm module / chức năng" aria-label="Tìm module / chức năng" onChange={(e) => setQuery(e.target.value)} />
+      )}
+      <ul className={`studio-nodes${picked.size ? " picking" : ""}`}>
+        {row("Chưa phân loại", "inbox", null, tree.inbox)}
+        {row("Chung toàn dự án", "common", null, tree.common)}
+        {shown.map((n) => row(n.name, "node", n.id, n.counts, n))}
+      </ul>
+      {q && !shown.length && <p className="small muted">Không tìm thấy.</p>}
+    </>
   );
 }
 
@@ -964,7 +1001,7 @@ const EMPTY: Draft = { text: "", url: "", env: "", watch: false, repo: "", ref: 
 
 function AddSource({
   project,
-  at,
+  at: opened,
   nodes,
   figma,
   onClose,
@@ -985,7 +1022,10 @@ function AddSource({
   const [message, setMessage] = useState<string | null>(null);
   // docs/specs/35 §12: a place is proposed by the model only when the person ticks it.
   const [suggest, setSuggest] = useState(false);
-  const askAi = at.place === "inbox" && suggest;
+  // "Gắn vào chức năng": it opens on the place shown and may be sent elsewhere.
+  const [where, setWhere] = useState<At>(opened);
+  const at: At = suggest ? { place: "inbox", node_id: null } : where;
+  const askAi = suggest;
 
   async function save() {
     setBusy(true);
@@ -1030,7 +1070,7 @@ function AddSource({
   const ready = (files.length > 0 && screenReady) || hasBody(type, draft);
   return (
     <Modal
-      title={`Thêm nguồn vào ${placeName(at.place, at.node_id, nodes)}`}
+      title="Thêm nguồn"
       onClose={onClose}
       busy={busy}
       width={640}
@@ -1047,26 +1087,52 @@ function AddSource({
     >
       <div className="stack">
         <Message text={message} onClose={() => setMessage(null)} />
-        <Segmented
-          label="Loại nguồn"
-          value={type}
-          onChange={(t) => {
-            if (busy) return;
-            setType(t);
-            setFiles([]);
-            setDraft(EMPTY); // nothing typed for another type is sent along
-            setMessage(null);
-          }}
-          options={SOURCE_TYPES.map((t) => ({ value: t, label: TYPE_LABEL[t] }))}
-        />
-        <p className="small muted">{TYPE_HINT[type]}</p>
+        <div className="studio-types" role="radiogroup" aria-label="Loại nguồn">
+          {SOURCE_TYPES.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={type === t}
+              className={`gen-format${type === t ? " active" : ""}`}
+              disabled={busy}
+              onClick={() => {
+                if (t === type) return;
+                setType(t);
+                setFiles([]);
+                setDraft(EMPTY); // nothing typed for another type is sent along
+                setMessage(null);
+              }}
+            >
+              <span className="gen-format-name">{TYPE_LABEL[t]}</span>
+              <span className="small muted">{TYPE_HINT[t]}</span>
+            </button>
+          ))}
+        </div>
         <ContentFields project={project} type={type} draft={draft} onDraft={setDraft} files={files} onFiles={setFiles} onNote={setMessage} figma={figma} busy={busy} />
-        {at.place === "inbox" && (
-          <label className="inline-check small">
-            <input type="checkbox" checked={suggest} disabled={busy} onChange={(e) => setSuggest(e.target.checked)} />
-            Chưa rõ thuộc chức năng nào – để AI đề xuất (đưa vào “Chưa phân loại”)
-          </label>
-        )}
+        <label className="adm-field">
+          <span className="small muted">Gắn vào chức năng</span>
+          <select
+            value={suggest ? "inbox" : where.place === "node" ? String(where.node_id) : where.place}
+            disabled={busy || suggest}
+            onChange={(e) => {
+              const v = e.target.value;
+              setWhere(v === "inbox" || v === "common" ? { place: v, node_id: null } : { place: "node", node_id: Number(v) });
+            }}
+          >
+            <option value="inbox">Chưa phân loại</option>
+            <option value="common">Chung toàn dự án</option>
+            {nodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {placeName("node", n.id, nodes)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline-check small">
+          <input type="checkbox" checked={suggest} disabled={busy} onChange={(e) => setSuggest(e.target.checked)} />
+          Chưa rõ thuộc chức năng nào – để AI đề xuất (đưa vào “Chưa phân loại”)
+        </label>
         <label className="adm-field">
           <span className="small muted">Ghi chú cho AI (tuỳ chọn)</span>
           <input disabled={busy} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Vd. chỉ phần hoàn tiền là mới" />

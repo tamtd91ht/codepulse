@@ -181,6 +181,8 @@ class ImportBrief(BaseModel):
     id: int
     status: str
     ai: bool  # read by a model, or each source put in whole (§12)
+    place: str | None  # where it was pushed from: common, or a module / function (`node_id`)
+    node_id: int | None
     summary: str | None
     sources: list[dict[str, Any]]
     counts: dict[str, int]
@@ -443,6 +445,8 @@ def _import_brief(
         id=row.id,
         status=row.status,
         ai=(row.input or {}).get("ai") is not False,
+        place=row.place,
+        node_id=row.node_id,
         summary=row.summary,
         sources=list(row.sources or []),
         counts=_counts(items),

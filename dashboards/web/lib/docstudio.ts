@@ -121,6 +121,9 @@ export interface ImportBrief {
   status: string;
   /** Read by a model, or each source put in whole (docs/specs/35 §12). */
   ai: boolean;
+  /** Where it was pushed from; absent on an import made before the source library. */
+  place: "inbox" | "common" | "node" | null;
+  node_id: number | null;
   summary: string | null;
   sources: { url: string | null; name: string | null; title: string | null; chars: number; error: string | null }[];
   counts: Record<string, number>;

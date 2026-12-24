@@ -318,6 +318,11 @@ link (§10.1); *Sinh lại* vẫn tạo bản nháp mới chứ không ghi đè;
   chức năng cha, phạm vi trống là *Toàn bộ kho*), lọc theo loại, ẩn chức năng chưa có tài liệu, nhãn ＋BRD / ＋SRS / ＋TC
   mở *Sinh tài liệu* đã chọn sẵn (không tự sinh), bảng tổng quan độ phủ, xem nhanh một tài liệu. Phân đoạn *Mục nghiệp
   vụ & lịch sử* giữ nguyên màn mục kho, sửa tay, phiên bản, rollback.
+- **Import** (12.4): cây *Nguồn theo chức năng* có ô tìm và gập module; form *Thêm nguồn* chọn loại bằng thẻ, có ô
+  *Gắn vào chức năng* (mở sẵn ở nơi đang xem, đổi được) và ô tick để AI đề xuất (khi tick thì nguồn vào *Chưa phân
+  loại*); bảng *Các lần import* có cột *Phạm vi* (`ImportBrief.place`, `node_id`) và nút *Đưa tất cả nguồn mới vào kho*:
+  một lần đưa vào kho **không dùng AI** cho *Chung toàn dự án* và cho từng module còn nguồn chờ, có hỏi xác nhận; nơi chỉ
+  có ảnh / code được bỏ qua.
 
 ### 12.3 Gửi duyệt, trả lại, bản nháp mới (12.5)
 
