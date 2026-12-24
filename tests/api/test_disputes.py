@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -302,3 +303,63 @@ def test_a_dispute_of_the_severity_is_answered_by_lowering_the_finding(
     assert mine["history"][-1]["kind"] == "lowered"
     audited = db_session.scalars(select(AuditLog).where(AuditLog.action == "dispute.decide")).all()
     assert (audited[-1].details or {})["severity_after"] == lower
+
+
+def test_several_disputes_take_one_decision_and_one_refused_does_not_stop_the_rest(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    made = dispute(client, world, as_user(world.an))
+    assert made.status_code == 201, made.text
+    url, lead = "/api/v1/disputes/decide", as_user(world.lead)
+    items = [{"id": made.json()["id"]}, {"id": 987654321}]
+    no_reason = client.post(url, headers=lead, json={"decision": "rejected", "items": items})
+    assert no_reason.status_code == 422  # as for one: a rejection says why
+    assert (
+        client.post(
+            url, headers=as_user(world.an), json={"decision": "accepted", "items": items}
+        ).status_code
+        == 403
+    )
+    done = client.post(
+        url,
+        headers=lead,
+        json={"decision": "accepted", "note": "Đúng, caller đã kiểm.", "items": items},
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["decided"] == [made.json()["id"]]
+    assert [f["id"] for f in done.json()["failed"]] == [987654321]
+    db_session.expire_all()
+    assert db_session.get(ReviewFinding, world.an_finding.id).status == "false_positive"  # type: ignore[union-attr]
+    again = client.post(url, headers=lead, json={"decision": "accepted", "items": items[:1]})
+    assert again.json()["decided"] == [] and len(again.json()["failed"]) == 1  # decided already
+
+
+def test_a_review_with_a_finding_under_dispute_says_its_score_is_provisional(
+    client: TestClient, world: World, as_user: Any
+) -> None:
+    an, url = as_user(world.an), f"/api/v1/reviews/{world.an_review.id}"
+    assert client.get(url, headers=an).json()["pending_decisions"] is None
+    made = dispute(client, world, an)
+    assert made.status_code == 201, made.text
+    assert client.get(url, headers=an).json()["pending_decisions"] == {"disputed": 1, "closing": 0}
+    decided = client.post(
+        f"/api/v1/disputes/{made.json()['id']}/decide",
+        headers=as_user(world.lead),
+        json={"decision": "accepted"},
+    )
+    assert decided.status_code == 200, decided.text
+    assert client.get(url, headers=an).json()["pending_decisions"] is None
+
+
+def test_the_request_form_is_told_what_a_review_cost_lately(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    url, an = "/api/v1/reviews/cost-estimate", as_user(world.an)
+    before = client.get(url, headers=an)
+    assert before.status_code == 200, before.text
+    world.an_review.cost_usd = Decimal("0.4000")
+    world.an_review.status = "done"
+    world.an_review.finished_at = datetime.now(UTC)
+    db_session.commit()
+    after = client.get(url, headers=an).json()
+    assert after["sample"] == before.json()["sample"] + 1 and after["per_review_usd"] > 0

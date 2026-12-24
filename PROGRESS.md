@@ -413,4 +413,5 @@
   Quyết định (D3, D4, D5): chỉ hạ không nâng; giữ trần điểm; giữ mỗi commit một review.
 - 2026-12-24 11.8 Sổ rủi ro đã chấp nhận (36 §4, migration `f8b0d2e4a6c7`): lead / manager / admin thêm, gia hạn, thu hồi; finding khớp mục đang hiệu lực thành ghi chú không tính điểm; xác nhận "chấp nhận rủi ro" tự thêm mục cho file đó (hạ về mức lead chọn). Mục hết hiệu lực sau 90 ngày nếu không gia hạn.
   Sau review: quy tắc 11.7 không hạ dưới medium, mẫu đường dẫn quá rộng bị từ chối, đổi quy tắc ghi audit; sổ không che secret, không che finding nặng hơn mức đã chấp nhận. Còn: chưa có màn hình soạn quy tắc mức độ (chỉ API).
+- 2026-12-24 11.12 Hoàn thiện (36 §5): duyệt nhiều khiếu nại một lượt (`POST /disputes/decide`), nhãn "Do người gửi cung cấp" cho bằng chứng MCP, nhãn "Tạm tính" cạnh điểm review còn finding chờ quyết định, ước tính chi phí ở form Yêu cầu review. Trần điểm giữ nguyên (D4). Còn: yêu cầu đóng chưa quyết theo lô; chưa chạy thử 11.2/11.3 với model thật.
 

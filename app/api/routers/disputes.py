@@ -806,6 +806,51 @@ def decide(
     return dispute
 
 
+class DecideOne(BaseModel):
+    id: int
+    seen_edited_at: datetime | None = None  # as for one: an edit since refuses that one
+
+
+class DecideManyIn(BaseModel):
+    # Not `lowered`: a new severity is chosen finding by finding.
+    decision: Literal["accepted", "rejected"]
+    note: str | None = Field(default=None, max_length=2000)
+    items: list[DecideOne] = Field(min_length=1, max_length=50)
+
+
+class DecideManyOut(BaseModel):
+    decided: list[int]
+    failed: list[AiFailure]
+
+
+@router.post("/disputes/decide", response_model=DecideManyOut)
+def decide_many(
+    body: DecideManyIn,
+    principal: DecidePrincipal,
+    session: SessionDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """One decision and one note for several disputes (docs/specs/36 §5, 11.12: the same
+    argument sent on ten copies of a finding is answered once). Each under every rule of the
+    single decision, committed on its own; one refused is reported and does not stop the rest."""
+    if body.decision == "rejected" and len((body.note or "").strip()) < REJECT_NOTE_MIN:
+        raise HTTPException(
+            422, f"ghi lý do từ chối (ít nhất {REJECT_NOTE_MIN} ký tự) để người khiếu nại biết"
+        )
+    decided: list[int] = []
+    failed: list[dict[str, Any]] = []
+    for item in {i.id: i for i in body.items}.values():
+        one = DecisionIn(decision=body.decision, note=body.note, seen_edited_at=item.seen_edited_at)
+        try:
+            decide(item.id, one, principal, session, settings)
+        except HTTPException as exc:
+            session.rollback()  # each decided one is committed already
+            failed.append({"id": item.id, "error": str(exc.detail)})
+        else:
+            decided.append(item.id)
+    return {"decided": decided, "failed": failed}
+
+
 def _own_pending(session: Session, principal: Principal, dispute_id: int) -> FindingDispute:
     """The raiser's own dispute, still pending, locked (a decision at the same moment waits)."""
     seen = session.get(FindingDispute, dispute_id)

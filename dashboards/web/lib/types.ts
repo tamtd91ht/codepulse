@@ -580,6 +580,8 @@ export interface ReviewDetail extends Review {
   /** Whose change it is: the person, or with none yet the git / GitLab identity. */
   author?: Person | null;
   author_account?: ReviewAuthorAccount | null;
+  /** Counted findings under dispute / with a close request in flight: the score is provisional. */
+  pending_decisions?: { disputed: number; closing: number } | null;
   findings: Finding[];
   project: string | null;
   /** The repo's dự án, when the server sends it: rights held through its sets apply here. */

@@ -39,6 +39,12 @@ export function ClosureMcpMeta({ closure }: { closure: Pick<FindingClosure, "via
           {meta.token_name ? <>token “{meta.token_name}”</> : "token đã xoá"}
           {meta.client ? <> · {meta.client}</> : null}
         </span>
+        {(files.length > 0 || tests.length > 0) && (
+          // docs/specs/36 §5: what the author's own Claude Code sent, not what CodePulse checked.
+          <Pill tone="info" title="File đã sửa và kết quả test dưới đây do Claude Code của người gửi báo lên; hệ thống không chạy lại. Kết quả hệ thống tự kiểm nằm ở phần nhận định.">
+            Do người gửi cung cấp
+          </Pill>
+        )}
       </div>
       {files.length > 0 && (
         <Expander summary={`${files.length} file đã sửa`}>

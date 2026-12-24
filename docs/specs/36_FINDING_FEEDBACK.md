@@ -210,8 +210,21 @@
 
 ## 5. Đợt 3 – hoàn thiện (task 11.12)
 
-Quyết theo lô, nhắc quá hạn, nhãn "do người gửi cung cấp", điểm tạm tính cho finding đang khiếu nại /
-chờ đóng, ước tính chi phí ở form Yêu cầu review.
+- **Quyết theo lô**: `POST /disputes/decide` nhận `decision` (`accepted` | `rejected`), một `note`
+  và tối đa 50 khiếu nại (`items: [{id, seen_edited_at}]`). Mỗi khiếu nại theo đủ luật của duyệt
+  đơn và commit riêng; cái bị từ chối được báo kèm lý do, không chặn cái khác. Từ chối vẫn bắt
+  buộc ghi lý do. Không có `lowered` (mức mới chọn theo từng finding). Trang Duyệt khiếu nại: ô
+  chọn dùng chung với "Nhờ AI phân tích", thêm nút Chấp nhận / Từ chối N. Yêu cầu đóng chưa có
+  quyết theo lô (đã có chạy kiểm theo lô).
+- **Nhắc quá hạn**: đã làm ở 11.11 (`app/review/due.py`).
+- **Nhãn "Do người gửi cung cấp"**: file đã sửa và kết quả test mà Claude Code của tác giả gửi kèm
+  yêu cầu đóng (MCP) mang nhãn này; hệ thống không chạy lại chúng.
+- **Điểm tạm tính**: `GET /reviews/{id}` trả `pending_decisions` `{disputed, closing}` khi review
+  còn finding đang tính điểm mà đang khiếu nại hoặc có yêu cầu đóng đang chờ; trang review hiện
+  nhãn "Tạm tính" cạnh điểm. Công thức và trần điểm không đổi (D4).
+- **Ước tính chi phí**: `GET /reviews/cost-estimate` trả chi phí trung bình một review có trả phí
+  trong 30 ngày (mọi repo); form Yêu cầu review nhân với số commit đang chọn. Là con số định
+  hướng: chi phí thật theo kích thước từng thay đổi.
 
 ## 6. [DECISION]
 

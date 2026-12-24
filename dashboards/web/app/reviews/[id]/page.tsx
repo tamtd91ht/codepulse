@@ -583,6 +583,24 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
             {num(review.score, 0)}
             <span className="unit">/ 100</span>
           </div>
+          {review.pending_decisions && (
+            <div className="delta">
+              <Pill
+                tone="warn"
+                title="Điểm đang tính đủ các finding này; sẽ được tính lại khi khiếu nại / yêu cầu đóng có quyết định."
+              >
+                Tạm tính
+              </Pill>{" "}
+              <span className="muted small">
+                {[
+                  review.pending_decisions.disputed ? `${review.pending_decisions.disputed} finding đang khiếu nại` : null,
+                  review.pending_decisions.closing ? `${review.pending_decisions.closing} chờ đóng` : null,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+              </span>
+            </div>
+          )}
           <div className="delta">
             <span className="muted">{bySeverity.critical ? "Có critical: tối đa 50" : "Công thức cố định theo finding"}</span>
           </div>

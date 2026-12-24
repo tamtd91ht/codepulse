@@ -104,6 +104,37 @@ export default function DisputesPage() {
     }
   }
 
+  async function decideMany(list: Dispute[], decision: "accepted" | "rejected") {
+    const what = decision === "accepted" ? "Chấp nhận" : "Từ chối";
+    const note = window.prompt(
+      `${what} ${list.length} khiếu nại đã chọn. Lý do gửi cho từng người khiếu nại${decision === "rejected" ? " (bắt buộc)" : " (có thể để trống)"}:`,
+    );
+    if (note === null) return;
+    setSending(true);
+    try {
+      const out = await api.post<{ decided: number[]; failed: { id: number; error: string }[] }>("/disputes/decide", {
+        decision,
+        note: note.trim() || null,
+        items: list.slice(0, 50).map((d) => ({ id: d.id, seen_edited_at: d.reason_edited_at ?? null })),
+      });
+      const why = out.failed
+        .slice(0, 5)
+        .map((x) => `#${x.id}: ${x.error}`)
+        .join("; ");
+      setMessage(
+        out.failed.length === 0
+          ? `Đã ${what.toLowerCase()} ${out.decided.length} khiếu nại; điểm đã được tính lại.`
+          : `Đã ${what.toLowerCase()} ${out.decided.length} khiếu nại, ${out.failed.length} không duyệt được (${why}).`,
+      );
+      setPicked(new Set());
+      await mutate();
+    } catch (e) {
+      setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function askAiMany(ids: number[]) {
     if (!ids.length || !window.confirm(`Nhờ AI phân tích ${ids.length} khiếu nại? Mỗi khiếu nại là một lần gọi model (tốn ngân sách LLM).`)) return;
     setSending(true);
@@ -142,8 +173,10 @@ export default function DisputesPage() {
 
   // "Cần duyệt" lists others' disputes; your own are under "Của tôi".
   const rows = (data ?? []).filter((d) => mine || d.raised_by !== me?.id);
-  const pickable = status === "pending" ? rows.filter((d) => d.can_ai_check) : [];
+  const pickable = status === "pending" ? rows.filter((d) => d.can_ai_check || d.can_decide) : [];
   const chosen = pickable.filter((d) => picked.has(d.id));
+  const forAi = chosen.filter((d) => d.can_ai_check);
+  const forDecision = chosen.filter((d) => d.can_decide);
   const counts = data && status === "all" ? tally(rows) : null;
   const title = mine ? "Khiếu nại của tôi" : isLead ? "Duyệt khiếu nại" : "Khiếu nại trong dự án";
 
@@ -209,10 +242,27 @@ export default function DisputesPage() {
               <span>
                 Đã chọn <strong>{chosen.length}</strong> / {pickable.length}
               </span>
-              <button className="primary sm" disabled={sending} onClick={() => askAiMany(chosen.map((d) => d.id))}>
-                {sending ? "Đang gửi…" : `Nhờ AI phân tích ${chosen.length} khiếu nại`}
-              </button>
-              <span className="muted small">AI mở mã nguồn của repo để kiểm từng luận điểm; mỗi khiếu nại một lần gọi model.</span>
+              {forAi.length > 0 && (
+                <button
+                  className="primary sm"
+                  disabled={sending}
+                  onClick={() => askAiMany(forAi.map((d) => d.id))}
+                  title="AI mở mã nguồn của repo để kiểm từng luận điểm; mỗi khiếu nại một lần gọi model."
+                >
+                  {sending ? "Đang gửi…" : `Nhờ AI phân tích ${forAi.length} khiếu nại`}
+                </button>
+              )}
+              {forDecision.length > 0 && (
+                <>
+                  <button className="sm" disabled={sending} onClick={() => decideMany(forDecision, "accepted")}>
+                    Chấp nhận {forDecision.length}
+                  </button>
+                  <button className="sm" disabled={sending} onClick={() => decideMany(forDecision, "rejected")}>
+                    Từ chối {forDecision.length}
+                  </button>
+                  <span className="muted small">Một quyết định, một lý do cho các khiếu nại đã chọn; hạ mức thì duyệt từng cái.</span>
+                </>
+              )}
             </div>
           )}
           <div className="table-wrap">
@@ -243,7 +293,7 @@ export default function DisputesPage() {
                     <tr key={d.id}>
                       {pickable.length > 0 && (
                         <td>
-                          {d.can_ai_check && (
+                          {(d.can_ai_check || d.can_decide) && (
                             <input
                               type="checkbox"
                               aria-label={`Chọn khiếu nại của finding ${d.finding_title ?? d.finding_id}`}

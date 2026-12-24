@@ -1002,6 +1002,8 @@ function RepoCommits({
   }, [list, settled]); // setSelected is a fresh closure each render
 
   const batchMax = list?.batch_max ?? 50;
+  // docs/specs/36 §5: what the chosen commits will roughly cost, before anything is sent.
+  const cost = useApi<{ per_review_usd: number | null; sample: number; days: number }>("/reviews/cost-estimate");
   const reviewable = (list?.commits ?? []).filter((c) => c.reviewable);
   const unreviewed = reviewable.filter((c) => !c.again);
   const reviewed = (list?.commits ?? []).filter((c) => c.review_status === "done").length;
@@ -1059,6 +1061,15 @@ function RepoCommits({
             <span className="muted small">
               {`${count(list.commits.length)} commit${phase === "searching" ? " (đang tìm tiếp)" : phase === "stopped" ? " (đã dừng, còn phần chưa đọc)" : phase === "error" ? " (tìm dở dang)" : ""}${list.reviewed_hidden ? ` · bỏ ${count(list.reviewed_hidden)} đã review` : ""} · ${count(reviewed)} đã review · ${count(reviewable.length)} chọn được · tối đa ${batchMax} mỗi lần${list.hidden ? ` · ${count(list.hidden)} của người ngoài phạm vi của bạn` : ""}${chosen.length > batchMax ? ` · đang chọn ${chosen.length}, bỏ bớt để gửi` : ""}`}
             </span>
+            {chosen.length > 0 && cost.data?.per_review_usd != null && (
+              <span
+                className="muted small"
+                title={`Trung bình ${cost.data.sample} review có trả phí trong ${cost.data.days} ngày qua, mọi repo; chi phí thật theo kích thước từng thay đổi.`}
+              >
+                · ước tính ~{(Math.min(chosen.length, batchMax) * cost.data.per_review_usd).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} USD cho{" "}
+                {Math.min(chosen.length, batchMax)} commit đang chọn
+              </span>
+            )}
             {refreshing && <span className="spinner inline" role="img" aria-label="Đang cập nhật trạng thái review" title="Đang cập nhật trạng thái review" />}
             <span className="spacer" />
             {unreviewed.length > 0 && (

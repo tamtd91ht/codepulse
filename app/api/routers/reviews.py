@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import Date, Select, and_, exists, func, or_, select, tuple_
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.exc import IntegrityError
@@ -307,6 +308,33 @@ def list_reviews(
     return Page(items=items, next_cursor=next_cursor)
 
 
+class CostEstimateOut(BaseModel):
+    per_review_usd: float | None  # None: no paid review in the window to go by
+    sample: int
+    days: int
+
+
+@router.get("/reviews/cost-estimate", response_model=CostEstimateOut)
+def cost_estimate(principal: ViewPrincipal, session: SessionDep) -> dict[str, Any]:
+    """What one review cost on average lately (docs/specs/36 §5): the request form multiplies
+    it by the commits chosen, before anything is sent. An average over every repo: a guide, the
+    real cost follows the size of each change."""
+    days = 30
+    since = datetime.now(UTC) - timedelta(days=days)
+    n, avg = session.execute(
+        select(func.count(), func.avg(Review.cost_usd)).where(
+            Review.status.in_(("done", "superseded")),
+            Review.cost_usd > 0,
+            Review.finished_at >= since,
+        )
+    ).one()
+    return {
+        "per_review_usd": round(float(avg), 4) if avg is not None else None,
+        "sample": int(n or 0),
+        "days": days,
+    }
+
+
 @router.get("/reviews/rerunnable", response_model=RerunnableOut)
 def rerunnable_reviews(
     principal: RerunPrincipal,
@@ -409,6 +437,29 @@ def _visible_review(session: Session, principal: Principal, review_id: int) -> R
     return review
 
 
+def _pending_decisions(session: Session, findings: list[ReviewFinding]) -> dict[str, int] | None:
+    """Findings still counted in the score whose fate is being decided (docs/specs/36 §5): under
+    dispute, or with a close request in flight. The score is provisional while there are any;
+    the formula is unchanged (D4)."""
+    counted = [f for f in findings if f.status in ("open", "disputed")]
+    disputed = sum(1 for f in counted if f.status == "disputed")
+    open_ids = [f.id for f in counted if f.status == "open"]
+    closing = (
+        int(
+            session.scalar(
+                select(func.count(func.distinct(FindingClosure.finding_id))).where(
+                    FindingClosure.finding_id.in_(open_ids),
+                    FindingClosure.status.in_(CLOSURE_OPEN),
+                )
+            )
+            or 0
+        )
+        if open_ids
+        else 0
+    )
+    return {"disputed": disputed, "closing": closing} if disputed or closing else None
+
+
 @router.get("/reviews/{review_id}", response_model=ReviewDetail)
 def get_review(
     review_id: int,
@@ -459,6 +510,7 @@ def get_review(
         "project": project.path_with_namespace if project else None,
         "business_project_id": bp_id,
         "web_url": url,
+        "pending_decisions": _pending_decisions(session, findings),
         "history": _history(session, review),
         "can_rerun": _can_rerun(session, review, project) and _reruns(principal, review, project),
         # §18: past the line limit (a review skipped as too large) needs review.oversize.

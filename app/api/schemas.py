@@ -745,6 +745,8 @@ class ReviewDetail(ReviewOut):
     author: "UserOut | None" = None
     author_account: ReviewAuthorAccount | None = None
     findings: list[FindingOut]
+    # {disputed, closing}: counted findings awaiting a decision; the score is provisional.
+    pending_decisions: dict[str, int] | None = None
     static_findings: list[StaticFindingOut] = []
     project: str | None
     # The dự án of the review's repo (None: a repo outside every dự án), for canIn(bp).
