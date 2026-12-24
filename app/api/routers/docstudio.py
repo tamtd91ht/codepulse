@@ -183,6 +183,7 @@ class ImportBrief(BaseModel):
     ai: bool  # read by a model, or each source put in whole (§12)
     place: str | None  # where it was pushed from: common, or a module / function (`node_id`)
     node_id: int | None
+    packages: dict[str, int]  # §12.5: total, applied, returned
     summary: str | None
     sources: list[dict[str, Any]]
     counts: dict[str, int]
@@ -248,6 +249,11 @@ class ItemsIn(BaseModel):
 
 class DecideIn(BaseModel):
     note: str | None = Field(default=None, max_length=1000)
+
+
+class PackagesIn(DecideIn):
+    # §12.5: the modules (first part of an item's key) this answer is for; none = every one left.
+    modules: list[str] | None = Field(default=None, min_length=1, max_length=200)
 
 
 class ApproveDocIn(BaseModel):
@@ -427,6 +433,23 @@ def _enqueue(
         raise HTTPException(503, "could not queue the job") from None
 
 
+def _module(item: dict[str, Any]) -> str:
+    """§12.5: an import is settled a module at a time; an item's module is its key's first part."""
+    return str(item.get("key") or "").split("/")[0]
+
+
+def _packages(items: list[dict[str, Any]]) -> dict[str, int]:
+    """How many modules an import holds, and how many are in the knowledge or were sent back."""
+    stages: dict[str, set[str]] = {}
+    for item in items:
+        stages.setdefault(_module(item), set()).add(item.get("stage") or "")
+    return {
+        "total": len(stages),
+        "applied": sum(1 for s in stages.values() if s == {"applied"}),
+        "returned": sum(1 for s in stages.values() if s == {"returned"}),
+    }
+
+
 def _counts(items: list[dict[str, Any]]) -> dict[str, int]:
     out = {label: 0 for label in kb.LABELS}
     out["approve"] = 0
@@ -447,6 +470,7 @@ def _import_brief(
         ai=(row.input or {}).get("ai") is not False,
         place=row.place,
         node_id=row.node_id,
+        packages=_packages(items),
         summary=row.summary,
         sources=list(row.sources or []),
         counts=_counts(items),
@@ -1462,6 +1486,8 @@ def choose_items(
         item = by_id.get(choice.id)
         if item is None:
             raise HTTPException(422, f"mục {choice.id} không có trong import")
+        if item.get("stage") == "applied":
+            raise HTTPException(409, f"mục {choice.id} thuộc gói đã duyệt vào kho")
         given = choice.model_fields_set
         if "decision" in given:
             item["decision"] = choice.decision
@@ -1501,8 +1527,13 @@ def submit_import(import_id: int, principal: CurrentPrincipal, session: SessionD
         raise HTTPException(403, "chỉ người import gửi duyệt được")
     if row.status != "ready":
         raise HTTPException(409, "chỉ gửi duyệt được import đã đọc xong")
-    if not any(i.get("decision") == "approve" for i in row.items or []):
+    items = [dict(i) for i in row.items or []]
+    left = [i for i in items if i.get("stage") != "applied"]
+    if not any(i.get("decision") == "approve" for i in left):
         raise HTTPException(422, "chọn ít nhất một mục để đưa vào kho")
+    for item in left:
+        item.pop("stage", None)  # a module sent back is looked at again
+    row.items = items
     row.status = "review"
     row.submitted_by, row.submitted_at = principal.user_id, datetime.now(UTC)
     audit(
@@ -1518,10 +1549,11 @@ def submit_import(import_id: int, principal: CurrentPrincipal, session: SessionD
 
 @router.post("/docstudio/imports/{import_id}/approve", response_model=ImportOut)
 def approve_import(
-    import_id: int, body: DecideIn, principal: CurrentPrincipal, session: SessionDep
+    import_id: int, body: PackagesIn, principal: CurrentPrincipal, session: SessionDep
 ) -> ImportOut:
     """§4.5: the chosen items become a new version. Labels are worked out again against the
-    knowledge as it is now (it may have moved on since the import read it)."""
+    knowledge as it is now (it may have moved on since the import read it). §12.5: of the
+    modules named only, the others wait; the import is done when none is left."""
     row = _import_for(session, principal, import_id)
     bp = row.business_project_id
     if not ds.may_approve(principal, bp):
@@ -1532,7 +1564,12 @@ def approve_import(
         raise HTTPException(409, "import không ở trạng thái chờ duyệt")
     current = kb.current_items(session, bp)
     items = [dict(i) for i in row.items or []]
-    chosen = [i for i in items if i.get("decision") == "approve"]
+    mine = [
+        i
+        for i in items
+        if not i.get("stage") and (body.modules is None or _module(i) in body.modules)
+    ]
+    chosen = [i for i in mine if i.get("decision") == "approve"]
     if not chosen:
         raise HTTPException(422, "không có mục nào được chọn")
     # Against today's knowledge: what was corrected or deleted since is looked at again first,
@@ -1562,11 +1599,17 @@ def approve_import(
     version = kb.save_version(
         session, bp, new_items, user_id=principal.user_id, note=note, import_id=row.id
     )
+    for item in mine:
+        item["stage"] = "applied"  # settled, picked or not
     row.items = items
-    row.status = "applied"
-    _drop_images(session, row.id)
     row.applied_version = version.number
-    library.applied(session, row, version.number)
+    if not any(not i.get("stage") for i in items):
+        if any(i.get("stage") == "returned" for i in items):
+            row.status = "ready"  # the modules sent back are the importer's to change
+        else:
+            row.status = "applied"
+            _drop_images(session, row.id)
+            library.applied(session, row, version.number)
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
     row.decision_note = (body.note or "").strip() or None
     audit(
@@ -1584,14 +1627,28 @@ def approve_import(
 
 @router.post("/docstudio/imports/{import_id}/return", response_model=ImportOut)
 def return_import(
-    import_id: int, body: DecideIn, principal: CurrentPrincipal, session: SessionDep
+    import_id: int, body: PackagesIn, principal: CurrentPrincipal, session: SessionDep
 ) -> ImportOut:
+    """Back to the importer, who changes the picks and sends it again. §12.5: of the modules
+    named only; the import goes back once no module is left to decide."""
     row = _locked_import(session, principal, import_id)
     if not ds.may_approve(principal, row.business_project_id):
         raise HTTPException(403, "cần quyền duyệt DocStudio (docstudio.approve) ở dự án này")
     if row.status != "review":
         raise HTTPException(409, "import không ở trạng thái chờ duyệt")
-    row.status = "ready"  # back to the importer, who changes the picks and sends it again
+    items = [dict(i) for i in row.items or []]
+    mine = [
+        i
+        for i in items
+        if not i.get("stage") and (body.modules is None or _module(i) in body.modules)
+    ]
+    if not mine:
+        raise HTTPException(422, "không có gói nào để trả lại")
+    for item in mine:
+        item["stage"] = "returned"
+    row.items = items
+    if not any(not i.get("stage") for i in items):
+        row.status = "ready"
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
     row.decision_note = (body.note or "").strip() or None
     audit(

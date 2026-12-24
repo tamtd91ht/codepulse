@@ -208,6 +208,62 @@ def test_import_review_approve_versions_and_rollback(
     assert [v["number"] for v in versions] == [3, 2, 1]
 
 
+def test_an_import_is_settled_a_module_at_a_time(
+    client: TestClient, world: World, as_user: Any, db_session: Session, qa: Any
+) -> None:
+    """docs/specs/35 §12.5: one module goes in, another is sent back, and the import is done
+    only when none is left."""
+    bp = world.project.business_project_id
+    assert bp is not None
+    an, admin = as_user(qa), as_user(world.admin)
+    answer = items_answer()
+    answer["items"] += [
+        {"kind": "module", "module": "Báo cáo", "title": "Báo cáo", "label": "new"},
+        {
+            "kind": "function",
+            "module": "Báo cáo",
+            "title": "Doanh thu",
+            "body": "Xem doanh thu",
+            "label": "new",
+        },
+    ]
+    row = imported(client, db_session, an, bp, answer)
+    at = f"{API}/imports/{row['id']}"
+    picks = [{"id": i["id"], "decision": "approve"} for i in row["items"]]
+    client.patch(f"{at}/items", json={"items": picks}, headers=an)
+    assert client.post(f"{at}/submit", headers=an).status_code == 200
+
+    one = client.post(f"{at}/approve", json={"modules": ["tai-khoan"]}, headers=admin)
+    assert one.status_code == 200, one.text
+    assert one.json()["status"] == "review" and one.json()["applied_version"] == 1
+    assert one.json()["packages"] == {"total": 2, "applied": 1, "returned": 0}
+    got = client.get(f"{API}/{bp}/kb", headers=an).json()
+    assert {i["key"].split("/")[0] for i in got["items"]} == {"tai-khoan"}
+    # What is in the knowledge is no longer picked, and not approved twice.
+    done_id = next(i["id"] for i in one.json()["items"] if i["key"] == "tai-khoan")
+    again = client.patch(
+        f"{at}/items", json={"items": [{"id": done_id, "decision": "skip"}]}, headers=admin
+    )
+    assert again.status_code == 409
+    assert (
+        client.post(f"{at}/approve", json={"modules": ["tai-khoan"]}, headers=admin).status_code
+        == 422
+    )
+
+    back = client.post(
+        f"{at}/return", json={"modules": ["bao-cao"], "note": "thiếu"}, headers=admin
+    )
+    assert back.status_code == 200, back.text
+    assert back.json()["status"] == "ready"  # nothing left to decide: the importer's again
+    assert back.json()["packages"] == {"total": 2, "applied": 1, "returned": 1}
+    assert client.post(f"{at}/submit", headers=an).status_code == 200
+    last = client.post(f"{at}/approve", json={}, headers=admin)
+    assert last.status_code == 200, last.text
+    assert last.json()["status"] == "applied" and last.json()["applied_version"] == 2
+    got = client.get(f"{API}/{bp}/kb", headers=an).json()
+    assert {i["key"].split("/")[0] for i in got["items"]} == {"tai-khoan", "bao-cao"}
+
+
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 

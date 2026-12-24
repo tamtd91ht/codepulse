@@ -114,6 +114,8 @@ export interface Proposal extends KbItem {
   resolution: Resolution | null;
   edited_body: string | null;
   existing: { title: string; body: string; hash: string } | null;
+  /** docs/specs/35 §12.5: its module's package is in the knowledge, or was sent back. */
+  stage?: "applied" | "returned" | null;
 }
 
 export interface ImportBrief {
@@ -124,6 +126,8 @@ export interface ImportBrief {
   /** Where it was pushed from; absent on an import made before the source library. */
   place: "inbox" | "common" | "node" | null;
   node_id: number | null;
+  /** docs/specs/35 §12.5: the modules it holds, and how many are settled. */
+  packages: { total: number; applied: number; returned: number };
   summary: string | null;
   sources: { url: string | null; name: string | null; title: string | null; chars: number; error: string | null }[];
   counts: Record<string, number>;

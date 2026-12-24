@@ -798,6 +798,11 @@ function ImportsTab({
                     <td>
                       <Pill tone={IMPORT_STATUS[i.status]?.tone}>{IMPORT_STATUS[i.status]?.text ?? i.status}</Pill>
                       {i.applied_version && <span className="small muted"> → v{i.applied_version}</span>}
+                      {i.packages.total > 1 && i.packages.applied + i.packages.returned > 0 && i.status !== "applied" && (
+                        <div className="small muted">
+                          Duyệt {i.packages.applied}/{i.packages.total} gói{i.packages.returned ? ` · trả lại ${i.packages.returned}` : ""}
+                        </div>
+                      )}
                     </td>
                     <td className="small">{i.place ? placeName(i.place, i.node_id, nodes) : "—"}</td>
                     <td className="small">
@@ -890,6 +895,26 @@ function ImportDrawer({
   }
 
   const shown = (data?.items ?? []).filter((i) => filter === "all" || i.label === filter);
+  // docs/specs/35 §12.5: one package a module (the first part of an item's key), settled apart.
+  const [picks, setPicks] = useState<ReadonlySet<string>>(new Set());
+  const packages = useMemo(() => {
+    const out = new Map<string, { key: string; title: string; total: number; approve: number; conflict: number; stages: Set<string> }>();
+    for (const i of data?.items ?? []) {
+      const key = i.key.split("/")[0];
+      const p = out.get(key) ?? { key, title: key, total: 0, approve: 0, conflict: 0, stages: new Set<string>() };
+      if (i.key === key) p.title = i.title;
+      p.total += 1;
+      p.approve += i.decision === "approve" ? 1 : 0;
+      p.conflict += i.label === "conflict" && !i.resolution ? 1 : 0;
+      p.stages.add(i.stage ?? "");
+      out.set(key, p);
+    }
+    return [...out.values()].map((p) => ({ ...p, stage: p.stages.has("") ? "" : p.stages.has("returned") ? "returned" : "applied" }));
+  }, [data?.items]);
+  const open = packages.filter((p) => p.stage === "");
+  const chosen = open.filter((p) => picks.has(p.key)).map((p) => p.key);
+  const settle = (path: "approve" | "return") =>
+    act(path, { note: note.trim() || null, modules: chosen }, path === "approve" ? `Đã duyệt ${chosen.length} gói vào kho.` : `Đã trả lại ${chosen.length} gói.`).then(() => setPicks(new Set()));
   return (
     <Drawer
       title={`Import #${id}`}
@@ -905,7 +930,7 @@ function ImportDrawer({
             )}
             {data.can_decide && (
               <button type="button" className="primary sm" disabled={busy} onClick={() => act("approve", { note: note.trim() || null }, "Đã duyệt vào kho.")}>
-                Duyệt vào kho
+                {open.length < packages.length ? `Duyệt ${open.length} gói còn lại` : "Duyệt vào kho"}
               </button>
             )}
             {data.can_decide && (
@@ -967,6 +992,66 @@ function ImportDrawer({
               <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
             </label>
           )}
+          {packages.length > 1 && (
+            <section aria-label="Gói theo module">
+              <h3>Gói theo module ({packages.length})</h3>
+              <p className="small muted">Duyệt từng gói hoặc nhiều gói cùng lúc; gói chưa ổn trả lại mà không chặn các gói khác. Mỗi lần duyệt tạo một phiên bản kho.</p>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      {data.can_decide && <th aria-label="Chọn" />}
+                      <th>Module</th>
+                      <th>Mục</th>
+                      <th>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {packages.map((p) => (
+                      <tr key={p.key}>
+                        {data.can_decide && (
+                          <td>
+                            {p.stage === "" && (
+                              <input
+                                type="checkbox"
+                                aria-label={`Chọn gói ${p.title}`}
+                                checked={picks.has(p.key)}
+                                disabled={busy}
+                                onChange={() => {
+                                  const next = new Set(picks);
+                                  if (!next.delete(p.key)) next.add(p.key);
+                                  setPicks(next);
+                                }}
+                              />
+                            )}
+                          </td>
+                        )}
+                        <td>{p.title}</td>
+                        <td className="small">
+                          {p.approve}/{p.total} mục được chọn{p.conflict ? ` · ${p.conflict} mâu thuẫn chưa xử lý` : ""}
+                        </td>
+                        <td>
+                          <Pill tone={p.stage === "applied" ? "good" : p.stage === "returned" ? "bad" : "info"}>
+                            {p.stage === "applied" ? "Đã vào kho" : p.stage === "returned" ? "Đã trả lại" : data.status === "review" ? "Chờ duyệt" : "Chưa gửi duyệt"}
+                          </Pill>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {data.can_decide && (
+                <div className="row-actions">
+                  <button type="button" className="sm" disabled={busy || !chosen.length} onClick={() => void settle("approve")}>
+                    Duyệt gói đã chọn ({chosen.length})
+                  </button>
+                  <button type="button" className="sm" disabled={busy || !chosen.length} onClick={() => void settle("return")}>
+                    Trả lại gói đã chọn
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
           {data.items.length > 0 && (
             <>
               <div className="toolbar studio-options">
@@ -985,17 +1070,17 @@ function ImportDrawer({
                 <span className="spacer" />
                 {data.can_edit && (
                   <>
-                    <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.map((i) => ({ id: i.id, decision: "approve" })))}>
+                    <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.filter((i) => i.stage !== "applied").map((i) => ({ id: i.id, decision: "approve" })))}>
                       Chọn hết
                     </button>
-                    <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.map((i) => ({ id: i.id, decision: "skip" })))}>
+                    <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.filter((i) => i.stage !== "applied").map((i) => ({ id: i.id, decision: "skip" })))}>
                       Bỏ qua hết
                     </button>
                   </>
                 )}
               </div>
               {shown.map((item) => (
-                <ProposalRow key={item.id} item={item} editable={data.can_edit} busy={busy} onChoose={(c) => choose([{ id: item.id, ...c }])} />
+                <ProposalRow key={item.id} item={item} editable={data.can_edit && item.stage !== "applied"} busy={busy} onChoose={(c) => choose([{ id: item.id, ...c }])} />
               ))}
             </>
           )}
@@ -1035,6 +1120,8 @@ function ProposalRow({
         )}
         <Pill tone={LABEL[item.label].tone}>{LABEL[item.label].text}</Pill>
         <Pill>{KIND_LABEL[item.kind]}</Pill>
+        {item.stage === "applied" && <Pill tone="good">Gói đã vào kho</Pill>}
+        {item.stage === "returned" && <Pill tone="bad">Gói bị trả lại</Pill>}
         <strong>
           {item.code ? `${item.code} · ` : ""}
           {item.title}

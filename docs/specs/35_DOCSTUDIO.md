@@ -349,3 +349,16 @@ Steps (Expected Result), Suite, Suite ID, Type, Updated By, Updated On). *Text*:
 dòng đầu của ca có ID và Title. Section là tên tài liệu; Suite / Suite ID để trống (theo dự án, chưa cấu hình). Ô giống
 công thức vẫn là chữ. `template` với `format` khác `xlsx` → 422.
 
+### 12.5 Gói import theo module (một phần của 12.6)
+
+Một lần import được duyệt theo **gói**: mỗi gói là các mục cùng module (phần đầu của `key`). `POST /imports/{id}/approve`
+và `/return` nhận thêm `modules: [key]` (bỏ trống = mọi gói còn lại, như trước).
+
+- Duyệt gói: chỉ các mục được chọn của những module đó vào kho, tạo một phiên bản kho; mọi mục của gói mang
+  `stage: "applied"` và không chọn / sửa lại được (409). Các gói khác vẫn chờ duyệt.
+- Trả lại gói: các mục của gói mang `stage: "returned"`; gói khác không bị chặn.
+- Khi không còn gói nào chờ: có gói bị trả lại → import về `ready` cho người import sửa lựa chọn và gửi duyệt lại (gửi lại
+  xoá `stage: "returned"`); không còn gói nào → `applied`, lúc đó nguồn của import mới được ghi là đã vào kho.
+- `ImportBrief.packages = {total, applied, returned}`; `applied_version` là phiên bản kho của lần duyệt gói gần nhất.
+- Huỷ một import đã duyệt một phần: các nguồn chờ lại như mọi lần huỷ; phần đã vào kho giữ nguyên.
+
