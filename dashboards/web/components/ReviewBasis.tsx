@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { Alert, Card, Pill } from "@/components/ui";
 import { date } from "@/lib/format";
-import type { BasisKnowledge, BasisRule, DeepReport, Finding, ReviewBasis, ReviewRound } from "@/lib/types";
+import type { AppliedRule, BasisKnowledge, BasisRule, DeepReport, Finding, ReviewBasis, ReviewRound } from "@/lib/types";
 
 const RULE_KIND: Record<string, string> = {
   business_project: "Dự án",
@@ -142,7 +142,9 @@ export function BasisCard({
             {basis.loc_limit.max.toLocaleString("vi-VN")}.
           </Alert>
         )}
-        {basis.knowledge && <KnowledgeSection knowledge={basis.knowledge} projectId={projectId} />}
+        {basis.knowledge && (
+          <KnowledgeSection knowledge={basis.knowledge} applied={basis.applied_rules ?? []} projectId={projectId} />
+        )}
         {basis.rubric && (
           <section>
             <h4>Rubric {basis.rubric.version}</h4>
@@ -350,10 +352,18 @@ export function BasisCard({
 }
 
 /** The review knowledge the deep pass ran against (docs/specs/19 §4.1): version, state, what was loaded. */
-function KnowledgeSection({ knowledge, projectId }: { knowledge: BasisKnowledge; projectId?: number | null }) {
-  const rules = knowledge.applied_rules ?? [];
-  const ruleLabel = (r: NonNullable<BasisKnowledge["applied_rules"]>[number]) =>
-    typeof r === "string" ? r : [r.id ?? r.rule_id, r.effect].filter(Boolean).join(" → ") || r.reason || "?";
+function KnowledgeSection({
+  knowledge,
+  applied,
+  projectId,
+}: {
+  knowledge: BasisKnowledge;
+  applied: AppliedRule[];
+  projectId?: number | null;
+}) {
+  // The chip used to count `knowledge.applied_rules`, a key the worker never wrote: it read
+  // "0 quy tắc severity áp dụng" on every review, whatever rules the project had.
+  const used = applied.filter((r) => r.applies);
   return (
     <section>
       <h4>
@@ -372,16 +382,28 @@ function KnowledgeSection({ knowledge, projectId }: { knowledge: BasisKnowledge;
         {knowledge.stale && <Pill tone="warn">đã cũ so với .claude hiện tại</Pill>}
         <span className="chip small">{knowledge.invariants} bất biến</span>
         <span className="chip small">{knowledge.checks_loaded.length} check nạp</span>
-        <span className="chip small">{rules.length} quy tắc severity áp dụng</span>
+        {typeof knowledge.severity_rules === "number" && (
+          <span className="chip small">{knowledge.severity_rules} quy tắc mức độ nạp</span>
+        )}
+        {applied.length > 0 && (
+          <span className="chip small">
+            {used.length}/{applied.length} bất biến, check có áp dụng
+          </span>
+        )}
       </div>
       {knowledge.checks_loaded.length > 0 && (
         <p className="small" style={{ margin: "0 0 4px" }}>
           <span className="muted">Check khớp diff:</span> {knowledge.checks_loaded.join(" · ")}
         </p>
       )}
-      {rules.length > 0 && (
+      {used.length > 0 && (
         <p className="small" style={{ margin: 0 }}>
-          <span className="muted">Quy tắc severity áp dụng:</span> {rules.map(ruleLabel).join(" · ")}
+          <span className="muted">Reviewer đã áp dụng:</span>{" "}
+          {used.map((r) => (
+            <code key={r.rule_id} title={r.where ?? undefined} style={{ marginRight: 6 }}>
+              {r.rule_id}
+            </code>
+          ))}
         </p>
       )}
     </section>

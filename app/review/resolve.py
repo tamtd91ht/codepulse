@@ -362,7 +362,7 @@ def build_prompt(
         # The finding's file at least, where `code_at` says (a commit, or the default branch).
         shown = "\n\n".join(
             f"### File: {p}\n"
-            + "\n".join(f"{n:>5} {line}" for n, line in enumerate(text.splitlines(), 1))
+            + "\n".join(f"{n:>5} {line}" for n, line in enumerate(text.split("\n"), 1))
             for p, text in (sources or {}).items()
         )
         parts.append(
@@ -450,7 +450,7 @@ def _lines_in(path: str | None, lines: str | None, sources: dict[str, str]) -> b
     found = re.findall(r"\d+", lines or "")
     if not found:
         return False
-    count = len(text.splitlines())
+    count = len(text.split("\n"))
     return all(1 <= int(n) <= count for n in found[:2])
 
 

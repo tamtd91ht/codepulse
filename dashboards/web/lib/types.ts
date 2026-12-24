@@ -415,6 +415,8 @@ export interface ReviewBasis {
   profile?: { sha: string | null; built_at: string | null; confidence: number | null } | null;
   /** Review knowledge the review ran against (docs/specs/19 §3.4): version and what was loaded. */
   knowledge?: BasisKnowledge | null;
+  /** What the reviewer said of each invariant and check loaded (written next to `knowledge`). */
+  applied_rules?: AppliedRule[] | null;
   /** Reviewed past MAX_REVIEW_LOC on a lead's rerun: the change's LOC and the limit then. */
   loc_limit?: { loc: number; max: number } | null;
 }
@@ -427,8 +429,15 @@ export interface BasisKnowledge {
   invariants: number;
   /** Names of the checks whose triggers matched the diff. */
   checks_loaded: string[];
-  /** Severity rules that applied; a rule id or a short record, whichever the worker recorded. */
-  applied_rules?: (string | { id?: string; rule_id?: string; effect?: string; reason?: string })[];
+  /** How many severity rules were loaded (absent on reviews saved before it was recorded). */
+  severity_rules?: number;
+}
+
+/** One invariant or check the reviewer declared (docs/specs/19 §4.6): did it apply, and where. */
+export interface AppliedRule {
+  rule_id: string;
+  applies: boolean;
+  where?: string | null;
 }
 
 /** What the deep pass did with the first pass's findings (docs/specs/18). */

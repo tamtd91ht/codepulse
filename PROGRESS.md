@@ -395,3 +395,6 @@
 - 2026-12-23 10.41 DocStudio: việc AI chạy nền hiện bước, phần n/m, hàng đợi và nhịp worker (`GET /docstudio/{bp}/work`, `biz_imports.progress`); job `docstudio-lost` mỗi phút chuyển việc mất worker sang lỗi để chạy lại.
 - 2026-12-23 10.42 DocStudio › Import chậm vì AI viết lại gấp 4 lần tài liệu: trả lời gọn (mục trùng lấy nội dung từ kho), mỗi lượt gọi 24.000 ký tự thay vì 150.000, 2 lượt cùng lúc. Quyết định: giữ model; mục không có nội dung không bao giờ ghi đè kho.
 - 2026-12-24 10.43 DocStudio › Import: chọn một nhánh thì hiện các mục kho đang có ở đó; chức năng do duyệt tạo ra không có nguồn riêng nên trước đây báo trống. Thêm lối tới nguồn của module cha.
+- 2026-12-24 11.1 Review & Finding, đợt sửa lỗi (36 §2, từ `nang-cap-luong-ai-review-khieu-nai.md`): dấu nháy trong comment (`don't` … `it's`) không còn làm ẩn code ở giữa; AI đọc đủ 6000 ký tự lý do khiếu nại; file ở bước kiểm đóng giữ số dòng thật, bỏ trần 400 dòng; khiếu nại sửa sau khi lead xin phân tích thì tự phân tích lại; chip "0 quy tắc severity áp dụng" là lỗi đọc sai khoá, nay hiện số quy tắc nạp và số bất biến / check có áp dụng.
+  Quyết định: chưa ai xin phân tích thì sửa khiếu nại không tự chạy (không tự tiêu tiền). Người dùng chốt D1, D2, D6, D7 (36 §6). Còn: D3–D5; file dài hơn 20.000 ký tự ở kiểm đóng chỉ gửi phần đầu (hết ở 11.2); integration test chạy trên CI.
+

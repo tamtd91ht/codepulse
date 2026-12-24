@@ -208,3 +208,38 @@ def test_a_quote_left_open_fails_fast_and_lines_can_be_kept() -> None:
     assert mask_code(pem, keep_lines=True).split("\n")[5] == "b = 2"
     config = "a: 1\nkey: |\n  line\n  line\nb: 2"
     assert len(mask_config(config, keep_lines=True).split("\n")) == 5
+
+
+def test_an_apostrophe_in_a_comment_hides_no_code() -> None:
+    from app.review.masking import mask_code
+
+    source = (
+        "// don't retry here, it's the caller's job\n"
+        "int attempts = compute(limit);\n"
+        "String s = 'abc';\n"
+        "// the users' tokens\n"
+        "int b = 2;"
+    )
+    kept = mask_code(source, keep_lines=True).split("\n")
+    assert kept[1] == "int attempts = compute(limit);" and kept[4] == "int b = 2;"
+    assert kept[2] == "String s = <chuỗi 3 ký tự>;"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "return's hunter2 pass'",  # a keyword right before a literal
+        "label = 'it''s hunter2'",  # SQL's doubled quote
+        "INSERT INTO t VALUES (N'd-hunter2!x')",  # T-SQL, Postgres E'..', Oracle Q'..'
+        "x = E's hunter2'",
+        "x = 'abc'\ny = connect('app', 'hunter2!live')",  # a closing quote after a word
+        "# the users' tokens\n# don't touch\nconn = connect('app', 'hunter2!live')",
+        "q = 'select *\n  from t where name'\nkey = 'hunter2!live'",  # a literal over lines
+        "s = 'it\\'s hunter2'",
+    ],
+)
+def test_no_rewritten_apostrophe_shows_a_literal(source: str) -> None:
+    from app.review.masking import mask_code
+
+    assert "hunter2" not in mask_code(source)
+    assert "hunter2" not in mask_code(source, keep_lines=True)

@@ -737,6 +737,23 @@ def test_a_name_matches_whole_names_and_the_nearest_first() -> None:
     assert all("hunter22secret" not in text for text in got.shown.values())
 
 
+def test_a_current_file_keeps_its_line_numbers_and_says_when_it_is_cut() -> None:
+    from app.review.resolve import MAX_SOURCE_CHARS
+    from app.workers.closure_jobs import gather_sources
+
+    class Long(FakeClient):
+        def file_raw(self, project_id: int, path: str, ref: str) -> str:
+            head = 'doc = """one\ntwo\nthree"""\n# don\'t cache\nlimit = 3\n# it\'s per user\n'
+            return head + "\n".join(f"value_{n} = {n}" for n in range(7, 3000))
+
+    got = gather_sources(Long(), 1, "main", "app/a.py", "", [])
+    lines = got.shown["app/a.py"].split("\n")
+    assert lines[4] == "limit = 3"  # line 5 of the file: the literal above kept its three lines
+    assert lines[499] == "value_500 = 500"  # past the 400 lines shown before
+    assert len(got.shown["app/a.py"]) <= MAX_SOURCE_CHARS and lines[-1].startswith("value_")
+    assert "dòng đầu" in got.not_shown["app/a.py (phần sau)"]
+
+
 def test_the_authors_lead_runs_the_check_from_the_review_page(
     client: TestClient, world: World, as_user: Any, queue: FakeQueue
 ) -> None:

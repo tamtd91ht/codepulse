@@ -152,3 +152,18 @@
 - [x] 10.43 DocStudio › Import: nhánh của cây hiện các mục đã có trong kho, không báo trống (35 §10.3)
 - [ ] **Demo**: push 2 commit → `/review-push` trong Claude Code → thông báo review xong trên web; nhập 3 file quy tắc vào một dự án → review sau ghi "Tệp quy tắc …" trong Căn cứ review; tải 1 Word + 1 PDF vào Tài liệu dự án, tìm không dấu, sửa và khôi phục phiên bản; dán 1 link wiki + 1 link README GitLab → bản nháp → so sánh → lưu
 
+## Phase 11 – Review & Finding: khiếu nại, đóng finding, Critical Board (36) – người dùng yêu cầu 2026-12-24
+- [x] 11.1 Sửa lỗi: che chuỗi nuốt code giữa hai dấu nháy của comment, lý do khiếu nại bị cắt ở 3000 ký tự, số dòng lệch ở kiểm đóng, tự phân tích lại khi khiếu nại được sửa, chip quy tắc mức độ (36 §2)
+- [ ] 11.2 Phân tích khiếu nại và kiểm đóng mở được mã nguồn (checkout + Read / Grep / Glob) (36 §3), đọc được repo khác cùng dự án (D2)
+- [ ] 11.3 Kết quả có cấu trúc: cơ chế, mức đề xuất, hướng xử lý, bảng từng luận điểm (36 §3)
+- [ ] 11.4 Khiếu nại có loại; quyết định hạ mức; loại đã sửa / chấp nhận rủi ro đi luồng Đóng finding (36 §3)
+- [ ] 11.5 Mã lý do không đạt của yêu cầu đóng (36 §3)
+- [ ] 11.5a Commit sửa chưa vào nhánh mặc định: chờ hợp nhất rồi tự kiểm lại (36 §3, D7)
+- [ ] 11.6 Nút chạy lại hàng tồn, người dùng tự bấm (36 §3, D6)
+- [ ] 11.7 Quy tắc mức độ thêm tay và được code ép (36 §4) – ngưỡng: `[DECISION]` D3
+- [ ] 11.8 Sổ rủi ro đã chấp nhận (36 §4) – `[DECISION]` D3
+- [ ] 11.9 Gộp finding trùng vùng dòng trong một review (36 §4)
+- [ ] 11.10 Quét lại finding critical / high đang mở (36 §4), job 0h00 mỗi ngày (D6)
+- [ ] 11.11 Critical Board: trạng thái, hạn, nhóm theo gốc, cờ secret (36 §4, D1: 7 / 30 ngày)
+- [ ] 11.12 Quyết theo lô, nhắc quá hạn, nhãn tự khai, điểm tạm tính, ước tính chi phí (36 §5) – trần điểm: `[DECISION]` D4
+- [ ] **Demo**: sửa một khiếu nại đã có phân tích → phân tích tự chạy lại; khiếu nại loại "sai mức" → lead hạ mức, điểm review đổi; Critical Board hiện trạng thái và hạn

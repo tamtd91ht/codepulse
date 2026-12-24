@@ -231,6 +231,82 @@ GUARDED = re.compile(
 # The two alternatives of the body never match the same character (an escape, or anything but
 # a backslash): a quote left open then fails in linear time, not 2^k for k backslashes after it.
 STRING = re.compile(r"(?:\b[rRbBuUfF]{1,2}|@)?(\"\"\"|'''|\"|'|`)((?:\\[\s\S]|(?!\1)[^\\])*?)\1")
+# An apostrophe of prose in a comment ("don't", "the user's", "users' tokens") opens no string.
+# Read as a quote it paired with the next apostrophe, lines away, and all the code between the
+# two was hidden (disputes analysed on blank source, 2026-12-24). `_prose_apostrophes` rewrites
+# one only when all of this holds, anything else stays a quote and is hidden as before:
+# - it follows a whole word of letters that is no string prefix (b'..', N'..', E'..', rb'..') and
+#   no keyword that can stand right before a literal (return'x');
+# - no quote is open at that point: none on the line before it, and no line above left one open
+#   (the closing quote of a literal, on its line or lines below its start, is never rewritten);
+# - it reads as prose: a contraction ending followed by a space or punctuation, or the last
+#   apostrophe of its line.
+_BEFORE_LITERAL = frozenset(
+    [
+        "return",
+        "case",
+        "print",
+        "echo",
+        "puts",
+        "in",
+        "is",
+        "typeof",
+        "yield",
+        "await",
+        "throw",
+        "new",
+        "delete",
+        "void",
+        "and",
+        "or",
+        "not",
+        "if",
+        "elif",
+        "else",
+        "do",
+        "when",
+        "then",
+        "like",
+    ]
+)
+_PREFIX_LETTERS = frozenset("rbufnexqt")
+WORD_QUOTE = re.compile(r"(?<![\w'\\])([A-Za-z]+)'|'")
+CONTRACTION = re.compile(r"(?:t|s|re|ve|ll|d|m)(?=[\s.,;:!?)\]]|$)", re.IGNORECASE)
+
+
+def _prose_apostrophes(text: str) -> str:
+    out: list[str] = []
+    open_above = False  # a line above left a single quote open
+    for line in text.split("\n"):
+        if "'" not in line:
+            out.append(line)
+            continue
+        kept = 0  # quotes of this line left as quotes, so far
+        parts: list[str] = []
+        position = 0
+        for match in WORD_QUOTE.finditer(line):
+            word = match.group(1)
+            rest = line[match.end() :]
+            prose = (
+                word is not None
+                and not open_above
+                and kept % 2 == 0
+                and word.lower() not in _BEFORE_LITERAL
+                and not (len(word) <= 2 and set(word.lower()) <= _PREFIX_LETTERS)
+                and (CONTRACTION.match(rest) is not None or "'" not in rest)
+            )
+            if prose:
+                parts.append(line[position : match.end() - 1] + "\u2019")
+                position = match.end()
+            else:
+                kept += 1
+        parts.append(line[position:])
+        out.append("".join(parts))
+        if kept % 2:
+            open_above = not open_above
+    return "\n".join(out)
+
+
 # What stays after a secret's name: dotted references and calls.
 CALL_OR_PATH = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[A-Za-z_$][\w$]*(?=\s*\()")
 VALUE_TOKEN = re.compile(
@@ -281,7 +357,7 @@ def mask_code(text: str, max_lines: int | None = MAX_LINES, keep_lines: bool = F
     secret names hidden, key blocks and random tokens hidden, the rest through `redact`."""
     text = STRING.sub(
         _literal_lines if keep_lines else _literal,
-        redact(text.replace("\r\n", "\n"), keep_lines=keep_lines),
+        _prose_apostrophes(redact(text.replace("\r\n", "\n"), keep_lines=keep_lines)),
     )
     out: list[str] = []
     in_pem = False

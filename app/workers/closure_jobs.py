@@ -298,9 +298,20 @@ def gather_sources(
         if len(raw) > MAX_FILE_BYTES or "\x00" in raw:
             not_shown[path] = "file quá lớn hoặc nhị phân, không gửi"
             continue
-        shown[path] = (mask_config(raw) if is_config(path, sensitive_paths) else mask_code(raw))[
-            :MAX_SOURCE_CHARS
-        ]
+        # Every line of the file gives one line, so the numbers the model reads (and cites as
+        # evidence) are the file's own; cut at a whole line, never at 400 lines as before.
+        masked = (
+            mask_config(raw, max_lines=None, keep_lines=True)
+            if is_config(path, sensitive_paths)
+            else mask_code(raw, max_lines=None, keep_lines=True)
+        )
+        if len(masked) > MAX_SOURCE_CHARS:
+            total = masked.count("\n") + 1
+            masked = masked[:MAX_SOURCE_CHARS].rsplit("\n", 1)[0]
+            not_shown[f"{path} (phần sau)"] = (
+                f"chỉ gửi {masked.count(chr(10)) + 1}/{total} dòng đầu: file dài hơn giới hạn gửi"
+            )
+        shown[path] = masked
     for path in wanted[MAX_SOURCES:]:
         not_shown[path] = f"vượt giới hạn {MAX_SOURCES} file một lần kiểm"
     return Sources(shown, not_shown, gone)

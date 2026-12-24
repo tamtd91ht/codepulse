@@ -26,7 +26,9 @@ log = logging.getLogger(__name__)
 
 CONTEXT_LINES = 40  # shown around the reported lines
 MAX_SOURCE_CHARS = 20_000
-MAX_REASON_CHARS = 3_000
+# The whole argument: what the API accepts with every addition (disputes.REASON_TOTAL). At
+# 3,000 the additions, written last, were the part the model never read.
+MAX_REASON_CHARS = 6_000
 TAGS = ("finding", "khieu_nai", "ma_nguon", "du_kien", "commit_dan", "file_khac")
 MAX_CITED = 3  # commits of a dispute that are read
 MAX_DIFF_CHARS = 30_000  # all cited commits' diffs together

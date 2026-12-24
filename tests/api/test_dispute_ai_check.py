@@ -236,6 +236,34 @@ def test_a_superseded_run_does_not_write_over_the_new_request(
     assert dispute.ai_status == "queued"
 
 
+def test_an_edit_runs_the_analysis_again_on_the_new_text(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    settings: Settings,
+    queue: FakeQueue,
+) -> None:
+    dispute_id = raise_dispute(client, world, as_user)
+    url = f"/api/v1/disputes/{dispute_id}"
+    # Never asked for: an edit starts no paid run.
+    assert (
+        client.patch(url, headers=as_user(world.an), json={"add": "See line 2."}).status_code == 200
+    )
+    assert queue.jobs == []
+    ask(client, as_user, world.lead, dispute_id)
+    assert work(db_session, settings, dispute_id)[0] == "done"
+    first = queue.jobs[-1]
+    edited = client.patch(url, headers=as_user(world.an), json={"add": "The caller validates it."})
+    assert edited.status_code == 200, edited.text
+    assert len(queue.jobs) == 2 and queue.jobs[-1] != first
+    (item,) = client.get("/api/v1/disputes", headers=as_user(world.lead)).json()
+    assert item["ai_status"] == "queued" and item["ai_stale"] is False
+    assert item["ai_verdict"] is None  # the analysis of the earlier text is not shown as current
+    status, provider = work(db_session, settings, dispute_id)
+    assert status == "done" and "The caller validates it." in provider.prompts[0].user
+
+
 class CitingClient(FakeClient):
     """GitLab with the commit a dispute names: it comes after the reviewed head."""
 

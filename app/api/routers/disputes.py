@@ -26,6 +26,7 @@ from app.api.security import Principal, require
 from app.collector.sync import Enqueuer
 from app.config import Settings, get_settings
 from app.models import (
+    AuditLog,
     FindingClosure,
     FindingDispute,
     FindingDisputeEvent,
@@ -54,6 +55,7 @@ REASON_TOTAL = 6000  # the argument with every addition (an edit may rewrite all
 MAX_EVENTS = 20  # edits and additions of one dispute
 NOTIFY_EVERY = timedelta(minutes=10)  # one "updated" notice per dispute per decider at most
 REJECT_NOTE_MIN = 10  # a rejection says why (feedback #5)
+AUTO_RERUNS = 5  # paid analyses of one dispute after which an edit starts no new one
 
 
 class DisputeIn(BaseModel):
@@ -504,31 +506,97 @@ def ai_check(
     budget = monthly_budget_usd(session, settings)
     if budget > 0 and month_spend_usd(session) >= budget:
         raise HTTPException(409, "the month's LLM budget is used up")
+    token = _mark_queued(dispute, principal.user_id)
+    audit(session, principal.user_id, "dispute.ai_check", f"dispute:{dispute.id}")
+    session.commit()
+    if not _enqueue_ai(session, queue, dispute, token, repo.business_project_id):
+        raise HTTPException(503, "could not queue the analysis")
+    return _item(session, principal, dispute)
+
+
+def _mark_queued(dispute: FindingDispute, by: int | None) -> datetime:
+    """A new run of the AI second look, on the dispute's locked row (the caller commits): the
+    new `ai_requested_at` is the run's token, so a job queued for an earlier one does nothing."""
     now = datetime.now(UTC)
     dispute.ai_status = "queued"
-    dispute.ai_requested_by = principal.user_id
+    dispute.ai_requested_by = by
     dispute.ai_requested_at = now
     dispute.ai_verdict = dispute.ai_reason = dispute.ai_evidence = dispute.ai_model = None
     dispute.ai_confidence = dispute.ai_cost_usd = None
     dispute.ai_finished_at = None
-    audit(session, principal.user_id, "dispute.ai_check", f"dispute:{dispute.id}")
-    session.commit()
+    return now
+
+
+def _enqueue_ai(
+    session: Session, queue: Enqueuer, dispute: FindingDispute, token: datetime, bp_id: int | None
+) -> bool:
+    """Queue the job of the run `token` (already committed by `_mark_queued`'s caller)."""
     try:
         # A member's request: served before automatic reviews (app/workers/queues.py).
-        review_queue(queue, asked=True, bp_id=repo.business_project_id).enqueue(
+        review_queue(queue, asked=True, bp_id=bp_id).enqueue(
             "app.workers.dispute_jobs.dispute_check_job",
             dispute.id,
-            now.isoformat(),
-            job_id=f"dispute-check-{dispute.id}-{int(now.timestamp() * 1000)}",
+            token.isoformat(),
+            job_id=f"dispute-check-{dispute.id}-{int(token.timestamp() * 1000)}",
             job_timeout=600,
         )
     except Exception:
-        dispute.ai_status = "failed"
-        dispute.ai_reason = "Không xếp hàng được; thử lại."
-        dispute.ai_finished_at = datetime.now(UTC)
+        session.rollback()
+        # Only this run's row: a newer request, a decision or a withdrawal is left alone.
+        session.execute(
+            update(FindingDispute)
+            .where(
+                FindingDispute.id == dispute.id,
+                FindingDispute.ai_requested_at == token,
+                FindingDispute.ai_status == "queued",
+            )
+            .values(
+                ai_status="failed",
+                ai_reason="Không xếp hàng được; thử lại.",
+                ai_finished_at=datetime.now(UTC),
+            )
+        )
         session.commit()
-        raise HTTPException(503, "could not queue the analysis") from None
-    return _item(session, principal, dispute)
+        session.refresh(dispute)
+        return False
+    return True
+
+
+def _reanalyse_edited(
+    session: Session, dispute: FindingDispute, settings: Settings
+) -> tuple[datetime, int | None] | None:
+    """An argument edited after a lead asked for the analysis: a new run on the new text, for
+    the same lead (docs/specs/36 §2; 14 of 31 pending disputes showed an analysis of text since
+    rewritten). Called on the locked row, before the edit commits; returns (token, dự án) to
+    queue after it, or None. Nothing is started:
+    - when no one ever asked (an edit does not start paying on its own);
+    - while a run is being paid for (it ends, shown as stale; the lead may ask again): an edit
+      never throws away a paid answer. A run only queued reads the argument when it starts;
+    - past AUTO_RERUNS paid runs of this dispute (edits are the developer's, the cost is not);
+    - where the lead could not ask now (repo closed to external LLMs, month's budget spent)."""
+    from app.admin_settings import monthly_budget_usd
+    from app.workers.dispute_jobs import COST_ACTION
+    from app.workers.knowledge_jobs import month_spend_usd  # lazy: heavy module
+
+    if dispute.ai_requested_at is None or (dispute.ai_status == "running" and ai_running(dispute)):
+        return None
+    paid = session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(AuditLog.action == COST_ACTION, AuditLog.target == f"dispute:{dispute.id}")
+    )
+    if int(paid or 0) >= AUTO_RERUNS:
+        return None
+    finding = session.get(ReviewFinding, dispute.finding_id) if dispute.finding_id else None
+    review = session.get(Review, finding.review_id) if finding and finding.review_id else None
+    repo = review_repo(session, review) if review else None
+    if repo is None or repo.allow_external_llm is False:
+        return None
+    budget = monthly_budget_usd(session, settings)
+    if budget > 0 and month_spend_usd(session) >= budget:
+        return None
+    audit(session, None, "dispute.ai_check", f"dispute:{dispute.id}", auto="edited")
+    return _mark_queued(dispute, dispute.ai_requested_by), repo.business_project_id
 
 
 @router.post("/disputes/{dispute_id}/decide", response_model=DisputeOut)
@@ -630,9 +698,11 @@ def edit_dispute(
     principal: RaisePrincipal,
     session: SessionDep,
     settings: Annotated[Settings, Depends(get_settings)],
+    queue: Annotated[Enqueuer, Depends(get_queue)],
 ) -> dict[str, Any]:
     """The raiser rewrites (`reason`) or adds to (`add`) the argument of a pending dispute; the
-    replaced text or the addition is kept in its history and the deciders are told."""
+    replaced text or the addition is kept in its history, the deciders are told, and an analysis
+    a lead had asked for is run again on the new text."""
     if (body.reason is None) == (body.add is None):
         raise HTTPException(422, "gửi một trong hai: reason (sửa) hoặc add (thêm)")
     text = (body.reason if body.reason is not None else body.add or "").strip()
@@ -670,7 +740,10 @@ def edit_dispute(
     )
     audit(session, principal.user_id, f"dispute.{kind}", f"dispute:{dispute.id}")
     inbox.dispute_updated(session, dispute, settings, withdrawn=False, quiet_for=NOTIFY_EVERY)
+    again = _reanalyse_edited(session, dispute, settings)
     session.commit()
+    if again is not None:
+        _enqueue_ai(session, queue, dispute, again[0], again[1])
     return _item(session, principal, dispute, settings)
 
 
