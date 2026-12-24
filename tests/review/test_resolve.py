@@ -147,6 +147,24 @@ def test_only_a_confident_fix_with_evidence_in_the_diff_closes() -> None:
     assert "+q = 'x' + v" in provider.prompts[0].user  # the stored excerpt, not the old file
 
 
+def test_evidence_the_model_opened_in_the_repository_closes_only_when_it_is_there() -> None:
+    # docs/specs/36 §3: the check had the code open; "the fix is in other.py" counts when that
+    # file and those lines exist in the copy, and for a fix only in the finding's repository.
+    provider = FakeLLMProvider(lambda p: {"answers": [{**FIXED, "evidence_file": "other.py"}]})
+    asked: list[tuple[str | None, str | None, bool]] = []
+
+    def there(file: str | None, lines: str | None, own_only: bool) -> bool:
+        asked.append((file, lines, own_only))
+        return True
+
+    result = check(provider, "demo/p", "commit d", DIFF, [finding(id=1)], in_repo=there)
+    assert result.outcomes[0].closes and asked == [("other.py", "1-2", True)]
+    result = check(
+        provider, "demo/p", "commit d", DIFF, [finding(id=1)], in_repo=lambda f, n, own: False
+    )
+    assert not result.outcomes[0].closes
+
+
 def test_an_unreadable_answer_closes_nothing() -> None:
     result = check(FakeLLMProvider(lambda p: "no json here"), "r", "c", DIFF, [finding(id=1)])
     assert result.outcomes == []

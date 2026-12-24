@@ -47,6 +47,7 @@ from app.models import (
 from app.models.review import ALREADY_CLOSED, CHANGE_TIME_UNKNOWN
 from app.notifications import inbox
 from app.review.masking import is_config, mask_code, mask_config
+from app.review.open_source import InRepo, opened, siblings
 from app.review.prepare import DiffFile, PreparedDiff, prepare, redact
 from app.review.providers import LLMProvider, build_provider
 from app.review.resolve import MAX_SOURCE_CHARS, author_claims, check, mark_fixed, repo_path
@@ -463,6 +464,11 @@ def run_close_request(
         # The note explains the change (why a diff is empty, ...): read on every request.
         claims=author_claims(closure.note, closure.meta),
     )
+    deep_allowed = bool(project.deep_review)  # the repo's own switch for reading it whole
+    # Other repositories of the dự án that the case names: opened next to this one.
+    others_named = siblings(
+        session, project, " ".join(t for t in (closure.argument, closure.note) if t)
+    )
     session.commit()  # nothing open while GitLab answers
 
     # (when, position given, sha, title, diff entries) per commit: shown to the model oldest
@@ -565,24 +571,46 @@ def run_close_request(
         else "không có commit: chỉ phản biện của tác giả"
     )
 
-    checked = check(
+    # The repository open at the code the check judges (docs/specs/36 §3): a fix that moved
+    # the logic, an ADR, a file past the size sent are opened and checked.
+    with opened(
         provider,
-        target.path,
-        change,
-        prepared.files,
-        [finding],
-        argument=target.argument,
-        sources=sources.shown,
-        not_shown=sources.not_shown,
-        claims=target.claims,
-        deleted=prepared.deleted,
-        code_at=code_at,
-        code_has_change=code_has_change,
-    )
-    if checked.call is not None:
+        make_client,
+        target.connection,
+        target.external_id,
+        code_ref,
+        code_at,
+        others_named,
+        enabled=settings.review_agent and deep_allowed,
+        max_archive_mb=settings.deep_review_max_archive_mb,
+        sensitive_paths=list(settings.sensitive_paths),
+    ) as asker:
+        checked = check(
+            asker,
+            target.path,
+            change,
+            prepared.files,
+            [finding],
+            argument=target.argument,
+            sources=sources.shown,
+            not_shown=sources.not_shown,
+            claims=target.claims,
+            deleted=prepared.deleted,
+            code_at=code_at,
+            code_has_change=code_has_change,
+            # Asked after the answer: evidence counts only when it came from the copy.
+            in_repo=(
+                (lambda f, n, own: asker.has_lines(repo_path(f), n, own))
+                if isinstance(asker, InRepo)
+                else None
+            ),
+        )
+        wasted = asker.wasted_usd if isinstance(asker, InRepo) else 0.0
+    if checked.call is not None or wasted > 0:
         # Paid whatever comes next: recorded and committed before anything else can fail. The
-        # request keeps the sum of its checks; the budget counts each call when it was made.
-        cost = round(checked.call.cost_usd, 4)
+        # request keeps the sum of its checks; the budget counts each call when it was made
+        # (with what a failed pass in the copy cost before the plain call answered).
+        cost = round((checked.call.cost_usd if checked.call is not None else 0.0) + wasted, 4)
         session.execute(
             update(FindingClosure)
             .where(FindingClosure.id == closure_id)

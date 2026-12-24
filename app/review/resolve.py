@@ -480,6 +480,7 @@ def check(
     deleted: Sequence[str] = (),
     code_at: str = "default branch",
     code_has_change: bool = False,
+    in_repo: Callable[[str | None, str | None, bool], bool] | None = None,
 ) -> CheckResult:
     """Ask once; never raises for the model's failures (the findings simply stay open).
     `argument` / `sources`: a close request's case and the current files it is checked on
@@ -487,7 +488,13 @@ def check(
     `claims`: what an MCP request says it changed and tested (author_claims), never trusted;
     `code_at`: where `sources` were read ("commit abc123456789", "default branch prod");
     `code_has_change`: that code holds every commit of THIS change (it is the fix's final state,
-    so old code still in it is no fix)."""
+    so old code still in it is no fix);
+    `in_repo(file, lines, own_only)`: the check had the repository open (docs/specs/36 §3,
+    app/review/open_source.py) and this says whether the evidence exists in that copy."""
+
+    def opened(file: str | None, lines: str | None, own_only: bool) -> bool:
+        return in_repo is not None and in_repo(file, lines, own_only)
+
     # `deleted`: files the change deletes whole: a finding in one of them is fixed.
     if not findings or not (files or argument or sources or deleted):
         return CheckResult([], None)
@@ -536,6 +543,8 @@ def check(
                 or _deleted_own(answer.evidence_file, finding.file_path, deleted)
                 # The current code proves it (the flagged lines left the diff, user 2026-11-06).
                 or _lines_in(answer.evidence_file, answer.evidence_lines, sources or {})
+                # A file the model opened itself, in the repository the fix is in.
+                or opened(answer.evidence_file, answer.evidence_lines, True)
             )
         ):
             closes_as = "fixed"
@@ -546,6 +555,8 @@ def check(
             and (
                 _among(answer.evidence_file, diff_paths)
                 or _lines_in(answer.evidence_file, answer.evidence_lines, sources or {})
+                # An ADR or a configuration the model opened, in any repository of the copy.
+                or opened(answer.evidence_file, answer.evidence_lines, False)
             )
         ):
             closes_as = "accepted_risk"

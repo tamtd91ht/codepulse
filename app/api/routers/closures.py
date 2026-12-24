@@ -825,7 +825,7 @@ def start_check(
             token,
             *((True,) if on_default else ()),  # close_request_job's `on_default`
             job_id=f"close-request-{closure.id}-{token}",
-            job_timeout=600,
+            job_timeout=1200,
         )
     except Exception:
         # Not queued: back to where it was (this run only), or it would wait for a check

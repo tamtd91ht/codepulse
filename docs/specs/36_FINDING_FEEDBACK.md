@@ -37,12 +37,38 @@
 
 ## 3. Đợt 1 – AI đủ ngữ cảnh, lead có hành động khớp (task 11.2–11.6)
 
-- 11.2 Bước phân tích khiếu nại và kiểm đóng chạy trên checkout của repo tại commit cần xét, với
-  Read / Grep / Glob (`checkout()` + `review_in_repo`, như review sâu). Vẫn theo
-  `allow_external_llm`, `REVIEW_EXCLUDE_PROJECTS`, file nhạy cảm không mở. Repo khác cùng dự án đọc được (D2).
-- 11.3 Kết quả có cấu trúc: cơ chế tại commit được review (đúng / sai / một phần / thiếu dữ liệu),
-  mức đề xuất kèm lý do, hướng xử lý (giữ / hạ mức / đóng đã sửa / đóng chấp nhận rủi ro / bỏ), bảng
-  từng luận điểm của người gửi (đã kiểm đúng / bị bác / lead cần xác minh: kiểm gì, bằng lệnh nào).
+- 11.2 Bước phân tích khiếu nại và kiểm đóng mở được mã nguồn (`app/review/open_source.py`): một
+  bản sao chỉ-đọc tạm thời của repo, model trả lời bằng Read / Grep / Glob (`checkout()` +
+  `review_in_repo`, như review sâu), rồi xoá.
+  - Khiếu nại: bản sao tại commit review đã chấm. Kiểm đóng: tại code mà bước kiểm xét (commit
+    sửa mới nhất, hoặc nhánh mặc định).
+  - Repo khác cùng dự án (D2): chỉ repo được **nhắc tên** trong phản biện / ghi chú, cùng kết nối
+    GitLab, cho dùng LLM ngoài; tối đa 2 repo, ở nhánh mặc định, nằm trong `_cac_repo_khac/<tên>/`.
+  - Chỉ với repo đang bật review sâu (`deep_review`), như chính review sâu; repo khác cũng vậy và
+    phải đang được theo dõi. Repo tên ngắn ("api", "web") chỉ khớp khi nhắc đủ đường dẫn.
+  - Không bao giờ có trong bản sao: file khớp `SENSITIVE_PATHS`; giá trị trong file cấu hình (mọi
+    file cấu hình được ghi lại qua `mask_config`: giữ khoá và số dòng, che giá trị); chuỗi trông
+    như bí mật trong file mã nguồn (`redact`, giữ số dòng).
+  - Bằng chứng model tự tìm chỉ được tính khi model **đã mở file đó bằng Read trong lượt này** và
+    dòng có thật; để đóng "đã sửa" thì phải là file của chính repo chứa finding. Lượt có công cụ
+    lỗi rồi chạy lại kiểu cũ: không tính bằng chứng ngoài phần đã gửi.
+  - Không có bản sao (provider không có công cụ, `LLM_PROVIDER=local`, `REVIEW_AGENT=false`,
+    archive quá lớn, GitLab lỗi) hoặc lượt có công cụ lỗi: chạy như trước, một lượt trên dữ liệu
+    đã gửi; tiền của lượt lỗi vẫn tính vào ngân sách. Repo `allow_external_llm = false`: không
+    kiểm, như trước.
+  - Job tối đa 1200 giây (lượt có công cụ 300 giây).
+- 11.3 Phân tích khiếu nại có cấu trúc (`finding_disputes.ai_detail`, migration `b4d6f8a0c2e3`),
+  bên cạnh kết luận và lời giải thích như cũ:
+  - `mechanism`: cơ chế finding mô tả, tại commit được review: `correct` / `wrong` / `partial` /
+    `unknown`.
+  - `suggested_severity` + `severity_reason`: mức AI cho là đúng và vì sao.
+  - `action`: hướng xử lý đề xuất — `keep` (giữ), `lower` (hạ mức), `close_fixed` (lỗi có thật,
+    đã sửa sau: thuộc Đóng finding), `close_accepted_risk` (thuộc Đóng finding), `drop` (finding sai).
+  - `claims`: tối đa 8 luận điểm của người gửi, mỗi dòng `verified` / `refuted` / `to_verify`
+    kèm chỗ đã kiểm; với `to_verify` có `how`: lead cần kiểm gì, ở đâu, bằng lệnh nào.
+  - `opened_source`: AI có tự mở được repo hay chỉ đọc phần gửi kèm.
+  - Loại khiếu nại người gửi chọn (11.4) được đưa cho AI như một dữ kiện của hệ thống.
+  Lead vẫn là người quyết định; trang Duyệt khiếu nại hiện các phần này dưới lời giải thích.
 - 11.4 Phản hồi finding có loại (migration `a3c5e7b9d1f2`). Form ở trang review hỏi "Bạn muốn nói
   gì về finding này?" với bốn lựa chọn:
 

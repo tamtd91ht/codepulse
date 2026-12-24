@@ -11,7 +11,7 @@ import { mutate as mutateAll } from "swr";
 
 import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
 import { date, dateTime } from "@/lib/format";
-import type { Dispute, DisputeAiVerdict, Me } from "@/lib/types";
+import type { Dispute, DisputeAiDetail, DisputeAiVerdict, Me, Severity } from "@/lib/types";
 
 /** A rejection says why (feedback #5; the server refuses fewer characters). */
 const REJECT_NOTE_MIN = 10;
@@ -448,6 +448,81 @@ const VERDICT: Record<DisputeAiVerdict, { label: string; tone: "good" | "bad" | 
 const CITES_COMMIT = /\/-\/commit\/[0-9a-f]{7,40}|(?<![\w/.-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}(?![\w/-])/i;
 
 /** The AI second look at a dispute, for the lead before deciding (never a decision). */
+const MECHANISM: Record<string, { label: string; tone: "good" | "bad" | "warn" | "info" }> = {
+  correct: { label: "Cơ chế đúng như finding nói", tone: "bad" },
+  partial: { label: "Cơ chế đúng một phần", tone: "warn" },
+  wrong: { label: "Cơ chế không xảy ra", tone: "good" },
+  unknown: { label: "Chưa đủ dữ liệu về cơ chế", tone: "info" },
+};
+const ACTION: Record<string, string> = {
+  keep: "Giữ finding (từ chối khiếu nại)",
+  lower: "Hạ mức finding",
+  close_fixed: "Lỗi có thật, đã sửa sau: từ chối khiếu nại, tác giả gửi Yêu cầu đóng kèm commit sửa",
+  close_accepted_risk: "Rủi ro đã được chấp nhận: từ chối khiếu nại, tác giả gửi Yêu cầu đóng kèm phản biện",
+  drop: "Finding sai (chấp nhận khiếu nại)",
+};
+const CLAIM: Record<string, { label: string; tone: "good" | "bad" | "warn" }> = {
+  verified: { label: "Đã kiểm: đúng", tone: "good" },
+  refuted: { label: "Đã kiểm: sai", tone: "bad" },
+  to_verify: { label: "Lead cần xác minh", tone: "warn" },
+};
+
+/** The structured part of the analysis (docs/specs/36 §3): what to do, and each claim's fate. */
+function AiDetail({ detail, current }: { detail: DisputeAiDetail; current: Severity | null }) {
+  const mechanism = detail.mechanism ? MECHANISM[detail.mechanism] : null;
+  const claims = detail.claims ?? [];
+  return (
+    <div style={{ display: "grid", gap: 6, marginTop: 2 }}>
+      <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        {mechanism && <Pill tone={mechanism.tone}>{mechanism.label}</Pill>}
+        {detail.suggested_severity && (
+          <span>
+            Mức đề xuất: <SeverityBadge severity={detail.suggested_severity} />
+            {current && current !== detail.suggested_severity ? <span className="muted"> (đang là {current})</span> : null}
+          </span>
+        )}
+      </span>
+      {detail.severity_reason && <span className="muted">{detail.severity_reason}</span>}
+      {detail.action && (
+        <span>
+          <strong>Hướng xử lý đề xuất:</strong> {ACTION[detail.action] ?? detail.action}
+        </span>
+      )}
+      {claims.length > 0 && (
+        <table className="small" style={{ width: "100%" }}>
+          <thead>
+            <tr>
+              <th style={{ textAlign: "left" }}>Luận điểm của người gửi</th>
+              <th style={{ textAlign: "left", whiteSpace: "nowrap" }}>Kết quả kiểm</th>
+            </tr>
+          </thead>
+          <tbody>
+            {claims.map((c, i) => (
+              <tr key={i}>
+                <td style={{ whiteSpace: "normal", verticalAlign: "top" }}>{c.claim}</td>
+                <td style={{ whiteSpace: "normal", verticalAlign: "top" }}>
+                  <Pill tone={CLAIM[c.status]?.tone ?? "warn"}>{CLAIM[c.status]?.label ?? c.status}</Pill>
+                  {c.note && <div className="muted">{c.note}</div>}
+                  {c.how && (
+                    <div>
+                      <strong>Cần kiểm:</strong> {c.how}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <span className="muted">
+        {detail.opened_source
+          ? "AI đã tự mở mã nguồn của repo để kiểm các luận điểm."
+          : "AI chỉ đọc phần mã được gửi kèm, không mở được repo: luận điểm ngoài phần đó nằm ở “Lead cần xác minh”."}
+      </span>
+    </div>
+  );
+}
+
 function AiAnalysis({ d }: { d: Dispute }) {
   if (!d.ai_status) return null;
   const box = { marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)" } as const;
@@ -475,6 +550,7 @@ function AiAnalysis({ d }: { d: Dispute }) {
         {d.ai_evidence && <code>{d.ai_evidence}</code>}
       </span>
       {d.ai_reason && <span>{d.ai_reason}</span>}
+      {d.ai_detail && <AiDetail detail={d.ai_detail} current={d.finding_severity} />}
       {d.ai_stale && <span className="muted">Phản biện đã được sửa sau lần phân tích này: nên nhờ AI phân tích lại.</span>}
       {/* Only a dispute from before the kinds: since then "already fixed" is a close request. */}
       {!d.kind && d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (

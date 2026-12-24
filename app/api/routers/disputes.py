@@ -147,6 +147,8 @@ class DisputeListItem(DisputeOut):
     ai_confidence: float | None = None
     ai_reason: str | None = None
     ai_evidence: str | None = None
+    # Mechanism, suggested severity, proposed action, one row per claim (docs/specs/36 §3).
+    ai_detail: dict[str, Any] | None = None
     ai_finished_at: datetime | None = None
     # The argument changed after the analysis: it looked at the earlier text.
     ai_stale: bool = False
@@ -493,6 +495,7 @@ def _ai_view(session: Session, principal: Principal, dispute: FindingDispute) ->
         if stuck
         else dispute.ai_reason,
         "ai_evidence": dispute.ai_evidence,
+        "ai_detail": None if stuck else dispute.ai_detail,
         "ai_finished_at": dispute.ai_finished_at,
         # Edited after the analysis was asked for: the job may have read the earlier text.
         "ai_stale": bool(
@@ -557,6 +560,7 @@ def _mark_queued(dispute: FindingDispute, by: int | None) -> datetime:
     dispute.ai_requested_at = now
     dispute.ai_verdict = dispute.ai_reason = dispute.ai_evidence = dispute.ai_model = None
     dispute.ai_confidence = dispute.ai_cost_usd = None
+    dispute.ai_detail = None
     dispute.ai_finished_at = None
     return now
 
@@ -572,7 +576,7 @@ def _enqueue_ai(
             dispute.id,
             token.isoformat(),
             job_id=f"dispute-check-{dispute.id}-{int(token.timestamp() * 1000)}",
-            job_timeout=600,
+            job_timeout=1200,
         )
     except Exception:
         session.rollback()

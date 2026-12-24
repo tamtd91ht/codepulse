@@ -342,7 +342,12 @@ class ClaudeCodeProvider:
         if not isinstance(data, dict):
             raise LLMError("claude returned JSON that is not an object")
         if data.get("is_error") or data.get("subtype") != "success":
-            raise LLMError(scrub_secrets(_error_message(data), self._auth_token))
+            error = LLMError(scrub_secrets(_error_message(data), self._auth_token))
+            try:
+                error.cost_usd = float(data.get("total_cost_usd") or 0.0)
+            except (TypeError, ValueError):
+                error.cost_usd = 0.0
+            raise error
         return dict(data)
 
     def run_command(

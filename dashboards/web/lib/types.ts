@@ -945,6 +945,24 @@ export interface ClosureFacets {
   can_decide: boolean;
 }
 
+export interface DisputeAiClaim {
+  claim: string;
+  status: "verified" | "refuted" | "to_verify";
+  note: string;
+  /** With "to_verify": what the lead checks, where, with which command. */
+  how?: string | null;
+}
+
+export interface DisputeAiDetail {
+  mechanism?: "correct" | "wrong" | "partial" | "unknown" | null;
+  suggested_severity?: Severity | null;
+  severity_reason?: string | null;
+  action?: "keep" | "lower" | "close_fixed" | "close_accepted_risk" | "drop" | null;
+  claims?: DisputeAiClaim[];
+  /** The model read the repository with tools (not only the excerpts sent). */
+  opened_source?: boolean;
+}
+
 export interface Dispute {
   id: number;
   finding_id: number | null;
@@ -979,6 +997,8 @@ export interface Dispute {
   ai_confidence?: number | null;
   ai_reason?: string | null;
   ai_evidence?: string | null;
+  /** The structured part of the analysis; null for one from before 2026-12-24. */
+  ai_detail?: DisputeAiDetail | null;
   ai_finished_at?: string | null;
   can_ai_check?: boolean;
   /** The viewer may decide it now (server-side: pending, not theirs, dispute.decide over it). */

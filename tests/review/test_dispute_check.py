@@ -51,3 +51,35 @@ def test_long_lines_never_cut_the_reported_lines() -> None:
     shown, _ = numbered_window(text, 150, 150)
     assert "  150 | TARGET" in shown
     assert len(shown) <= 20_000
+
+
+def test_the_structured_part_is_kept_redacted_and_optional() -> None:
+    prompt = build_prompt(project="g/p", path="a.py", finding={}, reason="x", source="1 | x")
+    assert "mechanism" in prompt.json_schema["required"] and "claims" in prompt.system
+    key = "AKIA" + "IOSFODNN7EXAMPLE"
+    answer = {
+        "verdict": "finding_holds",
+        "confidence": 0.8,
+        "reason": "Lỗi có thật nhưng chỉ ở môi trường dev.",
+        "mechanism": "partial",
+        "suggested_severity": "medium",
+        "severity_reason": "Cần quyền trong cluster.",
+        "action": "lower",
+        "claims": [
+            {"claim": "Chỉ chạy ở dev", "status": "verified", "note": "deploy/dev.yml:12"},
+            {
+                "claim": f"Key {key} đã thu hồi",
+                "status": "to_verify",
+                "note": "Không có trong repo.",
+                "how": "Kiểm trên AWS IAM.",
+            },
+        ],
+    }
+    detail = analyse(FakeLLMProvider(lambda p: answer), prompt).analysis.detail()  # type: ignore[union-attr]
+    assert detail is not None and detail["mechanism"] == "partial" and detail["action"] == "lower"
+    assert [c["status"] for c in detail["claims"]] == ["verified", "to_verify"]
+    assert key not in str(detail) and detail["claims"][1]["how"] == "Kiểm trên AWS IAM."
+    # An answer without it (another provider) is still an analysis, with no detail.
+    plain = {"verdict": "unclear", "confidence": 0.3, "reason": "Thiếu dữ liệu."}
+    outcome = analyse(FakeLLMProvider(lambda p: plain), prompt)
+    assert outcome.analysis is not None and outcome.analysis.detail() is None

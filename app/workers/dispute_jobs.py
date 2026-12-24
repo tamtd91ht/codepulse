@@ -37,6 +37,7 @@ from app.review.dispute_check import (
     type_names,
 )
 from app.review.masking import is_config, mask_code, mask_config
+from app.review.open_source import InRepo, opened, siblings
 from app.review.prepare import HUNK_HEADER, prepare, redact
 from app.review.providers import LLMProvider, build_provider
 from app.review.resolve import repo_path
@@ -485,6 +486,20 @@ def run_dispute_check(
     )
     line_start, line_end = finding.line_start, finding.line_end
     sensitive_paths = list(settings.sensitive_paths)
+    deep_allowed = bool(project.deep_review)  # the repo's own switch for reading it whole
+    # What the raiser chose in the form (docs/specs/36 §3): a fact of the server's.
+    said = (
+        [
+            "Người khiếu nại chọn: lỗi có thật nhưng mức quá nặng"
+            + (f", đề xuất mức {dispute.proposed_severity}." if dispute.proposed_severity else ".")
+        ]
+        if dispute.kind == "severity"
+        else ["Người khiếu nại chọn: finding sai, không phải lỗi."]
+        if dispute.kind == "not_a_bug"
+        else []
+    )
+    # Other repositories of the dự án that the dispute names: opened next to this one.
+    others_named = siblings(session, project, reason)
     # A sensitive file (SENSITIVE_PATHS) is never read for this: the model sees the finding only.
     sensitive = path is not None and (
         is_ignored(path, sensitive_paths) or is_ignored(path.rsplit("/", 1)[-1], sensitive_paths)
@@ -544,25 +559,55 @@ def run_dispute_check(
         about.append(
             f"Có {len(sure)} commit được dẫn nhưng repo chưa có kết nối GitLab: không đọc."
         )
-    outcome = analyse(
-        provider,
-        build_prompt(
-            project=project_path,
-            path=path,
-            finding=facts,
-            reason=reason,
-            source=source,
-            facts=[
-                f"Review chấm {'head của MR' if target_type == 'mr' else 'commit'} {ref[:12]} "
-                f"(review tạo {_stamp(review_created)}).",
-                *about,
-            ],
-            commits=render_cited(cited, path, settings),
-            others=others,
-        ),
+    prompt = build_prompt(
+        project=project_path,
+        path=path,
+        finding=facts,
+        reason=reason,
+        source=source,
+        facts=[
+            f"Review chấm {'head của MR' if target_type == 'mr' else 'commit'} {ref[:12]} "
+            f"(review tạo {_stamp(review_created)}).",
+            *said,
+            *about,
+        ],
+        commits=render_cited(cited, path, settings),
+        others=others,
     )
-    cost = round(outcome.call.cost_usd, 4) if outcome.call is not None else None
-    if outcome.call is not None:
+    # The repository open at the reviewed commit (docs/specs/36 §3): what the dispute cites
+    # elsewhere is opened and checked, not answered with "not in the data I was given".
+    with opened(
+        provider,
+        make_client,
+        connection,
+        external_id,
+        ref,
+        f"commit {ref[:12]} (cái review đã chấm)",
+        others_named,
+        enabled=settings.review_agent and deep_allowed,
+        max_archive_mb=settings.deep_review_max_archive_mb,
+        sensitive_paths=sensitive_paths,
+    ) as asker:
+        outcome = analyse(asker, prompt)
+        opened_source = isinstance(asker, InRepo) and asker.used
+        wasted = asker.wasted_usd if isinstance(asker, InRepo) else 0.0
+        if opened_source:
+            about.append(
+                "AI đã mở mã nguồn của repo để kiểm"
+                + (
+                    " (cùng " + ", ".join(asker.space.others.values()) + ")"
+                    if asker.space.others
+                    else ""
+                )
+                + "."
+            )
+    # With what a failed pass in the copy cost before the plain call answered.
+    cost = (
+        round((outcome.call.cost_usd if outcome.call is not None else 0.0) + wasted, 4)
+        if outcome.call is not None or wasted > 0
+        else None
+    )
+    if cost is not None:
         # Paid whatever happens next: it counts toward the month's budget.
         audit(
             session,
@@ -570,7 +615,7 @@ def run_dispute_check(
             COST_ACTION,
             f"dispute:{dispute_id}",
             cost_usd=cost,
-            model=outcome.call.model,
+            model=outcome.call.model if outcome.call is not None else None,
         )
         session.commit()
     paid = Decimal(str(cost)) if cost is not None else None
@@ -585,6 +630,12 @@ def run_dispute_check(
             ai_cost_usd=paid,
         )
     a = outcome.analysis
+    detail = a.detail()
+    if detail is not None:
+        # Whether the model read the code itself: the lead weighs "verified" by it.
+        detail["opened_source"] = opened_source
+        if a.suggested_severity == facts["severity"] and a.action == "lower":
+            detail["action"] = "keep"  # "lower" to the level it already has is no lowering
     return _finish(
         session,
         dispute_id,
@@ -600,6 +651,7 @@ def run_dispute_check(
             + (" Hệ thống đã kiểm: " + " ".join(about) if about else "")
         )[:4000],
         ai_evidence=f"{path}:{a.evidence_lines}" if path and a.evidence_lines else None,
+        ai_detail=detail,
         ai_model=outcome.call.model if outcome.call else None,
         ai_cost_usd=paid,
     )

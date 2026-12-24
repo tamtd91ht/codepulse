@@ -53,8 +53,53 @@ MAX_LINE_CHARS = 400
 Verdict = Literal["finding_holds", "dispute_holds", "unclear"]
 
 
+Mechanism = Literal["correct", "wrong", "partial", "unknown"]
+Action = Literal["keep", "lower", "close_fixed", "close_accepted_risk", "drop"]
+ClaimStatus = Literal["verified", "refuted", "to_verify"]
+MAX_CLAIMS = 8
+
+
+class Claim(BaseModel):
+    """One thing the raiser asserts, and what became of it (docs/specs/36 §3, 11.3)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    claim: str = Field(min_length=1, max_length=400)
+    status: ClaimStatus
+    note: str = Field(default="", max_length=600)  # where it was checked, or why it fails
+    how: str | None = Field(default=None, max_length=400)  # to_verify: what the lead checks
+
+
 class Analysis(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+    # The structured part: optional, so an answer without it (another provider, an older
+    # prompt) is still an analysis.
+    mechanism: Mechanism | None = None
+    suggested_severity: Literal["critical", "high", "medium", "low"] | None = None
+    severity_reason: str | None = Field(default=None, max_length=600)
+    action: Action | None = None
+    claims: list[Claim] = Field(default_factory=list)
+
+    def detail(self) -> dict[str, Any] | None:
+        """What is stored beside the reason; None when the model gave none of it."""
+        if self.mechanism is None and self.action is None and not self.claims:
+            return None
+        return {
+            "mechanism": self.mechanism,
+            "suggested_severity": self.suggested_severity,
+            "severity_reason": redact(self.severity_reason) if self.severity_reason else None,
+            "action": self.action,
+            "claims": [
+                {
+                    "claim": redact(c.claim),
+                    "status": c.status,
+                    "note": redact(c.note),
+                    "how": redact(c.how) if c.how else None,
+                }
+                for c in self.claims[:MAX_CLAIMS]
+            ],
+        }
 
     verdict: Verdict
     confidence: float = Field(ge=0, le=1)
@@ -69,8 +114,33 @@ SCHEMA: dict[str, Any] = {
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         "reason": {"type": "string"},
         "evidence_lines": {"type": ["string", "null"]},
+        "mechanism": {"type": "string", "enum": ["correct", "wrong", "partial", "unknown"]},
+        "suggested_severity": {
+            "type": ["string", "null"],
+            "enum": ["critical", "high", "medium", "low", None],
+        },
+        "severity_reason": {"type": ["string", "null"]},
+        "action": {
+            "type": "string",
+            "enum": ["keep", "lower", "close_fixed", "close_accepted_risk", "drop"],
+        },
+        "claims": {
+            "type": "array",
+            "maxItems": MAX_CLAIMS,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "claim": {"type": "string"},
+                    "status": {"type": "string", "enum": ["verified", "refuted", "to_verify"]},
+                    "note": {"type": "string"},
+                    "how": {"type": ["string", "null"]},
+                },
+                "required": ["claim", "status", "note"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["verdict", "confidence", "reason"],
+    "required": ["verdict", "confidence", "reason", "mechanism", "action", "claims"],
     "additionalProperties": False,
 }
 
@@ -93,6 +163,28 @@ SYSTEM = "\n".join(
         "- reason: tiếng Việt, 2-6 câu, nêu cụ thể dòng nào, vì sao; nếu finding đúng nhưng mức "
         "độ quá nặng thì nói rõ.",
         '- evidence_lines: dòng ("12" hoặc "12-20") trong <ma_nguon> làm bằng chứng, hoặc null.',
+        "- mechanism: cơ chế finding mô tả, TẠI commit được review, có đúng không: "
+        '"correct" (đúng như finding nói), "wrong" (không xảy ra), "partial" (có nhưng phạm vi '
+        'hoặc điều kiện hẹp hơn finding nói), "unknown" (không đủ dữ liệu).',
+        "- suggested_severity: mức bạn cho là đúng (critical / high / medium / low) khi cơ chế "
+        "có thật; null khi finding sai hoặc không đủ dữ liệu. severity_reason: 1-2 câu vì sao "
+        "(ai khai thác được, cần quyền gì, ảnh hưởng tới đâu), hoặc null.",
+        "- action: hướng xử lý đề xuất cho lead. "
+        '"keep": finding đúng, mức đúng, từ chối khiếu nại. '
+        '"lower": finding đúng nhưng mức quá nặng, hạ xuống suggested_severity. '
+        '"close_fixed": lỗi có thật lúc review và đã được sửa sau đó (không phải finding sai; '
+        "thuộc luồng Đóng finding). "
+        '"close_accepted_risk": lỗi có thật, team đã chấp nhận rủi ro có bằng chứng (ADR, cấu '
+        "hình; thuộc luồng Đóng finding). "
+        '"drop": finding sai, chấp nhận khiếu nại.',
+        f"- claims: tối đa {MAX_CLAIMS} luận điểm CHÍNH mà người khiếu nại nêu, mỗi luận điểm "
+        "một dòng: claim (tóm tắt luận điểm, một câu), status "
+        '("verified": bạn đã kiểm và đúng; "refuted": bạn đã kiểm và sai; "to_verify": không '
+        "kiểm được từ dữ liệu, lead cần tự xác minh), note (đã kiểm ở file:dòng nào, hoặc vì "
+        "sao sai), how (chỉ với to_verify: lead cần kiểm gì, ở đâu, bằng lệnh nào; ngoài ra "
+        "null). Không gộp nhiều luận điểm vào một dòng; không thêm luận điểm người gửi không nêu.",
+        'verdict, mechanism và action phải khớp nhau: mechanism "wrong" đi với '
+        '"dispute_holds" và "drop"; mức quá nặng là "finding_holds" với "lower".',
         "",
         "Finding được xét trên code TẠI commit được review: <ma_nguon> và <file_khac> là code "
         "lúc đó. <du_kien> là điều hệ thống đã tự kiểm (thứ tự các commit, file commit chạm "

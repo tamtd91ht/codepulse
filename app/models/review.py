@@ -214,6 +214,9 @@ class FindingDispute(TimestampMixin, Base):
     ai_confidence: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
     ai_reason: Mapped[str | None]
     ai_evidence: Mapped[str | None]  # "path:12-20"
+    # The structured part (docs/specs/36 §3): mechanism, suggested severity, proposed action,
+    # one row per claim of the raiser. None for an analysis from before 2026-12-24.
+    ai_detail: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     ai_model: Mapped[str | None]
     ai_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     ai_requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

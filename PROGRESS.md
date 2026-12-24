@@ -401,4 +401,7 @@
   Quyết định (người dùng, D7): thay "sửa ở nhánh nào cũng đóng" (2026-12-18). Agent chốt: GitHub (không hỏi được merge base) thì kiểm như cũ, GitLab lỗi tạm thời thì lần kiểm `failed`; merge kiểu squash / rebase thì người duyệt bấm *Kiểm trên nhánh mặc định*; chờ quá 30 ngày thì khép yêu cầu.
 - 2026-12-24 11.4 Khiếu nại có loại (36 §3, migration `a3c5e7b9d1f2`): người gửi chọn *finding sai* hoặc *sai mức độ* (kèm mức đề xuất); *đã sửa* và *chấp nhận rủi ro* được chỉ sang Yêu cầu đóng. Lead có thêm quyết định **Hạ mức**: finding vẫn mở ở mức mới, điểm tính lại.
   Quyết định: không tạo finding mới cho rủi ro còn lại; khiếu nại cũ giữ `kind` NULL và vẫn duyệt như trước.
+- 2026-12-24 11.2 Phân tích khiếu nại và kiểm đóng mở được mã nguồn (36 §3, `app/review/open_source.py`): bản sao chỉ-đọc của repo + Read / Grep / Glob, kèm repo cùng dự án được nhắc tên (D2); file cấu hình trong bản sao đã che giá trị, file nhạy cảm không có. Lỗi ở bước này thì chạy như cũ.
+  Còn lại: chưa chạy trên dữ liệu thật (tốn tiền LLM, người dùng tự bấm — 11.6).
+- 2026-12-24 11.3 Phân tích khiếu nại có cấu trúc (36 §3, migration `b4d6f8a0c2e3`): cơ chế, mức đề xuất, hướng xử lý, bảng từng luận điểm (đã kiểm đúng / sai / lead cần xác minh kèm cách kiểm). Bằng chứng AI tự tìm trong repo chỉ tính khi AI đã mở file đó trong lượt chạy.
 

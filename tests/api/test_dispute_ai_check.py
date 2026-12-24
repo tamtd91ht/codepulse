@@ -314,3 +314,53 @@ def test_a_dispute_naming_a_commit_is_checked_on_that_commit(
     assert dispute.ai_verdict == "finding_holds" and dispute.decision is None
     assert dispute.ai_reason is not None
     assert "Hệ thống đã kiểm: Commit bbbbbbbbbbbb được dẫn" in dispute.ai_reason
+
+
+class Repo(FakeClient):
+    """GitLab that also serves the repository's archive (docs/specs/36 §3)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.archives: list[tuple[int, str]] = []
+
+    def archive(
+        self, project_id: int, sha: str, dest: Any, max_bytes: int, path: str | None = None
+    ) -> int:
+        from tests.review.test_checkout import make_archive
+
+        self.archives.append((project_id, sha))
+        data = make_archive({"app/a.py": SOURCE.encode(), "app/guard.py": b"def guard(): ...\n"})
+        dest.write_bytes(data)
+        return len(data)
+
+
+def test_the_analysis_opens_the_repository_at_the_reviewed_commit(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    settings: Settings,
+    queue: FakeQueue,
+) -> None:
+    dispute_id = raise_dispute(client, world, as_user)
+    assert ask(client, as_user, world.lead, dispute_id).status_code == 202
+    gitlab = Repo()
+    answer = {
+        **HOLDS,
+        "mechanism": "wrong",
+        "suggested_severity": None,
+        "action": "drop",
+        "claims": [{"claim": "Đã validate ở dòng trên", "status": "verified", "note": "a.py:2"}],
+    }
+    status, provider = work(db_session, settings, dispute_id, answer=answer, gitlab=gitlab)
+    assert status == "done"
+    assert gitlab.archives == [(world.project.external_id, "a" * 40)]
+    (call,) = provider.repo_calls  # answered with Read / Grep / Glob, not the plain call
+    assert provider.prompts == [] and call["tools"] == ["Read", "Grep", "Glob"]
+    assert "BẢN SAO CHỈ-ĐỌC" in call["prompt"].system
+    assert SECRET not in call["prompt"].user
+    (item,) = client.get("/api/v1/disputes", headers=as_user(world.lead)).json()
+    assert "AI đã mở mã nguồn" in item["ai_reason"]
+    detail = item["ai_detail"]
+    assert detail["action"] == "drop" and detail["opened_source"] is True
+    assert detail["claims"][0]["status"] == "verified"

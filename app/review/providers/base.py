@@ -25,6 +25,10 @@ class ReviewResult:
 class LLMError(Exception):
     """The provider failed after its retries; the review is marked failed, never half-stored."""
 
+    # What the failed call still cost, when the provider knows (a deep pass that ran out of
+    # turns was paid for): the caller counts it toward the month's budget.
+    cost_usd: float = 0.0
+
 
 class LLMProvider(Protocol):
     name: str
