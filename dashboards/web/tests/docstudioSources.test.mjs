@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { acceptBody, fits, pickedTotals, placeName, rereadable, standingPicks, statusText, suggestionText, togglePicked, unsettled } from "../lib/docstudioSources.ts";
+import { itemsAt } from "../lib/docstudio.ts";
 
 const counts = { total: 0, pending: 0, ready: 0, working: 0, review: 0 };
 const nodes = [
@@ -62,4 +63,13 @@ test("a module is ticked with its functions, what the knowledge holds is not", (
   const both = togglePicked(tree, all, by(5));
   const got = pickedTotals(tree, both);
   assert.deepEqual([got.nodes.length, got.sources, got.held], [3, 4, 1]); // the module's count holds its function's
+});
+
+test("what the knowledge holds at a place", () => {
+  const item = (key, body = "x") => ({ key, body });
+  const items = [item("a", ""), item("a/f", "mô tả"), item("a/f/r-1"), item("a/f2/r-1"), item("ab/f/r-1")];
+  const keys = (key) => itemsAt(items, key).map((i) => i.key);
+  assert.deepEqual(keys("a"), ["a/f", "a/f/r-1", "a/f2/r-1"]);
+  assert.deepEqual(keys("a/f"), ["a/f", "a/f/r-1"]);
+  assert.deepEqual(keys("b"), []);
 });

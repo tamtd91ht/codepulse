@@ -394,3 +394,4 @@
 - 2026-12-23 10.40 Bảng *Các lần import*: ô tick khi rê chuột, huỷ nhiều lần import cùng lúc (`POST /docstudio/{bp}/imports/discard`, tất cả hoặc không lần nào); lần đã vào kho giữ nguyên.
 - 2026-12-23 10.41 DocStudio: việc AI chạy nền hiện bước, phần n/m, hàng đợi và nhịp worker (`GET /docstudio/{bp}/work`, `biz_imports.progress`); job `docstudio-lost` mỗi phút chuyển việc mất worker sang lỗi để chạy lại.
 - 2026-12-23 10.42 DocStudio › Import chậm vì AI viết lại gấp 4 lần tài liệu: trả lời gọn (mục trùng lấy nội dung từ kho), mỗi lượt gọi 24.000 ký tự thay vì 150.000, 2 lượt cùng lúc. Quyết định: giữ model; mục không có nội dung không bao giờ ghi đè kho.
+- 2026-12-24 10.43 DocStudio › Import: chọn một nhánh thì hiện các mục kho đang có ở đó; chức năng do duyệt tạo ra không có nguồn riêng nên trước đây báo trống. Thêm lối tới nguồn của module cha.

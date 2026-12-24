@@ -23685,6 +23685,19 @@ button.doc-label-x:hover:not(:disabled) {
   align-items: center;
   gap: 6px;
 }
+/* What the knowledge holds at the chosen place, under its sources. */
+.studio-held {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.studio-held > h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.studio-no-source {
+  margin: 0;
+}
 .studio-body {
   white-space: pre-wrap;
   font-size: 13px;

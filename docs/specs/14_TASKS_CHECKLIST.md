@@ -149,5 +149,6 @@
 - [x] 10.40 DocStudio › Import: tick và huỷ nhiều lần import ở bảng *Các lần import* (35 §10.4)
 - [x] 10.41 DocStudio: tiến độ thật của việc chạy nền, tự phát hiện việc bị dừng (35 §11)
 - [x] 10.42 DocStudio › Import nhanh hơn: AI trả lời gọn, chia phần nhỏ và chạy 2 phần cùng lúc (35 §10.5)
+- [x] 10.43 DocStudio › Import: nhánh của cây hiện các mục đã có trong kho, không báo trống (35 §10.3)
 - [ ] **Demo**: push 2 commit → `/review-push` trong Claude Code → thông báo review xong trên web; nhập 3 file quy tắc vào một dự án → review sau ghi "Tệp quy tắc …" trong Căn cứ review; tải 1 Word + 1 PDF vào Tài liệu dự án, tìm không dấu, sửa và khôi phục phiên bản; dán 1 link wiki + 1 link README GitLab → bản nháp → so sánh → lưu
 

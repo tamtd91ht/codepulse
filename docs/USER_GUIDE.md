@@ -225,6 +225,9 @@ Trạng thái của nguồn: *Chưa vào kho*, *Đang xử lý*, *Chờ duyệt*
 nguồn để xem nội dung, các phiên bản, **Thay bản mới**, **Đọc lại** (link, code), **Chuyển** hoặc **Xoá**. Nguồn
 đang xử lý hoặc chờ duyệt thì chưa sửa được. Xoá nguồn không làm mất mục đã vào kho.
 
+Bấm một module hoặc chức năng trên cây thì ngoài nguồn còn thấy phần **Đã có trong kho**: các quy tắc kho đang có ở đó.
+Chức năng do AI tách ra thường không có nguồn riêng, vì tài liệu gắn ở module; bấm **Xem nguồn ở …** để tới tài liệu đó.
+
 **Quy tắc chung được kế thừa**: quy tắc gắn thẳng vào module áp dụng cho mọi chức năng của module; quy tắc ở
 *Chung toàn dự án* áp dụng cho mọi module. BRD, SRS và test case của một chức năng luôn tính cả hai.
 

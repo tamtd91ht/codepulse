@@ -65,6 +65,13 @@ export const generateRight = (kind: DocKind): string => (kind === "brd" || kind 
 /** What deleting an item takes with it: everything under it. */
 export const itemsUnder = (items: KbItem[], key: string): number => items.filter((i) => i.key.startsWith(`${key}/`)).length;
 
+/** Where the shared rules live in the knowledge (app/docstudio/kb.py COMMON_KEY). */
+export const COMMON_KEY = "chung-toan-du-an";
+
+/** What the knowledge holds at a place: its own item when that says something, and all inside. */
+export const itemsAt = (items: KbItem[], key: string): KbItem[] =>
+  items.filter((i) => i.key.startsWith(`${key}/`) || (i.key === key && Boolean(i.body)));
+
 export interface StudioProjects {
   projects: StudioProject[];
   can_config: boolean;

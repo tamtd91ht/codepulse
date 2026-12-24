@@ -15,6 +15,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
+import { ItemTree } from "@/components/StudioItems";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -179,59 +180,6 @@ function DocStudio() {
 }
 
 /* ---------------- Kho nghiệp vụ ---------------- */
-
-function ItemTree({
-  items,
-  searching,
-  busy,
-  onEdit,
-  onDelete,
-}: {
-  items: KbItem[];
-  searching: boolean;
-  busy: boolean;
-  /** Absent without the right, or on an older version. */
-  onEdit?: (item: KbItem) => void;
-  onDelete?: (item: KbItem) => void;
-}) {
-  if (!items.length) return <p className="muted small">{searching ? "Không có mục khớp." : "Kho trống."}</p>;
-  return (
-    <ul className="studio-tree">
-      {treeOrder(items).map((item) => (
-        <li key={item.key} style={{ paddingLeft: depth(item.key) * 20 }}>
-          <details>
-            <summary>
-              <Pill tone={item.kind === "rule" ? "primary" : undefined}>{KIND_LABEL[item.kind]}</Pill>{" "}
-              {item.code && <strong>{item.code} · </strong>}
-              {item.title} <span className="mono small muted">{item.key}</span>
-            </summary>
-            {item.body && <div className="studio-body">{item.body}</div>}
-            {(item.source.name || item.source.where) && (
-              <div className="small muted">
-                Nguồn: {item.source.name}
-                {item.source.where ? ` · ${item.source.where}` : ""}
-              </div>
-            )}
-            {(onEdit || onDelete) && (
-              <div className="row-actions">
-                {onEdit && (
-                  <button type="button" className="ghost sm" disabled={busy} onClick={() => onEdit(item)}>
-                    <Icon name="edit" size={14} /> Sửa
-                  </button>
-                )}
-                {onDelete && (
-                  <button type="button" className="ghost sm" disabled={busy} onClick={() => onDelete(item)}>
-                    <Icon name="remove" size={14} /> Xoá
-                  </button>
-                )}
-              </div>
-            )}
-          </details>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /** One item of the knowledge corrected by hand; saving makes a new version (§3.1). */
 function EditItem({
@@ -765,6 +713,7 @@ function ImportsTab({
           project={project}
           onClose={() => setOpen(null)}
           onChanged={() => {
+            void mutateGlobal(`/docstudio/${project.id}/kb`); // an approval made a new version
             list.mutate();
             void refreshSources(project.id);
           }}

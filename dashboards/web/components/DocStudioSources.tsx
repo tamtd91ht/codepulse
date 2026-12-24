@@ -10,11 +10,12 @@ import { useEffect, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
+import { ItemTree } from "@/components/StudioItems";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
-import { type Repo, type StudioProject, studioHolds } from "@/lib/docstudio";
+import { COMMON_KEY, depth, itemsAt, studioHolds, type Kb, type KbItem, type Repo, type StudioProject } from "@/lib/docstudio";
 import {
   ENV,
   SOURCE_TYPES,
@@ -51,6 +52,7 @@ interface At {
 
 const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
 const NO_NODES: TreeNode[] = [];
+const NO_ITEMS: KbItem[] = [];
 const NO_PICKS: ReadonlySet<number> = new Set();
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 // Module-level, so SWR does not restart its timer on each render.
@@ -109,6 +111,12 @@ export function SourceLibrary({
   }, [initialSource]);
   const node = nodes.find((n) => n.id === at.node_id) ?? null;
   const counts = tree.data ? (at.place === "inbox" ? tree.data.inbox : at.place === "common" ? tree.data.common : node?.counts) : undefined;
+
+  // What the knowledge already holds here: often read from a source put higher up in the tree.
+  const kbKey = at.place === "common" ? COMMON_KEY : node?.in_kb ? node.key : null;
+  const kb = useApi<Kb>(kbKey ? `/docstudio/${project.id}/kb` : null);
+  const held = kbKey && kb.data ? itemsAt(kb.data.items, kbKey) : NO_ITEMS;
+  const above = node?.parent_id ? (nodes.find((n) => n.id === node.parent_id) ?? null) : null;
 
   const picked = standingPicks(nodes, ticked);
   const placeKey = `${at.place}-${at.node_id}`;
@@ -243,7 +251,28 @@ export function SourceLibrary({
             onOpen={setOpen}
             picked={names}
             onPicked={studioHolds(project, "docstudio.source_delete") ? pickSources : undefined}
+            inKb={!kbKey ? "no" : held.length ? "yes" : kb.data ? "no" : kb.error ? "unknown" : "loading"}
+            above={above?.counts.total ? above : null}
+            onAbove={(id) => {
+              setChosen({ place: "node", node_id: id });
+              keepFocus();
+            }}
           />
+          {kbKey && !kb.data && Boolean(kb.error) && (
+            <Alert tone="error">
+              Chưa đọc được các mục trong kho.{" "}
+              <button type="button" className="ghost sm" onClick={() => void kb.mutate()}>
+                Thử lại
+              </button>
+            </Alert>
+          )}
+          {held.length > 0 && (
+            <section className="studio-held" aria-label="Đã có trong kho">
+              <h3>Đã có trong kho ({held.length} mục)</h3>
+              <Stale error={kb.error} onRetry={() => void kb.mutate()} />
+              <ItemTree items={held} top={depth(kbKey ?? "") + 1} />
+            </section>
+          )}
         </Card>
       </div>
       {adding && (
@@ -634,6 +663,9 @@ function SourceList({
   onOpen,
   picked,
   onPicked,
+  inKb,
+  above,
+  onAbove,
 }: {
   project: StudioProject;
   at: At;
@@ -643,6 +675,11 @@ function SourceList({
   picked: ReadonlyMap<number, string>;
   /** Absent without the right to delete. */
   onPicked?: (picked: ReadonlyMap<number, string>) => void;
+  /** Whether the knowledge holds items here, shown below: then no source is not "nothing". */
+  inKb: "yes" | "no" | "loading" | "unknown";
+  /** The module of the function shown, when it has sources. */
+  above: TreeNode | null;
+  onAbove: (id: number) => void;
 }) {
   const path = `/docstudio/${project.id}/sources?place=${at.place}${at.node_id ? `&node_id=${at.node_id}` : ""}`;
   const list = useApi<StudioSource[]>(path, { refreshInterval: pollSources });
@@ -687,6 +724,22 @@ function SourceList({
     }
   }
 
+  if (!list.data.length && inKb === "loading") return <Loading rows={4} />;
+  if (!list.data.length && inKb !== "no")
+    return (
+      <p className="small muted studio-no-source">
+        Không có nguồn nào gắn riêng ở đây
+        {inKb === "yes" ? "; các mục bên dưới được tách từ nguồn gắn ở nơi khác, đã xoá, hoặc nhập tay." : "."}
+        {above && (
+          <>
+            {" "}
+            <button type="button" className="link-btn" onClick={() => onAbove(above.id)}>
+              Xem {above.counts.total} nguồn ở {above.name}
+            </button>
+          </>
+        )}
+      </p>
+    );
   if (!list.data.length)
     return (
       <EmptyState icon="upload" title="Chưa có nguồn nào ở đây">

@@ -221,6 +221,10 @@ còn lại → *Chưa vào kho*.
    *Chưa vào kho*.
 5. **Thay bản mới** tạo bản kế tiếp, bản cũ vẫn xem được; nguồn về *Chưa vào kho*.
 
+**Đã có trong kho** (người dùng 2026-12-24): chọn một nút hoặc *Chung* thì dưới danh sách nguồn hiện các mục kho đang có ở
+đó. Nút do duyệt tạo ra thường không có nguồn riêng (nguồn gắn ở module cha): khi đó nói rõ và dẫn tới nguồn của module,
+không báo là trống.
+
 ### 10.4 API (tiền tố `/docstudio`)
 
 | Method | Path | Quyền |
