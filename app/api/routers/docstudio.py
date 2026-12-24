@@ -13,6 +13,7 @@ import logging
 import zipfile
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -364,6 +365,43 @@ class PushCasesIn(BaseModel):
 
 class SyncCasesIn(BaseModel):
     overwrite: bool = False  # also the cases somebody changed by hand in Testcase
+
+
+def _hand_changed(session: Session, rows: list[TestCase]) -> set[int]:
+    """The cases whose content a person changed since this screen last wrote them. A revision
+    keeps the case as it was before a change, and this screen's changes are recorded as
+    "import": the first other revision after the last of those holds what this screen left, so
+    a case is hand-changed when that differs from the case now. A change of status alone (an
+    approval) is not one."""
+    kept: dict[int, list[tuple[int, str, dict[str, Any]]]] = {}
+    for case_id, number, via, snap in session.execute(
+        select(
+            TestCaseRevision.case_id,
+            TestCaseRevision.number,
+            TestCaseRevision.via,
+            TestCaseRevision.snapshot,
+        )
+        .where(TestCaseRevision.case_id.in_([r.id for r in rows]))
+        .order_by(TestCaseRevision.number)
+    ):
+        kept.setdefault(case_id, []).append((number, via, dict(snap or {})))
+
+    def content(values: dict[str, Any]) -> str:
+        return json.dumps(
+            {k: v for k, v in values.items() if k not in tc.NOT_CONTENT},
+            sort_keys=True,
+            default=str,
+            ensure_ascii=False,
+        )
+
+    out: set[int] = set()
+    for row in rows:
+        revisions = kept.get(row.id) or []
+        last = max((n for n, via, _ in revisions if via == "import"), default=-1)
+        left = next((s for n, via, s in revisions if n > last and via != "import"), None)
+        if left is not None and content(left) != content(tc.snapshot(row)):
+            out.add(row.id)
+    return out
 
 
 class SyncOut(BaseModel):
@@ -768,13 +806,14 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         return_note=doc.return_note if doc.status == "returned" else None,
         can_push=doc.kind == "testcases"
         and doc.status == "approved"
-        and not doc.case_ids
+        and not (doc.case_ids and doc.suite_id is not None)
         and ds.may(principal, "docstudio.push_tests", bp)
         and tc.may_edit(principal, bp)
         and tc.may(principal, "tests.suites", bp),  # the screen always makes a new suite
         can_sync=doc.kind == "testcases"
         and doc.status == "approved"
         and bool(doc.case_ids)
+        and doc.suite_id is not None
         and ds.may(principal, "docstudio.push_tests", bp)
         and tc.may_edit(principal, bp),
         can_mr=doc.kind == "automation"
@@ -1625,7 +1664,7 @@ def approve_import(
         if not i.get("stage") and (body.modules is None or _module(i) in body.modules)
     ]
     chosen = [i for i in mine if i.get("decision") == "approve"]
-    if not chosen:
+    if not chosen and not (mine and row.applied_version):
         raise HTTPException(422, "không có mục nào được chọn")
     # Against today's knowledge: what was corrected or deleted since is looked at again first,
     # or an old import would silently undo it (§3.1).
@@ -1650,21 +1689,27 @@ def approve_import(
         new_items, changed = kb.apply(current, chosen)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    note = (body.note or "").strip() or (row.summary or f"Import #{row.id}")
-    version = kb.save_version(
-        session, bp, new_items, user_id=principal.user_id, note=note, import_id=row.id
-    )
+    if chosen:
+        note = (body.note or "").strip() or (row.summary or f"Import #{row.id}")
+        version = kb.save_version(
+            session, bp, new_items, user_id=principal.user_id, note=note, import_id=row.id
+        )
+        number = version.number
+    else:
+        # Nothing picked in these modules and an earlier one is in the knowledge already:
+        # they are settled as they are, without a version that changes nothing.
+        number = int(row.applied_version or 0)
     for item in mine:
         item["stage"] = "applied"  # settled, picked or not
     row.items = items
-    row.applied_version = version.number
+    row.applied_version = number
     if not any(not i.get("stage") for i in items):
         if any(i.get("stage") == "returned" for i in items):
             row.status = "ready"  # the modules sent back are the importer's to change
         else:
             row.status = "applied"
             _drop_images(session, row.id)
-            library.applied(session, row, version.number)
+            library.applied(session, row, number)
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
     row.decision_note = (body.note or "").strip() or None
     audit(
@@ -1699,13 +1744,18 @@ def return_import(
     ]
     if not mine:
         raise HTTPException(422, "không có gói nào để trả lại")
+    theirs = [dict(i) for i in items]  # as it was: which modules were sent back before
     for item in mine:
         item["stage"] = "returned"
     row.items = items
     if not any(not i.get("stage") for i in items):
         row.status = "ready"
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
-    row.decision_note = (body.note or "").strip() or None
+    said = (body.note or "").strip()
+    if said and body.modules:
+        said = f"{', '.join(sorted({_module(i) for i in mine}))}: {said}"
+    earlier = row.decision_note if any(i.get("stage") == "returned" for i in theirs) else None
+    row.decision_note = "\n".join(t for t in (earlier, said) if t)[:2000] or None
     audit(
         session,
         principal.user_id,
@@ -2027,7 +2077,7 @@ def _start_automation(
 
 
 def _acceptance_doc(
-    session: Session, principal: Principal, bp_id: int, title: str, scope: list[str]
+    session: Session, principal: Principal, bp_id: int, title: str, scope: list[str], tz: str
 ) -> BizDoc:
     """§12.8: the report as a draft: the functions in scope, the approved documents it rests
     on, and how the cases those test case sets made in Testcase last ran."""
@@ -2068,34 +2118,64 @@ def _acceptance_doc(
     labels = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}
     basis = acceptance.Basis([(labels[d.kind], d.id, d.title) for d in approved[:20]])
     tallies: dict[str, acceptance.Tally] = {}
-    counted: set[tuple[str, int]] = set()
-    for doc in approved:
-        if doc.kind != "testcases" or not doc.case_ids:
-            continue
-        by_code = {
-            code: case_id
+    counted: set[tuple[int, int]] = set()
+    sets = [d for d in approved if d.kind == "testcases" and d.case_ids and d.suite_id]
+    every = sorted({int(c) for d in sets for c in d.case_ids})
+    code_of: dict[int, str | None] = {}
+    last: dict[int, str] = {}
+    if every:
+        code_of = {
+            case_id: code
             for case_id, code in session.execute(
-                select(TestCase.id, TestCase.code).where(TestCase.id.in_(doc.case_ids))
+                select(TestCase.id, TestCase.code).where(TestCase.id.in_(every))
             )
         }
-        last: dict[int, str] = {}
-        for case_id, status in session.execute(
-            select(TestRunTest.case_id, TestRunTest.status)
-            .where(TestRunTest.case_id.in_(list(by_code.values())))
-            .order_by(func.coalesce(TestRunTest.tested_at, TestRunTest.created_at).desc())
-        ):
-            if case_id is not None:
-                last.setdefault(case_id, status)  # newest first: the first seen is the last
+        when = func.coalesce(TestRunTest.tested_at, TestRunTest.created_at)
+        # The run each case was last in, then every row of the case in that run: a case with
+        # parameters has a row a set of values, and one failed row is a failed case.
+        newest = dict(
+            session.execute(
+                select(TestRunTest.case_id, TestRunTest.run_id)
+                .where(TestRunTest.case_id.in_(every))
+                .distinct(TestRunTest.case_id)
+                .order_by(TestRunTest.case_id, when.desc(), TestRunTest.id.desc())
+            ).all()
+        )
+        seen_rows: dict[int, set[str]] = {}
+        if newest:
+            for case_id, run_id, status in session.execute(
+                select(TestRunTest.case_id, TestRunTest.run_id, TestRunTest.status).where(
+                    TestRunTest.case_id.in_(list(newest)),
+                    TestRunTest.run_id.in_(set(newest.values())),
+                )
+            ):
+                if case_id is not None and newest.get(case_id) == run_id:
+                    seen_rows.setdefault(case_id, set()).add(status)
+        for case_id, statuses in seen_rows.items():
+            other = sorted(statuses - {"passed", "failed", "untested"})
+            if "failed" in statuses:
+                last[case_id] = "failed"
+            elif other:
+                last[case_id] = other[0]
+            elif "untested" in statuses:
+                last[case_id] = "untested"
+            else:
+                last[case_id] = "passed"
+    for doc in sets:
+        mine = {code_of[c]: c for c in doc.case_ids if code_of.get(c)}
         for case in (doc.result or {}).get("cases") or []:
-            case_id = by_code.get(f"TC-{case.get('id')}")
+            case_id = mine.get(f"TC-{case.get('id')}")
             if case_id is None:
                 continue
+            # A case is counted once, at the function of the first rule it follows.
             for ref in case.get("refs") or []:
                 item = keys.get(ref)
                 at = (item.get("parent") if item and item["kind"] == "rule" else ref) or ""
-                if at in wanted and (at, case_id) not in counted:
-                    counted.add((at, case_id))
-                    tallies.setdefault(at, acceptance.Tally()).add(last.get(case_id))
+                if at in wanted:
+                    if (doc.id, case_id) not in counted:
+                        counted.add((doc.id, case_id))
+                        tallies.setdefault(at, acceptance.Tally()).add(last.get(case_id))
+                    break
     project = session.get(BusinessProject, bp_id)
     now = datetime.now(UTC)
     text, warnings = acceptance.body(
@@ -2105,7 +2185,7 @@ def _acceptance_doc(
         version=head.number if head else None,
         basis=basis,
         tallies=tallies,
-        today=now.strftime("%d/%m/%Y"),
+        today=now.astimezone(ZoneInfo(tz)).strftime("%d/%m/%Y"),
     )
     doc = BizDoc(
         business_project_id=bp_id,
@@ -2265,7 +2345,7 @@ def create_doc(
         ds.check_plain(session, principal.user_id)
         names = [keys[k]["title"] for k in scope[:3]]
         title = body.title or "Biên bản nghiệm thu - " + (", ".join(names) or "toàn bộ kho")
-        doc = _acceptance_doc(session, principal, bp_id, title[:200], scope)
+        doc = _acceptance_doc(session, principal, bp_id, title[:200], scope, settings.report_tz)
         return _doc_out(session, settings, principal, doc)
     parent_kinds = {"srs": ("brd",), "testcases": ("brd", "srs"), "brd": ()}[body.kind]
     parent = _check_parent(session, bp_id, body.parent_id, parent_kinds) if parent_kinds else None
@@ -2699,7 +2779,7 @@ def export_doc(
             data = to_docx(doc.body or "", doc.title)
             mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         else:
-            raise HTTPException(422, "BRD / SRS tải được dạng docx hoặc md")
+            raise HTTPException(422, "tài liệu này tải được dạng docx hoặc md")
     elif doc.kind == "testcases":
         cases = list((doc.result or {}).get("cases") or [])
         codes = _codes(session, doc.business_project_id, dict(doc.refs or {}))
@@ -2803,15 +2883,10 @@ def sync_testcases(
         )
     )
     by_code = {row.code: row for row in rows if row.code}
-    # Every change this screen makes is recorded as "import": another way is a person's hand.
-    by_hand = set(
-        session.scalars(
-            select(TestCaseRevision.case_id).where(
-                TestCaseRevision.case_id.in_([r.id for r in rows]),
-                TestCaseRevision.via != "import",
-            )
-        )
-    )
+    by_hand = _hand_changed(session, rows)
+    wanted = [f"TC-{c.get('id')}" for c in (doc.result or {}).get("cases") or []]
+    if len(set(wanted)) != len(wanted):
+        raise HTTPException(422, "bộ test case có hai ca trùng số: sửa bộ rồi duyệt lại")
     status = "approved" if tc_approval.may_approve(principal, bp) else "review"
     codes = _codes(session, bp, dict(doc.refs or {}))
     names = kb.by_key(kb.current_items(session, bp))
@@ -2827,6 +2902,10 @@ def sync_testcases(
             fields = _case_fields(doc, case, codes)
             row = by_code.get(code)
             if row is None:
+                if tc.code_taken(session, suite.id, code, None):
+                    raise HTTPException(
+                        409, f"bộ Testcase đã có một ca mã {code} không do tài liệu này tạo"
+                    )
                 made: TestCase = tc.create(
                     session,
                     suite,
@@ -2896,8 +2975,9 @@ def push_testcases(
         raise ds.denied("docstudio.push_tests")
     if doc.kind != "testcases" or doc.status != "approved":
         raise HTTPException(409, "chỉ đưa được bộ test case đã duyệt")
-    if doc.case_ids:
+    if doc.case_ids and doc.suite_id is not None:
         raise HTTPException(409, "bộ test case này đã được đưa vào Testcase")
+    doc.case_ids = []  # the suite it was in is gone: pushed anew
     if not tc.may_edit(principal, bp):
         raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này (tests.edit)")
     if body.suite_id is not None:

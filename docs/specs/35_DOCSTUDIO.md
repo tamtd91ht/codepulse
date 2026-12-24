@@ -425,3 +425,16 @@ Yêu cầu của người dùng 24/12/2026; thay câu "mục đã vào kho luôn
   bản mới và nguồn của nó trở lại *Chưa vào kho*; mục import chỉ **sửa** thì giữ (muốn hoàn lại thì *Quay về phiên bản*).
 - Không gì bị xoá hẳn: mọi thay đổi kho là một phiên bản mới, phiên bản cũ vẫn giữ các mục; nguồn và import chỉ bị ẩn.
 
+### 12.10 Sửa sau review (24/12/2026)
+
+- **Đồng bộ lại (§12.7)**: "ca bị sửa tay" là ca có **nội dung** khác với cái màn này để lại lần gần nhất (so bản lịch sử
+  đầu tiên không phải `import` sau lần `import` cuối với ca hiện tại, bỏ `status` và `code`). Duyệt ca trong Testcase
+  không còn bị coi là sửa tay; ghi đè xong thì hết xung đột. Bộ có hai ca trùng số → 422; mã `TC-n` đã có trong bộ
+  Testcase mà không do tài liệu tạo → 409. Bộ Testcase bị xoá → tài liệu coi như chưa từng đưa sang (đưa lại được).
+- **Gói import (§12.5)**: module không có mục nào được chọn vẫn duyệt được khi một gói trước đã vào kho (không tạo phiên
+  bản mới). Lý do trả lại ghi kèm tên module và không bị lần quyết định sau xoá mất.
+- **Chia nhỏ (§12.6)**: đọc lại một nguồn đã chia nhỏ cho bản mới chờ đưa vào kho như thường; phần mở đầu trước tiêu đề đầu
+  tiên (phần thứ 41) giữ được.
+- **Biên bản nghiệm thu (§12.8)**: kết quả của một ca là của **lần chạy gần nhất** tính trên mọi dòng tham số của ca (một
+  dòng Fail là Fail); mỗi ca chỉ tính một lần, ở chức năng của quy tắc đầu tiên nó bám; ngày lập theo `REPORT_TZ`.
+

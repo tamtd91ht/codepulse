@@ -309,7 +309,7 @@ CATALOG: tuple[Permission, ...] = (
     ),
     _p("docstudio.kb_edit", "DocStudio", "Sửa mục trong kho nghiệp vụ", "project all"),
     _p("docstudio.kb_delete", "DocStudio", "Xoá mục khỏi kho nghiệp vụ", "project all"),
-    _p("docstudio.generate", "DocStudio", "Sinh BRD / SRS", "project all"),
+    _p("docstudio.generate", "DocStudio", "Sinh BRD / SRS / biên bản nghiệm thu", "project all"),
     _p(
         "docstudio.generate_tests",
         "DocStudio",

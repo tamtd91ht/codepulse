@@ -193,7 +193,7 @@ class PartsOut(BaseModel):
 
 
 class PartTo(BaseModel):
-    n: int = Field(ge=1, le=split.MAX_PARTS)
+    n: int = Field(ge=1, le=split.MAX_PARTS + 1)  # the text before the first heading
     place: Literal["common", "node", "new"]
     node_id: int | None = None
     name: str | None = Field(default=None, max_length=kb.TITLE_MAX)  # of a new function
@@ -205,7 +205,7 @@ class SplitIn(BaseModel):
 
     module_id: int | None = None
     module: str | None = Field(default=None, max_length=kb.TITLE_MAX)
-    parts: list[PartTo] = Field(min_length=1, max_length=split.MAX_PARTS)
+    parts: list[PartTo] = Field(min_length=1, max_length=split.MAX_PARTS + 1)
 
 
 class PushIn(BaseModel):
@@ -1208,7 +1208,9 @@ def reread(
     """The same link or code as it is now: a new version."""
     row = _source(session, principal, source_id, need="docstudio.source_edit")
     entry = _not_busy(session, principal, row)
-    meta = {k: v for k, v in (entry.version.meta or {}).items() if k not in ("commit", "files")}
+    meta = {
+        k: v for k, v in (entry.version.meta or {}).items() if k not in ("commit", "files", "split")
+    }
     if row.type not in ("web", "code", "mockup") or not (meta.get("url") or meta.get("project_id")):
         raise HTTPException(422, "nguồn này là file: dùng Thay bản mới")
     return _saved(session, principal, queue, row, meta=meta, what="reread")

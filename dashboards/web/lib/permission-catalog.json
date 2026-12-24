@@ -1184,7 +1184,7 @@
         },
         {
           "key": "docstudio.generate",
-          "label": "Sinh BRD / SRS",
+          "label": "Sinh BRD / SRS / biên bản nghiệm thu",
           "scopes": [
             "project",
             "all"
