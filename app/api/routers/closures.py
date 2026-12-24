@@ -78,6 +78,7 @@ from app.notifications import inbox
 from app.permissions.catalog import BY_KEY
 from app.review.masking import looks_secret
 from app.review.resolve import close_finding, mark_fixed
+from app.review.risk_register import add_from_closure
 from app.review.status import (
     SEVERE,
     carry_decision,
@@ -1014,6 +1015,18 @@ def confirm_proposal(
     if not _settle(session, finding, closure, outcome, settings):
         session.rollback()
         raise HTTPException(409, f"finding đang ở trạng thái {finding.status}, không còn mở")
+    if outcome != "false_positive":
+        # The accepted risk goes into the dự án's register (docs/specs/36 §4): the next review
+        # of this file tells the same finding as a note instead of scoring it again.
+        review = session.get(Review, finding.review_id) if finding.review_id else None
+        add_from_closure(
+            session,
+            finding,
+            closure,
+            review_repo(session, review) if review else None,
+            principal.user_id,
+            now.date(),
+        )
     decider_note = (body.note or "").strip()
     if decider_note:  # the author's note to the decider stays as it was
         closure.reason = f"{closure.reason or ''}\nNgười duyệt: {decider_note}".strip()[:1000]

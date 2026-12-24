@@ -430,6 +430,9 @@ def list_business_projects(
             claude_repo_ref=bp.claude_repo_ref,
             claude_repo_include=bp.claude_repo_include,
             review_rules=bp.review_rules,
+            severity_rules=bp.severity_rules,
+            due_days_critical=bp.due_days_critical,
+            due_days_high=bp.due_days_high,
         )
         for bp, n, g in rows
     ]
@@ -470,8 +473,16 @@ def update_business_project(
     for field in ("due_days_critical", "due_days_high"):
         if field in body.model_fields_set:
             setattr(bp, field, getattr(body, field))
+    severity_change: dict[str, Any] = {}
     if "severity_rules" in body.model_fields_set:
-        bp.severity_rules = [r.model_dump() for r in body.severity_rules or []] or None
+        new_rules = [r.model_dump() for r in body.severity_rules or []] or None
+        if new_rules != bp.severity_rules:
+            # Who changed what lowers the dự án's findings is on record, old and new.
+            severity_change = {
+                "severity_rules_before": bp.severity_rules,
+                "severity_rules": new_rules,
+            }
+        bp.severity_rules = new_rules
     if rules_changed:
         bp.review_rules = (body.review_rules or "").strip() or None
     try:
@@ -487,6 +498,7 @@ def update_business_project(
         old_name=old_name,
         name=bp.name,
         **({"review_rules": len(bp.review_rules or "")} if rules_changed else {}),
+        **severity_change,
     )
     session.commit()
     return bp

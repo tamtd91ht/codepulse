@@ -78,6 +78,7 @@ from app.models.project_docs import (
     ProjectDocumentVersion,
 )
 from app.models.review import (
+    AcceptedRisk,
     FindingClosure,
     FindingDispute,
     FindingDisputeEvent,
@@ -141,6 +142,7 @@ from app.models.tokens import ApiToken
 from app.models.usage import UsageEvent
 
 __all__ = [
+    "AcceptedRisk",
     "Account",
     "ApiToken",
     "AppSetting",

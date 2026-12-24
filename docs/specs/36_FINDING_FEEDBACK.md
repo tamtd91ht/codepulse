@@ -130,7 +130,12 @@
   đối chiếu với quy tắc; quy tắc đầu tiên khớp và làm hạ mức thì áp, ghi vào mô tả finding ("Quy
   tắc mức độ «id»: lý do — hạ từ X xuống Y") và vào căn cứ review (`basis.severity_enforced`).
   - Quy tắc: `id`, `paths` (glob trên đường dẫn file, không phân biệt hoa thường), `categories`
-    (tuỳ chọn), `lower_to`, `reason`.
+    (tuỳ chọn), `lower_to` (`high` | `medium` | `keep`), `reason`. Không hạ dưới medium: thấp
+    hơn là quyết định cho từng finding (khiếu nại, yêu cầu đóng). `keep` không hạ gì: loại
+    đường dẫn đó khỏi các quy tắc sau nó (module production tên `docs`, `sample`…).
+  - Mẫu đường dẫn phải nêu một tên thư mục / file cụ thể; `*`, `*.py`, `src/*`, `*/app/*` bị từ
+    chối. Đổi quy tắc ghi audit log cả bản cũ lẫn bản mới.
+  - Áp trước bước kiểm chứng (bước này chọn finding nặng nhất để kiểm).
   - Quy tắc của dự án (`business_projects.severity_rules`, tối đa 50) xét trước, lead / manager
     đặt qua `PATCH /business-projects/{id}`; chưa có màn hình soạn trên trang quản trị.
   - Quy tắc có sẵn `non-production-code`: file test, mock, fixture, ví dụ, tài liệu (`docs/`,
@@ -140,9 +145,26 @@
     là token đã lộ); quy tắc của dự án chỉ hạ được loại này khi ghi rõ `categories: [security]`.
   - Quy tắc mức độ trong tiền đề review (AI biên dịch từ `.claude`) vẫn chỉ là chữ trong prompt.
   - Chỉ áp cho review mới.
-- 11.8 Sổ rủi ro đã chấp nhận (phạm vi repo / đường dẫn / quy tắc, điều kiện thoát, ngày xem lại),
-  nạp vào căn cứ review; finding khớp sổ thành ghi chú, không chấm điểm; đóng nhờ phản biện tự thêm
-  mục. Ai được thêm: **[DECISION]** D3.
+- 11.8 Sổ rủi ro đã chấp nhận (`app/review/risk_register.py`, bảng `accepted_risks`, migration
+  `f8b0d2e4a6c7`; D3: lead / manager của dự án và admin thêm được, xem lại sau 90 ngày).
+  - Một mục: dự án, tuỳ chọn một repo, `paths` (glob, ít nhất một, cùng giới hạn độ rộng như
+    11.7; mẫu có ký tự đại diện phải kèm `category` hoặc `keyword`), tuỳ chọn `category`,
+    `keyword` (phải có trong tiêu đề / mô tả finding), `max_severity` (mức nặng nhất mục này
+    che), lý do, điều kiện thôi chấp nhận, ngày xem lại.
+  - Không bao giờ che: finding về secret trong code; finding nặng hơn `max_severity`; finding
+    đã có quyết định (khiếu nại / đóng) trong cùng MR / commit, giữ quyết định đó.
+  - Hiệu lực: chưa thu hồi và chưa quá ngày xem lại. Quá ngày thì thôi áp cho tới khi gia hạn.
+    Không xoá mục nào: chỉ thu hồi; thêm / gia hạn / thu hồi đều ghi audit log.
+  - Khi review: finding đang mở khớp một mục đang hiệu lực được lưu ở mức `info` kèm ghi chú
+    ("Rủi ro đã chấp nhận (sổ rủi ro #id …) — ghi nhận, không tính điểm"), và ghi vào căn cứ
+    review (`basis.accepted_risks`). Chạy sau quy tắc mức độ (11.7), trước bước kiểm chứng.
+  - Lead xác nhận một yêu cầu đóng là "chấp nhận rủi ro" → tự thêm một mục cho đúng file, loại
+    và repo của finding đó, che tới mức của finding ấy và **hạ về mức lead đã chọn** (vẫn tính
+    điểm ở mức đó, như quyết định gốc), không thành ghi chú. Đã có mục giống thì không thêm.
+  - API: `GET/POST /business-projects/{id}/accepted-risks`, `POST /accepted-risks/{id}/extend`,
+    `POST /accepted-risks/{id}/revoke` (quyền như sửa quy tắc review của dự án). Giao diện: khối
+    "Sổ rủi ro đã chấp nhận" cuối trang Đóng finding.
+  - Chỉ áp cho review mới; finding đã lưu không đổi.
 - 11.9 Gộp finding trùng vùng dòng trong một review (`postprocess.merge_overlapping`; trước đó
   chỉ gộp theo fingerprint: đường dẫn + loại + đoạn code). Hai finding cùng file, cùng loại, vùng
   dòng chung ít nhất nửa vùng ngắn hơn và dài tương đương (vùng dài ≤ 4 lần vùng ngắn, hoặc ≤ 10

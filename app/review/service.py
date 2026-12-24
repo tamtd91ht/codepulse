@@ -83,6 +83,8 @@ from app.review.prompt import (
 )
 from app.review.providers.base import AgenticProvider, LLMError, LLMProvider, ReviewResult
 from app.review.resolve import check, close_finding, current_files, recent_open, repo_path
+from app.review.risk_register import apply as apply_risks
+from app.review.risk_register import in_force as risks_in_force
 from app.review.rubric import RUBRIC_LENS, RUBRIC_VERSION
 from app.review.rules import collect_rules, rule_files
 from app.review.schema import AgentFinding, Intent, LLMFinding
@@ -1030,13 +1032,28 @@ class ReviewService:
             outcome = self._passes(review, project, target, prepared, sha, None, False)
         if outcome.failed is not None:
             return self._fail(review, outcome.failed)
-        # docs/specs/36 §4: severity rules applied by code to what the model returned.
+        return self._store(review, prepared, outcome)
+
+    def _house_rules(self, review: Review, project: Project, outcome: PassOutcome) -> None:
+        """docs/specs/36 §4, on what the model returned and before the verification picks the
+        most severe findings to check: the severity rules applied by code, then the risks the
+        dự án accepted. What was applied goes into the review's basis."""
         bp = self._business(project)
         enforced = enforce(outcome.findings, project_rules(bp.severity_rules if bp else None))
-        outcome.findings = enforced.findings
-        if enforced.applied and review.basis is not None:
-            review.basis["severity_enforced"] = enforced.applied[:50]
-        return self._store(review, prepared, outcome)
+        # A finding a dispute or a close already settled keeps that decision (_store).
+        decided = frozenset(decided_before(self._session, review))
+        outcome.findings, accepted = apply_risks(
+            enforced.findings,
+            risks_in_force(self._session, project, self._clock().date()),
+            decided,
+        )
+        if review.basis is not None:
+            if enforced.applied:
+                review.basis["severity_enforced"] = enforced.applied[:50]
+            if accepted:
+                review.basis["accepted_risks"] = accepted[:50]
+        # Read from the database between two model calls: end the transaction (19 §4.6).
+        self._commit_step("rules")
 
     def _static_pass(
         self,
@@ -1271,6 +1288,7 @@ class ReviewService:
             if outcome.failed is not None:
                 return outcome
         review.mode = outcome.mode
+        self._house_rules(review, project, outcome)
         if root is not None and self._agent is not None and self._verify_on():
             self._step(review.id, "verify", "kiểm chứng finding")
             verified, report = verify(

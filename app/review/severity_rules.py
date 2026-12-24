@@ -7,7 +7,10 @@ by code to what the model returned, and each one applied is written on the findi
 review's basis.
 
 A rule: `paths` (globs on the finding's file), optional `categories`, `lower_to`, `reason`.
-Rules only lower; the first one that matches and lowers wins. Two sources, in this order:
+Rules only lower, and no lower than `medium` (lower than that is a decision about one finding:
+a dispute or a close request, with their own limits). `lower_to: keep` lowers nothing: it takes
+the paths out of the rules after it, for a production package that happens to be called
+`sample` or `docs`. The first rule that matches wins. Two sources, in this order:
 - the dự án's own (`business_projects.severity_rules`), written by its lead / manager;
 - BUILT_IN: code that does not run in production (tests, mocks, examples, documentation,
   dev-only configuration) is at most `medium`.
@@ -19,27 +22,87 @@ rule may still cover it, by naming the category `security` explicitly.
 
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.review.due import SECRET
 from app.review.postprocess import SEVERITY_RANK, Finding
 
 MAX_RULES = 50
+NOTE = "Quy tắc mức độ «"
+ROOTS = frozenset(
+    [
+        "src",
+        "app",
+        "apps",
+        "lib",
+        "libs",
+        "main",
+        "java",
+        "kotlin",
+        "python",
+        "pkg",
+        "internal",
+        "cmd",
+        "packages",
+        "services",
+        "modules",
+        "components",
+        "source",
+        "code",
+        "server",
+        "client",
+        "backend",
+        "frontend",
+        "web",
+        "api",
+        "core",
+        "common",
+    ]
+)
+Category = Literal["security", "bug", "performance", "maintainability", "testing", "style", "docs"]
+Glob = Annotated[str, Field(min_length=2, max_length=200)]
+
+
+def too_broad(pattern: str) -> bool:
+    """A glob with no whole name in it (`*`, `*.py`, `?*`, `*/*`, `[a-z]*`) covers a repository,
+    not a place in it: one folder or file name written out in full is asked for, and the
+    folders every repository has (`src/*`, `*/app/*`) do not count as one."""
+    parts = [s for s in pattern.strip().strip("/").lower().split("/") if s]
+    return not any(len(s) >= 2 and s not in ROOTS and not any(c in s for c in "*?[") for s in parts)
+
+
+def checked_paths(paths: list[str]) -> list[str]:
+    out = [p.strip() for p in paths if p.strip()]
+    wide = [p for p in out if too_broad(p)]
+    if not out or wide:
+        raise ValueError(
+            "mẫu đường dẫn quá rộng"
+            + (f" ({', '.join(wide[:3])})" if wide else "")
+            + ": nêu tên thư mục con hoặc tên file cụ thể"
+        )
+    return out
 
 
 class PathRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, max_length=60, pattern=r"^[A-Za-z0-9._-]+$")
-    paths: list[str] = Field(min_length=1, max_length=30)
-    categories: list[str] | None = Field(default=None, max_length=10)
-    lower_to: Literal["high", "medium", "low", "info"]
+    paths: list[Glob] = Field(min_length=1, max_length=30)
+    categories: list[Category] | None = Field(default=None, max_length=10)
+    lower_to: Literal["high", "medium", "keep"]
     reason: str = Field(min_length=3, max_length=300)
 
+    @field_validator("paths")
+    @classmethod
+    def _narrow(cls, value: list[str]) -> list[str]:
+        return checked_paths(value)
 
-BUILT_IN = PathRule(
+
+# model_construct: its globs go by name and extension on purpose, past the breadth check.
+BUILT_IN = PathRule.model_construct(
+    categories=None,
     id="non-production-code",
     paths=[
         "*/test/*",
@@ -96,7 +159,7 @@ def project_rules(raw: Any) -> list[PathRule]:
     return out[:MAX_RULES]
 
 
-def _about_secret(finding: Finding) -> bool:
+def about_secret(finding: Finding) -> bool:
     return finding.category == "security" and bool(
         SECRET.search(f"{finding.title} {finding.message}")
     )
@@ -107,12 +170,10 @@ def enforce(findings: list[Finding], own: list[PathRule]) -> Enforced:
     out = Enforced([])
     for f in findings:
         rule = next((r for r in [*own, BUILT_IN] if _applies(r, f, built_in=r is BUILT_IN)), None)
-        if rule is None:
+        if rule is None or rule.lower_to == "keep":
             out.findings.append(f)
             continue
-        note = (
-            f"Quy tắc mức độ «{rule.id}»: {rule.reason} — hạ từ {f.severity} xuống {rule.lower_to}."
-        )
+        note = f"{NOTE}{rule.id}»: {rule.reason} — hạ từ {f.severity} xuống {rule.lower_to}."
         out.applied.append(
             {
                 "rule": rule.id,
@@ -130,10 +191,11 @@ def enforce(findings: list[Finding], own: list[PathRule]) -> Enforced:
 def _applies(rule: PathRule, finding: Finding, *, built_in: bool) -> bool:
     if finding.status != "open":
         return False
-    if SEVERITY_RANK.get(rule.lower_to, 0) >= SEVERITY_RANK.get(finding.severity, 0):
+    keep = rule.lower_to == "keep"
+    if not keep and SEVERITY_RANK[rule.lower_to] >= SEVERITY_RANK.get(finding.severity, 0):
         return False  # rules only lower
     if rule.categories and finding.category not in rule.categories:
         return False
-    if _about_secret(finding) and (built_in or not rule.categories):
+    if not keep and about_secret(finding) and (built_in or not rule.categories):
         return False
     return matches(finding.file_path, rule.paths)

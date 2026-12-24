@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -382,6 +382,41 @@ class FindingClosure(TimestampMixin, Base):
     # re-scan (app/workers/finding_rescan.py), no requester, for a decider to confirm.
     via: Mapped[str] = mapped_column(server_default="web", default="web")
     meta: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class AcceptedRisk(TimestampMixin, Base):
+    """A risk a dự án accepted (docs/specs/36 §4, task 11.8): a finding of a later review that
+    matches an entry in force is kept as a note and not scored (app/review/risk_register.py).
+
+    Scope: the dự án, optionally one repo; `paths` (globs, at least one), optionally a
+    `category` and a `keyword` the finding's title or message must hold. In force until
+    `review_at` (90 days by default, user 2026-12-24) unless revoked: an entry nobody looked at
+    again stops applying. Added by the dự án's lead / manager or an admin, or by confirming a
+    close request as an accepted risk (`closure_id`)."""
+
+    __tablename__ = "accepted_risks"
+    __table_args__ = (Index("ix_accepted_risks_business_project_id", "business_project_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    paths: Mapped[list[str]] = mapped_column(JSONB)
+    category: Mapped[str | None]
+    keyword: Mapped[str | None]
+    # The most severe finding the entry covers (None: any), and what a covered finding is
+    # stored at (None: `info`, a note). An entry from a close request: before / after of it.
+    max_severity: Mapped[str | None]
+    lower_to: Mapped[str | None]
+    reason: Mapped[str]
+    exit_condition: Mapped[str | None]
+    review_at: Mapped[date]
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    closure_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("finding_closures.id", ondelete="SET NULL")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LlmHealth(TimestampMixin, Base):

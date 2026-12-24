@@ -8,6 +8,7 @@ import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { DateRangePicker } from "@/components/DateRangePicker";
 import { ClosureMcpMeta, ViaMcpBadge } from "@/components/ClosureMeta";
 import { CommitList, SubmissionButton, hasSubmission } from "@/components/ClosureSubmission";
+import { AcceptedRisks } from "@/components/AcceptedRisks";
 import { CLOSED_AS, ConfirmSettle, OverrideClose, shortShas } from "@/components/FindingClose";
 import { Icon, IconButton } from "@/components/icons";
 import { Card, EmptyState, IdChip, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
@@ -569,6 +570,7 @@ export default function ClosuresPage() {
           )}
         </Card>
       )}
+      {f && f.business_projects.length > 0 && <AcceptedRisks projects={f.business_projects} />}
     </>
   );
 }
