@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.collector.gitlab.client import GitLabError
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, LinkError, Shot
-from app.docstudio import ai, jobs, kb, library, reading
+from app.docstudio import ai, jobs, kb, library, plain, reading
 from app.models import BizImport, BizNode, BizSource, BizSourceVersion, BusinessProject
 from app.review.prepare import redact
 from app.review.providers.base import LLMProvider, ReviewResult
@@ -199,10 +199,16 @@ def run(
     if not move("fetching", started_at=datetime.now(UTC), progress=first):
         return "superseded"
     items = load(session, wanted)
-    read_code(session, bp_id, items, gitlab)
+    # §12: the model reads only when the person asked for it (rows from before said nothing).
+    use_ai = given.get("ai") is not False
+    if use_ai:
+        read_code(session, bp_id, items, gitlab)
+    else:
+        for source in items:
+            source.error = source.error or plain.needs_ai(source)
     facts = [i.facts() for i in items]
-    calls = batches(items)
-    if not calls:
+    calls = batches(items) if use_ai else []
+    if use_ai and not calls:
         reasons = "; ".join(f"{i.name[:80]}: {i.error or 'trống'}" for i in items)
         return fail(f"Không đọc được nguồn nào. {reasons}", sources=facts)
     head = kb.current(session, bp_id)
@@ -214,6 +220,13 @@ def run(
     cost, model = 0.0, None
     reads: dict[int, ai.ReadImport] = {}
     empty = 0
+    if not use_ai:
+        whole, said, left = plain.items_of(items)
+        warnings, unread = warnings + said, unread | left
+        if not whole:
+            reasons = "; ".join(dict.fromkeys(warnings))
+            return fail(f"Không nguồn nào vào kho được khi không dùng AI. {reasons}", sources=facts)
+        found = {i["key"]: i for i in whole}
 
     def ask(call: list[Part]) -> Callable[[], ReviewResult]:
         """One model call, ready for a thread of its own: nothing in it touches our session."""
@@ -329,6 +342,17 @@ def run(
         result = result[: ai.MAX_ITEMS]
     kb.settle_labels(result, current)
     for n, item in enumerate(result, start=1):
+        if not use_ai and item["label"] != "new":
+            # A whole source under the key of something the knowledge holds: the approver
+            # chooses, and the rule keeps its code whatever the source is called.
+            old = known.get(item.get("matches") or "") or {}
+            item["code"] = item["code"] or old.get("code")
+            if item["label"] == "changed":
+                item["decision"] = "skip"
+                warnings.append(
+                    f"{item['title']}: kho đã có mục cùng tên ở đây với nội dung khác; "
+                    "mục này chưa được chọn, người duyệt xem rồi quyết."
+                )
         # Everything is picked; a conflict still has to be settled before the approval passes.
         item["id"], item["decision"] = n, item["decision"] or "approve"
     if unread:
@@ -355,6 +379,8 @@ def run(
     now = datetime.now(UTC)
     done = move(
         "review",
+        sources=facts,
+        base_version=base,
         items=result,
         summary=" ".join(summaries)[:500] or None,
         warnings=list(dict.fromkeys(warnings))[:40],

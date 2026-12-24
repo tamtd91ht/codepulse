@@ -127,12 +127,19 @@ export function SourceLibrary({
   const box = useRef<HTMLDivElement>(null);
   const keepFocus = () => box.current?.focus({ preventScroll: true });
 
+  // docs/specs/35 §12: the model reads the sources only when the person ticks it.
+  const [pushAi, setPushAi] = useState(false);
+
   async function push() {
     setBusy(true);
     setMessage(null);
     try {
-      const out = await api.post<{ import_id: number; taken: number; left: number }>(`/docstudio/${project.id}/push`, at);
-      if (out.left) setMessage(`Đã gửi ${out.taken} nguồn. Còn ${out.left} nguồn cho lần đưa vào kho sau.`);
+      const out = await api.post<{ import_id: number; taken: number; left: number; held: number }>(`/docstudio/${project.id}/push`, { ...at, ai: pushAi });
+      const said = [
+        out.left ? `Còn ${out.left} nguồn cho lần đưa vào kho sau.` : "",
+        out.held ? `${out.held} nguồn là ảnh, code hoặc không có chữ nên chưa vào: tick Dùng AI tách mục để đọc chúng.` : "",
+      ].filter(Boolean);
+      if (said.length) setMessage(`Đã gửi ${out.taken} nguồn. ${said.join(" ")}`);
       void refreshSources(project.id);
       onImport(out.import_id);
     } catch (e) {
@@ -228,15 +235,24 @@ export function SourceLibrary({
                 </button>
               )}
               {at.place !== "inbox" && studioHolds(project, "docstudio.use") && (
-                <button
-                  type="button"
-                  className="primary sm"
-                  disabled={busy || !counts?.ready}
-                  title={counts?.ready ? undefined : "Không có nguồn nào chờ đưa vào kho"}
-                  onClick={push}
-                >
-                  {busy ? "Đang gửi…" : `Đưa vào kho (${counts?.ready ?? 0})`}
-                </button>
+                <>
+                  <label
+                    className="inline-check small"
+                    title="Tick: AI đọc nguồn và tách thành chức năng, quy tắc (tốn ngân sách LLM). Không tick: mỗi nguồn có chữ vào kho nguyên văn thành một mục; ảnh và code cần AI."
+                  >
+                    <input type="checkbox" checked={pushAi} disabled={busy} onChange={(e) => setPushAi(e.target.checked)} />
+                    Dùng AI tách mục
+                  </label>
+                  <button
+                    type="button"
+                    className="primary sm"
+                    disabled={busy || !counts?.ready}
+                    title={counts?.ready ? undefined : "Không có nguồn nào chờ đưa vào kho"}
+                    onClick={push}
+                  >
+                    {busy ? "Đang gửi…" : `Đưa vào kho (${counts?.ready ?? 0})`}
+                  </button>
+                </>
               )}
             </>
             )
@@ -711,6 +727,18 @@ function SourceList({
     onPicked?.(next);
   }
 
+  async function askPlace(s: StudioSource) {
+    setBusy(s.id);
+    try {
+      await api.post(`/docstudio/sources/${s.id}/suggest`, {});
+      void refreshSources(project.id);
+    } catch (e) {
+      setMessage(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function accept(s: StudioSource) {
     if (!s.suggestion) return;
     setBusy(s.id);
@@ -806,10 +834,21 @@ function SourceList({
                         {s.suggestion?.reason ? <span className="muted"> · {s.suggestion.reason}</span> : null}
                       </span>
                     ) : (
-                      <span className="muted">Chưa có đề xuất: chọn nơi gắn.</span>
+                      <span className="muted">{s.suggestion ? "AI chưa đề xuất được: chọn nơi gắn." : "Chưa gắn vào chức năng nào: chọn nơi gắn."}</span>
                     )}
                     {studioHolds(project, "docstudio.source_edit") && (
                       <span className="row-actions">
+                        {!proposed && s.suggestion?.status !== "queued" && s.status !== "working" && s.status !== "unreadable" && (
+                          <button
+                            type="button"
+                            className="ghost sm"
+                            disabled={busy === s.id}
+                            title="Một lần gọi model nhỏ (tốn ngân sách LLM)"
+                            onClick={() => void askPlace(s)}
+                          >
+                            <Icon name="sparkle" size={12} /> Nhờ AI đề xuất
+                          </button>
+                        )}
                         {proposed && canAccept(s.suggestion) && (
                           <button type="button" className="sm" disabled={busy === s.id} onClick={() => void accept(s)}>
                             Chấp nhận
@@ -944,6 +983,9 @@ function AddSource({
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // docs/specs/35 §12: a place is proposed by the model only when the person ticks it.
+  const [suggest, setSuggest] = useState(false);
+  const askAi = at.place === "inbox" && suggest;
 
   async function save() {
     setBusy(true);
@@ -953,6 +995,7 @@ function AddSource({
     let added = 0;
     for (const file of files) {
       const query = new URLSearchParams({ type, place: at.place, filename: file.name });
+      if (askAi) query.set("suggest", "true");
       if (at.node_id) query.set("node_id", String(at.node_id));
       if (note.trim()) query.set("note", note.trim());
       if (type === "ui") {
@@ -969,7 +1012,7 @@ function AddSource({
     }
     if (!files.length && hasBody(type, draft)) {
       try {
-        await api.post(`/docstudio/${project.id}/sources`, { ...at, type, note: note.trim() || null, ...bodyOf(type, draft) });
+        await api.post(`/docstudio/${project.id}/sources`, { ...at, suggest: askAi, type, note: note.trim() || null, ...bodyOf(type, draft) });
         added += 1;
         setDraft(EMPTY);
       } catch (e) {
@@ -1018,6 +1061,12 @@ function AddSource({
         />
         <p className="small muted">{TYPE_HINT[type]}</p>
         <ContentFields project={project} type={type} draft={draft} onDraft={setDraft} files={files} onFiles={setFiles} onNote={setMessage} figma={figma} busy={busy} />
+        {at.place === "inbox" && (
+          <label className="inline-check small">
+            <input type="checkbox" checked={suggest} disabled={busy} onChange={(e) => setSuggest(e.target.checked)} />
+            Chưa rõ thuộc chức năng nào – để AI đề xuất (đưa vào “Chưa phân loại”)
+          </label>
+        )}
         <label className="adm-field">
           <span className="small muted">Ghi chú cho AI (tuỳ chọn)</span>
           <input disabled={busy} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Vd. chỉ phần hoàn tiền là mới" />

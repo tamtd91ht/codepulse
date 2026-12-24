@@ -148,7 +148,7 @@ def test_a_push_says_how_far_it_is(
     for name in ("A", "B"):
         body = {"place": "common", "type": "doc", "name": name, "text": name}
         assert client.post(f"{API}/{bp}/sources", json=body, headers=an).status_code == 201
-    pushed = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an)
+    pushed = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an)
     assert pushed.status_code == 201, pushed.text
     row = db_session.get(BizImport, pushed.json()["import_id"])
     assert row is not None
@@ -203,7 +203,7 @@ def test_a_failed_part_ends_the_push_and_the_other_is_still_paid(
     for name in ("A", "B", "C"):
         body = {"place": "common", "type": "doc", "name": name, "text": name}
         assert client.post(f"{API}/{bp}/sources", json=body, headers=an).status_code == 201
-    pushed = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an)
+    pushed = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an)
     row = db_session.get(BizImport, pushed.json()["import_id"])
     assert row is not None
     whole = push_module.batches

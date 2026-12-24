@@ -448,6 +448,13 @@ def choose(waiting: list[Entry]) -> tuple[list[Entry], int]:
     return taken, load.batches
 
 
+def plain_ok(entry: Entry) -> bool:
+    """§12: whether a push without the model can put this source in: a text of its own. A
+    picture has none, and code is read at push time only for the model, never kept."""
+    meta = entry.version.meta or {}
+    return entry.source.type != "code" and not meta.get("mime") and entry.version.chars > 0
+
+
 def waiting(session: Session, bp_id: int, place: str, node: BizNode | None) -> list[Entry]:
     """The sources a push on this place would send: read, not in the knowledge."""
     where: list[Any] = [BizSource.business_project_id == bp_id, BizSource.place == place]

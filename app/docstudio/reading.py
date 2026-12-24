@@ -299,7 +299,8 @@ def run_source(
     source = session.get(BizSource, version.source_id) if version is not None else None
     if version is None or source is None or version.state != "ready":
         return "gone"
-    if suggest is not None and source.place == "inbox" and source.deleted_at is None:
+    asked = (source.suggestion or {}).get("status") == "queued"  # §12: only when asked for
+    if suggest is not None and asked and source.place == "inbox" and source.deleted_at is None:
         suggest(source, version, text or version.text or "")
     return "ready"
 
@@ -337,6 +338,26 @@ def settle(session: Session, version_id: int, **values: Any) -> bool:
 # -- where it belongs (§10.3) ---------------------------------------------------------------------
 
 
+def asker(source: BizSource, version: BizSourceVersion) -> int | None:
+    """Who the suggestion is counted and paid for: whoever pressed "Nhờ AI đề xuất", else the
+    one who added the source with the box ticked."""
+    by = (source.suggestion or {}).get("by")
+    return int(by) if isinstance(by, int) else version.created_by
+
+
+def suggestions_today(session: Session, user_id: int | None) -> int:
+    asked = session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(
+            AuditLog.action == SUGGEST_ACTION,
+            AuditLog.actor_user_id == user_id,
+            AuditLog.at >= datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    return int(asked or 0)
+
+
 def suggest_place(
     session: Session,
     source: BizSource,
@@ -350,7 +371,8 @@ def suggest_place(
 ) -> str:
     """Asks the model for one place, kept on the source until somebody takes it or chooses
     another. Costs nothing more than a small call; out of its limits, the person just chooses."""
-    source_id, bp_id, user_id = source.id, source.business_project_id, version.created_by
+    source_id, bp_id = source.id, source.business_project_id
+    user_id = asker(source, version)
 
     def keep(value: dict[str, Any]) -> str:
         session.execute(
@@ -361,16 +383,11 @@ def suggest_place(
         session.commit()
         return str(value["status"])
 
-    asked = session.scalar(
-        select(func.count())
-        .select_from(AuditLog)
-        .where(
-            AuditLog.action == SUGGEST_ACTION,
-            AuditLog.actor_user_id == user_id,
-            AuditLog.at >= datetime.now(UTC) - timedelta(days=1),
-        )
-    )
-    if int(asked or 0) >= SUGGEST_PER_DAY or not allowed(bp_id) or over_budget():
+    if (
+        suggestions_today(session, user_id) >= SUGGEST_PER_DAY
+        or not allowed(bp_id)
+        or over_budget()
+    ):
         return keep({"status": "skipped"})
     meta = dict(version.meta or {})
     shots: list[Shot] = []
@@ -523,9 +540,6 @@ def source_job(version_id: int) -> str:
     settings = get_settings()
     with session:
         session.commit()
-        user_id = session.scalar(
-            select(BizSourceVersion.created_by).where(BizSourceVersion.id == version_id)
-        )
 
         def read(bp_id: int, source_type: str, meta: dict[str, Any]) -> Read:
             return read_source(
@@ -540,6 +554,7 @@ def source_job(version_id: int) -> str:
             )
 
         def suggest(source: BizSource, version: BizSourceVersion, text: str) -> None:
+            by = asker(source, version)
             suggest_place(
                 session,
                 source,
@@ -548,7 +563,7 @@ def source_job(version_id: int) -> str:
                 provider=lambda: build_provider(tuned, timeout_s=SUGGEST_TIMEOUT_S, max_retries=1),
                 allowed=lambda bp_id: ds.llm_open(session, bp_id),
                 over_budget=jobs.over(session, settings),
-                audit_cost=jobs.paid(session, user_id, f"biz_source_version:{version_id}"),
+                audit_cost=jobs.paid(session, by, f"biz_source_version:{version_id}"),
             )
 
         try:

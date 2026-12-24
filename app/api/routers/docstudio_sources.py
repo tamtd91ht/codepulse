@@ -141,6 +141,8 @@ class VersionText(VersionBrief):
 class Where(BaseModel):
     place: PlaceName = "inbox"
     node_id: int | None = None
+    # §12: the model proposes a place for an unplaced source only when the person asks.
+    suggest: bool = False
 
 
 class Content(BaseModel):
@@ -179,9 +181,11 @@ class PushIn(BaseModel):
     place: Literal["common", "node"]
     node_id: int | None = None
     note: Text | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
+    ai: bool = False  # §12: without it each source goes in whole, as one item
 
 
 class PushOut(BaseModel):
+    held: int = 0  # left where they are: a push without the model cannot read them (§12)
     import_id: int
     taken: int
     left: int  # still waiting: for the next push
@@ -228,9 +232,15 @@ def _suggested(source: BizSource, now: datetime) -> dict[str, Any] | None:
     if source.place != "inbox":
         return None
     said = source.suggestion
-    if said and said.get("status") == "queued" and source.updated_at < now - library.READ_STALE:
+    if said and said.get("status") == "queued" and _asked_at(source) < now - library.READ_STALE:
         return {"status": "skipped"}  # its worker died: the person chooses
-    return said
+    # Who asked and when is for the worker and the audit, not for the screen.
+    return {k: v for k, v in said.items() if k not in ("by", "at")} if said else said
+
+
+def _asked_at(source: BizSource) -> datetime:
+    at = (source.suggestion or {}).get("at")
+    return datetime.fromisoformat(at) if isinstance(at, str) else source.updated_at
 
 
 def _outs(session: Session, principal: Principal, entries: list[library.Entry]) -> list[SourceOut]:
@@ -464,7 +474,7 @@ def _new_source(
         type=source_type,
         name=kb.clean_text(name, kb.TITLE_MAX) or "Nguồn",
         note=kb.clean_text(note, 500) or None,
-        suggestion={"status": "queued"} if where.place == "inbox" else None,
+        suggestion={"status": "queued"} if where.place == "inbox" and where.suggest else None,
         watch=watch and source_type == "web",
         watched_at=datetime.now(UTC) if watch else None,
         created_by=principal.user_id,
@@ -687,7 +697,7 @@ def _saved(
     row.changed_at = None
     _log(session, principal, what, row, type=row.type, version=version.number)
     session.commit()
-    if given is None or (row.place == "inbox" and what == "add"):
+    if given is None or (what == "add" and (row.suggestion or {}).get("status") == "queued"):
         _queue_read(session, queue, row, version.id)
     return _one(session, principal, row)
 
@@ -751,6 +761,7 @@ async def upload_source(
     filename: Annotated[str, Query(max_length=255)] = "",
     place: PlaceName = "inbox",
     node_id: int | None = None,
+    suggest: bool = False,
     url: Annotated[str | None, Query(max_length=2000)] = None,
     env: Env | None = None,
     note: Annotated[str | None, Query(max_length=500)] = None,
@@ -775,7 +786,7 @@ async def upload_source(
             session,
             principal,
             bp_id,
-            where=Where(place=place, node_id=node_id),
+            where=Where(place=place, node_id=node_id, suggest=suggest),
             source_type=type,
             name=name,
             note=note,
@@ -997,6 +1008,38 @@ def reread(
     return _saved(session, principal, queue, row, meta=meta, what="reread")
 
 
+@router.post("/docstudio/sources/{source_id}/suggest", response_model=SourceOut, status_code=202)
+def suggest_source(
+    source_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    queue: QueueDep,
+) -> SourceOut:
+    """§12: "Nhờ AI đề xuất" on an unplaced source: one small model call, asked for by hand."""
+    row = _source(session, principal, source_id, need="docstudio.source_edit")
+    if row.place != "inbox":
+        raise HTTPException(409, "nguồn đã được gắn vào một chỗ")
+    entry = library.entry(session, row)
+    if entry.version.state != "ready":
+        raise HTTPException(409, "nguồn chưa đọc xong hoặc không đọc được")
+    if (_suggested(row, datetime.now(UTC)) or {}).get("status") == "queued":
+        raise HTTPException(409, "AI đang đề xuất cho nguồn này")
+    ds.llm_allowed(session, row.business_project_id)
+    _budget(session, settings)
+    if reading.suggestions_today(session, principal.user_id) >= reading.SUGGEST_PER_DAY:
+        raise HTTPException(429, f"tối đa {reading.SUGGEST_PER_DAY} lần nhờ AI đề xuất mỗi ngày")
+    # The one who asks is the one it is counted and paid for, whoever added the source.
+    now = datetime.now(UTC).isoformat()
+    row.suggestion = {"status": "queued", "by": principal.user_id, "at": now}
+    session.commit()
+    _queue_read(session, queue, row, entry.version.id)
+    session.refresh(row)
+    if (row.suggestion or {}).get("status") != "queued":
+        raise HTTPException(503, "không xếp hàng được; thử lại sau")
+    return _one(session, principal, row)
+
+
 def _version(session: Session, principal: Principal, version_id: int) -> BizSourceVersion:
     row = session.get(BizSourceVersion, version_id)
     if row is None:
@@ -1048,14 +1091,30 @@ def push(
 ) -> PushOut:
     """§10.3: the sources waiting here become one import; what does not fit waits for the next."""
     ds.project_for(session, principal, bp_id, use=True)
-    ds.llm_allowed(session, bp_id)
-    ds.check_quota(session, principal.user_id)
-    _budget(session, settings)
+    if body.ai:
+        ds.llm_allowed(session, bp_id)
+        ds.check_quota(session, principal.user_id)
+        _budget(session, settings)
+    else:
+        ds.check_plain(session, principal.user_id)
     ds.lock(session, bp_id)
     node = _place(session, bp_id, body.place, body.node_id)
     waiting = library.waiting(session, bp_id, body.place, node)
     if not waiting:
         raise HTTPException(422, "không có nguồn nào chờ đưa vào kho ở đây")
+    held = 0
+    if not body.ai:
+        # What needs a model (a picture, code, nothing to read) stays where it is: it would
+        # only take the place of a text, push after push.
+        able = [e for e in waiting if library.plain_ok(e)]
+        held = len(waiting) - len(able)
+        if not able:
+            raise HTTPException(
+                422,
+                f"{held} nguồn ở đây là ảnh, code hoặc không có chữ: tick Dùng AI tách mục, "
+                "hoặc nhập quy tắc bằng tay ở Kho nghiệp vụ",
+            )
+        waiting = able
     taken, batches = library.choose(waiting)
     row = BizImport(
         business_project_id=bp_id,
@@ -1066,6 +1125,7 @@ def push(
             "source_versions": [e.version.id for e in taken],
             "batches": batches,
             "instruction": (body.note or "").strip() or None,
+            "ai": body.ai,
         },
         sources=[
             {
@@ -1085,11 +1145,11 @@ def push(
     audit(
         session,
         principal.user_id,
-        "docstudio.run",
+        "docstudio.run" if body.ai else ds.PLAIN_ACTION,
         f"biz_import:{row.id}",
         business_project_id=bp_id,
         sources=len(taken),
     )
     session.commit()
     _enqueue(session, queue, row, "app.docstudio.jobs.import_job", "biz-import")
-    return PushOut(import_id=row.id, taken=len(taken), left=len(waiting) - len(taken))
+    return PushOut(import_id=row.id, taken=len(taken), left=len(waiting) - len(taken), held=held)

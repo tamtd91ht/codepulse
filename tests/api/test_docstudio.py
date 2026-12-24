@@ -328,7 +328,24 @@ def test_brd_testcases_testcase_module_and_trace(
     an, admin = as_user(qa), as_user(world.admin)
     approve_all(client, an, admin, imported(client, db_session, an, bp, items_answer()))
 
-    made = client.post(f"{API}/{bp}/docs", json={"kind": "brd", "scope": ["tai-khoan"]}, headers=an)
+    # docs/specs/35 §12: without the model, the template filled from the knowledge, at once.
+    plain = client.post(
+        f"{API}/{bp}/docs", json={"kind": "brd", "scope": ["tai-khoan"]}, headers=an
+    )
+    assert plain.status_code == 201, plain.text
+    frame = plain.json()
+    assert frame["status"] == "draft" and frame["by_ai"] is False and frame["model"] is None
+    assert "| R1 |" in frame["body"] and "tai-khoan/dang-nhap/r-r1" in frame["refs"]
+    empty = client.post(f"{API}/{bp}/docs", json={"kind": "testcases"}, headers=an).json()
+    assert empty["status"] == "draft" and empty["result"]["cases"][0]["steps"] == []
+    again = client.post(f"{API}/docs/{frame['id']}/regenerate", headers=an)
+    assert again.status_code == 201 and again.json()["by_ai"] is False
+    for made_plain in (frame["id"], empty["id"], again.json()["id"]):
+        assert client.delete(f"{API}/docs/{made_plain}", headers=an).status_code == 204
+
+    made = client.post(
+        f"{API}/{bp}/docs", json={"kind": "brd", "scope": ["tai-khoan"], "ai": True}, headers=an
+    )
     assert made.status_code == 201, made.text
     brd_id = made.json()["id"]
     body = (
@@ -352,7 +369,7 @@ def test_brd_testcases_testcase_module_and_trace(
     assert "word/document.xml" in zipfile.ZipFile(io.BytesIO(docx.content)).namelist()
 
     made = client.post(
-        f"{API}/{bp}/docs", json={"kind": "testcases", "parent_id": brd_id}, headers=an
+        f"{API}/{bp}/docs", json={"kind": "testcases", "parent_id": brd_id, "ai": True}, headers=an
     )
     tc_id = made.json()["id"]
     cases = {

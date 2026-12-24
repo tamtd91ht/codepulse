@@ -45,6 +45,7 @@ from app.docstudio import (
     kb,
     library,
     live,
+    plain,
     reading,
     templates,
     trace,
@@ -175,6 +176,7 @@ class ImportIn(BaseModel):
 class ImportBrief(BaseModel):
     id: int
     status: str
+    ai: bool  # read by a model, or each source put in whole (§12)
     summary: str | None
     sources: list[dict[str, Any]]
     counts: dict[str, int]
@@ -254,6 +256,8 @@ class DocIn(BaseModel):
     instruction: str | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
     target_id: int | None = None
     title: str | None = Field(default=None, max_length=200)
+    # §12: without it a BRD / SRS / test case set is the template filled from the knowledge.
+    ai: bool = False
 
 
 class DocBrief(BaseModel):
@@ -261,6 +265,7 @@ class DocBrief(BaseModel):
     kind: str
     title: str
     status: str
+    by_ai: bool
     scope: list[str]
     parent_id: int | None
     base_version: int | None
@@ -425,6 +430,7 @@ def _import_brief(
     return ImportBrief(
         id=row.id,
         status=row.status,
+        ai=(row.input or {}).get("ai") is not False,
         summary=row.summary,
         sources=list(row.sources or []),
         counts=_counts(items),
@@ -504,6 +510,7 @@ def _doc_brief(
         kind=doc.kind,
         title=doc.title,
         status=doc.status,
+        by_ai=doc.by_ai,
         scope=list(doc.scope or []),
         parent_id=doc.parent_id,
         base_version=doc.base_version,
@@ -1644,14 +1651,22 @@ def retry_import(
         library.retryable(session, row)
     except library.Refused as exc:
         raise HTTPException(409, str(exc)) from None
-    ds.check_quota(session, principal.user_id)
-    _budget(session, settings)
+    with_ai = (row.input or {}).get("ai") is not False
+    if with_ai:
+        ds.check_quota(session, principal.user_id)
+        _budget(session, settings)
+    else:
+        ds.check_plain(session, principal.user_id)
     row.status, row.error, row.progress = "queued", None, None
     row.requested_at, row.started_at, row.finished_at = datetime.now(UTC), None, None
     # Still its own requester's, whoever runs it again: "one's own import" gives rights over it.
     row.requested_by = row.requested_by or principal.user_id
     audit(
-        session, principal.user_id, "docstudio.run", f"biz_import:{row.id}", business_project_id=bp
+        session,
+        principal.user_id,
+        "docstudio.run" if with_ai else ds.PLAIN_ACTION,
+        f"biz_import:{row.id}",
+        business_project_id=bp,
     )
     session.commit()
     _enqueue(session, queue, row, "app.docstudio.jobs.import_job", "biz-import")
@@ -1810,6 +1825,63 @@ def _generate_right(kind: str) -> str:
     return "docstudio.generate" if kind in ("brd", "srs") else "docstudio.generate_tests"
 
 
+def _plain_doc(
+    session: Session,
+    principal: Principal,
+    bp_id: int,
+    kind: str,
+    title: str,
+    scope: list[str],
+    parent: BizDoc | None,
+) -> BizDoc:
+    """§12: a draft made here and now, without a model: the template with its rule tables filled
+    from the knowledge, or one empty case a rule."""
+    head = kb.current(session, bp_id)
+    items = list(head.items or []) if head else []
+    scoped = kb.descendants(items, scope) if scope else kb.ordered(items)
+    if not scoped:
+        raise HTTPException(422, "phạm vi đã chọn không còn trong kho")
+    shared = kb.inherited(items, scope)
+    scope_refs = trace.refs_of(scoped + shared)
+    now = datetime.now(UTC)
+    doc = BizDoc(
+        business_project_id=bp_id,
+        kind=kind,
+        title=title,
+        status="draft",
+        by_ai=False,
+        scope=scope,
+        parent_id=parent.id if parent else None,
+        base_version=head.number if head else None,
+        requested_by=principal.user_id,
+        requested_at=now,
+        started_at=now,
+        finished_at=now,
+    )
+    if kind in templates.TEMPLATE_KINDS:
+        template, _where = templates.template_for(session, kind, bp_id)
+        doc.body, doc.warnings = plain.doc_body(template, scoped, shared, scope)
+        doc.refs = scope_refs
+    else:
+        made, doc.warnings = plain.cases(scoped)
+        if not made:
+            raise HTTPException(422, "phạm vi đã chọn không có quy tắc nào để lập ca kiểm thử")
+        doc.result = {"cases": made}
+        doc.refs = trace.case_refs(made, scope_refs)
+    session.add(doc)
+    session.flush()
+    audit(
+        session,
+        principal.user_id,
+        ds.PLAIN_ACTION,
+        f"biz_doc:{doc.id}",
+        business_project_id=bp_id,
+        kind=kind,
+    )
+    session.commit()
+    return doc
+
+
 @router.post("/docstudio/{bp_id}/docs", response_model=DocOut, status_code=201)
 def create_doc(
     bp_id: int,
@@ -1870,12 +1942,18 @@ def create_doc(
     parent = _check_parent(session, bp_id, body.parent_id, parent_kinds) if parent_kinds else None
     if parent is not None and not scope:
         scope = list(parent.scope or [])
-    ds.llm_allowed(session, bp_id)
-    ds.check_quota(session, principal.user_id)
-    _budget(session, settings)
+    if body.ai:
+        ds.llm_allowed(session, bp_id)
+        ds.check_quota(session, principal.user_id)
+        _budget(session, settings)
+    else:
+        ds.check_plain(session, principal.user_id)
     label = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}[body.kind]
     names = [keys[k]["title"] for k in scope[:3]]
     title = body.title or f"{label} - " + (", ".join(names) if names else "toàn bộ kho")
+    if not body.ai:
+        doc = _plain_doc(session, principal, bp_id, body.kind, title[:200], scope, parent)
+        return _doc_out(session, settings, principal, doc)
     doc = BizDoc(
         business_project_id=bp_id,
         kind=body.kind,
@@ -2065,6 +2143,7 @@ def regenerate_doc(
         instruction=old.instruction,
         target_id=old.target_id,
         title=old.title,
+        ai=old.by_ai,  # as it was made: a filled template is not handed to a model unasked
     )
     return create_doc(
         old.business_project_id, body, principal, session, settings, queue, command_queue
@@ -2260,7 +2339,13 @@ def push_testcases(
             }
         )
         row: TestCase = tc.create(
-            session, suite, values, user_id=principal.user_id, source="ai", position=position + n
+            session,
+            suite,
+            values,
+            user_id=principal.user_id,
+            # §12: empty cases a person filled in were not written by a model.
+            source="ai" if doc.by_ai else "manual",
+            position=position + n,
         )
         ids.append(row.id)
         for source in case_sources.pushed_rows(doc, case, names):

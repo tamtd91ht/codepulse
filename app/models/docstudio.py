@@ -217,6 +217,8 @@ class BizDoc(TimestampMixin, Base):
     scope: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
     parent_id: Mapped[int | None] = mapped_column(ForeignKey("biz_docs.id", ondelete="SET NULL"))
     instruction: Mapped[str | None]
+    # §12: written by a model, or the template filled from the knowledge without one.
+    by_ai: Mapped[bool] = mapped_column(server_default="true", default=True)
     target_id: Mapped[int | None] = mapped_column(
         ForeignKey("biz_automation_targets.id", ondelete="SET NULL")
     )

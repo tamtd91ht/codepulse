@@ -280,3 +280,32 @@ Trạng thái trong DB không cho biết job còn sống hay không, nên mỗi 
 - Job `docstudio-lost` mỗi phút: việc đã dừng (sau 2 phút kể từ lúc yêu cầu) chuyển sang lỗi, kèm chỗ dừng, để chạy lại.
   Không đọc được Redis thì không đổi gì. Không tự chạy lại, vì mỗi lần chạy tốn tiền AI. Lần chạy command do job dọn
   của phần Command (13) kết thúc.
+
+## 12. AI là tuỳ chọn; màn hình theo mockup mới (người dùng 2026-12-24)
+
+Người dùng: "áp dụng mockup `dnq98.github.io/docstudio-mockup` cho DocStudio; bỏ phần AI phân tích ra, nó chỉ là
+option khi người dùng chọn trên UI"; "tuân thủ mockup". Chốt qua câu hỏi cùng ngày: **mọi bước AI** thành tuỳ chọn,
+mặc định không chạy; làm phần AI trước (12.1), rồi dựng lại các tab theo mockup (12.2 trở đi).
+
+### 12.1 Mọi bước AI chỉ chạy khi người dùng chọn **[Quyết định]**
+
+| Bước | Không chọn AI (mặc định) | Chọn AI |
+|---|---|---|
+| Thêm nguồn vào *Chưa phân loại* | Không gọi model; nguồn chờ người gắn. Nút **Nhờ AI đề xuất** trên từng nguồn (`POST /docstudio/sources/{id}/suggest`, quyền `source_edit`) | Ô "Chưa rõ thuộc chức năng nào – để AI đề xuất" (`suggest: true` khi thêm): như §10.3.2 |
+| **Đưa vào kho** (`POST /{bp}/push`, `ai`) | Mỗi nguồn có chữ thành **một mục** (`rule`) ở đúng nơi nó gắn: tên = tên nguồn, nội dung = nguyên văn, cắt ở 8.000 ký tự kèm cảnh báo; vẫn qua *Chờ duyệt*, nhãn mới / đổi / trùng do máy chủ so khoá và nội dung. Ảnh và nguồn Code không vào được (mã nguồn không chép vào kho – AGENTS.md): trả về *Chưa vào kho* kèm lý do. Không cần quyền gửi LLM, không tính vào 20 lượt AI / ngày, không tốn ngân sách | Như §10.3.3 |
+| **Sinh BRD / SRS** (`POST /{bp}/docs`, `ai`) | Bản nháp tạo ngay, không qua hàng đợi: mẫu của dự án, tên tài liệu và dòng *Trong phạm vi* điền từ phạm vi, bảng của mục *Quy tắc nghiệp vụ*, *Acceptance Criteria* (mã AC…), *Yêu cầu chức năng* (FR-n, cột Nguồn = mã quy tắc) điền từ kho; phần văn xuôi để người viết | Như §5 |
+| **Sinh test case** | Mỗi quy tắc trong phạm vi một ca rỗng đã gắn Rx (tối đa 80), bước và kết quả để người viết | Như §5 |
+| **Sinh lại** | Theo cách tài liệu được tạo (`biz_docs.by_ai`); bản AI hỏi xác nhận vì tốn tiền | |
+| Script automation | Luôn là một lần chạy command `.claude` (AI) do người dùng bấm; không có bản không AI | |
+
+- `biz_docs.by_ai` (migration, mặc định `true` cho tài liệu cũ); import ghi `input.ai`. `ImportBrief.ai`, `DocBrief.by_ai`.
+- Việc không dùng AI ghi audit `docstudio.plain`, tối đa 200 lần / người / ngày.
+- `POST /{bp}/imports` (import một lần của §4, màn hình không còn dùng) vẫn là lời gọi AI tường minh.
+
+### 12.2 Màn hình theo mockup
+
+Bố cục, nhãn và luồng theo mockup; màu, chữ và component theo design system của ứng dụng (không chép màu mockup).
+Những gì ứng dụng có mà mockup không vẽ (script automation, duyệt từng mục và xử lý mâu thuẫn, sửa / xoá mục kho,
+rollback, góp ý, theo dõi trang, tiến độ việc nền) được giữ. Khác biệt cố ý với mockup: Trang UI vẫn là ảnh chụp kèm
+link (§10.1); *Sinh lại* vẫn tạo bản nháp mới chứ không ghi đè; tạo / quản lý dự án vẫn ở Admin.
+

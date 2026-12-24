@@ -130,6 +130,27 @@ def check_hand_adds(session: Session, user_id: int | None) -> None:
         )
 
 
+PLAIN_ACTION = "docstudio.plain"  # a push or a document made without a model (§12)
+PLAIN_PER_DAY = 200
+
+
+def check_plain(session: Session, user_id: int | None) -> None:
+    """What costs no model call is still not without end: PLAIN_PER_DAY a person a day."""
+    if user_id is None:
+        return
+    made = session.scalar(
+        select(func.count())
+        .select_from(AuditLog)
+        .where(
+            AuditLog.actor_user_id == user_id,
+            AuditLog.action == PLAIN_ACTION,
+            AuditLog.at >= datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    if int(made or 0) >= PLAIN_PER_DAY:
+        raise HTTPException(429, f"tối đa {PLAIN_PER_DAY} lần tạo không dùng AI mỗi ngày")
+
+
 def check_quota(session: Session, user_id: int | None) -> None:
     """docs/specs/35 §4: RUNS_PER_DAY AI runs a person a day (imports and documents), at most
     ACTIVE_PER_USER at once."""
@@ -153,6 +174,7 @@ def check_quota(session: Session, user_id: int | None) -> None:
         .where(
             BizImport.requested_by == user_id,
             BizImport.status.in_(jobs.IMPORT_ACTIVE),
+            BizImport.input["ai"].astext.is_distinct_from("false"),  # §12: not a model's work
             # A push of many sources writes for longer, its start refreshed at each call.
             func.greatest(BizImport.requested_at, BizImport.started_at)
             >= datetime.now(UTC) - jobs.QUEUED_STALE,

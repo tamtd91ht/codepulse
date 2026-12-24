@@ -161,7 +161,7 @@ def test_nodes_and_sources_each_need_their_right(
     moved = client.post(f"{one}/move", json={"place": "inbox"}, headers=an)
     assert moved.status_code == 403
     assert client.delete(one, headers=an).status_code == 403
-    pushed = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an)
+    pushed = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an)
     assert pushed.status_code == 403
 
     # The other way round: may change and delete, not add.

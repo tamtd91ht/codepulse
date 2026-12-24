@@ -119,6 +119,8 @@ export interface Proposal extends KbItem {
 export interface ImportBrief {
   id: number;
   status: string;
+  /** Read by a model, or each source put in whole (docs/specs/35 §12). */
+  ai: boolean;
   summary: string | null;
   sources: { url: string | null; name: string | null; title: string | null; chars: number; error: string | null }[];
   counts: Record<string, number>;
@@ -198,6 +200,8 @@ export interface DocBrief {
   kind: DocKind;
   title: string;
   status: string;
+  /** Written by a model, or the template filled from the knowledge. */
+  by_ai: boolean;
   scope: string[];
   parent_id: number | null;
   base_version: number | null;

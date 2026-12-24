@@ -149,7 +149,9 @@ def test_from_sources_to_the_knowledge(
     assert [n["counts"]["pending"] for n in now["nodes"]] == [2, 2] and now["common"]["total"] == 0
 
     made = client.post(
-        f"{API}/{bp}/push", json={"place": "node", "node_id": module.json()["id"]}, headers=an
+        f"{API}/{bp}/push",
+        json={"place": "node", "node_id": module.json()["id"], "ai": True},
+        headers=an,
     )
     assert made.status_code == 201, made.text
     assert made.json()["taken"] == 2 and made.json()["left"] == 0
@@ -160,7 +162,7 @@ def test_from_sources_to_the_knowledge(
     assert client.delete(f"{API}/sources/{source['id']}", headers=an).status_code == 409
     moved = client.post(f"{API}/sources/{source['id']}/move", json={"place": "common"}, headers=an)
     assert moved.status_code == 409
-    nothing = client.post(f"{API}/{bp}/push", json=place, headers=an)
+    nothing = client.post(f"{API}/{bp}/push", json={**place, "ai": True}, headers=an)
     assert nothing.status_code == 422
 
     status, model = run(db_session, import_id, {"summary": "s", "items": [rule("Khoá 15 phút")]})
@@ -191,7 +193,7 @@ def test_from_sources_to_the_knowledge(
     assert [v["number"] for v in detail["versions"]] == [2, 1]
     old = client.get(f"{API}/source-versions/{detail['versions'][1]['id']}", headers=an).json()
     assert old["text"].startswith("Sai 5 lần") and old["kb_version"] == 1
-    second = client.post(f"{API}/{bp}/push", json=place, headers=an).json()
+    second = client.post(f"{API}/{bp}/push", json={**place, "ai": True}, headers=an).json()
     answer = {"summary": "s", "items": [rule("Không khoá", label="conflict")]}
     assert run(db_session, second["import_id"], answer)[0] == "review"
     blocked = client.post(f"{API}/imports/{second['import_id']}/approve", json={}, headers=admin)
@@ -213,7 +215,7 @@ def test_a_failed_push_runs_again_only_on_the_same_sources(
 ) -> None:
     body = {"place": "common", "type": "doc", "text": "Múi giờ +7"}
     source = client.post(f"{API}/{bp}/sources", json=body, headers=an).json()
-    made = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an).json()
+    made = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an).json()
     assert run(db_session, made["import_id"], "hỏng")[0] == "failed"
     row = client.get(f"{API}/sources/{source['id']}", headers=an).json()
     assert row["status"] == "new" and "bị lỗi" in row["error"]
@@ -223,7 +225,7 @@ def test_a_failed_push_runs_again_only_on_the_same_sources(
     assert run(db_session, made["import_id"], "hỏng")[0] == "failed"
     client.post(f"{API}/sources/{source['id']}/versions", json={"text": "Múi giờ +8"}, headers=an)
     assert client.post(retry, headers=an).status_code == 409
-    again = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an).json()
+    again = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an).json()
     assert run(db_session, again["import_id"], answer)[0] == "review"
     got = client.get(f"{API}/imports/{again['import_id']}", headers=an).json()
     assert [i["key"] for i in got["items"]] == ["chung-toan-du-an/chung/r-r1"]
@@ -248,7 +250,7 @@ def test_a_source_not_read_does_not_count_as_in_the_knowledge(
     assert version is not None
     version.state, version.meta = "ready", {**version.meta, "commit": "a" * 40, "files": ["x.py"]}
     db_session.commit()
-    made = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an).json()
+    made = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an).json()
     assert made["taken"] == 2
     world.project.allow_external_llm = False  # forbidden since: its code is not sent
     db_session.commit()
@@ -263,7 +265,7 @@ def test_a_source_not_read_does_not_count_as_in_the_knowledge(
 def test_an_unplaced_source_is_suggested_a_place(
     client: TestClient, db_session: Session, queue: FakeQueue, bp: int, an: dict[str, str]
 ) -> None:
-    body = {"type": "doc", "text": "Đơn hàng huỷ trong 24 giờ"}
+    body = {"type": "doc", "text": "Đơn hàng huỷ trong 24 giờ", "suggest": True}
     source = client.post(f"{API}/{bp}/sources", json=body, headers=an).json()
     assert source["place"] == "inbox" and source["suggestion"] == {"status": "queued"}
     assert queue.jobs[-1][0] == "app.docstudio.reading.source_job"
@@ -344,7 +346,9 @@ def test_several_nodes_go_together_or_not_at_all(
     left = {n["id"] for n in client.get(f"{API}/{bp}/tree", headers=an).json()["nodes"]}
     assert left == {orders, stock, other, cancel}
 
-    import_id = client.post(f"{API}/{bp}/push", json=body, headers=an).json()["import_id"]
+    import_id = client.post(f"{API}/{bp}/push", json={**body, "ai": True}, headers=an).json()[
+        "import_id"
+    ]
     working = client.post(url, json={"ids": ids, "sources": 1}, headers=an)
     assert working.status_code == 409 and "đang được xử lý" in working.text
     dropped = client.post(f"{API}/imports/{import_id}/discard", headers=an)
@@ -375,7 +379,7 @@ def test_several_sources_go_together_or_not_at_all(
         return int(got.json()["id"])
 
     one, two, held = source("A", "inbox"), source("B", "inbox"), source("C", "common")
-    pushed = client.post(f"{API}/{bp}/push", json={"place": "common"}, headers=an)
+    pushed = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an)
     assert pushed.status_code == 201, pushed.text
     grant(db_session, world.binh, bp)
     give(db_session, world.binh, {"docstudio.use": "all"})
@@ -468,3 +472,64 @@ def test_refusals(
     assert client.post(f"{API}/{bp}/sources", json=code, headers=an).status_code == 422
     stored = db_session.get(BizSourceVersion, kept.json()["version_id"])
     assert stored is not None and stored.text is None
+
+
+def test_without_ai_a_source_goes_in_whole_and_no_model_is_asked(
+    client: TestClient,
+    db_session: Session,
+    queue: FakeQueue,
+    bp: int,
+    an: dict[str, str],
+    admin: dict[str, str],
+) -> None:
+    """docs/specs/35 §12: the model reads only when the person chose it."""
+    module = client.post(f"{API}/{bp}/nodes", json={"name": "Tài khoản"}, headers=an).json()
+    place = {"place": "node", "node_id": module["id"]}
+    body = {**place, "type": "doc", "name": "Quy định khoá", "text": "Sai 5 lần thì khoá"}
+    text = client.post(f"{API}/{bp}/sources", json=body, headers=an)
+    assert text.status_code == 201, text.text
+    shot = client.post(
+        f"{API}/{bp}/sources/upload",
+        params={**place, "type": "image", "filename": "a.png"},
+        content=PNG,
+        headers=an,
+    )
+    assert shot.status_code == 201, shot.text
+    db_session.commit()
+
+    made = client.post(f"{API}/{bp}/push", json=place, headers=an)
+    assert made.status_code == 201, made.text
+    # The picture needs a model: it is not taken, so it never holds a text's place.
+    assert made.json()["taken"] == 1 and made.json()["held"] == 1
+    import_id = made.json()["import_id"]
+    status, model = run(db_session, import_id)
+    assert status == "review" and not model.repo_calls
+    got = client.get(f"{API}/imports/{import_id}", headers=an).json()
+    assert got["ai"] is False
+    assert [i["key"] for i in got["items"]] == ["tai-khoan/chung/r-quy-dinh-khoa"]
+    assert got["items"][0]["body"] == "Sai 5 lần thì khoá" and got["items"][0]["label"] == "new"
+    # The picture waits, for a push with the model or a rule typed in.
+    assert client.get(f"{API}/sources/{shot.json()['id']}", headers=an).json()["status"] == "new"
+    done = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=admin)
+    assert done.status_code == 200, done.text
+    row = client.get(f"{API}/sources/{text.json()['id']}", headers=an).json()
+    assert row["status"] == "in_kb"
+    only = client.post(f"{API}/{bp}/push", json=place, headers=an)
+    assert only.status_code == 422 and "Dùng AI" in only.text  # nothing here it could put in
+
+
+def test_a_place_is_suggested_only_when_asked(
+    client: TestClient, queue: FakeQueue, bp: int, an: dict[str, str]
+) -> None:
+    before = len(queue.jobs)
+    made = client.post(f"{API}/{bp}/sources", json={"type": "doc", "text": "Huỷ đơn"}, headers=an)
+    assert made.status_code == 201, made.text
+    source = made.json()
+    assert source["place"] == "inbox" and source["suggestion"] is None
+    assert len(queue.jobs) == before  # its text is here: nothing to read, nothing to ask
+    asked = client.post(f"{API}/sources/{source['id']}/suggest", headers=an)
+    assert asked.status_code == 202, asked.text
+    assert asked.json()["suggestion"] == {"status": "queued"}
+    assert queue.jobs[-1][0] == "app.docstudio.reading.source_job"
+    twice = client.post(f"{API}/sources/{source['id']}/suggest", headers=an)
+    assert twice.status_code == 409

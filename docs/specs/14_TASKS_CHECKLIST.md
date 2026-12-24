@@ -167,3 +167,17 @@
 - [x] 11.11 Critical Board: trạng thái, hạn, nhóm theo gốc, cờ secret (36 §4, D1: 7 / 30 ngày)
 - [x] 11.12 Quyết theo lô, nhắc quá hạn, nhãn tự khai, điểm tạm tính, ước tính chi phí (36 §5) – trần điểm: `[DECISION]` D4
 - [ ] **Demo**: sửa một khiếu nại đã có phân tích → phân tích tự chạy lại; khiếu nại loại "sai mức" → lead hạ mức, điểm review đổi; Critical Board hiện trạng thái và hạn
+
+## Phase 12 – DocStudio: AI là tuỳ chọn, màn hình theo mockup mới (35 §12) – người dùng yêu cầu 2026-12-24
+
+- [x] 12.1 Mọi bước AI chỉ chạy khi người dùng chọn: đề xuất nơi gắn, Đưa vào kho, sinh BRD / SRS / test case (35 §12.1)
+- [ ] 12.2 Tab *Sinh tài liệu*: bước 1 chọn nhiều định dạng, bước 2 cây chọn phạm vi, gộp / tách, bảng *Tài liệu đã sinh* có lọc trạng thái (35 §12.2)
+- [ ] 12.3 Tab *Kho nghiệp vụ*: thư viện tài liệu đã duyệt theo module / chức năng, thanh phiên bản, ＋ để sinh; mục nghiệp vụ và lịch sử giữ ở một phân đoạn riêng
+- [ ] 12.4 Tab *Import*: thanh dự án, tìm và gập cây, nhóm nguồn kế thừa, thẻ loại nguồn, chọn nơi gắn trong form, *Đưa tất cả nguồn mới vào kho*, cột Phạm vi
+- [ ] 12.5 Tài liệu: gửi duyệt / trả lại / rút lại, tạo bản nháp mới từ bản đã duyệt (migration)
+- [ ] 12.6 Chia nhỏ nguồn theo chức năng; gói import theo module, duyệt / trả lại từng gói
+- [ ] 12.7 Test case: dạng Text / Steps, xuất theo mẫu, đồng bộ lại sang Testcase; Biên bản nghiệm thu
+
+**Demo:** thêm một nguồn văn bản, Đưa vào kho không tick AI → một mục chờ duyệt, không có lượt gọi model; tạo khung BRD
+từ kho; tick AI ở từng bước thì chạy như trước.
+

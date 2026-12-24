@@ -996,6 +996,8 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
   const [parent, setParent] = useState<number | null>(null);
   const [target, setTarget] = useState<number | null>(null);
   const [instruction, setInstruction] = useState("");
+  // docs/specs/35 §12: a model writes only when the person ticks it; a script always needs one.
+  const [useAi, setUseAi] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const scopes = treeOrder((kb.data?.items ?? []).filter((i) => i.kind !== "rule"));
@@ -1018,7 +1020,8 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
         scope,
         parent_id: parent,
         target_id: kind === "automation" ? target : null,
-        instruction: instruction.trim() || null,
+        instruction: useAi || kind === "automation" ? instruction.trim() || null : null,
+        ai: useAi,
       });
       setScope([]);
       setInstruction("");
@@ -1095,10 +1098,27 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
             )}
           </label>
         )}
-        <label className="adm-field">
-          <span className="small muted">Yêu cầu thêm (tuỳ chọn)</span>
-          <input value={instruction} maxLength={1000} onChange={(e) => setInstruction(e.target.value)} />
-        </label>
+        {kind !== "automation" && (
+          <label className="inline-check">
+            <input type="checkbox" checked={useAi} disabled={busy} onChange={(e) => setUseAi(e.target.checked)} />
+            <span>
+              Dùng AI viết nội dung
+              <span className="small muted">
+                {useAi
+                  ? " · tốn ngân sách LLM, vài phút mới xong"
+                  : kind === "testcases"
+                    ? " · không tick: mỗi quy tắc một ca rỗng đã gắn Rx để bạn viết bước"
+                    : " · không tick: khung mẫu với bảng quy tắc điền sẵn từ kho, phần còn lại bạn viết"}
+              </span>
+            </span>
+          </label>
+        )}
+        {(useAi || kind === "automation") && (
+          <label className="adm-field">
+            <span className="small muted">Yêu cầu thêm cho AI (tuỳ chọn)</span>
+            <input value={instruction} maxLength={1000} onChange={(e) => setInstruction(e.target.value)} />
+          </label>
+        )}
         <div>
           <button
             type="button"
@@ -1106,7 +1126,7 @@ function NewDoc({ project, docs, onMade }: { project: StudioProject; docs: DocBr
             disabled={busy || !kb.data?.items.length || (kind === "automation" && (!parent || !target))}
             onClick={make}
           >
-            {busy ? "Đang gửi…" : `Sinh ${DOC_KIND[kind]}`}
+            {busy ? "Đang gửi…" : `${useAi || kind === "automation" ? "Sinh" : "Tạo khung"} ${DOC_KIND[kind]}`}
           </button>
           {kb.data && !kb.data.items.length && <span className="small muted"> Kho trống: import nghiệp vụ trước.</span>}
         </div>
@@ -1413,7 +1433,9 @@ function DocDrawer({
                 className="ghost sm"
                 disabled={busy}
                 onClick={async () => {
-                  const out = await run(() => api.post<DocDetail>(`/docstudio/docs/${id}/regenerate`), "Đang sinh lại từ kho hiện hành.");
+                  // docs/specs/35 §12: an AI document is written again by the model, which costs.
+                  if (d.by_ai && !window.confirm("Sinh lại bằng AI từ kho hiện hành? Tốn ngân sách LLM; bản hiện tại giữ nguyên, bản mới là một nháp khác.")) return;
+                  const out = await run(() => api.post<DocDetail>(`/docstudio/docs/${id}/regenerate`), d.by_ai ? "Đang sinh lại từ kho hiện hành." : "Đã tạo lại khung từ kho hiện hành.");
                   if (out) onOpen(out.id);
                 }}
               >
