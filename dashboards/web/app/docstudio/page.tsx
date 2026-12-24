@@ -1477,6 +1477,18 @@ function DocDrawer({
                 </a>
               ) : null,
             )}
+            {d.kind === "testcases" &&
+              DOC_WRITTEN.includes(d.status) &&
+              (["text", "steps"] as const).map((t) => (
+                <a
+                  key={t}
+                  className="button sm"
+                  title={t === "text" ? "Mỗi ca một dòng: bước gộp trong cột Steps, kết quả trong cột Expected Result" : "Mỗi bước một dòng ở Steps (Step) / Steps (Expected Result)"}
+                  href={`/api/v1/docstudio/docs/${id}/export?format=xlsx&template=${t}`}
+                >
+                  <Icon name="download" size={14} /> Mẫu {t === "text" ? "Text" : "Steps"}
+                </a>
+              ))}
             {d.can_push && (
               <button type="button" className="sm" disabled={busy} onClick={() => post("testcases", {}, "Đã đưa vào Testcase (bộ mới).")}>
                 Đưa vào Testcase

@@ -340,3 +340,12 @@ Trạng thái tài liệu thêm `review` (Chờ duyệt) và `returned` (Trả l
 Đang `review` thì không sửa được và người không có quyền duyệt không xoá được (409, rút lại trước). Người gửi / người trả lại và lý do chỉ trả về khi tài liệu đang ở đúng trạng thái đó. Sửa bản `returned` đưa nó về `draft`. Xuất, truy vết, làm ngữ
 cảnh và *Sinh lại* coi `review` / `returned` như bản nháp.
 
+### 12.4 Xuất test case theo mẫu Text / Steps (một phần của 12.7)
+
+`GET /docs/{id}/export?format=xlsx&template=text|steps` trả sheet 18 cột mà công cụ quản lý test nhập được (ID, Section,
+References, Attachments, Title, Preconditions, Created By, Created On, Priority, Steps, Expected Result, Steps (Step),
+Steps (Expected Result), Suite, Suite ID, Type, Updated By, Updated On). *Text*: mỗi ca một dòng, bước đánh số trong
+*Steps*, kết quả trong *Expected Result*. *Steps*: mỗi bước một dòng ở *Steps (Step)* / *Steps (Expected Result)*, chỉ
+dòng đầu của ca có ID và Title. Section là tên tài liệu; Suite / Suite ID để trống (theo dự án, chưa cấu hình). Ô giống
+công thức vẫn là chữ. `template` với `format` khác `xlsx` → 422.
+

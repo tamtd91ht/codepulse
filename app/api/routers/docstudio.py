@@ -2391,6 +2391,7 @@ def export_doc(
     principal: CurrentPrincipal,
     session: SessionDep,
     format: Annotated[Literal["docx", "csv", "xlsx", "md"], Query()] = "docx",
+    template: Annotated[Literal["text", "steps"] | None, Query()] = None,
 ) -> Response:
     doc = _doc_for(session, principal, doc_id)
     if doc.status not in DOC_WRITTEN:
@@ -2407,7 +2408,23 @@ def export_doc(
     elif doc.kind == "testcases":
         cases = list((doc.result or {}).get("cases") or [])
         codes = _codes(session, doc.business_project_id, dict(doc.refs or {}))
-        if format == "csv":
+        if template and format != "xlsx":
+            raise HTTPException(422, "mẫu Text / Steps chỉ tải được dạng xlsx")
+        if template:
+            # §12.4: the sheet a test management tool imports; its section is what the set is for.
+            names = _names(session, {doc.requested_by})
+            data = exports.to_template(
+                cases,
+                codes,
+                template,
+                doc.title,
+                section=doc.title,
+                by=names.get(doc.requested_by or 0) or "",
+                on=doc.requested_at.strftime("%d/%m/%Y %H:%M"),
+            )
+            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            name = f"{name}-{template}"
+        elif format == "csv":
             data, mime = exports.to_csv(cases, codes), "text/csv; charset=utf-8"
         elif format == "xlsx":
             data = exports.to_xlsx(cases, codes, doc.title)
@@ -2422,7 +2439,7 @@ def export_doc(
         "docstudio.doc.export",
         f"biz_doc:{doc.id}",
         business_project_id=doc.business_project_id,
-        format=format,
+        format=f"{format}:{template}" if template else format,
     )
     session.commit()
     return Response(

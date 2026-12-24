@@ -156,6 +156,26 @@ def test_csv_and_xlsx_rows() -> None:
     # Text that looks like a formula stays text, without a visible quote.
     assert sheet["B2"].value == "=HYPERLINK(evil)" and sheet["B2"].data_type == "s"
     assert sheet["E2"].value == "- đã đăng nhập"
+    # §12.4: the two sheets a test management tool imports.
+    text_rows = exports.template_rows(
+        cases, codes, "text", section="Đăng nhập", by="An", on="01/01/2027 08:00"
+    )
+    assert (
+        len(text_rows) == 1 and text_rows[0][9] == "1. Mở\n2. Bấm" and text_rows[0][10] == "1. Thấy"
+    )
+    assert text_rows[0][:3] == ["TC-1", "Đăng nhập", "R1"] and text_rows[0][8] == "High"
+    step_rows = exports.template_rows(cases, codes, "steps")
+    assert [r[11] for r in step_rows] == ["1. Mở", "2. Bấm"] and [r[12] for r in step_rows] == [
+        "Thấy",
+        "",
+    ]
+    assert step_rows[0][4] == "=HYPERLINK(evil)" and step_rows[1][0] == step_rows[1][4] == ""
+    assert (
+        exports.template_rows([{"id": 2, "title": "Rỗng"}], {}, "steps")[0][11] == ""
+    )  # no step yet
+    sheet = load_workbook(io.BytesIO(exports.to_template(cases, codes, "steps", "T"))).active
+    assert sheet is not None and sheet["E2"].data_type == "s" and sheet.max_row == 3
+    assert [c.value for c in sheet[1]] == list(exports.TEMPLATE_COLUMNS)
 
 
 # -- traceability ---------------------------------------------------------------------------------
