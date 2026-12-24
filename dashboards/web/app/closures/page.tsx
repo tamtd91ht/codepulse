@@ -110,6 +110,11 @@ function runnable(c: ClosureListItem): boolean {
 
 }
 
+/** A decider may confirm or refuse it now (docs/specs/36 §5: several at once). */
+function settleable(c: ClosureListItem): boolean {
+  return !!(c.can_settle ?? c.can_decide) && ["pending", "failed", "unmet", "awaiting_merge", "proposed"].includes(c.status);
+}
+
 interface RunManyOut {
   started: number[];
   failed: { id: number; error: string }[];
@@ -179,9 +184,47 @@ export default function ClosuresPage() {
   };
 
   // Several requests checked at once (user 2026-11-19), only on "Chờ duyệt".
-  const selectable = view === "todo" ? items.filter(runnable) : [];
-  const selected = selectable.filter((c) => picked.has(c.id));
-  const allPicked = selectable.length > 0 && selected.length === selectable.length;
+  // docs/specs/36 §5: the same boxes answer several at once (confirm the proposals, or refuse).
+  const selectable = view === "todo" ? items.filter((c) => runnable(c) || settleable(c)) : [];
+  const picks = selectable.filter((c) => picked.has(c.id));
+  const selected = picks.filter(runnable);
+  const toConfirm = picks.filter((c) => settleable(c) && c.status === "proposed");
+  const toRefuse = picks.filter(settleable);
+  const decideMany = async (list: typeof picks, action: "confirm" | "reject") => {
+    const note =
+      action === "reject"
+        ? window.prompt(`Từ chối ${list.length} yêu cầu đã chọn. Lý do gửi cho từng người yêu cầu (bắt buộc):`)
+        : window.confirm(`Xác nhận ${list.length} đề xuất đã chọn theo đúng nhận định của bước kiểm? Điểm sẽ được tính lại.`)
+          ? ""
+          : null;
+    if (note === null) return;
+    const findingOf = new Map(list.map((c) => [c.id, c.finding.id]));
+    setSending(true);
+    try {
+      const out = await api.post<{ decided: number[]; failed: { id: number; error: string }[] }>("/close-requests/decide", {
+        action,
+        note: note.trim() || null,
+        ids: list.slice(0, 50).map((c) => c.id),
+      });
+      const why = out.failed
+        .slice(0, 5)
+        .map((x) => `finding #${findingOf.get(x.id) ?? x.id}: ${x.error}`)
+        .join("; ");
+      const did = action === "reject" ? "từ chối" : "xác nhận";
+      setMessage(
+        out.failed.length === 0
+          ? `Đã ${did} ${out.decided.length} yêu cầu.`
+          : `Đã ${did} ${out.decided.length} yêu cầu, ${out.failed.length} không làm được (${why}).`,
+      );
+    } catch (e) {
+      setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
+    } finally {
+      setPicked(new Set());
+      setSending(false);
+      await refresh();
+    }
+  };
+  const allPicked = selectable.length > 0 && picks.length === selectable.length;
   const togglePick = (id: number) =>
     setPicked((prev) => {
       const next = new Set(prev);
@@ -425,33 +468,45 @@ export default function ClosuresPage() {
       ) : (
         <Card flush>
           {selectable.length > 0 && (
-            <div className={`closure-selbar${selected.length ? " selecting" : ""}`}>
+            <div className={`closure-selbar${picks.length ? " selecting" : ""}`}>
               <label className="closure-selbar-check">
                 <input
                   type="checkbox"
                   checked={allPicked}
                   ref={(el) => {
-                    if (el) el.indeterminate = selected.length > 0 && !allPicked;
+                    if (el) el.indeterminate = picks.length > 0 && !allPicked;
                   }}
                   onChange={() => setPicked(allPicked ? new Set() : new Set(selectable.map((c) => c.id)))}
                   aria-label="Chọn mọi yêu cầu chạy review được"
                 />
-                {selected.length ? (
+                {picks.length ? (
                   <span>
-                    Đã chọn <strong>{selected.length}</strong> / {selectable.length}
+                    Đã chọn <strong>{picks.length}</strong> / {selectable.length}
                   </span>
                 ) : (
-                  <span className="muted small">Chọn nhiều yêu cầu để chạy AI review một lần</span>
+                  <span className="muted small">Chọn nhiều yêu cầu để chạy AI review, xác nhận hoặc từ chối một lần</span>
                 )}
               </label>
-              {selected.length > 0 && (
+              {picks.length > 0 && (
                 <div className="closure-selbar-actions">
                   <button type="button" className="sm ghost" onClick={() => setPicked(new Set())} disabled={sending}>
                     Bỏ chọn
                   </button>
-                  <button type="button" className="sm primary" onClick={() => void runMany()} disabled={sending}>
-                    {sending ? "Đang gửi…" : `Chạy AI review ${selected.length}`}
-                  </button>
+                  {toConfirm.length > 0 && (
+                    <button type="button" className="sm" onClick={() => void decideMany(toConfirm, "confirm")} disabled={sending}>
+                      Xác nhận {toConfirm.length} đề xuất
+                    </button>
+                  )}
+                  {toRefuse.length > 0 && (
+                    <button type="button" className="sm" onClick={() => void decideMany(toRefuse, "reject")} disabled={sending}>
+                      Từ chối {toRefuse.length}
+                    </button>
+                  )}
+                  {selected.length > 0 && (
+                    <button type="button" className="sm primary" onClick={() => void runMany()} disabled={sending}>
+                      {sending ? "Đang gửi…" : `Chạy AI review ${selected.length}`}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -481,12 +536,12 @@ export default function ClosuresPage() {
                       <tr className={expanded ? "open" : undefined}>
                         {selectable.length > 0 && (
                           <td className="check-col">
-                            {runnable(c) && (
+                            {(runnable(c) || settleable(c)) && (
                               <input
                                 type="checkbox"
                                 checked={picked.has(c.id)}
                                 onChange={() => togglePick(c.id)}
-                                aria-label={`Chọn yêu cầu đóng finding #${c.finding.id} để chạy review`}
+                                aria-label={`Chọn yêu cầu đóng finding #${c.finding.id}`}
                               />
                             )}
                           </td>

@@ -2,10 +2,10 @@
 
 from collections.abc import Iterable
 
-from sqlalchemy import ColumnElement, and_, select, update
+from sqlalchemy import ColumnElement, and_, exists, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models import MergeRequest, Project, Review, ReviewFinding
+from app.models import FindingDispute, MergeRequest, Project, Review, ReviewFinding
 
 ACTIVE_REVIEW_STATUSES = ("queued", "running", "done")
 
@@ -33,6 +33,52 @@ def supersede_mr_reviews(session: Session, project: Project, iid: int, head_sha:
 
 
 SEVERE = ("critical", "high")
+
+
+def reported_severity(session: Session, finding: ReviewFinding) -> str:
+    """What the review reported, before any dispute decided `lowered`: the rules about how far
+    a finding may be lowered look at this, however many steps it takes."""
+    first = session.scalar(
+        select(FindingDispute.severity_before)
+        .where(
+            FindingDispute.finding_id == finding.id,
+            FindingDispute.decision == "lowered",
+            FindingDispute.severity_before.is_not(None),
+        )
+        .order_by(FindingDispute.id)
+        .limit(1)
+    )
+    return str(first or finding.severity)
+
+
+def severe_or_lowered() -> ColumnElement[bool]:
+    """SQL: the finding is critical / high now, or was reported so and lowered by a dispute."""
+    return or_(
+        ReviewFinding.severity.in_(SEVERE),
+        exists().where(
+            FindingDispute.finding_id == ReviewFinding.id,
+            FindingDispute.decision == "lowered",
+            FindingDispute.severity_before.in_(SEVERE),
+        ),
+    )
+
+
+def lowered_from_severe(session: Session, finding_ids: Iterable[int]) -> set[int]:
+    """Findings the review reported critical / high that a dispute decided `lowered`
+    (docs/specs/36 §3): still open, still to fix, so their author may still ask to close them
+    though they now stand below high."""
+    ids = list(finding_ids)
+    if not ids:
+        return set()
+    return set(
+        session.scalars(
+            select(FindingDispute.finding_id).where(
+                FindingDispute.finding_id.in_(ids),
+                FindingDispute.decision == "lowered",
+                FindingDispute.severity_before.in_(SEVERE),
+            )
+        )
+    )
 
 
 def mark_fixed_findings(session: Session, mr_id: int, latest_review_id: int) -> list[int]:

@@ -137,7 +137,7 @@
     chối. Đổi quy tắc ghi audit log cả bản cũ lẫn bản mới.
   - Áp trước bước kiểm chứng (bước này chọn finding nặng nhất để kiểm).
   - Quy tắc của dự án (`business_projects.severity_rules`, tối đa 50) xét trước, lead / manager
-    đặt qua `PATCH /business-projects/{id}`; chưa có màn hình soạn trên trang quản trị.
+    đặt qua `PATCH /business-projects/{id}` hoặc ở trang quản trị dự án, mục Quy tắc review.
   - Quy tắc có sẵn `non-production-code`: file test, mock, fixture, ví dụ, tài liệu (`docs/`,
     `*.md`), cấu hình chỉ dùng cho dev (`.env.dev*`, `.env.local*`, `.env.example`,
     `application-dev.*`, `docker-compose.dev*`) → tối đa medium.
@@ -214,8 +214,18 @@
   và tối đa 50 khiếu nại (`items: [{id, seen_edited_at}]`). Mỗi khiếu nại theo đủ luật của duyệt
   đơn và commit riêng; cái bị từ chối được báo kèm lý do, không chặn cái khác. Từ chối vẫn bắt
   buộc ghi lý do. Không có `lowered` (mức mới chọn theo từng finding). Trang Duyệt khiếu nại: ô
-  chọn dùng chung với "Nhờ AI phân tích", thêm nút Chấp nhận / Từ chối N. Yêu cầu đóng chưa có
-  quyết theo lô (đã có chạy kiểm theo lô).
+  chọn dùng chung với "Nhờ AI phân tích", thêm nút Chấp nhận / Từ chối N.
+  Yêu cầu đóng: `POST /close-requests/decide` nhận `action` (`confirm` | `reject`), một `note`
+  và tối đa 50 `ids`. `confirm` xác nhận từng đề xuất đúng theo nhận định của bước kiểm (chọn
+  kết quả khác thì làm từng cái); `reject` bắt buộc ghi lý do. Trang Đóng finding: ô chọn dùng
+  chung với "Chạy AI review".
+- **Finding đã hạ mức vẫn gửi được yêu cầu đóng**: finding review báo critical / high, được
+  khiếu nại hạ xuống dưới high (11.4) vẫn mở và vẫn phải sửa, nên tác giả vẫn gửi yêu cầu đóng
+  được (web và MCP). Finding báo từ đầu dưới high thì không, như cũ.
+- **Trang quản trị dự án** (mục Quy tắc review): ô nhập hạn xử lý critical / high theo dự án
+  (11.11) và soạn quy tắc mức độ của dự án (11.7).
+- **Đề xuất của job quét bị từ chối** áp cho mọi bản sao của finding đó trong các review khác
+  của cùng MR / commit (cùng fingerprint), không chỉ dòng bị từ chối.
 - **Nhắc quá hạn**: đã làm ở 11.11 (`app/review/due.py`).
 - **Nhãn "Do người gửi cung cấp"**: file đã sửa và kết quả test mà Claude Code của tác giả gửi kèm
   yêu cầu đóng (MCP) mang nhãn này; hệ thống không chạy lại chúng.

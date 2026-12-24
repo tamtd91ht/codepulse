@@ -1745,3 +1745,68 @@ def test_a_decider_runs_a_waiting_request_on_the_default_branch(
     )
     assert done != "awaiting_merge" and len(provider.prompts) == 1
     assert "kiểm trên nhánh mặc định" in provider.prompts[0].user
+
+
+def test_a_finding_lowered_from_critical_still_takes_its_authors_close_request(
+    client: TestClient, world: World, as_user: Any, queue: FakeQueue, db_session: Session
+) -> None:
+    """docs/specs/36 §3: lowered by a dispute, it stays open and to fix."""
+    finding = db_session.get(ReviewFinding, world.an_finding.id)
+    assert finding is not None
+    finding.severity = "medium"  # reported medium: never the close-request flow
+    db_session.commit()
+    assert ask(client, world, as_user, world.an, [FIX]).status_code == 422
+    finding.severity = "critical"
+    db_session.commit()
+    made = client.post(
+        f"/api/v1/findings/{finding.id}/dispute",
+        headers=as_user(world.an),
+        json={
+            "reason": "Chỉ profile dev bị ảnh hưởng.",
+            "kind": "severity",
+            "proposed_severity": "medium",
+        },
+    )
+    assert made.status_code == 201, made.text
+    lowered = client.post(
+        f"/api/v1/disputes/{made.json()['id']}/decide",
+        headers=as_user(world.lead),
+        json={"decision": "lowered", "severity": "medium"},
+    )
+    assert lowered.status_code == 200, lowered.text
+    page = client.get(f"/api/v1/reviews/{world.an_review.id}", headers=as_user(world.an)).json()
+    assert [f["lowered_from_severe"] for f in page["findings"] if f["id"] == finding.id] == [True]
+    asked = ask(client, world, as_user, world.an, [FIX])
+    assert asked.status_code == 201, asked.text
+
+
+def test_several_requests_are_refused_with_one_note_and_one_that_cannot_be_is_reported(
+    client: TestClient, world: World, as_user: Any, queue: FakeQueue, db_session: Session
+) -> None:
+    asked = ask(client, world, as_user, world.an, [FIX])
+    assert asked.status_code == 201, asked.text
+    url, ids = "/api/v1/close-requests/decide", [asked.json()["id"], 987654321]
+    lead = as_user(world.lead)
+    bare = client.post(url, headers=lead, json={"action": "reject", "ids": ids})
+    assert bare.status_code == 422  # a refusal says why
+    assert (
+        client.post(
+            url,
+            headers=as_user(world.an),
+            json={"action": "reject", "note": "Chưa sửa.", "ids": ids},
+        ).status_code
+        == 403
+    )
+    done = client.post(
+        url, headers=lead, json={"action": "reject", "note": "Chưa sửa.", "ids": ids}
+    )
+    assert done.status_code == 200, done.text
+    assert done.json()["decided"] == ids[:1]
+    assert [f["id"] for f in done.json()["failed"]] == ids[1:]
+    closure = db_session.get(FindingClosure, ids[0])
+    assert closure is not None
+    db_session.refresh(closure)
+    assert closure.status == "rejected" and "Chưa sửa." in (closure.reason or "")
+    # Nothing left to confirm: reported, not an error.
+    again = client.post(url, headers=lead, json={"action": "confirm", "ids": ids[:1]})
+    assert again.status_code == 200 and again.json()["decided"] == []

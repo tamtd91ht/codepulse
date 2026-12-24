@@ -25,7 +25,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import and_, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -81,6 +81,43 @@ def _merged_mr(session: Session, review: Review, ref: str) -> bool | None:
         return None
     mr = session.get(MergeRequest, review.mr_id)
     return mr is not None and mr.state == "merged" and mr.target_branch == ref
+
+
+def _copy_refused(session: Session, review: Review, finding: ReviewFinding) -> bool:
+    """A system proposal for the same finding in another review of the same MR / commit was
+    refused (or confirmed, then opened again): the refusal is about the problem, so it holds
+    for every copy of it, not only for the row it was made on."""
+    if not finding.fingerprint:
+        return False
+    same_change = (
+        Review.mr_id == review.mr_id
+        if review.mr_id is not None
+        else Review.commit_sha == review.commit_sha
+        if review.commit_sha
+        else None
+    )
+    if same_change is None:
+        return False
+    return bool(
+        session.scalar(
+            select(FindingClosure.id)
+            .join(ReviewFinding, ReviewFinding.id == FindingClosure.finding_id)
+            .join(Review, Review.id == ReviewFinding.review_id)
+            .where(
+                same_change,
+                ReviewFinding.fingerprint == finding.fingerprint,
+                ReviewFinding.id != finding.id,
+                FindingClosure.via == "system",
+                # `closed` is a refusal only where the finding was opened again after it; a
+                # copy confirmed fixed and left so says nothing against this one.
+                or_(
+                    FindingClosure.status == "rejected",
+                    and_(FindingClosure.status == "closed", ReviewFinding.status == "open"),
+                ),
+            )
+            .limit(1)
+        )
+    )
 
 
 def _candidates(session: Session, settings: Settings, now: datetime) -> list[int]:
@@ -248,6 +285,8 @@ def _look(
     if copy in seen:
         return "skipped", False
     seen.add(copy)
+    if _copy_refused(session, review, finding):
+        return "skipped", False  # a person already said this one is not fixed
     external_id, repo_path = project.external_id, project.path_with_namespace
     excerpt, commit_sha = finding.code_excerpt, review.commit_sha
     allowed = project.allow_external_llm is not False

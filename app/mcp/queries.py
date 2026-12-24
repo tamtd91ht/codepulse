@@ -38,7 +38,7 @@ from app.models import (
     User,
 )
 from app.models.review import CLOSURE_OPEN, CLOSURE_STATUSES
-from app.review.status import SEVERE
+from app.review.status import SEVERE, lowered_from_severe, severe_or_lowered
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
@@ -545,7 +545,11 @@ def list_findings(
         owner = resolve_user(session, principal, user)
     query = _base().where(
         Review.status == "done",
-        ReviewFinding.severity.in_(severities(severity)),
+        # With no narrower choice: also what a dispute lowered from critical / high, which its
+        # author may still ask to close (docs/specs/36 §5).
+        severe_or_lowered()
+        if severities(severity) == SEVERE
+        else ReviewFinding.severity.in_(severities(severity)),
         *_status_filter(status, include_disputed, include_pending),
     )
     if owner is not None:
@@ -745,7 +749,7 @@ def _review_findings(
         _base()
         .where(
             ReviewFinding.review_id == review.id,
-            ReviewFinding.severity.in_(SEVERE),
+            severe_or_lowered(),
             *_status_filter(w.status, w.include_disputed, w.include_pending),
         )
         .order_by(*_top_order())
@@ -921,11 +925,12 @@ def mark_closable(session: Session, principal: Principal, views: list[FindingVie
         return
     used, limit = quota(session, principal.user_id)
     quota_left = used < limit
+    lowered = lowered_from_severe(session, [v.finding.id for v in views])
     for view in views:
         f = view.finding
         if view.review.author_user_id != principal.user_id:
             view.close_block = "chỉ tác giả của thay đổi mới gửi được yêu cầu đóng"
-        elif f.severity not in SEVERE:
+        elif f.severity not in SEVERE and f.id not in lowered:
             view.close_block = "chỉ finding critical/high mới gửi yêu cầu đóng được"
         elif (f.status or "open") != "open":
             view.close_block = f"finding đang ở trạng thái {f.status}"

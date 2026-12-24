@@ -933,7 +933,7 @@ export function CloseActions({
     );
   const inFlight = ["pending", "checking", "proposed", "unmet", "awaiting_merge"].includes(closure?.status ?? "");
   const actions: Mode[] = [];
-  if (isAuthor && status === "open" && !inFlight && SEVERE.has(finding.severity)) actions.push("request");
+  if (isAuthor && status === "open" && !inFlight && (SEVERE.has(finding.severity) || finding.lowered_from_severe)) actions.push("request");
   if (canCloseManual && status === "open" && closure?.status !== "checking") actions.push("close");
   if (canCloseManual && (status === "fixed" || status === "accepted_risk")) actions.push("reopen");
   if (!actions.length) return null;

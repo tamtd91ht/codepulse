@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.collector.gitlab.client import GitLabError
 from app.config import Settings
-from app.models import FindingClosure, MergeRequest, ReviewFinding
+from app.models import FindingClosure, MergeRequest, Review, ReviewFinding
 from app.review.providers import FakeLLMProvider
 from app.workers.finding_rescan import flagged_lines, rescan_open, still_there
 from tests.api.conftest import World
@@ -149,6 +149,27 @@ def test_a_file_that_is_gone_is_proposed_for_free_and_a_refusal_is_final(
     later = NOW + timedelta(days=settings.rescan_every_days + 1)
     out, _ = scan(db_session, settings, Repo(None), at=later)
     assert out["looked"] == 0 and len(proposals(db_session)) == 1
+
+    # The same finding in a newer review of the MR: the refusal is about the problem, so it
+    # holds for this copy too.
+    db_session.expire_all()
+    first = db_session.get(ReviewFinding, world.an_finding.id)
+    old = db_session.get(Review, world.an_review.id)
+    assert first is not None and old is not None
+    first.fingerprint = first.fingerprint or "same-problem"
+
+    def clone(row: Any, **changes: Any) -> Any:
+        skip = {"id", "created_at", "updated_at"}
+        values = {c.key: getattr(row, c.key) for c in row.__table__.columns if c.key not in skip}
+        return type(row)(**{**values, **changes})
+
+    newer = clone(old, reviewed_sha="c" * 40)
+    db_session.add(newer)
+    db_session.flush()
+    db_session.add(clone(first, review_id=newer.id, rescanned_at=None, status="open"))
+    db_session.commit()
+    out, _ = scan(db_session, settings, Repo(None), at=later)
+    assert out["proposed"] == 0 and len(proposals(db_session)) == 1
 
 
 def test_no_model_call_past_the_nights_cap_or_for_a_repo_closed_to_external_llms(

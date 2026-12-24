@@ -82,6 +82,8 @@ from app.review.risk_register import add_from_closure
 from app.review.status import (
     SEVERE,
     carry_decision,
+    lowered_from_severe,
+    reported_severity,
     settle_open_requests,
     yield_system_proposal,
 )
@@ -459,26 +461,31 @@ def _lowers_far(principal: Principal, author_id: int | None, bp_id: int | None) 
     )
 
 
-def _default_settle(severity: str, suggested: str | None, far: bool) -> str:
+def _default_settle(severity: str, suggested: str | None, far: bool, reported: str) -> str:
     """With no choice made: the check's suggestion when this decider may use it, else medium
-    when it lowers the finding, else low (as the dashboard's default)."""
+    when it lowers the finding, else low (as the dashboard's default). `reported`: what the
+    review said before any dispute lowered it; the far rule is about that."""
     now = RANK.get(severity, 0)
 
     def ok(to: str) -> bool:
-        return RANK[to] <= now and not (severity == "critical" and to == "low" and not far)
+        return RANK[to] <= now and not (reported == "critical" and to == "low" and not far)
 
     if suggested in ("medium", "low") and ok(suggested):
         return suggested
     return "medium" if ok("medium") else "low"
 
 
-def _check_settle(finding: ReviewFinding, outcome: str, note: str | None, far: bool) -> None:
+def _check_settle(
+    finding: ReviewFinding, outcome: str, note: str | None, far: bool, reported: str
+) -> None:
+    """`reported`: the severity before any dispute lowered it. Critical -> medium by a dispute,
+    then -> low by a close, is still critical -> low (as disputes.decide judges it)."""
     if outcome == "false_positive":
         return
     now, to = RANK.get(finding.severity, 0), RANK[outcome]
     if to > now:
         raise HTTPException(422, f"không nâng mức: finding đang là {finding.severity}")
-    if finding.severity == "critical" and outcome == "low":
+    if reported == "critical" and outcome == "low":
         if not far:
             raise HTTPException(403, "chỉ manager hoặc admin được hạ critical xuống low")
         if not (note or "").strip() or len((note or "").strip()) < 5:
@@ -548,7 +555,8 @@ def check_close_request(
     finding, review = _finding(session, principal, finding_id)
     if review.author_user_id != principal.user_id:
         raise HTTPException(403, "chỉ tác giả của thay đổi mới được yêu cầu đóng finding của mình")
-    if finding.severity not in SEVERE:
+    if finding.severity not in SEVERE and not lowered_from_severe(session, [finding.id]):
+        # Reported critical / high and lowered by a dispute: still its author's to close.
         raise HTTPException(422, "chỉ yêu cầu đóng được finding critical/high")
     if finding.status != "open":
         raise HTTPException(409, f"finding đang ở trạng thái {finding.status}")
@@ -883,6 +891,49 @@ def reject_request(
     return closure
 
 
+class DecideManyIn(BaseModel):
+    # confirm: each proposal as the check suggested it (another outcome is chosen one by one).
+    action: Literal["confirm", "reject"]
+    note: str | None = Field(default=None, max_length=1000)
+    ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class DecideManyOut(BaseModel):
+    decided: list[int]
+    failed: list[RunFailure]
+
+
+@router.post("/close-requests/decide", response_model=DecideManyOut)
+def decide_requests(
+    body: DecideManyIn,
+    principal: DeciderPrincipal,
+    session: SessionDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, Any]:
+    """One answer for several close requests (docs/specs/36 §5): confirm the proposals the
+    check made, or refuse with one note. Each under every rule of the single action and
+    committed on its own; one refused is reported and does not stop the others."""
+    note = (body.note or "").strip()
+    if body.action == "reject" and len(note) < 5:
+        raise HTTPException(422, "từ chối cần ghi lý do (ít nhất 5 ký tự)")
+    decided: list[int] = []
+    failed: list[dict[str, Any]] = []
+    for closure_id in dict.fromkeys(body.ids):
+        try:
+            if body.action == "reject":
+                reject_request(closure_id, NoteIn(note=note), principal, session)
+            else:
+                confirm_proposal(
+                    closure_id, principal, session, settings, ConfirmIn(note=note or None)
+                )
+        except HTTPException as exc:
+            session.rollback()  # each decided one is committed already
+            failed.append({"id": closure_id, "error": str(exc.detail)})
+        else:
+            decided.append(closure_id)
+    return {"decided": decided, "failed": failed}
+
+
 @router.post("/close-requests/{closure_id}/close", response_model=ClosureOut)
 def close_unmet(
     closure_id: int,
@@ -910,7 +961,13 @@ def close_unmet(
             raise HTTPException(422, "yêu cầu không kèm commit: chọn mức mới hoặc 'finding sai'")
     else:
         author, bp_id = _owner(session, closure)
-        _check_settle(finding, body.outcome, note, _lowers_far(principal, author, bp_id))
+        _check_settle(
+            finding,
+            body.outcome,
+            note,
+            _lowers_far(principal, author, bp_id),
+            reported_severity(session, finding),
+        )
     reason = f"{closure.reason or ''}\n{OVERRIDDEN} {note}".strip()[:1000]
     if not _move(
         session,
@@ -1000,8 +1057,11 @@ def confirm_proposal(
         return closure
     author, bp_id = _owner(session, closure)
     far = _lowers_far(principal, author, bp_id)
-    outcome = body.outcome or _default_settle(finding.severity, closure.suggested_severity, far)
-    _check_settle(finding, outcome, body.note, far)
+    reported = reported_severity(session, finding)
+    outcome = body.outcome or _default_settle(
+        finding.severity, closure.suggested_severity, far, reported
+    )
+    _check_settle(finding, outcome, body.note, far, reported)
     now = datetime.now(UTC)
     if not _move(
         session,
@@ -1026,6 +1086,7 @@ def confirm_proposal(
             review_repo(session, review) if review else None,
             principal.user_id,
             now.date(),
+            reported,
         )
     decider_note = (body.note or "").strip()
     if decider_note:  # the author's note to the decider stays as it was
@@ -1065,7 +1126,9 @@ def close_by_admin(
             " khi chấp nhận rủi ro",
         )
     if not body.commits and body.outcome is not None:
-        _check_settle(finding, body.outcome, body.note, far=True)
+        _check_settle(
+            finding, body.outcome, body.note, far=True, reported=reported_severity(session, finding)
+        )
     waiting = _in_flight(session, finding.id)
     if waiting is not None and waiting.status == "checking":
         raise HTTPException(409, "finding đang được kiểm; chờ kết quả")

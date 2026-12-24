@@ -281,6 +281,8 @@ export interface Finding {
   id: number;
   review_id: number | null;
   severity: Severity;
+  /** Reported critical / high, lowered by a dispute: its author may still ask to close it. */
+  lowered_from_severe?: boolean;
   category: string;
   rule_id: string | null;
   file_path: string | null;
@@ -1109,10 +1111,23 @@ export interface GroupImport {
   not_queued: string[];
 }
 
+/** A severity rule enforced in code (app/review/severity_rules.py). */
+export interface SeverityPathRule {
+  id: string;
+  paths: string[];
+  categories: string[] | null;
+  lower_to: "high" | "medium" | "keep";
+  reason: string;
+}
+
 export interface BusinessProject {
   id: number;
   name: string;
   description: string | null;
+  /** Days to fix an open critical / high finding; null: the system default. */
+  due_days_critical?: number | null;
+  due_days_high?: number | null;
+  severity_rules?: SeverityPathRule[] | null;
   repos: number;
   /** People granted the dự án. */
   grants: number;

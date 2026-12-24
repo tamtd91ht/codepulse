@@ -564,6 +564,8 @@ class FindingOut(ORM):
     id: int
     review_id: int | None
     severity: str
+    # Reported critical / high, lowered by a dispute: a close request is still open to it.
+    lowered_from_severe: bool = False
     category: str
     rule_id: str | None = None
     file_path: str | None

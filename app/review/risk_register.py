@@ -111,6 +111,7 @@ def add_from_closure(
     project: Project | None,
     actor_id: int | None,
     today: date,
+    reported: str | None = None,
 ) -> AcceptedRisk | None:
     """A close request confirmed as an accepted risk writes its own entry: this file, this
     category, this repo, up to the severity that was accepted and lowering to what the decider
@@ -119,7 +120,9 @@ def add_from_closure(
     if project is None or project.business_project_id is None or not finding.file_path:
         return None
     path = glob.escape(finding.file_path)  # the file itself: `app/[id]/page.tsx` is no glob
-    before, after = closure.severity_before, closure.severity_after
+    # Up to what the review reported (a dispute may have lowered it since): the next review
+    # reports it at that severity again.
+    before, after = reported or closure.severity_before, closure.severity_after
     same = [
         r
         for r in in_force(session, project, today)

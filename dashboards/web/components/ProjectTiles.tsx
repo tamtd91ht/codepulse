@@ -6,6 +6,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { AddRepoFields } from "@/components/AddRepoFields";
 import { type SubTab, SubPanel, SubTabs } from "@/components/AdminTabs";
 import { ClaudeRepoEditor } from "@/components/ClaudeRepoEditor";
+import { FindingPolicy } from "@/components/FindingPolicy";
 import { Icon, IconButton } from "@/components/icons";
 import { ProjectCriteria } from "@/components/ProjectCriteria";
 import { ProjectGrants } from "@/components/ProjectGrants";
@@ -576,6 +577,8 @@ function RulesEditor({
       </div>
 
       <RuleFilesPanel project={project} typedChars={rules.trim().length} />
+
+      <FindingPolicy key={`policy-${project.id}`} project={project} />
 
       {repos.length > 0 && (
         <>

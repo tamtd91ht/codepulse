@@ -74,6 +74,7 @@ from app.permissions.catalog import BY_KEY
 from app.review.due import due_at, needs_rotation
 from app.review.rubric import RUBRIC_VERSION
 from app.review.service import TOO_LARGE
+from app.review.status import lowered_from_severe
 from app.scoring.criteria_store import review_scores
 from app.webhook.jobs import REVIEW_RETRY, review_job_timeout
 from app.workers.orphan_jobs import STUCK_AFTER, job_alive, looks_stuck
@@ -476,6 +477,8 @@ def get_review(
         )
     )
     project, url, _ = _target(session, review)
+    for found in lowered_from_severe(session, [f.id for f in findings]):
+        next(f for f in findings if f.id == found).__dict__["lowered_from_severe"] = True
     mr = session.get(MergeRequest, review.mr_id) if review.mr_id is not None else None
     bp_id = project.business_project_id if project else None
     jira = (
