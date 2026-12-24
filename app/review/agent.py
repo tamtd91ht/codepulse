@@ -26,6 +26,7 @@ from app.review.postprocess import (
     Finding,
     PostprocessResult,
     fingerprint,
+    merge_overlapping,
     postprocess,
 )
 from app.review.prepare import Chunk, ContextFetcher, DiffFile, redact
@@ -284,4 +285,7 @@ def agent_findings(
         result.findings.append(finding)
         result.dropped["outside_diff_as_info"] += 1
     result.findings.sort(key=lambda f: (-SEVERITY_RANK[f.severity], f.file_path, f.line_start))
+    result.findings, merged = merge_overlapping(result.findings)
+    if merged:
+        result.dropped["same_lines"] += merged
     return result

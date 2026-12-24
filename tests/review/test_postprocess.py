@@ -109,3 +109,41 @@ def test_findings_sorted_by_severity() -> None:
         0.5,
     )
     assert [f.severity for f in result.findings] == ["critical", "low"]
+
+
+def test_one_problem_reported_twice_on_the_same_lines_counts_once() -> None:
+    # docs/specs/36 §4 (11.9): different titles and line ranges, so different fingerprints.
+    result = postprocess(
+        [
+            finding(severity="high", title="Nối chuỗi vào SQL", line_start=11, line_end=11),
+            finding(title="SQL injection", line_start=11, line_end=12),
+            finding(title="Thiếu log", category="maintainability", line_start=11, line_end=12),
+            finding(
+                severity="low", title="Tên biến q", category="style", line_start=12, line_end=12
+            ),
+        ],
+        FILES,
+        0.5,
+    )
+    assert [(f.severity, f.title) for f in result.findings] == [
+        ("critical", "SQL injection"),
+        ("critical", "Thiếu log"),  # another category: another problem
+        ("low", "Tên biến q"),
+    ]
+    assert "Cùng vùng dòng, review còn nêu: Nối chuỗi vào SQL." in result.findings[0].message
+    assert result.dropped["same_lines"] == 1
+
+
+def test_a_remark_on_a_whole_block_does_not_swallow_one_on_a_few_lines() -> None:
+    from app.review.postprocess import Finding, merge_overlapping
+
+    def at(start: int, end: int, title: str, severity: str = "high") -> Finding:
+        return Finding(severity, "security", "a.py", start, end, title, "m", "s", 0.9, "", title)
+
+    wide, narrow = at(1, 200, "Hàm quá dài"), at(50, 52, "Thiếu kiểm tra quyền")
+    assert merge_overlapping([wide, narrow]) == ([wide, narrow], 0)
+    note = at(50, 52, "Ghi chú", severity="info")
+    assert merge_overlapping([narrow, note])[1] == 0  # a scored finding and a note stay apart
+    near = at(48, 55, "Không kiểm tra quyền trước khi xoá")
+    kept, merged = merge_overlapping([near, narrow])
+    assert merged == 1 and len(kept) == 1 and "Cùng vùng dòng" in kept[0].message

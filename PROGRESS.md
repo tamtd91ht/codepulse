@@ -405,4 +405,5 @@
   Còn lại: chưa chạy trên dữ liệu thật (tốn tiền LLM, người dùng tự bấm — 11.6).
 - 2026-12-24 11.3 Phân tích khiếu nại có cấu trúc (36 §3, migration `b4d6f8a0c2e3`): cơ chế, mức đề xuất, hướng xử lý, bảng từng luận điểm (đã kiểm đúng / sai / lead cần xác minh kèm cách kiểm). Bằng chứng AI tự tìm trong repo chỉ tính khi AI đã mở file đó trong lượt chạy.
 - 2026-12-24 11.6 Chạy lại hàng tồn (36 §3): trang Duyệt khiếu nại có ô chọn + "Nhờ AI phân tích N khiếu nại" (`POST /disputes/ai-check`); Đóng finding dùng nút chạy nhiều có sẵn. Hệ thống không tự chạy lại hàng tồn (D6).
+- 2026-12-24 11.9 Gộp finding trùng vùng dòng trong một review (36 §4): cùng file, cùng loại, vùng dòng chồng nhau thì giữ finding mạnh hơn và ghi tiêu đề finding kia vào mô tả; không còn trừ điểm hai lần cho một lỗi. Chỉ áp cho review mới.
 

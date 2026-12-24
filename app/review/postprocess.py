@@ -3,7 +3,7 @@
 import hashlib
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.review.prepare import DiffFile, redact
@@ -119,4 +119,63 @@ def postprocess(
     result.findings = sorted(
         best.values(), key=lambda x: (-SEVERITY_RANK[x.severity], x.file_path, x.line_start)
     )
+    result.findings, merged = merge_overlapping(result.findings)
+    if merged:
+        result.dropped["same_lines"] += merged
     return result
+
+
+MAX_ALSO = 3  # titles of merged findings kept in the survivor's message
+ALSO = "Cùng vùng dòng, review còn nêu: "
+
+
+def _same_place(a: Finding, b: Finding) -> bool:
+    """Same file and category, the line ranges share at least half of the shorter one and are of
+    comparable length: the model reporting one problem twice in different words
+    (docs/specs/36 §4, 11.9)."""
+    if a.file_path != b.file_path or a.category != b.category:
+        return False
+    shared = min(a.line_end, b.line_end) - max(a.line_start, b.line_start) + 1
+    spans = sorted((a.line_end - a.line_start + 1, b.line_end - b.line_start + 1))
+    shorter, longer = spans
+    # A remark on a whole file or function is not the same problem as one on three of its lines.
+    return shared > 0 and shared * 2 >= shorter and longer <= max(4 * shorter, 10)
+
+
+def merge_overlapping(findings: list[Finding]) -> tuple[list[Finding], int]:
+    """One problem reported twice on the same lines of one review counts once: the stronger
+    finding (severity, then confidence) stays and names the other's title, so nothing the
+    review said is lost to the reader. Fingerprints only catch the same title on the same code.
+    A scored finding never merges into an `info` note, nor the other way. Returns (kept, how
+    many were merged away); the order of `findings` is kept."""
+    kept: list[Finding] = []
+    also: dict[int, list[str]] = {}
+    merged = 0
+    ranked = sorted(findings, key=lambda f: (-SEVERITY_RANK[f.severity], -f.confidence))
+    for f in ranked:
+        host = next(
+            (
+                k
+                for k in kept
+                if _same_place(k, f) and (k.severity == "info") == (f.severity == "info")
+            ),
+            None,
+        )
+        if host is None:
+            kept.append(f)
+            continue
+        merged += 1
+        if f.title != host.title:
+            also.setdefault(id(host), []).append(f.title)
+    if not merged:
+        return findings, 0
+    out: list[Finding] = []
+    for f in findings:
+        if not any(f is k for k in kept):
+            continue
+        titles = also.get(id(f))
+        if titles and ALSO not in f.message:
+            note = "; ".join(dict.fromkeys(titles[:MAX_ALSO]))
+            f = replace(f, message=f"{f.message}\n{ALSO}{note}.")
+        out.append(f)
+    return out, merged

@@ -130,7 +130,12 @@
 - 11.8 Sổ rủi ro đã chấp nhận (phạm vi repo / đường dẫn / quy tắc, điều kiện thoát, ngày xem lại),
   nạp vào căn cứ review; finding khớp sổ thành ghi chú, không chấm điểm; đóng nhờ phản biện tự thêm
   mục. Ai được thêm: **[DECISION]** D3.
-- 11.9 Gộp finding trùng vùng dòng trong một review (hiện chỉ gộp theo đường dẫn + loại + đoạn code).
+- 11.9 Gộp finding trùng vùng dòng trong một review (`postprocess.merge_overlapping`; trước đó
+  chỉ gộp theo fingerprint: đường dẫn + loại + đoạn code). Hai finding cùng file, cùng loại, vùng
+  dòng chung ít nhất nửa vùng ngắn hơn và dài tương đương (vùng dài ≤ 4 lần vùng ngắn, hoặc ≤ 10
+  dòng) là một vấn đề: giữ finding mạnh hơn (mức, rồi độ tin cậy), ghi tiêu đề finding kia vào mô
+  tả ("Cùng vùng dòng, review còn nêu: …"). Finding tính điểm không gộp với ghi chú `info`. Chỉ
+  áp cho review mới; review cũ không đổi.
 - 11.10 Quét lại finding critical / high đang mở trên nhánh mặc định: bước không tốn tiền trước
   (file không còn, đoạn code bị gắn cờ không còn), AI sau, kết quả vào trạng thái `proposed`. Job lúc
   0h00 mỗi ngày (D6), cũ nhất trước, có trần số finding mỗi lượt và theo ngân sách LLM tháng.
