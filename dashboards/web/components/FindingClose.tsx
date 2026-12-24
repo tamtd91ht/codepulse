@@ -293,7 +293,7 @@ function DecideBar({ closure, onDone }: { closure: FindingClosure; onDone: () =>
   const [note, setNote] = useState("");
   // docs/specs/21 §18: each button by its own right (an older server: can_decide for all).
   const unmet = !!(closure.can_override ?? closure.can_decide) && closure.status === "unmet";
-  const runs = !!(closure.can_check ?? closure.can_decide) && ["pending", "failed", "unmet"].includes(closure.status);
+  const runs = !!(closure.can_check ?? closure.can_decide) && ["pending", "failed", "unmet", "awaiting_merge"].includes(closure.status);
   const settles = !!(closure.can_settle ?? closure.can_decide);
   const act = async (path: string, body: unknown, ok: string) => {
     setBusy(true);
@@ -344,12 +344,20 @@ function DecideBar({ closure, onDone }: { closure: FindingClosure; onDone: () =>
         )}
         {runs && !closing && (
           <button
-            className={closure.status === "unmet" ? "sm" : "primary sm"}
+            className={closure.status === "unmet" || closure.status === "awaiting_merge" ? "sm" : "primary sm"}
             disabled={busy}
-            title="AI đọc commit sửa và/hoặc phản biện của tác giả cùng mã hiện tại, rồi đóng finding nếu đủ điều kiện. Tốn một ít ngân sách LLM."
+            title={
+              closure.status === "awaiting_merge"
+                ? "Dùng khi commit đã vào nhánh mặc định dưới mã khác (squash, rebase): AI kiểm trên code hiện tại của nhánh mặc định. Tốn một ít ngân sách LLM."
+                : "AI đọc commit sửa và/hoặc phản biện của tác giả cùng mã hiện tại, rồi đóng finding nếu đủ điều kiện. Tốn một ít ngân sách LLM."
+            }
             onClick={() => void act("run", undefined, "Đã gửi AI review; kết quả hiện ở đây sau ít phút.")}
           >
-            {closure.status === "pending" ? "Chạy review" : "Chạy review lại"}
+            {closure.status === "awaiting_merge"
+              ? "Kiểm trên nhánh mặc định"
+              : closure.status === "pending"
+                ? "Chạy review"
+                : "Chạy review lại"}
           </button>
         )}
         {settles && !refusing && !closing && (
@@ -463,6 +471,19 @@ function ClosureNoteBody({
           </span>
         </span>
         {closure.argument && <span className="muted">Phản biện: {closure.argument}</span>}
+        <DecideBar closure={closure} onDone={onDone} />
+      </div>
+    );
+  if (closure.status === "awaiting_merge")
+    return (
+      <div className="small" style={{ marginTop: 8, display: "grid", gap: 4 }} role="status">
+        <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <Pill tone="info">Chờ hợp nhất</Pill>
+          <span className="muted">
+            Đã gửi yêu cầu đóng {basis(closure)} · {date(closure.created_at)}. Commit sửa chưa vào nhánh mặc định: chưa
+            kiểm và chưa cần ai duyệt; commit vào nhánh mặc định là hệ thống tự kiểm.
+          </span>
+        </span>
         <DecideBar closure={closure} onDone={onDone} />
       </div>
     );
@@ -870,7 +891,7 @@ export function CloseActions({
         <CloseDecided finding={finding} onDone={onDone} />
       </div>
     );
-  const inFlight = ["pending", "checking", "proposed", "unmet"].includes(closure?.status ?? "");
+  const inFlight = ["pending", "checking", "proposed", "unmet", "awaiting_merge"].includes(closure?.status ?? "");
   const actions: Mode[] = [];
   if (isAuthor && status === "open" && !inFlight && SEVERE.has(finding.severity)) actions.push("request");
   if (canCloseManual && status === "open" && closure?.status !== "checking") actions.push("close");

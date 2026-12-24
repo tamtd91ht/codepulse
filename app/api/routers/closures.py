@@ -91,6 +91,9 @@ MAX_COMMITS = 5
 # A request waiting for a manager's or an admin's decision (`unmet`: the check found it not good
 # enough; they close the finding anyway, run it again or confirm the refusal).
 TO_DECIDE = ("pending", "failed", "proposed", "unmet")
+# What a decider may act on: also a request waiting for its merge (not in their queue: they may
+# still have it checked on the default branch, or refuse it).
+ACTABLE = (*TO_DECIDE, "awaiting_merge")
 MIN_ARGUMENT = 50  # an argument shorter than this says too little to be checked
 MAX_ARGUMENT = 4000
 # Close requests per person in 24 hours: their own number or Admin > Cấu hình's default
@@ -240,6 +243,9 @@ class ClosureOut(ORM):
     argument: str | None
     closed_as: str | None
     reason: str | None
+    # Why the last check left the request open (models.review.CLOSURE_REASON_CODES); kept
+    # when it is settled afterwards. None: it closed, or it is from before the codes.
+    reason_code: str | None = None
     evidence: str | None
     cost_usd: float | None
     created_at: datetime
@@ -631,8 +637,9 @@ def cancel_request(
 def cancel_close_request(
     session: Session, principal: Principal, closure_id: int, *, via: str = "web"
 ) -> FindingClosure:
-    """The sender withdraws their request while it waits (`pending`, `unmet`): the dashboard's
-    "Rút" button and the MCP server (docs/specs/26 §6) share it. Audited, not committed.
+    """The sender withdraws their request while it waits (`pending`, `unmet`,
+    `awaiting_merge`): the dashboard's "Rút" button and the MCP server (docs/specs/26 §6) share
+    it. Audited, not committed.
     HTTPException on every refusal."""
     if not principal.can("finding.close_request"):
         raise HTTPException(403, f"thiếu quyền {BY_KEY['finding.close_request'].label.lower()}")
@@ -640,7 +647,13 @@ def cancel_close_request(
     if closure.requested_by != principal.user_id:
         raise HTTPException(403, "chỉ người gửi mới rút được yêu cầu")
     now = datetime.now(UTC)
-    moved = _move(session, closure, ("pending", "unmet"), status="cancelled", decided_at=now)
+    moved = _move(
+        session,
+        closure,
+        ("pending", "unmet", "awaiting_merge"),
+        status="cancelled",
+        decided_at=now,
+    )
     if not moved:
         # A check the system started on its own (an MCP request, no decider) may be withdrawn
         # too; "no decider" is in the UPDATE, so a run a decider started meanwhile is kept. The
@@ -683,7 +696,13 @@ def run_request(
     """ "Chạy review": check the commits now (a failed or unmet check may be run again)."""
     closure = _request(session, closure_id)
     _decider(session, principal, closure, "finding.close_check")
-    start_check(session, closure, queue, principal.user_id)
+    start_check(
+        session,
+        closure,
+        queue,
+        principal.user_id,
+        on_default=closure.status == "awaiting_merge",
+    )
     return closure
 
 
@@ -717,7 +736,13 @@ def run_requests(
         try:
             closure = _request(session, closure_id)
             _decider(session, principal, closure, "finding.close_check")
-            start_check(session, closure, queue, principal.user_id)
+            start_check(
+                session,
+                closure,
+                queue,
+                principal.user_id,
+                on_default=closure.status == "awaiting_merge",
+            )
         except HTTPException as exc:
             session.rollback()  # each started one is committed already
             failed.append({"id": closure_id, "error": str(exc.detail)})
@@ -727,9 +752,21 @@ def run_requests(
 
 
 def start_check(
-    session: Session, closure: FindingClosure, queue: Any, actor_id: int | None
+    session: Session,
+    closure: FindingClosure,
+    queue: Any,
+    actor_id: int | None,
+    *,
+    frm: tuple[str, ...] = ("pending", "failed", "unmet", "awaiting_merge"),
+    on_default: bool = False,
 ) -> None:
     """Move a request to `checking` and queue its check (closure_jobs.close_request_job).
+
+    `frm`: the states it may start from (the merge watcher passes `awaiting_merge` alone: a
+    decider's run that ended meanwhile is not run over). `on_default`: the check reads the
+    default branch as it is now and does not ask whether the commits are in its history: a
+    decider pressed "Chạy review" on a request waiting for its merge (a squash or a rebase
+    merge puts the change there under another hash, docs/specs/36 §3).
 
     `actor_id` is the decider who pressed "Chạy review", or None when the system starts it on
     its own: every close request sent over MCP is checked as soon as it is saved (user
@@ -746,19 +783,21 @@ def start_check(
         "decided_at": closure.decided_at,
         "decided_by": closure.decided_by,
         "evidence": closure.evidence,
+        "reason_code": closure.reason_code,
     }
     token = secrets.token_hex(8)
     try:
         moved = _move(
             session,
             closure,
-            ("pending", "failed", "unmet"),
+            frm,
             status="checking",
             run_token=token,
             started_at=None,
             decided_by=actor_id,
             decided_at=None,
             reason=None,
+            reason_code=None,
             evidence=None,
         )
     except IntegrityError:  # another request of the same finding is in flight
@@ -784,6 +823,7 @@ def start_check(
             "app.workers.closure_jobs.close_request_job",
             closure.id,
             token,
+            *((True,) if on_default else ()),  # close_request_job's `on_default`
             job_id=f"close-request-{closure.id}-{token}",
             job_timeout=600,
         )
@@ -814,7 +854,7 @@ def reject_request(
     if was == "unmet" and closure.reason:  # the check's reason stays with the refusal
         reason = f"{reason}\n{CHECKED} {closure.reason}"
     moved = (
-        was in TO_DECIDE
+        was in ACTABLE
         and _move(  # from the state read: the reason was built on it
             session,
             closure,
@@ -979,7 +1019,7 @@ def close_by_admin(
     if waiting is not None and not _move(  # a waiting request: the admin's decision answers it
         session,
         waiting,
-        ("pending", "proposed", "unmet"),
+        ("pending", "proposed", "unmet", "awaiting_merge"),
         status="rejected",
         decided_by=principal.user_id,
         decided_at=datetime.now(UTC),
@@ -1155,7 +1195,7 @@ def reopen_by_admin(
         update(FindingClosure)
         .where(
             FindingClosure.finding_id == finding.id,
-            FindingClosure.status.in_(("pending", "proposed", "unmet")),
+            FindingClosure.status.in_(("pending", "proposed", "unmet", "awaiting_merge")),
         )
         .values(
             status="rejected",
@@ -1222,9 +1262,9 @@ def review_closures(
     return [
         {
             **ClosureOut.model_validate(row).model_dump(),
-            "can_decide": decides and row.kind == "request" and row.status in TO_DECIDE,
-            **_can(may, row.kind == "request" and row.status in TO_DECIDE),
-            "can_cancel": row.status in ("pending", "unmet")
+            "can_decide": decides and row.kind == "request" and row.status in ACTABLE,
+            **_can(may, row.kind == "request" and row.status in ACTABLE),
+            "can_cancel": row.status in ("pending", "unmet", "awaiting_merge")
             and row.requested_by == principal.user_id,
             "can_lower_far": far,
             "finding_severity": severity.get(row.finding_id),
@@ -1305,6 +1345,7 @@ def list_closures(
     status: Annotated[list[str] | None, Query()] = None,
     kind: Annotated[list[str] | None, Query()] = None,
     severity: Annotated[list[str] | None, Query()] = None,
+    reason_code: Annotated[list[str] | None, Query()] = None,
     business_project_id: int | None = None,
     project_id: int | None = None,
     author_id: int | None = None,
@@ -1357,6 +1398,13 @@ def list_closures(
         query = query.where(FindingClosure.kind.in_(kind))
     if severity:
         query = query.where(ReviewFinding.severity.in_(severity))
+    if reason_code:
+        # Why the check left it open (docs/specs/36 §3): the queue, one kind of reason at a time.
+        # Of requests still open: a settled one keeps its code as history only.
+        query = query.where(
+            FindingClosure.reason_code.in_(reason_code),
+            FindingClosure.status.in_(("unmet", "awaiting_merge")),
+        )
     if business_project_id is not None:
         query = query.where(Project.business_project_id == business_project_id)
     if project_id is not None:
@@ -1386,7 +1434,7 @@ def list_closures(
     for closure, finding, review, project, bp, who, asker, judge in rows[:PAGE]:
         bp_id = project.business_project_id if project else None
         open_request = (
-            closure.kind == "request" and closure.status in TO_DECIDE and finding.status == "open"
+            closure.kind == "request" and closure.status in ACTABLE and finding.status == "open"
         )
         may = _may_act(principal, review.author_user_id, bp_id)
         decides = open_request and may["any"]
@@ -1427,7 +1475,7 @@ def list_closures(
                 **_can(may, open_request),
                 "can_lower_far": decides and _lowers_far(principal, review.author_user_id, bp_id),
                 "finding_severity": finding.severity,
-                "can_cancel": closure.status in ("pending", "unmet")
+                "can_cancel": closure.status in ("pending", "unmet", "awaiting_merge")
                 and closure.requested_by == principal.user_id,
                 "can_open_review": sees_work(principal, review.author_user_id, bp_id),
             }
@@ -1496,7 +1544,28 @@ def closure_facets(principal: ClosingsPrincipal, session: SessionDep) -> dict[st
             {"id": i, "name": n} for i, n in sorted(projects, key=lambda x: x[1])
         ],
         "todo": session.scalar(todo) or 0,
-        "can_decide": principal.is_admin
-        or bool(_managed_members(principal))
-        or any(whole_projects(principal, k) for k in DECIDE_KEYS),
+        # Waiting for their commits to reach the default branch: no one's to decide.
+        "awaiting_merge": session.scalar(
+            select(func.count()).select_from(
+                base.where(
+                    FindingClosure.status == "awaiting_merge", ReviewFinding.status == "open"
+                ).subquery()
+            )
+        )
+        or 0,
+        # The queue by why the check left each request open.
+        "todo_reasons": {
+            str(code): int(n)
+            for code, n in session.execute(
+                base.where(
+                    FindingClosure.kind == "request",
+                    FindingClosure.status.in_(TO_DECIDE),
+                    FindingClosure.reason_code.is_not(None),
+                    ReviewFinding.status == "open",
+                    *_decides_where(principal),
+                )
+                .with_only_columns(FindingClosure.reason_code, func.count())
+                .group_by(FindingClosure.reason_code)
+            )
+        },
     }

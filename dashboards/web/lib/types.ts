@@ -810,7 +810,17 @@ export interface FindingClosure {
   kind: "auto" | "request" | "admin" | "reopen";
   /** pending: waiting for a manager/admin; checking: the check runs; proposed: the argument held, waiting for a
    * manager/admin to confirm; then closed / rejected / failed; cancelled by the author. */
-  status: "pending" | "checking" | "proposed" | "unmet" | "closed" | "rejected" | "failed" | "cancelled" | "reopened";
+  status:
+    | "pending"
+    | "checking"
+    | "proposed"
+    | "unmet"
+    | "awaiting_merge"
+    | "closed"
+    | "rejected"
+    | "failed"
+    | "cancelled"
+    | "reopened";
   shas: string[];
   /** auto: the review whose change closed it. */
   review_id: number | null;
@@ -824,6 +834,8 @@ export interface FindingClosure {
   closed_as: "fixed" | "accepted_risk" | "false_positive" | null;
   /** The checker's reason, or why the request was refused. */
   reason: string | null;
+  /** Why a check left the request open (partial, unsure, not_fixed, not_merged, ...). */
+  reason_code?: string | null;
   /** file:lines of the fix in the change. */
   evidence: string | null;
   cost_usd: number | null;
@@ -926,6 +938,10 @@ export interface ClosureFacets {
   business_projects: { id: number; name: string }[];
   /** Requests waiting for this person's decision. */
   todo: number;
+  /** Requests waiting for their commits to reach the default branch (no one's to decide). */
+  awaiting_merge?: number;
+  /** The to-do queue by why the check left each request open. */
+  todo_reasons?: Record<string, number>;
   can_decide: boolean;
 }
 
@@ -938,6 +954,15 @@ export interface Dispute {
   decided_at: string | null;
   /** The decider's answer to the developer (why accepted / rejected). */
   decision_note?: string | null;
+  /** What it says: the finding is wrong, or only too severe (null: raised before the kinds). */
+  kind?: "not_a_bug" | "severity" | null;
+  /** With kind "severity": the level the raiser proposes. */
+  proposed_severity?: Severity | null;
+  /** Decision "lowered": the finding's severity before and after. */
+  severity_before?: Severity | null;
+  severity_after?: Severity | null;
+  /** The viewer may lower a critical straight to low. */
+  can_lower_far?: boolean;
   created_at?: string | null;
   finding_title: string | null;
   finding_severity: Severity | null;
@@ -974,10 +999,10 @@ export interface Dispute {
 }
 
 /** "withdrawn": its raiser took it back (feedback #5). */
-export type DisputeDecision = "accepted" | "rejected" | "withdrawn";
+export type DisputeDecision = "accepted" | "rejected" | "withdrawn" | "lowered";
 
 export interface DisputeEvent {
-  kind: "raised" | "edited" | "added" | "accepted" | "rejected" | "withdrawn";
+  kind: "raised" | "edited" | "added" | "accepted" | "rejected" | "withdrawn" | "lowered";
   at: string | null;
   by: string | null;
   body?: string | null;

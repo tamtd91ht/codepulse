@@ -181,14 +181,26 @@ class ReviewFinding(TimestampMixin, Base):
     criteria: Mapped[dict[str, str] | None] = mapped_column(JSONB)
 
 
+DISPUTE_KINDS = ("not_a_bug", "severity")
+
+
 class FindingDispute(TimestampMixin, Base):
     __tablename__ = "finding_disputes"
+    __table_args__ = (CheckConstraint("kind IN ('not_a_bug','severity')", name="kind"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     finding_id: Mapped[int | None] = mapped_column(ForeignKey("review_findings.id"), index=True)
     raised_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     reason: Mapped[str | None]
+    # What it says (docs/specs/36 §3): the finding is wrong (`not_a_bug`) or only too severe
+    # (`severity`, with `proposed_severity`). NULL: raised before 2026-12-26.
+    kind: Mapped[str | None]
+    proposed_severity: Mapped[str | None]
+    # accepted (the finding is wrong: out of the score) | rejected | withdrawn | lowered (the
+    # finding stays open at `severity_after`; it was `severity_before`).
     decision: Mapped[str | None]
+    severity_before: Mapped[str | None]
+    severity_after: Mapped[str | None]
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The decider's answer to the developer: why accepted (optional) or rejected (required
@@ -254,15 +266,30 @@ CLOSURE_STATUSES = (
     "checking",
     "proposed",
     "unmet",
+    "awaiting_merge",
     "closed",
     "rejected",
     "failed",
     "cancelled",
     "reopened",
 )
-# A request in flight: waiting for a manager/admin, being checked, its proposal waiting, or the
-# check found it not good enough and the manager/admin has not weighed that yet (`unmet`).
-CLOSURE_OPEN = ("pending", "checking", "proposed", "unmet")
+# A request in flight: waiting for a manager/admin, being checked, its proposal waiting, the
+# check found it not good enough and the manager/admin has not weighed that yet (`unmet`), or
+# its commits are not on the default branch yet (`awaiting_merge`: no one's to decide; checked
+# when they get there, docs/specs/36 §3).
+CLOSURE_OPEN = ("pending", "checking", "proposed", "unmet", "awaiting_merge")
+# Why a check left a request open (`reason_code`; NULL on rows from before 2026-12-26).
+CLOSURE_REASON_CODES = (
+    "partial",  # part of the problem is fixed
+    "unsure",  # the model says fixed / argument holds, without the confidence or the evidence
+    "not_fixed",  # the commits do not fix it
+    "argument_unproven",  # the argument is not shown by the code
+    "not_merged",  # the commits are not on the default branch yet
+    "no_change",  # the commits change nothing that can be read
+    "too_large",  # past MAX_REVIEW_LOC
+    "bad_commit",  # a commit not in the repo, or older than the change
+    "llm_refused",  # the repo does not allow an external LLM
+)
 
 
 class FindingClosure(TimestampMixin, Base):
@@ -284,8 +311,8 @@ class FindingClosure(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('auto','request','admin','reopen')", name="kind"),
         CheckConstraint(
-            "status IN ('pending','checking','proposed','unmet','closed','rejected','failed',"
-            "'cancelled','reopened')",
+            "status IN ('pending','checking','proposed','unmet','awaiting_merge','closed',"
+            "'rejected','failed','cancelled','reopened')",
             name="status",
         ),
         CheckConstraint(
@@ -298,8 +325,12 @@ class FindingClosure(TimestampMixin, Base):
             "uq_finding_closures_pending",
             "finding_id",
             unique=True,
-            postgresql_where=text("status IN ('pending','checking','proposed','unmet')"),
-            sqlite_where=text("status IN ('pending','checking','proposed','unmet')"),
+            postgresql_where=text(
+                "status IN ('pending','checking','proposed','unmet','awaiting_merge')"
+            ),
+            sqlite_where=text(
+                "status IN ('pending','checking','proposed','unmet','awaiting_merge')"
+            ),
         ),
     )
 
@@ -322,6 +353,9 @@ class FindingClosure(TimestampMixin, Base):
     # None while not closed.
     closed_as: Mapped[str | None]
     reason: Mapped[str | None]  # the checker's reason, or why the request was refused
+    reason_code: Mapped[str | None]  # CLOSURE_REASON_CODES: why a check left it open
+    # `awaiting_merge`: when the job last looked for the commits on the default branch.
+    merge_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     evidence: Mapped[str | None]  # file:lines of the fix in the change
     # Closing by an argument or a note (no commit) lowers the finding (user request
     # 2026-11-03): its severity before and after, and what the check suggested (medium|low).

@@ -82,8 +82,18 @@ def test_summarise_counts_findings_disputes_and_ignored_verifications() -> None:
     assert s["findings_per_review"]["high"] == round(2 / 3, 4)
     assert s["findings_per_review"]["critical"] == 0.0 and s["findings_total"] == 3
     assert s["verified"] == {"confirmed": 2, "rejected": 1}
-    assert s["dispute_acceptance"]["high"] == {"decided": 2, "accepted": 1, "rate": 0.5}
-    assert s["dispute_acceptance"]["low"] == {"decided": 0, "accepted": 0, "rate": None}
+    assert s["dispute_acceptance"]["high"] == {
+        "decided": 2,
+        "accepted": 1,
+        "lowered": 0,
+        "rate": 0.5,
+    }
+    assert s["dispute_acceptance"]["low"] == {
+        "decided": 0,
+        "accepted": 0,
+        "lowered": 0,
+        "rate": None,
+    }
 
 
 def test_summarise_fast_mode_has_no_turns_and_tolerates_missing_verified() -> None:

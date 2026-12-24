@@ -15,7 +15,15 @@ from sqlalchemy.orm import Session
 from app.api.routers.closures import parse_commit
 from app.collector.gitlab.client import GitLabError
 from app.config import Settings
-from app.models import AuditLog, FindingClosure, ProjectGrant, Review, TeamMember, User
+from app.models import (
+    AuditLog,
+    FindingClosure,
+    ProjectGrant,
+    Review,
+    ReviewFinding,
+    TeamMember,
+    User,
+)
 from app.review.providers import FakeLLMProvider
 from app.workers.closure_jobs import run_close_request
 from app.workers.knowledge_jobs import month_spend_breakdown
@@ -1566,7 +1574,7 @@ class OnTwoBranches(FakeClient):
     ("contains", "merged", "read_at", "header", "note"),
     [
         (True, True, OTHER, "CONTAINS THIS CHANGE", "đã vào nhánh HEAD"),
-        (False, False, OTHER, "MAY NOT BE IN IT", "không chứa hết các commit đã gửi"),
+        (False, True, OTHER, "MAY NOT BE IN IT", "không chứa hết các commit đã gửi"),
     ],
 )
 def test_the_newest_commit_holding_the_others_is_read(
@@ -1593,3 +1601,141 @@ def test_the_newest_commit_holding_the_others_is_read(
     assert header in prompt and note in prompt
     closure = db_session.get(FindingClosure, closure_id)
     assert closure is not None and note in (closure.reason or "")
+
+
+class Unmerged(FakeClient):
+    """FIX is on a branch; `merged` flips when it reaches the default branch."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.merged = False
+
+    def merge_base(self, project_id: int, refs: list[str]) -> dict[str, Any]:
+        older, _newer = refs
+        return {"id": older if self.merged else "e" * 40}
+
+
+def test_a_fix_not_on_the_default_branch_waits_for_the_merge_then_is_checked(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    queue: FakeQueue,
+    db_session: Session,
+    settings: Settings,
+) -> None:
+    from app.workers.closure_merge import watch_merges
+
+    closure_id = ask(client, world, as_user, world.an, [FIX]).json()["id"]
+    run(client, as_user, world.admin, closure_id)
+    gitlab = Unmerged()
+    provider = FakeLLMProvider(lambda p: {"answers": [FIXED]})
+    waited = work(
+        db_session, settings, closure_id, token_of(db_session, closure_id), None, gitlab, provider
+    )
+    assert waited == "awaiting_merge" and provider.prompts == []  # nothing paid before the merge
+    closure = db_session.get(FindingClosure, closure_id)
+    finding = db_session.get(ReviewFinding, world.an_finding.id)
+    assert closure is not None and finding is not None
+    db_session.refresh(closure)
+    db_session.refresh(finding)
+    assert closure.reason_code == "not_merged" and "Chờ hợp nhất" in (closure.reason or "")
+    assert finding.status == "open"
+    # In flight (no second request), yet not in the lead's queue.
+    assert ask(client, world, as_user, world.an, [FIX]).status_code == 409
+    todo = client.get("/api/v1/close-requests?view=todo", headers=as_user(world.manager)).json()
+    assert [i["id"] for i in todo["items"]] == []
+    facets = client.get("/api/v1/close-requests/facets", headers=as_user(world.manager)).json()
+    assert facets["awaiting_merge"] == 1 and facets["todo"] == 0
+
+    jobs = len(queue.jobs)
+    assert watch_merges(db_session, factory(gitlab), queue, settings)["waiting"] == 1
+    assert len(queue.jobs) == jobs
+    gitlab.merged = True
+    assert watch_merges(db_session, factory(gitlab), queue, settings)["started"] == 1
+    assert queue.jobs[-1][0] == "app.workers.closure_jobs.close_request_job"
+    closed = work(
+        db_session, settings, closure_id, token_of(db_session, closure_id), None, gitlab, provider
+    )
+    assert closed == "closed" and len(provider.prompts) == 1
+    db_session.refresh(closure)
+    assert closure.reason_code is None
+
+
+def test_the_sender_withdraws_a_request_waiting_for_the_merge_and_a_long_wait_ends(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    queue: FakeQueue,
+    db_session: Session,
+    settings: Settings,
+) -> None:
+    from app.workers.closure_merge import GIVE_UP_DAYS, watch_merges
+
+    gitlab = Unmerged()
+    first = ask(client, world, as_user, world.an, [FIX]).json()["id"]
+    run(client, as_user, world.admin, first)
+    assert work(db_session, settings, first, token_of(db_session, first), None, gitlab) == (
+        "awaiting_merge"
+    )
+    withdraw(client, as_user, world.an, first)
+    second = ask(client, world, as_user, world.an, [FIX]).json()["id"]
+    run(client, as_user, world.admin, second)
+    work(db_session, settings, second, token_of(db_session, second), None, gitlab)
+    later = datetime.now(UTC) + timedelta(days=GIVE_UP_DAYS + 1)
+    done = watch_merges(db_session, factory(gitlab), queue, settings, clock=lambda: later)
+    assert done["given_up"] == 1
+    closure = db_session.get(FindingClosure, second)
+    assert closure is not None
+    db_session.refresh(closure)
+    assert closure.status == "cancelled" and "hợp nhất" in (closure.reason or "")
+
+
+def test_an_unmet_request_says_why_and_the_queue_filters_on_it(
+    client: TestClient, world: World, as_user: Any, db_session: Session, settings: Settings
+) -> None:
+    closure_id = ask(client, world, as_user, world.an, [FIX]).json()["id"]
+    run(client, as_user, world.admin, closure_id)
+    partial = {**FIXED, "verdict": "partial"}
+    assert check(db_session, settings, closure_id, partial) == "unmet"
+    url = "/api/v1/close-requests?view=todo"
+    lead = as_user(world.manager)
+    (item,) = client.get(url, headers=lead).json()["items"]
+    assert item["reason_code"] == "partial"
+    assert client.get(f"{url}&reason_code=not_fixed", headers=lead).json()["items"] == []
+    assert len(client.get(f"{url}&reason_code=partial", headers=lead).json()["items"]) == 1
+    facets = client.get("/api/v1/close-requests/facets", headers=lead).json()
+    assert facets["todo_reasons"] == {"partial": 1}
+
+
+def test_a_decider_runs_a_waiting_request_on_the_default_branch(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    queue: FakeQueue,
+    db_session: Session,
+    settings: Settings,
+) -> None:
+    """A squash merge puts the fix on the default branch under another hash: the commit named
+    never gets there, so a decider has the check read the default branch as it is."""
+    gitlab = Unmerged()
+    closure_id = ask(client, world, as_user, world.an, [FIX[:10]]).json()["id"]
+    run(client, as_user, world.admin, closure_id)
+    work(db_session, settings, closure_id, token_of(db_session, closure_id), None, gitlab)
+    closure = db_session.get(FindingClosure, closure_id)
+    assert closure is not None
+    db_session.refresh(closure)
+    assert closure.status == "awaiting_merge" and closure.shas == [FIX]  # the full hash is kept
+    assert run(client, as_user, world.manager, closure_id).status_code == 202
+    assert queue.jobs[-1][1][2:] == (True,)
+    provider = FakeLLMProvider(lambda p: {"answers": [GONE]})
+    done = run_close_request(
+        db_session,
+        closure_id,
+        token_of(db_session, closure_id),
+        factory(gitlab),
+        provider,
+        settings,
+        on_default=True,
+    )
+    assert done != "awaiting_merge" and len(provider.prompts) == 1
+    assert "kiểm trên nhánh mặc định" in provider.prompts[0].user

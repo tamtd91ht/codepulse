@@ -124,7 +124,7 @@ def carry_decision(session: Session, finding: ReviewFinding) -> list[int]:
 # A close request still waiting is moot once its finding was decided another way: it is closed
 # with that decision, so the page never shows "chưa đủ điều kiện đóng" next to "không phải lỗi"
 # (user report 2026-11-04). `checking` belongs to its worker (run token), never swept.
-WAITING = ("pending", "proposed", "unmet", "failed")
+WAITING = ("pending", "proposed", "unmet", "failed", "awaiting_merge")
 DECIDED_AS = {
     "false_positive": "được duyệt là không phải lỗi",
     "accepted_risk": "được chấp nhận rủi ro",
@@ -210,6 +210,35 @@ def settle_open_requests(
     return int(getattr(result, "rowcount", 0) or 0)
 
 
+def carry_severity(session: Session, finding: ReviewFinding) -> list[int]:
+    """The finding was lowered and stays open (a dispute decided `lowered`, docs/specs/36 §3):
+    its copies still open in the other reviews of the same MR / commit take the lower severity,
+    never a higher one. Returns the ids of the reviews changed, for the caller to re-score."""
+    if finding.status != "open" or not finding.fingerprint or finding.review_id is None:
+        return []
+    review = session.get(Review, finding.review_id)
+    if review is None:
+        return []
+    rank = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+    above = [s for s, n in rank.items() if n > rank.get(finding.severity, 4)]
+    if not above:
+        return []
+    result = session.execute(
+        update(ReviewFinding)
+        .where(
+            ReviewFinding.fingerprint == finding.fingerprint,
+            ReviewFinding.status == "open",
+            ReviewFinding.severity.in_(above),
+            ReviewFinding.id != finding.id,
+            ReviewFinding.review_id.in_(select(Review.id).where(_same_target(review))),
+        )
+        .values(severity=finding.severity)
+        .returning(ReviewFinding.review_id)
+        .execution_options(synchronize_session="fetch")
+    )
+    return sorted({int(rid) for rid in result.scalars() if rid is not None})
+
+
 def decided_before(session: Session, review: Review) -> dict[str, tuple[str, str]]:
     """fingerprint -> (status, severity) of the findings already decided wrong / accepted in
     the other reviews of this MR / commit: a new review applies them to what it reports again.
@@ -225,7 +254,27 @@ def decided_before(session: Session, review: Review) -> dict[str, tuple[str, str
         )
         .order_by(ReviewFinding.id)
     ).all()
-    return {str(fp): (str(status), str(severity)) for fp, status, severity in rows}
+    out = {str(fp): (str(status), str(severity)) for fp, status, severity in rows}
+    # A dispute answered by lowering the finding (it stays open): reported again by a new push,
+    # it keeps the lower severity instead of having to be disputed again.
+    from app.models import FindingDispute
+
+    lowered = session.execute(
+        select(ReviewFinding.fingerprint, FindingDispute.severity_after)
+        .join(FindingDispute, FindingDispute.finding_id == ReviewFinding.id)
+        .join(Review, Review.id == ReviewFinding.review_id)
+        .where(
+            _same_target(review),
+            Review.id != review.id,
+            FindingDispute.decision == "lowered",
+            FindingDispute.severity_after.is_not(None),
+            ReviewFinding.fingerprint.is_not(None),
+        )
+        .order_by(FindingDispute.id)
+    ).all()
+    for fp, severity in lowered:
+        out.setdefault(str(fp), ("open", str(severity)))
+    return out
 
 
 def carry_all(session: Session, findings: Iterable[ReviewFinding]) -> set[int]:

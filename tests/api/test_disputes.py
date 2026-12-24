@@ -6,7 +6,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, FindingDisputeEvent, MetricsUserPeriod, UserNotification
+from app.models import (
+    AuditLog,
+    FindingDisputeEvent,
+    MetricsUserPeriod,
+    ReviewFinding,
+    UserNotification,
+)
 from tests.api.conftest import WEEK, World
 
 pytestmark = pytest.mark.integration
@@ -261,3 +267,38 @@ def test_the_raiser_withdraws_a_pending_dispute(
     assert again.status_code == 201, again.text
     (latest,) = client.get("/api/v1/disputes?mine=true", headers=an).json()
     assert [e["decision"] for e in latest["earlier"]] == ["withdrawn"]
+
+
+def test_a_dispute_of_the_severity_is_answered_by_lowering_the_finding(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, lead = as_user(world.an), as_user(world.lead)
+    url = f"/api/v1/findings/{world.an_finding.id}/dispute"
+    severity = world.an_finding.severity
+    lower = "medium" if severity in ("critical", "high") else "low"
+    reason = "Only the dev profile is affected."
+    # Too severe needs the level proposed, lower than the finding's.
+    bare = client.post(url, headers=an, json={"reason": reason, "kind": "severity"})
+    assert bare.status_code == 422
+    db_session.commit()
+    made = client.post(
+        url, headers=an, json={"reason": reason, "kind": "severity", "proposed_severity": lower}
+    )
+    assert made.status_code == 201, made.text
+    assert (made.json()["kind"], made.json()["proposed_severity"]) == ("severity", lower)
+    decide = f"/api/v1/disputes/{made.json()['id']}/decide"
+    assert client.post(decide, headers=lead, json={"decision": "lowered"}).status_code == 422
+    up = client.post(decide, headers=lead, json={"decision": "lowered", "severity": severity})
+    assert up.status_code == 422  # not lower
+    db_session.commit()
+    done = client.post(decide, headers=lead, json={"decision": "lowered", "severity": lower})
+    assert done.status_code == 200, done.text
+    assert (done.json()["severity_before"], done.json()["severity_after"]) == (severity, lower)
+    finding = db_session.get(ReviewFinding, world.an_finding.id)
+    assert finding is not None
+    db_session.refresh(finding)
+    assert (finding.status, finding.severity) == ("open", lower)  # still to fix, counted lower
+    (mine,) = client.get("/api/v1/disputes?pending=false&mine=true", headers=an).json()
+    assert mine["history"][-1]["kind"] == "lowered"
+    audited = db_session.scalars(select(AuditLog).where(AuditLog.action == "dispute.decide")).all()
+    assert (audited[-1].details or {})["severity_after"] == lower

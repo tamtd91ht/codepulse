@@ -567,19 +567,31 @@ def dispute_updated(
 def dispute_decided(session: Session, dispute: FindingDispute) -> list[UserNotification]:
     finding = _dispute_finding(session, dispute)
     accepted = dispute.decision == "accepted"
-    outcome = "finding được tính là sai, điểm đã tính lại." if accepted else "finding vẫn mở."
+    lowered = dispute.decision == "lowered"
+    outcome = (
+        "finding được tính là sai, điểm đã tính lại."
+        if accepted
+        else f"finding được hạ từ {dispute.severity_before} xuống {dispute.severity_after} và "
+        "vẫn mở; điểm đã tính lại."
+        if lowered
+        else "finding vẫn mở."
+    )
     if note := dispute.decision_note:
         outcome += f" Phản hồi: {note[:300]}…" if len(note) > 300 else f" Phản hồi: {note}"
     return notify(
         session,
         [dispute.raised_by],
         kind="dispute_decided",
-        title="Khiếu nại được chấp nhận" if accepted else "Khiếu nại bị từ chối",
+        title="Khiếu nại được chấp nhận"
+        if accepted
+        else "Khiếu nại: finding được hạ mức"
+        if lowered
+        else "Khiếu nại bị từ chối",
         body=f"{finding.title} — {outcome}" if finding else outcome,
         link=f"/reviews/{finding.review_id}#finding-{finding.id}"
         if finding and finding.review_id
         else "/disputes",
-        tone="good" if accepted else "warn",
+        tone="good" if accepted or lowered else "warn",
         actor_id=dispute.decided_by,
         ref=f"dispute:{dispute.id}",
     )

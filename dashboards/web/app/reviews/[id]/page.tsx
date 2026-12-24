@@ -48,9 +48,28 @@ const REVIEW_STATUS: Record<string, { label: string; tone?: "good" | "bad" | "wa
   running: { label: "Đang chạy", tone: "info" },
 };
 
+/** What a response to a finding says (docs/specs/36 §3): two are disputes, two are close requests. */
+type DisputeKind = "not_a_bug" | "severity" | "fixed" | "accepted_risk";
+const DISPUTE_KINDS: { value: DisputeKind; label: string }[] = [
+  { value: "not_a_bug", label: "Finding sai, không phải lỗi" },
+  { value: "severity", label: "Lỗi có thật nhưng mức quá nặng" },
+  { value: "fixed", label: "Đã sửa ở commit sau" },
+  { value: "accepted_risk", label: "Rủi ro đã được chấp nhận (ADR, quyết định của team)" },
+];
+const LOWER_THAN: Record<string, ("high" | "medium" | "low")[]> = {
+  critical: ["high", "medium", "low"],
+  high: ["medium", "low"],
+  medium: ["low"],
+};
+
 function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [kind, setKind] = useState<DisputeKind>("not_a_bug");
+  const lower = LOWER_THAN[finding.severity] ?? [];
+  const [proposed, setProposed] = useState<string>(lower[0] ?? "");
+  // "Already fixed" and "accepted risk" are close requests: sent with "Yêu cầu đóng" below.
+  const closes = kind === "fixed" || kind === "accepted_risk";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -74,7 +93,11 @@ function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Prom
         setBusy(true);
         setError(null);
         try {
-          await api.post(`/findings/${finding.id}/dispute`, { reason });
+          await api.post(`/findings/${finding.id}/dispute`, {
+            reason,
+            kind,
+            proposed_severity: kind === "severity" ? proposed : null,
+          });
           await onDone();
           setOpen(false);
         } catch (err) {
@@ -84,6 +107,35 @@ function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Prom
         }
       }}
     >
+      <label htmlFor={`${fieldId}-kind`} style={{ fontWeight: 600 }}>
+        Bạn muốn nói gì về finding này?
+      </label>
+      <select id={`${fieldId}-kind`} value={kind} onChange={(e) => setKind(e.target.value as DisputeKind)}>
+        {DISPUTE_KINDS.filter((k) => k.value !== "severity" || lower.length > 0).map((k) => (
+          <option key={k.value} value={k.value}>
+            {k.label}
+          </option>
+        ))}
+      </select>
+      {kind === "severity" && (
+        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <span className="small muted">Mức đề xuất</span>
+          <select value={proposed} onChange={(e) => setProposed(e.target.value)}>
+            {lower.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {closes && (
+        <p className="small muted" style={{ margin: 0 }} role="note">
+          {kind === "fixed"
+            ? "Lỗi có thật lúc review và đã sửa sau đó không phải khiếu nại: bấm Huỷ rồi dùng “Yêu cầu đóng” ở finding này, kèm commit đã sửa. Finding được đóng, giữ mức và điểm."
+            : "Chấp nhận rủi ro không phải khiếu nại: bấm Huỷ rồi dùng “Yêu cầu đóng” ở finding này, viết phản biện (ADR, file cấu hình làm bằng chứng). Được duyệt thì finding hạ xuống medium/low."}
+        </p>
+      )}
       <label htmlFor={fieldId} style={{ fontWeight: 600 }}>
         Lý do khiếu nại
       </label>
@@ -91,7 +143,8 @@ function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Prom
         id={fieldId}
         rows={3}
         value={reason}
-        placeholder="Vì sao đây không phải lỗi?"
+        placeholder={kind === "severity" ? "Vì sao mức này quá nặng? (chỉ ảnh hưởng dev, cần quyền trong cluster…)" : "Vì sao đây không phải lỗi?"}
+        disabled={closes}
         aria-describedby={`${fieldId}-help${error ? ` ${fieldId}-err` : ""}`}
         onChange={(e) => setReason(e.target.value)}
         autoFocus
@@ -100,7 +153,7 @@ function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Prom
         Ít nhất 5 ký tự. Lead của bạn sẽ duyệt.
       </span>
       <div style={{ display: "flex", gap: 8 }}>
-        <button className="primary sm" type="submit" disabled={reason.trim().length < 5 || busy}>
+        <button className="primary sm" type="submit" disabled={closes || reason.trim().length < 5 || busy}>
           {busy ? "Đang gửi…" : "Gửi khiếu nại"}
         </button>
         <button className="sm" type="button" onClick={close} disabled={busy}>

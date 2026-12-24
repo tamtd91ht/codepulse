@@ -188,6 +188,7 @@ REQUEST_LABELS = {
     "checking": "Đang review",
     "proposed": "Đề xuất chấp nhận rủi ro",
     "unmet": "Chưa đủ điều kiện · chờ quyết định",
+    "awaiting_merge": "Chờ hợp nhất",
     "closed": "Đã đóng",
     "rejected": "Bị từ chối",
     "failed": "Chưa kiểm được",
@@ -277,6 +278,11 @@ def _state_md(view: FindingView, tag: str, allowed: bool) -> list[str]:
             return [
                 head + f", {REQUEST_LABELS['failed']}): lần kiểm bị gián đoạn, người duyệt sẽ "
                 "chạy lại; không cần sửa thêm hay gửi yêu cầu mới"
+            ]
+        if c.status == "awaiting_merge":
+            return [
+                head + f", {REQUEST_LABELS['awaiting_merge']}): commit sửa chưa vào nhánh mặc "
+                "định; hợp nhất xong hệ thống tự kiểm, không cần gửi yêu cầu mới"
             ]
         return [
             head + f", {REQUEST_LABELS.get(c.status, c.status)}): đang chờ người duyệt, không "

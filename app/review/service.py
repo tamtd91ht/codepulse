@@ -247,6 +247,18 @@ def merge_intents(intents: list[Intent]) -> dict[str, Any] | None:
     }
 
 
+_SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def _keeps(finding: Any, decided: tuple[str, str]) -> bool:
+    """An earlier decision applies to a finding reported again. One that only lowered it (still
+    open, a dispute decided `lowered`) never raises what the new review reports lower."""
+    status, severity = decided
+    if status != "open":
+        return True
+    return _SEVERITY_RANK.get(severity, 0) < _SEVERITY_RANK.get(str(finding.severity), 0)
+
+
 class ReviewService:
     def __init__(
         self,
@@ -1410,7 +1422,7 @@ class ReviewService:
         decided = decided_before(self._session, review)
         final = [
             replace(f, status=decided[f.fingerprint][0], severity=decided[f.fingerprint][1])
-            if f.status == "open" and f.fingerprint in decided
+            if f.status == "open" and f.fingerprint in decided and _keeps(f, decided[f.fingerprint])
             else f
             for f in outcome.findings
         ]

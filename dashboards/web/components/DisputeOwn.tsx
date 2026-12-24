@@ -140,6 +140,7 @@ const EVENT: Record<DisputeEvent["kind"], string> = {
   edited: "Sửa phản biện",
   added: "Thêm phản biện",
   accepted: "Chấp nhận",
+  lowered: "Hạ mức",
   rejected: "Từ chối",
   withdrawn: "Rút khiếu nại",
 };

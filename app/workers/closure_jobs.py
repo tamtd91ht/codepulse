@@ -8,7 +8,9 @@ over MAX_REVIEW_LOC), reads the finding's file as it is now on the default branc
 flagged lines may have left the diff, deleted by another commit or rewritten, user 2026-11-06),
 then asks the same no-tool check the reviews use. "fixed" with evidence in the diff or in that
 current code closes the finding; anything else leaves it open and the request says why ("chưa đủ
-điều kiện đóng", `unmet`): the manager or admin who ran it then closes the finding anyway
+điều kiện đóng", `unmet`, with a `reason_code`). Commits not on the default branch yet are not
+checked at all: the request waits (`awaiting_merge`, app/workers/closure_merge.py). For
+`unmet`: the manager or admin who ran it then closes the finding anyway
 with a note, runs it again, or confirms the refusal. The call's cost counts toward the month's
 LLM budget (`closures_usd`).
 
@@ -101,11 +103,36 @@ def _is_ancestor(client: Any, project_id: int, older: str, newer: str) -> bool |
     return bool(found) and found == older
 
 
-def _code_commit(client: Any, target: "_Target", fetched: "list[Fetched]") -> tuple[str, bool, str]:
-    """(ref, holds every commit named, label) of the code a request is checked on: the newest
-    dated commit named that has all the others in its history (user 2026-12-18: a fix on any
-    branch closes); else the newest dated one, said not to hold them all. The label says whether
-    that commit is on the default branch yet (an `accepted` proposal's reader needs to know)."""
+def _on_default(client: Any, project_id: int, sha: str, ref: str) -> bool | None:
+    """`sha` is in the default branch `ref`'s history. False also when GitLab knows no common
+    history (404). None only where the question cannot be asked at all (a client without
+    merge bases: GitHub): such a request is checked as before. Any other failure raises: the
+    check ends `failed` and is run again, never decided on a commit that may not be merged."""
+    ask = getattr(client, "merge_base", None)
+    if ask is None:
+        return None
+    try:
+        base = ask(project_id, [sha, ref])
+    except GitLabError as exc:
+        status = getattr(exc, "status_code", None)
+        if status == 404:
+            return False
+        if status == 501:  # NotSupported
+            return None
+        raise
+    found = str((base or {}).get("id") or "") if isinstance(base, dict) else ""
+    return bool(found) and found == sha
+
+
+def _code_commit(
+    client: Any, target: "_Target", fetched: "list[Fetched]"
+) -> tuple[str, bool, str, list[str]]:
+    """(ref, holds every commit named, label, commits not on the default branch) of the code a
+    request is checked on: the newest dated commit named that has all the others in its history;
+    else the newest dated one, said not to hold them all. The label says whether that commit is
+    on the default branch. The last item lists the named commits GitLab says are NOT in the
+    default branch's history (`_on_default`): such a request waits for the merge
+    (docs/specs/36 §3, user 2026-12-24) instead of being checked."""
     order = _chronological(fetched)
     dated = [c for c in order if c[0] is not None] or order
     shas = [c[2] for c in dated]
@@ -118,7 +145,7 @@ def _code_commit(client: Any, target: "_Target", fetched: "list[Fetched]") -> tu
             holding = sha
             break
     ref = holding or shas[-1]
-    merged = _is_ancestor(client, target.external_id, ref, target.ref)
+    merged = _on_default(client, target.external_id, ref, target.ref)
     where = (
         f"đã vào nhánh {target.ref}"
         if merged
@@ -129,7 +156,14 @@ def _code_commit(client: Any, target: "_Target", fetched: "list[Fetched]") -> tu
     label = f"commit {ref[:12]} ({where})"
     if holding is None and len(fetched) > 1:
         label += "; commit này không chứa hết các commit đã gửi"
-    return ref, holding is not None, label
+    unmerged = [ref] if merged is False else []
+    if merged and holding is None:  # the others are not in `ref`: each is asked on its own
+        unmerged = [
+            sha
+            for sha in (c[2] for c in fetched)
+            if sha != ref and _on_default(client, target.external_id, sha, target.ref) is False
+        ]
+    return ref, holding is not None, label, unmerged
 
 
 def _prepare_commits(fetched: list[Fetched], settings: Settings) -> PreparedDiff:
@@ -334,8 +368,11 @@ def run_close_request(
     provider: LLMProvider,
     settings: Settings,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    on_default: bool = False,
 ) -> str:
     """Decide one request being checked by the run `token`; returns its new status.
+    `on_default`: a decider ran a request that waited for its merge; the default branch is read
+    as it is now and the commits' place in its history is not asked (closures.start_check).
 
     Every write is conditional on "still checking, with this token": a request cancelled,
     refused or run again meanwhile is left alone ("superseded"), and a duplicate job of the same
@@ -356,7 +393,10 @@ def run_close_request(
 
     checked_at: list[str] = []  # where the code was read, once it was (shown with the verdict)
 
-    def decide(status: str, reason: str, *, commit: bool = True, **extra: Any) -> str:
+    def decide(
+        status: str, reason: str, *, commit: bool = True, code: str | None = None, **extra: Any
+    ) -> str:
+        """`code`: why the request stays open (CLOSURE_REASON_CODES), None when it does not."""
         tail = f"\nCode đối chiếu: {checked_at[0]}." if checked_at else ""
         done = session.execute(
             update(FindingClosure)
@@ -364,6 +404,7 @@ def run_close_request(
             .values(
                 status=status,
                 reason=reason[: 1000 - len(tail)] + tail,
+                reason_code=code,
                 decided_at=clock(),
                 **extra,
             )
@@ -396,7 +437,11 @@ def run_close_request(
             "cancelled", f"{ALREADY_CLOSED} (trạng thái {finding.status}): không cần nữa."
         )
     if project.allow_external_llm is False:
-        return decide("unmet", "Repo này không cho dùng LLM bên ngoài nên không kiểm được.")
+        return decide(
+            "unmet",
+            "Repo này không cho dùng LLM bên ngoài nên không kiểm được.",
+            code="llm_refused",
+        )
     budget = monthly_budget_usd(session, settings)
     if budget > 0:
         from app.workers.knowledge_jobs import month_spend_usd  # lazy: heavy module
@@ -448,8 +493,12 @@ def run_close_request(
                 fetched.append((when, position, full, title, diff))
             # The code where the fix is: the newest commit named, on whatever branch it lives
             # (user 2026-12-18: a fix on any branch closes); the default branch with no commit.
-            if fetched:
-                code_ref, code_has_change, code_at = _code_commit(client, target, fetched)
+            unmerged: list[str] = []
+            if fetched and on_default:
+                code_ref, code_has_change = target.ref, False
+                code_at = f"nhánh {target.ref} (người duyệt cho kiểm trên nhánh mặc định)"
+            elif fetched:
+                code_ref, code_has_change, code_at, unmerged = _code_commit(client, target, fetched)
             else:
                 code_ref, code_has_change, code_at = target.ref, False, f"nhánh {target.ref}"
             sources = (
@@ -462,13 +511,28 @@ def run_close_request(
                     settings.sensitive_paths,
                     where=code_at,
                 )
-                if refused is None and (target.argument or target.finding_path)
+                if refused is None and not unmerged and (target.argument or target.finding_path)
                 else Sources({}, {})
             )
     except GitLabError as exc:
         return decide("failed", f"GitLab: {str(exc)[:200]}")
     if refused is not None:
-        return decide("unmet", refused)
+        return decide("unmet", refused, code="bad_commit")
+    if unmerged:
+        # Not checked, not paid: the code that counts is the default branch's, and the commit is
+        # not there yet. `closure_merge.watch_merges` runs the check once it is.
+        return decide(
+            "awaiting_merge",
+            "Chờ hợp nhất — commit "
+            + ", ".join(sha[:12] for sha in unmerged)
+            + f" chưa vào nhánh {target.ref}. Yêu cầu tự được kiểm khi commit vào nhánh đó; "
+            "chưa cần ai duyệt. Hợp nhất kiểu squash hoặc rebase (commit đổi mã): người duyệt "
+            "bấm Chạy review để kiểm trên nhánh mặc định.",
+            code="not_merged",
+            merge_checked_at=clock(),
+            # The full hashes: the watcher compares them with GitLab's merge base.
+            shas=[sha for _, _, sha, _, _ in fetched],
+        )
     checked_at.append(code_at)
     prepared = _prepare_commits(fetched, settings)
     ordered_shas = [sha for _, _, sha, _, _ in _chronological(fetched)] or target.shas
@@ -484,12 +548,14 @@ def run_close_request(
             "unmet",
             "Các commit không có thay đổi nào xem được"
             + (f": {skipped}." if skipped else " (diff rỗng)."),
+            code="no_change",
         )
     if prepared.loc > settings.max_review_loc:
         return decide(
             "unmet",
             f"Các commit thay đổi {prepared.loc} dòng, quá MAX_REVIEW_LOC "
             f"({settings.max_review_loc}); chọn đúng commit sửa lỗi.",
+            code="too_large",
         )
     change = (
         "commit "
@@ -585,14 +651,21 @@ def run_close_request(
             else "Các commit này chưa sửa lỗi và code đối chiếu vẫn còn lỗi"
         ),
     }[outcome.verdict]
+    code = {
+        "fixed": "unsure",
+        "accepted": "unsure",
+        "partial": "partial",
+        "not_fixed": "argument_unproven" if target.argument and not target.shas else "not_fixed",
+    }[outcome.verdict]
     return decide(
         "unmet",
         f"Chưa đủ điều kiện đóng — {why}: {outcome.reason}",
+        code=code,
         evidence=outcome.evidence,
     )
 
 
-def close_request_job(closure_id: int, token: str) -> str:
+def close_request_job(closure_id: int, token: str, on_default: bool = False) -> str:
     settings = get_settings()
     with get_sessionmaker()() as session:
         tuned = with_overrides(session, settings)
@@ -605,6 +678,7 @@ def close_request_job(closure_id: int, token: str) -> str:
                 client_factory(secret_box()),
                 build_provider(tuned),
                 tuned,
+                on_default=on_default,
             )
         except Exception:
             log.exception("close request failed", extra={"closure_id": closure_id})

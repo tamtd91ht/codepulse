@@ -17,7 +17,7 @@ from decimal import Decimal
 from itertools import pairwise
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -140,6 +140,8 @@ def summarise(
         acceptance[severity] = {
             "decided": len(decided),
             "accepted": accepted,
+            # The finding held, at a lower severity (docs/specs/36 §3): not "accepted".
+            "lowered": sum(1 for d in decided if d == "lowered"),
             "rate": round(accepted / len(decided), 4) if decided else None,
         }
 
@@ -215,7 +217,13 @@ def collect(
         for review_id, severity, label in finding_rows:
             findings_by_group[group_of[review_id]].append((review_id, severity, label))
         dispute_rows = session.execute(
-            select(ReviewFinding.review_id, ReviewFinding.severity, FindingDispute.decision)
+            # The severity the review reported: a dispute answered by lowering the finding
+            # belongs to the level it was reported at.
+            select(
+                ReviewFinding.review_id,
+                func.coalesce(FindingDispute.severity_before, ReviewFinding.severity),
+                FindingDispute.decision,
+            )
             .join(FindingDispute, FindingDispute.finding_id == ReviewFinding.id)
             .where(
                 ReviewFinding.review_id.in_(review_ids),

@@ -396,6 +396,7 @@ def build(
             ],
             "disputes_raised": len(decisions),
             "disputes_accepted": sum(1 for d in decisions if d == "accepted"),
+            "disputes_lowered": sum(1 for d in decisions if d == "lowered"),
         },
         "waiting": [
             {

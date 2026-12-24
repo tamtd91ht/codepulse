@@ -156,9 +156,9 @@
 - [x] 11.1 Sửa lỗi: che chuỗi nuốt code giữa hai dấu nháy của comment, lý do khiếu nại bị cắt ở 3000 ký tự, số dòng lệch ở kiểm đóng, tự phân tích lại khi khiếu nại được sửa, chip quy tắc mức độ (36 §2)
 - [ ] 11.2 Phân tích khiếu nại và kiểm đóng mở được mã nguồn (checkout + Read / Grep / Glob) (36 §3), đọc được repo khác cùng dự án (D2)
 - [ ] 11.3 Kết quả có cấu trúc: cơ chế, mức đề xuất, hướng xử lý, bảng từng luận điểm (36 §3)
-- [ ] 11.4 Khiếu nại có loại; quyết định hạ mức; loại đã sửa / chấp nhận rủi ro đi luồng Đóng finding (36 §3)
-- [ ] 11.5 Mã lý do không đạt của yêu cầu đóng (36 §3)
-- [ ] 11.5a Commit sửa chưa vào nhánh mặc định: chờ hợp nhất rồi tự kiểm lại (36 §3, D7)
+- [x] 11.4 Khiếu nại có loại; quyết định hạ mức; loại đã sửa / chấp nhận rủi ro đi luồng Đóng finding (36 §3)
+- [x] 11.5 Mã lý do không đạt của yêu cầu đóng (36 §3)
+- [x] 11.5a Commit sửa chưa vào nhánh mặc định: chờ hợp nhất rồi tự kiểm lại (36 §3, D7)
 - [ ] 11.6 Nút chạy lại hàng tồn, người dùng tự bấm (36 §3, D6)
 - [ ] 11.7 Quy tắc mức độ thêm tay và được code ép (36 §4) – ngưỡng: `[DECISION]` D3
 - [ ] 11.8 Sổ rủi ro đã chấp nhận (36 §4) – `[DECISION]` D3

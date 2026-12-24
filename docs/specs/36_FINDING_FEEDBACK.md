@@ -43,13 +43,51 @@
 - 11.3 Kết quả có cấu trúc: cơ chế tại commit được review (đúng / sai / một phần / thiếu dữ liệu),
   mức đề xuất kèm lý do, hướng xử lý (giữ / hạ mức / đóng đã sửa / đóng chấp nhận rủi ro / bỏ), bảng
   từng luận điểm của người gửi (đã kiểm đúng / bị bác / lead cần xác minh: kiểm gì, bằng lệnh nào).
-- 11.4 Khiếu nại có loại bắt buộc: `not_a_bug`, `severity`, `fixed`, `accepted_risk`. Lead có thêm
-  quyết định **hạ mức** (giữ finding, đổi mức, tính lại điểm, lưu mức trước / sau). Loại `fixed` /
-  `accepted_risk` tạo yêu cầu đóng thay vì khiếu nại. Cảnh báo "dẫn một commit sửa" chỉ còn ở loại
-  `fixed`. Không tạo finding mới cho "phần rủi ro còn lại": hạ mức chính finding đó.
-- 11.5 Yêu cầu đóng không đạt có `reason_code` (partial, unsure, not_fixed, argument_unproven,
-  not_merged, no_change, too_large, llm_refused) để lọc và quyết theo lô.
-- 11.5a Chờ hợp nhất (D7): yêu cầu có commit chưa vào nhánh mặc định sang trạng thái `awaiting_merge`, không đóng finding, không vào hàng chờ của lead; job định kỳ thấy commit đã vào nhánh mặc định thì kiểm lại trên nhánh đó.
+- 11.4 Phản hồi finding có loại (migration `a3c5e7b9d1f2`). Form ở trang review hỏi "Bạn muốn nói
+  gì về finding này?" với bốn lựa chọn:
+
+  | Loại | Đi vào | Kết quả tính điểm |
+  |---|---|---|
+  | Finding sai, không phải lỗi (`not_a_bug`) | Khiếu nại | Chấp nhận: bỏ finding khỏi điểm |
+  | Lỗi có thật nhưng mức quá nặng (`severity`, kèm mức đề xuất) | Khiếu nại | Hạ mức: giữ finding, đổi mức |
+  | Đã sửa ở commit sau | Yêu cầu đóng (kèm commit) | Giữ mức, giữ điểm |
+  | Rủi ro đã được chấp nhận | Yêu cầu đóng (phản biện) | Hạ medium / low |
+
+  - `POST /findings/{id}/dispute` nhận `kind` (`not_a_bug` \| `severity`) và `proposed_severity`
+    (bắt buộc với `severity`, phải thấp hơn mức hiện tại). Hai loại sau không phải khiếu nại: form
+    chỉ sang nút *Yêu cầu đóng*. Client cũ không gửi `kind` vẫn được (`kind` NULL).
+  - `POST /disputes/{id}/decide` thêm quyết định `lowered` kèm `severity`: finding trở lại `open`
+    ở mức mới (vẫn phải sửa, tính điểm theo mức mới), khiếu nại lưu `severity_before` /
+    `severity_after`, tính lại điểm review / tuần / tháng, thông báo cho người gửi. Không nâng mức;
+    critical xuống low cần quyền `finding.lower_far` và ghi lý do (như ở Đóng finding).
+    Quy tắc critical → low xét theo mức review báo ban đầu (hạ hai lần qua hai khiếu nại vẫn là
+    critical → low). Bản sao còn mở của finding ở review khác cùng MR / commit hạ theo; lần push
+    sau báo lại cùng lỗi thì giữ mức đã hạ. Finding đã hạ xuống medium / low là finding medium /
+    low như mọi finding khác (không qua luồng Đóng finding).
+  - Thống kê: tỷ lệ chấp nhận khiếu nại xếp theo mức review báo ban đầu và có thêm số `lowered`;
+    hồ sơ bằng chứng có `disputes_lowered`.
+  - Cảnh báo "dẫn một commit sửa" chỉ còn hiện ở khiếu nại cũ chưa có loại.
+  - Không tạo finding mới cho "phần rủi ro còn lại": hạ mức chính finding đó.
+- 11.5 Yêu cầu đóng không đạt có `reason_code` (`finding_closures.reason_code`, migration
+  `f2b4d6a8c0e1`): `partial`, `unsure`, `not_fixed`, `argument_unproven`, `not_merged`, `no_change`,
+  `too_large`, `bad_commit`, `llm_refused`. `GET /close-requests?reason_code=…` lọc hàng chờ;
+  `GET /close-requests/facets` trả `todo_reasons` (số yêu cầu theo lý do) và `awaiting_merge`.
+  Dòng có trước migration để NULL.
+- 11.5a Chờ hợp nhất (D7). Trạng thái mới `awaiting_merge` của yêu cầu đóng:
+  - Bước kiểm thấy GitLab trả lời chắc chắn rằng commit được gửi **không** nằm trong lịch sử nhánh
+    mặc định → không gọi model (không tốn tiền), không đóng finding, ghi `reason_code = not_merged`.
+    Nguồn không hỏi được (GitHub: chưa có merge base) thì kiểm như cũ; GitLab lỗi tạm thời thì
+    lần kiểm `failed`, chạy lại sau, không quyết trên commit chưa rõ đã hợp nhất.
+  - Vẫn là yêu cầu đang mở (một finding một yêu cầu), **không** nằm trong hàng "Chờ duyệt" của lead.
+    Người gửi rút được; lead từ chối được; finding được quyết cách khác thì yêu cầu tự khép.
+  - Job `closure-merge-watch` (10 phút, `app/workers/closure_merge.py`): hỏi GitLab cho tối đa 40
+    yêu cầu lâu chưa xem nhất; mọi commit đã vào nhánh mặc định thì chạy bước kiểm như khi người
+    duyệt bấm "Chạy review" (audit `auto`), trừ khi đã hết ngân sách LLM tháng (thử lại lượt sau).
+    Chờ quá 30 ngày: yêu cầu chuyển `cancelled` kèm lý do, người gửi gửi lại khi đã hợp nhất.
+  - Hợp nhất kiểu squash / rebase (commit đổi mã, mã đã gửi không bao giờ vào nhánh mặc định): người
+    duyệt bấm **Kiểm trên nhánh mặc định**; bước kiểm đọc code hiện tại của nhánh mặc định và không
+    hỏi vị trí commit nữa. Hạn 30 ngày tính từ lúc gửi yêu cầu.
+  - MCP: `close_state` là `pending`, nhãn "Chờ hợp nhất", lời nhắn nói rõ chờ commit vào nhánh mặc định.
 - 11.6 Chạy lại hàng tồn: nút chạy lại các mục đã chọn, người dùng tự bấm (D6).
 
 ## 4. Đợt 2 – giảm finding sai mức, dọn bảng (task 11.7–11.11)

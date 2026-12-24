@@ -127,7 +127,8 @@ def finding_closed_as(finding: ReviewFinding) -> str | None:
 # has not weighed that yet), rejected (Bị từ chối: a person refused the latest request; it may
 # be sent again), closed (Đã đóng).
 CLOSE_STATES = ("open", "pending", "unmet", "rejected", "closed")
-PENDING_REQUEST = ("pending", "checking", "proposed", "failed")
+# awaiting_merge: sent, nothing more to do until the commits reach the default branch.
+PENDING_REQUEST = ("pending", "checking", "proposed", "failed", "awaiting_merge")
 
 
 def close_state(closed_as: str | None, request: FindingClosure | None) -> str:
@@ -374,7 +375,9 @@ def _state_is(state: str) -> list[ColumnElement[bool]]:
         return [
             ~_closed(),
             or_(
-                _in_flight_is(FindingClosure.status.in_(("pending", "checking", "proposed"))),
+                _in_flight_is(
+                    FindingClosure.status.in_(("pending", "checking", "proposed", "awaiting_merge"))
+                ),
                 and_(~_in_flight_is(), _latest_request_is(FindingClosure.status == "failed")),
             ),
         ]

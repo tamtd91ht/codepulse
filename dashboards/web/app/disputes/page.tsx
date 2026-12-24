@@ -27,6 +27,19 @@ const FINDING_NOW: Record<string, string> = {
   ...Object.fromEntries(Object.entries(CLOSED_AS).map(([k, v]) => [k, `Finding đã đóng: ${v.toLowerCase()}`])),
 };
 
+type Decision = "accepted" | "rejected" | "lowered";
+const BELOW: Record<string, ("high" | "medium" | "low")[]> = {
+  critical: ["high", "medium", "low"],
+  high: ["medium", "low"],
+  medium: ["low"],
+};
+
+/** The levels this decider may lower the finding to (critical to low: manager or admin). */
+function lowerLevels(d: Dispute): ("high" | "medium" | "low")[] {
+  const all = BELOW[d.finding_severity ?? ""] ?? [];
+  return d.finding_severity === "critical" && !d.can_lower_far ? all.filter((s) => s !== "low") : all;
+}
+
 export default function DisputesPage() {
   const { data: me } = useApi<Me>("/auth/me");
   // docs/specs/21: who decides disputes (dispute.decide) gets "Cần duyệt"; who sees others'
@@ -46,13 +59,13 @@ export default function DisputesPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   // The decision being written: the lead may add an answer the developer will read.
-  const [deciding, setDeciding] = useState<{ id: number; decision: "accepted" | "rejected"; note: string } | null>(null);
+  const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; severity: string } | null>(null);
 
   /** Both lists (pending and all) and the finding's review hold this row. */
   const refreshAll = (d: Dispute) =>
     mutateAll((key) => typeof key === "string" && (key.startsWith("/disputes") || (!!d.review_id && key.startsWith(`/reviews/${d.review_id}`))));
 
-  async function decide(dispute: Dispute, decision: "accepted" | "rejected", note: string) {
+  async function decide(dispute: Dispute, decision: Decision, note: string, severity: string) {
     if (decision === "rejected" && note.trim().length < REJECT_NOTE_MIN) {
       setMessage(`Ghi lý do từ chối (ít nhất ${REJECT_NOTE_MIN} ký tự) để người khiếu nại biết.`);
       return;
@@ -62,10 +75,17 @@ export default function DisputesPage() {
       // The argument as read: an edit since then is refused (409) instead of decided unseen.
       await api.post(`/disputes/${dispute.id}/decide`, {
         decision,
+        severity: decision === "lowered" ? severity : null,
         note: note.trim() || null,
         seen_edited_at: dispute.reason_edited_at ?? null,
       });
-      setMessage(decision === "accepted" ? "Đã chấp nhận; điểm đã được tính lại." : "Đã từ chối khiếu nại.");
+      setMessage(
+        decision === "accepted"
+          ? "Đã chấp nhận; điểm đã được tính lại."
+          : decision === "lowered"
+            ? `Đã hạ finding xuống ${severity}; điểm đã được tính lại.`
+            : "Đã từ chối khiếu nại.",
+      );
       setDeciding(null);
       // Both lists (pending and all) hold this row; revalidate whichever is cached.
       await refreshAll(dispute);
@@ -191,6 +211,15 @@ export default function DisputesPage() {
                       </td>
                       {!mine && <td>{d.raised_by_name ?? "—"}</td>}
                       <td style={{ whiteSpace: "normal", maxWidth: 420 }}>
+                        {d.kind && (
+                          <div style={{ marginBottom: 4 }}>
+                            <Pill tone="info">
+                              {d.kind === "severity"
+                                ? `Sai mức độ${d.proposed_severity ? `: đề xuất ${d.proposed_severity}` : ""}`
+                                : "Finding sai"}
+                            </Pill>
+                          </div>
+                        )}
                         <span style={{ whiteSpace: "pre-wrap" }}>{d.reason}</span>
                         {d.reason_edited_at && <div className="muted small">Sửa lúc {dateTime(d.reason_edited_at)}</div>}
                         {(d.earlier?.length ?? 0) > 0 && <Earlier d={d} />}
@@ -205,14 +234,16 @@ export default function DisputesPage() {
                             style={{ display: "grid", gap: 6 }}
                             onSubmit={(e) => {
                               e.preventDefault();
-                              void decide(d, deciding.decision, deciding.note);
+                              void decide(d, deciding.decision, deciding.note, deciding.severity);
                             }}
                           >
                             <label className="adm-field">
                               <span className="small muted">
                                 {deciding.decision === "accepted"
-                                  ? `Chấp nhận: phản hồi cho ${d.raised_by_name ?? "người khiếu nại"} (tuỳ chọn)`
-                                  : `Từ chối: lý do cho ${d.raised_by_name ?? "người khiếu nại"} (bắt buộc, ít nhất ${REJECT_NOTE_MIN} ký tự)`}
+                                  ? `Chấp nhận (finding sai, bỏ khỏi điểm): phản hồi cho ${d.raised_by_name ?? "người khiếu nại"} (tuỳ chọn)`
+                                  : deciding.decision === "lowered"
+                                    ? `Hạ mức (finding vẫn mở, tính điểm theo mức mới): phản hồi cho ${d.raised_by_name ?? "người khiếu nại"} (tuỳ chọn)`
+                                    : `Từ chối: lý do cho ${d.raised_by_name ?? "người khiếu nại"} (bắt buộc, ít nhất ${REJECT_NOTE_MIN} ký tự)`}
                               </span>
                               <textarea
                                 rows={3}
@@ -225,13 +256,29 @@ export default function DisputesPage() {
                                 placeholder={deciding.decision === "rejected" ? "Vì sao finding vẫn đúng…" : "Ghi chú thêm…"}
                               />
                             </label>
+                            {deciding.decision === "lowered" && (
+                              <label className="adm-field">
+                                <span className="small muted">Mức mới</span>
+                                <select value={deciding.severity} onChange={(e) => setDeciding({ ...deciding, severity: e.target.value })}>
+                                  {lowerLevels(d).map((s) => (
+                                    <option key={s} value={s}>
+                                      {s}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
                             <span style={{ display: "flex", gap: 6 }}>
                               <button
                                 type="submit"
                                 className="primary sm"
                                 disabled={busy === d.id || (deciding.decision === "rejected" && deciding.note.trim().length < REJECT_NOTE_MIN)}
                               >
-                                {deciding.decision === "accepted" ? "Xác nhận chấp nhận" : "Xác nhận từ chối"}
+                                {deciding.decision === "accepted"
+                                  ? "Xác nhận chấp nhận"
+                                  : deciding.decision === "lowered"
+                                    ? "Xác nhận hạ mức"
+                                    : "Xác nhận từ chối"}
                               </button>
                               <button type="button" className="ghost sm" disabled={busy === d.id} onClick={() => setDeciding(null)}>
                                 Huỷ
@@ -240,10 +287,33 @@ export default function DisputesPage() {
                           </form>
                         ) : canDecide ? (
                           <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                            <button className="primary sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "" })}>
+                            <button
+                              className={d.kind === "severity" ? "sm" : "primary sm"}
+                              disabled={busy === d.id}
+                              title="Finding sai: bỏ khỏi điểm."
+                              onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "", severity: "" })}
+                            >
                               Chấp nhận
                             </button>
-                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "" })}>
+                            {lowerLevels(d).length > 0 && (
+                              <button
+                                className={d.kind === "severity" ? "primary sm" : "sm"}
+                                disabled={busy === d.id}
+                                title="Finding đúng nhưng mức quá nặng: giữ finding, đổi mức, tính lại điểm."
+                                onClick={() =>
+                                  setDeciding({
+                                    id: d.id,
+                                    decision: "lowered",
+                                    note: "",
+                                    severity:
+                                      lowerLevels(d).find((s) => s === d.proposed_severity) ?? lowerLevels(d)[0],
+                                  })
+                                }
+                              >
+                                Hạ mức
+                              </button>
+                            )}
+                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "", severity: "" })}>
                               Từ chối
                             </button>
                             {(d.can_ai_check || d.ai_status === "queued" || d.ai_status === "running") && (
@@ -284,7 +354,7 @@ function tally(list: Dispute[]) {
   return {
     total: list.length,
     pending: list.filter((d) => !d.decision).length,
-    accepted: list.filter((d) => d.decision === "accepted").length,
+    accepted: list.filter((d) => d.decision === "accepted" || d.decision === "lowered").length,
     rejected: list.filter((d) => d.decision === "rejected").length,
     withdrawn: list.filter((d) => d.decision === "withdrawn").length,
   };
@@ -313,7 +383,7 @@ function Waiting({ d, onChanged }: { d: Dispute; onChanged: (message: string) =>
 
 /** Earlier disputes of this finding (a new one after a rejection): their outcome and answer. */
 function Earlier({ d }: { d: Dispute }) {
-  const text: Record<string, string> = { accepted: "chấp nhận", rejected: "bị từ chối", withdrawn: "đã rút" };
+  const text: Record<string, string> = { accepted: "chấp nhận", rejected: "bị từ chối", withdrawn: "đã rút", lowered: "được hạ mức" };
   return (
     <ul className="muted small" style={{ margin: "6px 0 0", paddingLeft: 16 }}>
       {d.earlier!.map((e) => (
@@ -342,11 +412,12 @@ function Outcome({ d }: { d: Dispute }) {
       </div>
     );
   const accepted = d.decision === "accepted";
+  const lowered = d.decision === "lowered";
   return (
     <div style={{ display: "grid", gap: 4 }}>
       <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <Pill tone={accepted ? "good" : "bad"} icon={accepted ? "check" : "close"}>
-          {accepted ? "Chấp nhận" : "Từ chối"}
+        <Pill tone={accepted || lowered ? "good" : "bad"} icon={accepted || lowered ? "check" : "close"}>
+          {accepted ? "Chấp nhận" : lowered ? `Hạ mức: ${d.severity_before} → ${d.severity_after}` : "Từ chối"}
         </Pill>
         <span className="muted small">
           {d.decided_at ? date(d.decided_at) : ""}
@@ -360,6 +431,7 @@ function Outcome({ d }: { d: Dispute }) {
       )}
       <span className="muted small">
         {accepted ? "Không tính vào điểm; điểm đã được tính lại." : null}
+        {lowered ? "Tính điểm theo mức mới; " : null}
         {!accepted && d.finding_status ? (FINDING_NOW[d.finding_status] ?? d.finding_status) : null}
       </span>
     </div>
@@ -404,7 +476,8 @@ function AiAnalysis({ d }: { d: Dispute }) {
       </span>
       {d.ai_reason && <span>{d.ai_reason}</span>}
       {d.ai_stale && <span className="muted">Phản biện đã được sửa sau lần phân tích này: nên nhờ AI phân tích lại.</span>}
-      {d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (
+      {/* Only a dispute from before the kinds: since then "already fixed" is a close request. */}
+      {!d.kind && d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (
         <span className="muted">
           Khiếu nại dẫn một commit sửa: chấp nhận khiếu nại nghĩa là finding sai. Lỗi có thật lúc review và đã sửa
           sau đó thì thuộc luồng Đóng finding (đã sửa).

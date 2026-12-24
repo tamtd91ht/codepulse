@@ -22,6 +22,8 @@ from app.retention import purge_job
 from app.review.llm_recovery import TICK_MIN
 from app.scoring.aggregate import aggregate_job
 from app.telegram.poller import telegram_tick_job
+from app.workers.closure_merge import TICK_MIN as MERGE_TICK_MIN
+from app.workers.closure_merge import watch_merges_job
 from app.workers.llm_jobs import llm_watch_job
 from app.workers.orphan_jobs import SWEEP_MIN, requeue_orphans_job
 from app.workers.task_automation_jobs import TICK_MIN as TASK_TICK_MIN
@@ -297,6 +299,15 @@ def build_scheduler(
         "interval",
         seconds=PRESENCE_SWEEP_S,
         id="presence-sweep",
+        max_instances=1,
+        coalesce=True,
+    )
+    # docs/specs/36 §3: close requests waiting for their commits to reach the default branch.
+    scheduler.add_job(
+        watch_merges_job,
+        "interval",
+        minutes=MERGE_TICK_MIN,
+        id="closure-merge-watch",
         max_instances=1,
         coalesce=True,
     )

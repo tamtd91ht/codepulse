@@ -36,12 +36,25 @@ const STATUS: Record<string, { label: string; tone?: "good" | "bad" | "warn" | "
   checking: { label: "Đang review", tone: "info" },
   proposed: { label: "Đề xuất chấp nhận rủi ro", tone: "warn" },
   unmet: { label: "Chưa đủ điều kiện · chờ quyết định", tone: "bad" },
+  awaiting_merge: { label: "Chờ hợp nhất", tone: "info" },
   closed: { label: "Đã đóng", tone: "good" },
   rejected: { label: "Bị từ chối", tone: "bad" },
   failed: { label: "Chưa kiểm được", tone: "warn" },
   cancelled: { label: "Đã rút" },
   reopened: { label: "Mở lại", tone: "warn" },
 };
+/** Why a check left a request open (app/models/review.py CLOSURE_REASON_CODES). */
+const REASON: Record<string, string> = {
+  partial: "Mới xử lý một phần",
+  unsure: "Model chưa đủ chắc chắn",
+  not_fixed: "Commit chưa sửa lỗi",
+  argument_unproven: "Phản biện chưa được code chứng minh",
+  no_change: "Commit không có thay đổi xem được",
+  too_large: "Thay đổi quá lớn",
+  bad_commit: "Commit không hợp lệ",
+  llm_refused: "Repo không cho dùng LLM ngoài",
+};
+
 /** The check found the finding already closed another way (app/models/review.py ALREADY_CLOSED). */
 const ALREADY_CLOSED = "Finding đã được đóng trước khi kiểm";
 
@@ -93,6 +106,7 @@ const KIND: Record<string, string> = {
 /** A request the decider may send to the check ("Chạy review", or again after a miss). */
 function runnable(c: ClosureListItem): boolean {
   return !!(c.can_check ?? c.can_decide) && (c.status === "pending" || c.status === "failed" || c.status === "unmet");
+
 }
 
 interface RunManyOut {
@@ -100,7 +114,7 @@ interface RunManyOut {
   failed: { id: number; error: string }[];
 }
 
-const EMPTY = { status: "", kind: "", severity: "", bp: "", repo: "", author: "", from: "", to: "", q: "" };
+const EMPTY = { status: "", kind: "", severity: "", bp: "", repo: "", author: "", from: "", to: "", q: "", reason: "" };
 type Filters = typeof EMPTY;
 
 export default function ClosuresPage() {
@@ -131,6 +145,7 @@ export default function ClosuresPage() {
           view,
           kind: filters.kind,
           severity: filters.severity,
+          reason_code: view === "todo" ? filters.reason : "",
           business_project_id: filters.bp,
           project_id: filters.repo,
           author_id: filters.author,
@@ -244,9 +259,46 @@ export default function ClosuresPage() {
           <strong>2. Lead, manager của tác giả hoặc admin</strong> xem yêu cầu ở tab “Chờ duyệt” (hoặc ngay trên finding ở trang review), bấm “Chạy review” (hoặc từ chối kèm lý do). Người gửi không tự duyệt được yêu cầu của mình. Bước kiểm xem diff của các commit và code hiện tại của file chứa finding trên nhánh mặc định: dòng lỗi đã bị xoá ở commit khác hay code đã viết lại thì code hiện tại đủ chứng minh, không cần tìm đúng commit.
         </li>
         <li>
-          <strong>3. Kết quả</strong>: đạt thì finding được đóng; chưa đạt thì lý do hiện ở đây và dưới finding, và yêu cầu nằm lại ở “Chờ duyệt” để người duyệt quyết: vẫn đóng (ghi lý do), chạy lại hoặc từ chối.
+          <strong>3. Kết quả</strong>: đạt thì finding được đóng; chưa đạt thì lý do hiện ở đây và dưới finding, và yêu cầu nằm lại ở “Chờ duyệt” để người duyệt quyết: vẫn đóng (ghi lý do), chạy lại hoặc từ chối. Commit sửa chưa vào nhánh mặc định thì yêu cầu ở trạng thái “Chờ hợp nhất”: chưa kiểm, chưa cần ai duyệt; commit vào nhánh mặc định là hệ thống tự kiểm.
         </li>
       </ol>
+
+      {view === "todo" && f && Object.keys(f.todo_reasons ?? {}).length > 0 && (
+        <div className="toolbar filters">
+          <label className="filter">
+            <span className="small muted">Lý do chưa đạt</span>
+            <select
+              value={filters.reason}
+              onChange={(e) => {
+                set("reason", e.target.value);
+                setPicked(new Set());
+              }}
+            >
+              <option value="">Mọi lý do</option>
+              {Object.entries(f.todo_reasons ?? {}).map(([code, n]) => (
+                <option key={code} value={code}>
+                  {REASON[code] ?? code} · {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {!!f?.awaiting_merge && (
+        <p className="small muted" style={{ margin: "0 0 12px" }}>
+          {f.awaiting_merge} yêu cầu đang chờ commit vào nhánh mặc định, chưa cần duyệt.{" "}
+          <button
+            className="link"
+            onClick={() => {
+              setTab("history");
+              setFilters({ ...EMPTY, status: "awaiting_merge" });
+              setQuery("");
+            }}
+          >
+            Xem danh sách
+          </button>
+        </p>
+      )}
 
       {view === "history" && (
         <div className="toolbar filters">
@@ -264,8 +316,9 @@ export default function ClosuresPage() {
             <span className="small muted">Trạng thái</span>
             <select value={filters.status} onChange={(e) => set("status", e.target.value)}>
               <option value="">Mọi trạng thái</option>
-              <option value="waiting">Đang chờ (chờ duyệt, đang review, chờ xác nhận, chưa đủ điều kiện)</option>
+              <option value="waiting">Đang chờ (chờ duyệt, đang review, chờ xác nhận, chưa đủ điều kiện, chờ hợp nhất)</option>
               <option value="unmet">Chưa đủ điều kiện, chờ quyết định</option>
+              <option value="awaiting_merge">Chờ hợp nhất</option>
               <option value="closed">Đã đóng</option>
               <option value="rejected">Bị từ chối</option>
               <option value="failed">Chưa kiểm được</option>
@@ -522,7 +575,7 @@ export default function ClosuresPage() {
 /** "waiting" groups the two in-flight states. */
 function statusParams(status: string): string {
   if (!status) return "";
-  const list = status === "waiting" ? ["pending", "checking", "proposed", "unmet"] : [status];
+  const list = status === "waiting" ? ["pending", "checking", "proposed", "unmet", "awaiting_merge"] : [status];
   return list.map((s) => `&status=${s}`).join("");
 }
 
@@ -547,7 +600,10 @@ function Detail({
   const [error, setError] = useState<string | null>(null);
   const [closing, setClosing] = useState(false);
   // docs/specs/21 §18: each button by its own right (an older server: can_decide for all).
-  const waiting = c.status === "pending" || c.status === "failed" || c.status === "unmet";
+  // Waiting for its merge: a decider may refuse it, or have it checked on the default branch
+  // as it is (a squash or rebase merge puts the fix there under another hash).
+  const awaitingMerge = c.status === "awaiting_merge";
+  const waiting = c.status === "pending" || c.status === "failed" || c.status === "unmet" || awaitingMerge;
   const runs = !!(c.can_check ?? c.can_decide) && waiting;
   const refuses = !!(c.can_settle ?? c.can_decide) && waiting;
   // The check found it not good enough: the decider may still close the finding, with a reason.
@@ -725,11 +781,12 @@ function Detail({
           )}
           {runs && (
             <button
-              className={overridable ? undefined : "primary"}
+              className={overridable || awaitingMerge ? undefined : "primary"}
               disabled={busy}
+              title={awaitingMerge ? "Dùng khi commit đã vào nhánh mặc định dưới mã khác (squash, rebase): kiểm trên code hiện tại của nhánh mặc định." : undefined}
               onClick={() => act(`/close-requests/${c.id}/run`, undefined, "Đã gửi đi review; kết quả hiện ở đây sau ít phút.")}
             >
-              {c.status === "pending" ? "Chạy review" : "Chạy review lại"}
+              {awaitingMerge ? "Kiểm trên nhánh mặc định" : c.status === "pending" ? "Chạy review" : "Chạy review lại"}
             </button>
           )}
           {(refuses || confirmable) && !refusing && (

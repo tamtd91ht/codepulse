@@ -66,7 +66,7 @@ BUCKETS: dict[str, tuple[str, ...]] = {
     "closed": ("closed",),
     "unmet": ("unmet",),
     "rejected": ("rejected",),
-    "pending": ("pending", "checking", "proposed"),
+    "pending": ("pending", "checking", "proposed", "awaiting_merge"),
     "cancelled": ("cancelled",),
     "failed": ("failed",),
 }

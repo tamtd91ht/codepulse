@@ -36,7 +36,7 @@ from app.models import (
 )
 from app.models.review import CLOSURE_OPEN
 from app.notifications import inbox
-from app.review.status import carry_decision, settle_open_requests
+from app.review.status import carry_decision, carry_severity, settle_open_requests
 from app.scoring.rescore import rescore_copies, rescore_review
 from app.scoring.verdict import assess
 from app.workers.dispute_jobs import running as ai_running
@@ -58,8 +58,17 @@ REJECT_NOTE_MIN = 10  # a rejection says why (feedback #5)
 AUTO_RERUNS = 5  # paid analyses of one dispute after which an edit starts no new one
 
 
+RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+Lower = Literal["high", "medium", "low"]
+
+
 class DisputeIn(BaseModel):
     reason: str = Field(min_length=5, max_length=REASON_MAX)
+    # docs/specs/36 §3: the finding is wrong, or only too severe (then `proposed_severity`).
+    # "Already fixed" and "accepted risk" are close requests (POST /findings/{id}/close-requests).
+    # None: a client from before the kinds; read as "the finding is wrong".
+    kind: Literal["not_a_bug", "severity"] | None = None
+    proposed_severity: Lower | None = None
 
 
 class DisputeEditIn(BaseModel):
@@ -70,7 +79,10 @@ class DisputeEditIn(BaseModel):
 
 
 class DecisionIn(BaseModel):
-    decision: Literal["accepted", "rejected"]
+    # accepted: the finding is wrong, out of the score. lowered: the finding holds at a lower
+    # `severity` and stays open. rejected: it stays as it is.
+    decision: Literal["accepted", "rejected", "lowered"]
+    severity: Lower | None = None
     # When the argument the decider read was last edited (its `reason_edited_at`): a later edit
     # refuses the decision, which would be about text they have not seen.
     seen_edited_at: datetime | None = None
@@ -83,7 +95,7 @@ class DisputeEvent(BaseModel):
     """One step of a dispute's history, oldest first: raised, edited (`body`: the text it
     replaced), added (`body`: what was added), then decided or withdrawn."""
 
-    kind: Literal["raised", "edited", "added", "accepted", "rejected", "withdrawn"]
+    kind: Literal["raised", "edited", "added", "accepted", "rejected", "withdrawn", "lowered"]
     at: datetime | None
     by: str | None
     body: str | None = None
@@ -108,6 +120,10 @@ class DisputeOut(ORM):
     decided_at: datetime | None
     decision_note: str | None = None
     reason_edited_at: datetime | None = None
+    kind: str | None = None
+    proposed_severity: str | None = None
+    severity_before: str | None = None
+    severity_after: str | None = None
 
 
 class DisputeListItem(DisputeOut):
@@ -123,6 +139,8 @@ class DisputeListItem(DisputeOut):
     decided_by_name: str | None
     # Whether the viewer may decide it now (pending, not their own, `dispute.decide` over it).
     can_decide: bool = False
+    # May lower a critical straight to low (`finding.lower_far`).
+    can_lower_far: bool = False
     # The AI second look (POST /disputes/{id}/ai-check); only for who may decide.
     ai_status: str | None = None
     ai_verdict: str | None = None
@@ -205,7 +223,21 @@ def raise_dispute(
     reason = body.reason.strip()
     if len(reason) < 5:
         raise HTTPException(422, "lý do khiếu nại cần ít nhất 5 ký tự (không tính khoảng trắng)")
-    dispute = FindingDispute(finding_id=finding.id, raised_by=principal.user_id, reason=reason)
+    proposed = body.proposed_severity if body.kind == "severity" else None
+    if body.proposed_severity is not None and body.kind != "severity":
+        raise HTTPException(422, "mức đề xuất chỉ dùng với khiếu nại sai mức độ")
+    if body.kind == "severity":
+        if proposed is None:
+            raise HTTPException(422, "khiếu nại sai mức độ cần nêu mức đề xuất")
+        if RANK[proposed] >= RANK.get(finding.severity, 0):
+            raise HTTPException(422, f"mức đề xuất phải thấp hơn mức hiện tại ({finding.severity})")
+    dispute = FindingDispute(
+        finding_id=finding.id,
+        raised_by=principal.user_id,
+        reason=reason,
+        kind=body.kind,
+        proposed_severity=proposed,
+    )
     finding.status = "disputed"
     session.add(dispute)
     session.flush()
@@ -336,7 +368,7 @@ def _history(
         }
         for r in rows
     ]
-    if dispute.decision in ("accepted", "rejected", "withdrawn"):
+    if dispute.decision in ("accepted", "rejected", "withdrawn", "lowered"):
         events.append(
             {
                 "kind": dispute.decision,
@@ -420,6 +452,8 @@ def _item(
         "can_decide": dispute.decision is None
         and _decider(session, principal, dispute, "dispute.decide")
         and _sees(session, principal, dispute),
+        "can_lower_far": pending
+        and (principal.is_admin or _decider(session, principal, dispute, "finding.lower_far")),
         **_ai_view(session, principal, dispute),
         "can_edit": own and pending,
         "can_withdraw": own and pending,
@@ -634,6 +668,36 @@ def decide(
     if finding is None:
         raise HTTPException(404, "finding not found")
 
+    if body.decision == "lowered":
+        # The finding holds, at a lower severity (docs/specs/36 §3): it stays open and counts
+        # at the new level. The rules of a close request's lowering (closures._check_settle).
+        to = body.severity
+        if to is None:
+            raise HTTPException(422, "hạ mức cần chọn mức mới")
+        if RANK[to] >= RANK.get(finding.severity, 0):
+            raise HTTPException(422, f"mức mới phải thấp hơn mức hiện tại ({finding.severity})")
+        # The far rule looks at what the review reported, not at what an earlier `lowered`
+        # left: critical -> medium -> low in two disputes is still critical -> low.
+        first = session.scalar(
+            select(FindingDispute.severity_before)
+            .where(
+                FindingDispute.finding_id == finding.id,
+                FindingDispute.decision == "lowered",
+                FindingDispute.severity_before.is_not(None),
+            )
+            .order_by(FindingDispute.id)
+            .limit(1)
+        )
+        if (first or finding.severity) == "critical" and to == "low":
+            if not (
+                principal.is_admin or _decider(session, principal, dispute, "finding.lower_far")
+            ):
+                raise HTTPException(403, "chỉ manager hoặc admin được hạ critical xuống low")
+            if len(note) < 5:
+                raise HTTPException(422, "hạ critical xuống low cần ghi lý do")
+        dispute.severity_before = finding.severity
+        dispute.severity_after = to
+        finding.severity = to
     dispute.decision = body.decision
     dispute.decision_note = note or None
     dispute.decided_by = principal.user_id
@@ -659,6 +723,9 @@ def decide(
             decided_by=principal.user_id,
         )
         rescore_copies(session, carry_decision(session, finding), settings)
+    elif body.decision == "lowered":
+        # The same finding in the other reviews of the MR / commit is lowered with it.
+        rescore_copies(session, carry_severity(session, finding), settings)
     audit(
         session,
         principal.user_id,
@@ -666,6 +733,11 @@ def decide(
         f"dispute:{dispute.id}",
         decision=body.decision,
         finding_id=finding.id,
+        **(
+            {"severity_before": dispute.severity_before, "severity_after": dispute.severity_after}
+            if body.decision == "lowered"
+            else {}
+        ),
     )
     inbox.dispute_decided(session, dispute)
     session.commit()

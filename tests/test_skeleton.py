@@ -41,6 +41,7 @@ def test_scheduler_enqueues_syncs_on_the_configured_interval() -> None:
         "presence-sweep",
         "docstudio-watch",
         "docstudio-lost",
+        "closure-merge-watch",
     }
     assert jobs["docstudio-lost"].trigger.interval.total_seconds() == 60
     assert jobs["presence-sweep"].trigger.interval.total_seconds() == 15
