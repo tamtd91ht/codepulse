@@ -20,7 +20,9 @@ def opened(db_session: Session, world: World, days_ago: int) -> datetime:
     now = datetime.now(UTC)
     review = db_session.get(Review, world.an_finding.review_id)
     assert review is not None
-    review.counted_at = now - timedelta(days=days_ago)
+    # counted_at is the change's time: set through the columns it is computed from.
+    review.changed_at = now - timedelta(days=days_ago)
+    review.finished_at = now
     db_session.commit()
     return now
 
