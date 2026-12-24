@@ -1,6 +1,6 @@
 """DocStudio: a test case set is Text or Steps (docs/specs/35 §12.7)
 
-Revision ID: c1e3a5b7d9f0
+Revision ID: c7d9e1f3a5b8
 Revises: b0d2f4a6c8e9
 Create Date: 2027-01-03
 """
@@ -8,7 +8,7 @@ Create Date: 2027-01-03
 import sqlalchemy as sa
 from alembic import op
 
-revision = "c1e3a5b7d9f0"
+revision = "c7d9e1f3a5b8"
 down_revision = "b0d2f4a6c8e9"
 branch_labels = None
 depends_on = None
