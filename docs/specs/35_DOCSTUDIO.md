@@ -378,3 +378,16 @@ mức `#` cao nhất xuất hiện từ hai lần, hoặc các dòng đánh số
 
 Khác mockup: mockup để AI đề xuất cách chia; ở đây cách chia đọc từ tiêu đề, người dùng chọn nơi gắn.
 
+### 12.7 Dạng Text / Steps và đồng bộ lại sang Testcase (12.7)
+
+- `DocIn.case_form: text | steps` (cột `biz_docs.case_form`, trống = steps), chọn ở *Sinh tài liệu* khi có định dạng Test
+  case; *Sinh lại* và *Tạo bản nháp mới* giữ dạng. Khi đưa sang Testcase, ca của bộ *text* có `template = text` (các bước
+  đánh số trong một ô, kết quả trong một ô), bộ *steps* có `template = steps` như trước.
+- `POST /docs/{id}/testcases/sync` `{overwrite}` (*Đồng bộ lại sang Testcase*): bộ test case **đã duyệt** và đã từng được
+  đưa sang Testcase được đè lên các ca nó đã tạo, khớp theo mã `TC-n`. Cần `docstudio.push_tests` và `tests.edit`.
+  - Ca không ai sửa tay: cập nhật, bản cũ vào lịch sử của ca (`via = import`).
+  - Ca đã bị sửa tay trong Testcase (có bản lịch sử `via` khác `import`): giữ nguyên và nêu tên trong `conflicts`; chỉ
+    ghi đè khi gọi lại với `overwrite: true` (giao diện hỏi xác nhận).
+  - Ca mới trong bộ: thêm vào cùng bộ Testcase. Ca không còn trong bộ: giữ trong Testcase, nêu trong `missing`.
+  - Trả `{doc, updated, added, same, conflicts, missing}`. Trạng thái duyệt của ca đang có không đổi.
+

@@ -26,6 +26,7 @@ from app.models import (
     UserPermissionSet,
 )
 from app.review.providers.fake import FakeLLMProvider
+from app.testcases import service as tc_service
 from tests.api.conftest import FakeQueue, World, grant
 
 pytestmark = pytest.mark.integration
@@ -483,6 +484,32 @@ def test_brd_testcases_testcase_module_and_trace(
     assert case is not None and case.source == "ai" and case.status == "approved"
     assert "rx:R1" in case.tags and case.type == "functional"
     assert client.post(f"{API}/docs/{tc_id}/testcases", json={}, headers=admin).status_code == 409
+
+    # §12.7: the set changes, is approved again and goes over the case it made.
+    doc_cases = client.get(f"{API}/docs/{tc_id}", headers=an).json()["result"]["cases"]
+    doc_cases[0]["title"] = "Khoá sau 5 lần sai liên tiếp"
+    changed = client.patch(f"{API}/docs/{tc_id}", json={"cases": doc_cases}, headers=an)
+    assert changed.status_code == 200, changed.text
+    sync = f"{API}/docs/{tc_id}/testcases/sync"
+    assert client.post(sync, json={}, headers=admin).status_code == 409  # a draft again
+    assert approve_doc(client, admin, tc_id).status_code == 200
+    synced = client.post(sync, json={}, headers=admin)
+    assert synced.status_code == 200, synced.text
+    told = synced.json()
+    assert (told["updated"], told["added"], told["same"], told["conflicts"]) == (1, 0, 0, [])
+    assert told["doc"]["case_ids"] == ids
+    db_session.expire_all()
+    case = db_session.get(TestCase, ids[0])
+    assert case is not None and case.title == "Khoá sau 5 lần sai liên tiếp"
+    assert client.post(sync, json={}, headers=admin).json()["same"] == 1
+    # Somebody changes the case by hand in Testcase: it is left as it is, unless asked.
+    tc_service.record(db_session, case, user_id=None, via="editor")
+    case.title = "Sửa tay"
+    db_session.commit()
+    kept = client.post(sync, json={}, headers=admin).json()
+    assert kept["updated"] == 0 and len(kept["conflicts"]) == 1
+    over = client.post(sync, json={"overwrite": True}, headers=admin).json()
+    assert over["updated"] == 1 and over["conflicts"] == []
 
     # The rule changes: the BRD and the test cases need writing again.
     approve_all(

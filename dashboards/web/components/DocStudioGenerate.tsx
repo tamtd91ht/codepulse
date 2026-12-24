@@ -159,6 +159,7 @@ export function GenerateDocs({
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState<"merge" | "split">("merge");
   const [useAi, setUseAi] = useState(false);
+  const [caseForm, setCaseForm] = useState<"text" | "steps">("steps");
   const [instruction, setInstruction] = useState("");
   const [context, setContext] = useState<number | null>(null);
   const [parent, setParent] = useState<number | null>(null);
@@ -319,7 +320,7 @@ export function GenerateDocs({
         for (const kind of kinds) {
           // An SRS is written from a BRD; test cases may read either.
           const fits = contextDoc && (kind === "testcases" || (kind === "srs" && contextDoc.kind === "brd"));
-          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: useAi ? instruction.trim() || null : null, ai: useAi });
+          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: useAi ? instruction.trim() || null : null, ai: useAi, ...(kind === "testcases" ? { case_form: caseForm } : {}) });
         }
       }
     }
@@ -487,6 +488,25 @@ export function GenerateDocs({
                     </span>
                   </label>
                   </div>
+                  {kinds.includes("testcases") && (
+                    <>
+                      <h4 id="gen-form-label">Dạng test case</h4>
+                      <div role="radiogroup" aria-labelledby="gen-form-label" className="stack">
+                        <label className="gen-radio">
+                          <input type="radio" name="gen-form" checked={caseForm === "steps"} disabled={busy} onChange={() => setCaseForm("steps")} />
+                          <span>
+                            Steps<span className="small muted">Mỗi bước một dòng, có kết quả mong đợi riêng</span>
+                          </span>
+                        </label>
+                        <label className="gen-radio">
+                          <input type="radio" name="gen-form" checked={caseForm === "text"} disabled={busy} onChange={() => setCaseForm("text")} />
+                          <span>
+                            Text<span className="small muted">Mỗi ca một dòng: các bước gộp một ô, kết quả một ô</span>
+                          </span>
+                        </label>
+                      </div>
+                    </>
+                  )}
                   <h4>Nội dung</h4>
                   <label className="gen-radio">
                     <input type="checkbox" checked={useAi} disabled={busy} onChange={(e) => setUseAi(e.target.checked)} />

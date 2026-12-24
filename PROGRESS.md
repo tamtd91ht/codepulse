@@ -422,3 +422,4 @@
 - 2026-12-24 12.7 (một phần) DocStudio: xuất test case theo hai mẫu Text / Steps (35 §12.4). Còn của 12.7: chọn dạng ngay khi sinh, đồng bộ lại sang Testcase, Biên bản nghiệm thu.
 - 2026-12-24 12.6 (một phần) DocStudio: import duyệt / trả lại theo gói module (35 §12.5), không đổi schema (trạng thái gói nằm ở `stage` của từng mục). Còn của 12.6: chia nhỏ một nguồn theo chức năng.
 - 2026-12-24 12.6 DocStudio: chia nhỏ một tài liệu theo tiêu đề của nó, mỗi phần một nguồn gắn vào chức năng (35 §12.6); không dùng AI, không đổi schema (`meta.split` trên bản của nguồn gốc). Còn 12.7: chọn dạng Text / Steps khi sinh, đồng bộ lại sang Testcase, Biên bản nghiệm thu.
+- 2026-12-24 12.7 (tiếp) DocStudio: chọn dạng Text / Steps khi sinh test case (migration `biz_docs.case_form`), *Đồng bộ lại sang Testcase* giữ nguyên ca bị sửa tay trừ khi chọn ghi đè (35 §12.7). Còn của 12.7: Biên bản nghiệm thu.

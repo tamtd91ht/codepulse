@@ -1485,6 +1485,21 @@ function DocDrawer({
       return out;
     }, done);
 
+  /** docs/specs/35 §12.7: the approved set over the cases it made; hand-changed ones on request. */
+  async function sync(overwrite: boolean): Promise<void> {
+    const out = await run(async () => {
+      const got = await api.post<{ doc: DocDetail; updated: number; added: number; same: number; conflicts: string[]; missing: string[] }>(`/docstudio/docs/${id}/testcases/sync`, { overwrite });
+      await doc.mutate(got.doc, { revalidate: false });
+      return got;
+    });
+    if (!out) return;
+    const said = [`Đã đồng bộ: cập nhật ${out.updated}, thêm ${out.added}, không đổi ${out.same}.`];
+    if (out.missing.length) said.push(`${out.missing.length} ca không còn trong bộ vẫn được giữ trong Testcase.`);
+    if (out.conflicts.length) said.push(`${out.conflicts.length} ca đã bị sửa tay trong Testcase nên được giữ nguyên: ${out.conflicts.slice(0, 5).join("; ")}${out.conflicts.length > 5 ? "…" : ""}`);
+    setMessage(said.join(" "));
+    if (out.conflicts.length && window.confirm(`${out.conflicts.length} ca đã bị sửa tay trong Testcase và được giữ nguyên.\n\nGhi đè cả những ca này bằng nội dung của bộ đã duyệt? Bản cũ vẫn còn trong lịch sử của từng ca.`)) await sync(true);
+  }
+
   /** A comment changed, or deleted when `body` is null. */
   const change = (commentId: number, body: string | null) =>
     run(async () => {
@@ -1574,8 +1589,14 @@ function DocDrawer({
                   href={`/api/v1/docstudio/docs/${id}/export?format=xlsx&template=${t}`}
                 >
                   <Icon name="download" size={14} /> Mẫu {t === "text" ? "Text" : "Steps"}
+                  {d.case_form === t ? " ✓" : ""}
                 </a>
               ))}
+            {d.can_sync && (
+              <button type="button" className="sm" disabled={busy} title="Đưa bộ đã duyệt hiện tại đè lên các ca nó đã tạo trong Testcase; ca bị sửa tay được giữ nguyên" onClick={() => void sync(false)}>
+                Đồng bộ lại sang Testcase
+              </button>
+            )}
             {d.can_push && (
               <button type="button" className="sm" disabled={busy} onClick={() => post("testcases", {}, "Đã đưa vào Testcase (bộ mới).")}>
                 Đưa vào Testcase

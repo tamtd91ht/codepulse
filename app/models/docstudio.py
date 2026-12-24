@@ -232,6 +232,9 @@ class BizDoc(TimestampMixin, Base):
     instruction: Mapped[str | None]
     # §12: written by a model, or the template filled from the knowledge without one.
     by_ai: Mapped[bool] = mapped_column(server_default="true", default=True)
+    # §12.7: a test case set as "text" (one text of steps, one of what is expected) or "steps"
+    # (a row a step); empty = steps. It is the template its cases have in the Testcase module.
+    case_form: Mapped[str | None]
     target_id: Mapped[int | None] = mapped_column(
         ForeignKey("biz_automation_targets.id", ondelete="SET NULL")
     )

@@ -67,6 +67,7 @@ from app.models import (
     Connection,
     Project,
     TestCase,
+    TestCaseRevision,
     TestSuite,
     User,
 )
@@ -270,6 +271,7 @@ class DocIn(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     # §12: without it a BRD / SRS / test case set is the template filled from the knowledge.
     ai: bool = False
+    case_form: Literal["text", "steps"] | None = None  # §12.7, of a test case set
 
 
 class DocBrief(BaseModel):
@@ -278,6 +280,7 @@ class DocBrief(BaseModel):
     title: str
     status: str
     by_ai: bool
+    case_form: str | None  # §12.7: text | steps, of a test case set
     scope: list[str]
     parent_id: int | None
     base_version: int | None
@@ -319,6 +322,7 @@ class DocOut(DocBrief):
     returned_by: str | None
     return_note: str | None
     can_push: bool  # into Testcase: an approved test case set, approver holding tests.edit
+    can_sync: bool  # §12.7: again, after the set changed and was approved again
     can_mr: bool  # an approved automation document without its MR yet, approver
     can_regenerate: bool
     can_discard: bool
@@ -339,6 +343,19 @@ class CommentIn(BaseModel):
 
 class PushCasesIn(BaseModel):
     suite_id: int | None = None  # None: a new suite named after the document
+
+
+class SyncCasesIn(BaseModel):
+    overwrite: bool = False  # also the cases somebody changed by hand in Testcase
+
+
+class SyncOut(BaseModel):
+    doc: DocOut
+    updated: int
+    added: int
+    same: int
+    conflicts: list[str]  # changed by hand in Testcase: left as they are unless `overwrite`
+    missing: list[str]  # in Testcase from an earlier sync, no longer in the set: left there
 
 
 class TemplateOut(BaseModel):
@@ -551,6 +568,7 @@ def _doc_brief(
         title=doc.title,
         status=doc.status,
         by_ai=doc.by_ai,
+        case_form=(doc.case_form or "steps") if doc.kind == "testcases" else None,
         scope=list(doc.scope or []),
         parent_id=doc.parent_id,
         base_version=doc.base_version,
@@ -737,6 +755,11 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         and ds.may(principal, "docstudio.push_tests", bp)
         and tc.may_edit(principal, bp)
         and tc.may(principal, "tests.suites", bp),  # the screen always makes a new suite
+        can_sync=doc.kind == "testcases"
+        and doc.status == "approved"
+        and bool(doc.case_ids)
+        and ds.may(principal, "docstudio.push_tests", bp)
+        and tc.may_edit(principal, bp),
         can_mr=doc.kind == "automation"
         and doc.status == "approved"
         and not doc.mr_url
@@ -1928,6 +1951,7 @@ def _plain_doc(
     title: str,
     scope: list[str],
     parent: BizDoc | None,
+    case_form: str | None = None,
 ) -> BizDoc:
     """§12: a draft made here and now, without a model: the template with its rule tables filled
     from the knowledge, or one empty case a rule."""
@@ -1945,6 +1969,7 @@ def _plain_doc(
         title=title,
         status="draft",
         by_ai=False,
+        case_form=case_form,
         scope=scope,
         parent_id=parent.id if parent else None,
         base_version=head.number if head else None,
@@ -2043,17 +2068,19 @@ def create_doc(
         _budget(session, settings)
     else:
         ds.check_plain(session, principal.user_id)
+    form = body.case_form if body.kind == "testcases" else None
     label = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}[body.kind]
     names = [keys[k]["title"] for k in scope[:3]]
     title = body.title or f"{label} - " + (", ".join(names) if names else "toàn bộ kho")
     if not body.ai:
-        doc = _plain_doc(session, principal, bp_id, body.kind, title[:200], scope, parent)
+        doc = _plain_doc(session, principal, bp_id, body.kind, title[:200], scope, parent, form)
         return _doc_out(session, settings, principal, doc)
     doc = BizDoc(
         business_project_id=bp_id,
         kind=body.kind,
         title=title[:200],
         status="queued",
+        case_form=form,
         scope=scope,
         parent_id=parent.id if parent else None,
         instruction=(body.instruction or "").strip() or None,
@@ -2310,6 +2337,7 @@ def clone_doc(
         title=base + suffix,
         status="draft",
         by_ai=old.by_ai,
+        case_form=old.case_form,
         scope=list(old.scope or []),
         parent_id=old.parent_id,
         instruction=old.instruction,
@@ -2358,6 +2386,7 @@ def regenerate_doc(
         instruction=old.instruction,
         target_id=old.target_id,
         title=old.title,
+        case_form=old.case_form if old.case_form in ("text", "steps") else None,
         ai=old.by_ai,  # as it was made: a filled template is not handed to a model unasked
     )
     return create_doc(
@@ -2506,6 +2535,142 @@ def export_doc(
     )
 
 
+def _case_fields(doc: BizDoc, case: dict[str, Any], codes: dict[str, str]) -> dict[str, Any]:
+    """A case of a set as the Testcase module keeps it. §12.7: a "text" set has its steps in one
+    text and what is expected in another; "steps" a row a step."""
+    category = case.get("category") or "functional"
+    steps = case.get("steps") or []
+    out: dict[str, Any] = {
+        "title": case["title"],
+        "type": CASE_TYPE.get(category, "functional"),
+        "priority": case.get("priority") or "medium",
+        "preconditions": case.get("preconditions") or None,
+        "test_data": case.get("test_data") or None,
+        "tags": [ai.CATEGORIES.get(category, ("Functional",))[0]]
+        + [f"rx:{codes.get(r, r)}"[:40] for r in case.get("refs") or []],
+    }
+    if doc.case_form == "text":
+        out["template"] = "text"
+        out["steps"] = "\n".join(f"{i}. {s.get('action') or ''}" for i, s in enumerate(steps, 1))
+        out["expected"] = "\n".join(
+            f"{i}. {s.get('expected')}" for i, s in enumerate(steps, 1) if s.get("expected")
+        )
+    else:
+        out["template"] = "steps"
+        out["steps_list"] = [
+            {"content": s.get("action") or "", "expected": s.get("expected") or ""} for s in steps
+        ]
+    return out
+
+
+@router.post("/docstudio/docs/{doc_id}/testcases/sync", response_model=SyncOut)
+def sync_testcases(
+    doc_id: int,
+    body: SyncCasesIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> SyncOut:
+    """§12.7 "Đồng bộ lại": the set as approved now goes over the cases it made before. A case
+    somebody changed by hand in Testcase is left as it is and named, unless `overwrite`; a
+    case new in the set is added; one no longer in the set stays in Testcase."""
+    doc = _doc_for(session, principal, doc_id)
+    session.refresh(doc, with_for_update=True)
+    bp = doc.business_project_id
+    if not ds.may(principal, "docstudio.push_tests", bp):
+        raise ds.denied("docstudio.push_tests")
+    if doc.kind != "testcases" or doc.status != "approved":
+        raise HTTPException(409, "chỉ đồng bộ được bộ test case đã duyệt")
+    if not doc.case_ids or doc.suite_id is None:
+        raise HTTPException(409, "bộ test case này chưa được đưa vào Testcase")
+    if not tc.may_edit(principal, bp):
+        raise HTTPException(403, "bạn không có quyền sửa testcase của dự án này (tests.edit)")
+    suite = tc.suite_for(session, principal, doc.suite_id, edit=True)
+    rows = list(
+        session.scalars(
+            select(TestCase)
+            .where(TestCase.id.in_(doc.case_ids), TestCase.suite_id == suite.id)
+            .with_for_update()
+        )
+    )
+    by_code = {row.code: row for row in rows if row.code}
+    # Every change this screen makes is recorded as "import": another way is a person's hand.
+    by_hand = set(
+        session.scalars(
+            select(TestCaseRevision.case_id).where(
+                TestCaseRevision.case_id.in_([r.id for r in rows]),
+                TestCaseRevision.via != "import",
+            )
+        )
+    )
+    status = "approved" if tc_approval.may_approve(principal, bp) else "review"
+    codes = _codes(session, bp, dict(doc.refs or {}))
+    names = kb.by_key(kb.current_items(session, bp))
+    position = tc.next_position(session, suite.id)
+    ids = list(doc.case_ids)
+    updated = added = same = 0
+    conflicts: list[str] = []
+    seen: set[str] = set()
+    try:
+        for case in (doc.result or {}).get("cases") or []:
+            code = f"TC-{case.get('id')}"
+            seen.add(code)
+            fields = _case_fields(doc, case, codes)
+            row = by_code.get(code)
+            if row is None:
+                made: TestCase = tc.create(
+                    session,
+                    suite,
+                    tc.clean({**fields, "status": status, "code": code}),
+                    user_id=principal.user_id,
+                    source="ai" if doc.by_ai else "manual",
+                    position=position + added,
+                )
+                ids.append(made.id)
+                for source in case_sources.pushed_rows(doc, case, names):
+                    source.case_id = made.id
+                    session.add(source)
+                added += 1
+            elif row.id in by_hand and not body.overwrite:
+                conflicts.append(f"{code} · {row.title}"[:160])
+            elif tc.change(
+                session,
+                row,
+                tc.clean(fields, partial=True, current=row),
+                user_id=principal.user_id,
+                via="import",
+            ):
+                updated += 1
+            else:
+                same += 1
+    except tc.FieldError as exc:
+        raise HTTPException(422, str(exc)) from None
+    missing = [f"{r.code} · {r.title}"[:160] for r in rows if r.code and r.code not in seen]
+    doc.case_ids = ids
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.testcases",
+        f"biz_doc:{doc.id}",
+        business_project_id=bp,
+        suite_id=suite.id,
+        cases=len(ids),
+        sync=True,
+        updated=updated,
+        added=added,
+        conflicts=len(conflicts),
+    )
+    session.commit()
+    return SyncOut(
+        doc=_doc_out(session, settings, principal, doc),
+        updated=updated,
+        added=added,
+        same=same,
+        conflicts=conflicts[:50],
+        missing=missing[:50],
+    )
+
+
 @router.post("/docstudio/docs/{doc_id}/testcases", response_model=DocOut)
 def push_testcases(
     doc_id: int,
@@ -2551,24 +2716,8 @@ def push_testcases(
     names = kb.by_key(kb.current_items(session, bp))
     ids: list[int] = []
     for n, case in enumerate((doc.result or {}).get("cases") or []):
-        category = case.get("category") or "functional"
         values = tc.clean(
-            {
-                "title": case["title"],
-                "template": "steps",
-                "type": CASE_TYPE.get(category, "functional"),
-                "priority": case.get("priority") or "medium",
-                "preconditions": case.get("preconditions") or None,
-                "test_data": case.get("test_data") or None,
-                "steps_list": [
-                    {"content": s.get("action") or "", "expected": s.get("expected") or ""}
-                    for s in case.get("steps") or []
-                ],
-                "tags": [ai.CATEGORIES.get(category, ("Functional",))[0]]
-                + [f"rx:{codes.get(r, r)}"[:40] for r in case.get("refs") or []],
-                "status": status,
-                "code": f"TC-{case.get('id')}",
-            }
+            {**_case_fields(doc, case, codes), "status": status, "code": f"TC-{case.get('id')}"}
         )
         row: TestCase = tc.create(
             session,

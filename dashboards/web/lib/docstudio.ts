@@ -209,6 +209,8 @@ export interface DocBrief {
   status: string;
   /** Written by a model, or the template filled from the knowledge. */
   by_ai: boolean;
+  /** Of a test case set: one text of steps, or a row a step (docs/specs/35 §12.7). */
+  case_form: "text" | "steps" | null;
   scope: string[];
   parent_id: number | null;
   base_version: number | null;
@@ -242,6 +244,8 @@ export interface DocDetail extends DocBrief {
   can_edit: boolean;
   can_approve: boolean;
   /** docs/specs/35 §12.3: to the approver, back from them, sent back by them, a new draft. */
+  /** docs/specs/35 §12.7: the set goes over the cases it made in Testcase before. */
+  can_sync: boolean;
   can_submit: boolean;
   can_withdraw: boolean;
   can_return: boolean;
