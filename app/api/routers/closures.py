@@ -1544,6 +1544,9 @@ def closure_facets(principal: ClosingsPrincipal, session: SessionDep) -> dict[st
             {"id": i, "name": n} for i, n in sorted(projects, key=lambda x: x[1])
         ],
         "todo": session.scalar(todo) or 0,
+        "can_decide": principal.is_admin
+        or bool(_managed_members(principal))
+        or any(whole_projects(principal, k) for k in DECIDE_KEYS),
         # Waiting for their commits to reach the default branch: no one's to decide.
         "awaiting_merge": session.scalar(
             select(func.count()).select_from(

@@ -364,3 +364,33 @@ def test_the_analysis_opens_the_repository_at_the_reviewed_commit(
     detail = item["ai_detail"]
     assert detail["action"] == "drop" and detail["opened_source"] is True
     assert detail["claims"][0]["status"] == "verified"
+
+
+def test_several_analyses_are_asked_for_at_once_and_each_refusal_is_told(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    queue: FakeQueue,
+) -> None:
+    dispute_id = raise_dispute(client, world, as_user)
+    before = len(queue.jobs)
+    r = client.post(
+        "/api/v1/disputes/ai-check",
+        headers=as_user(world.lead),
+        json={"ids": [dispute_id, dispute_id, 999_999]},
+    )
+    assert r.status_code == 202, r.text
+    assert r.json()["started"] == [dispute_id]
+    assert [f["id"] for f in r.json()["failed"]] == [999_999]
+    assert len(queue.jobs) == before + 1
+    # Already queued: told, not queued twice.
+    again = client.post(
+        "/api/v1/disputes/ai-check", headers=as_user(world.lead), json={"ids": [dispute_id]}
+    )
+    assert again.json()["started"] == [] and len(queue.jobs) == before + 1
+    # The developer cannot ask for the analysis of their own dispute.
+    own = client.post(
+        "/api/v1/disputes/ai-check", headers=as_user(world.an), json={"ids": [dispute_id]}
+    )
+    assert own.status_code == 403 or own.json()["started"] == []

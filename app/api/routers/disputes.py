@@ -507,16 +507,15 @@ def _ai_view(session: Session, principal: Principal, dispute: FindingDispute) ->
     }
 
 
-@router.post("/disputes/{dispute_id}/ai-check", response_model=DisputeListItem, status_code=202)
-def ai_check(
+def _start_ai(
+    session: Session,
+    principal: Principal,
     dispute_id: int,
-    principal: AiCheckPrincipal,
-    session: SessionDep,
-    settings: Annotated[Settings, Depends(get_settings)],
-    queue: Annotated[Enqueuer, Depends(get_queue)],
-) -> dict[str, Any]:
-    """Queue an AI second look at a pending dispute (app/review/dispute_check.py): the lead
-    reads it, then decides as before; the AI never decides."""
+    settings: Settings,
+    queue: Enqueuer,
+) -> FindingDispute:
+    """Queue one AI second look under the rules of "Nhờ AI phân tích"; HTTPException on every
+    refusal. Commits."""
     from app.admin_settings import monthly_budget_usd
     from app.workers.knowledge_jobs import month_spend_usd  # lazy: heavy module
 
@@ -548,7 +547,60 @@ def ai_check(
     session.commit()
     if not _enqueue_ai(session, queue, dispute, token, repo.business_project_id):
         raise HTTPException(503, "could not queue the analysis")
+    return dispute
+
+
+@router.post("/disputes/{dispute_id}/ai-check", response_model=DisputeListItem, status_code=202)
+def ai_check(
+    dispute_id: int,
+    principal: AiCheckPrincipal,
+    session: SessionDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+    queue: Annotated[Enqueuer, Depends(get_queue)],
+) -> dict[str, Any]:
+    """Queue an AI second look at a pending dispute (app/review/dispute_check.py): the lead
+    reads it, then decides as before; the AI never decides."""
+    dispute = _start_ai(session, principal, dispute_id, settings, queue)
     return _item(session, principal, dispute)
+
+
+class AiManyIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class AiFailure(BaseModel):
+    id: int
+    error: str
+
+
+class AiManyOut(BaseModel):
+    started: list[int]
+    failed: list[AiFailure]
+
+
+@router.post("/disputes/ai-check", response_model=AiManyOut, status_code=202)
+def ai_check_many(
+    body: AiManyIn,
+    principal: AiCheckPrincipal,
+    session: SessionDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+    queue: Annotated[Enqueuer, Depends(get_queue)],
+) -> dict[str, Any]:
+    """The AI second look for several disputes at once (docs/specs/36 §3, 11.6: the backlog
+    analysed before the check could open the code is run again by whoever decides, when they
+    choose to spend on it). Each under the rules of the single one; one that cannot start is
+    reported with its reason and does not stop the others."""
+    started: list[int] = []
+    failed: list[dict[str, Any]] = []
+    for dispute_id in dict.fromkeys(body.ids):
+        try:
+            _start_ai(session, principal, dispute_id, settings, queue)
+        except HTTPException as exc:
+            session.rollback()  # each started one is committed already
+            failed.append({"id": dispute_id, "error": str(exc.detail)})
+        else:
+            started.append(dispute_id)
+    return {"started": started, "failed": failed}
 
 
 def _mark_queued(dispute: FindingDispute, by: int | None) -> datetime:

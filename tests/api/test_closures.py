@@ -1610,6 +1610,12 @@ class Unmerged(FakeClient):
         super().__init__()
         self.merged = False
 
+    def commit(self, project_id: int, sha: str) -> dict[str, Any]:
+        # GitLab answers a short hash with the commit, under its full id.
+        if not FIX.startswith(sha):
+            raise GitLabError("404")
+        return {**super().commit(project_id, FIX), "id": FIX}
+
     def merge_base(self, project_id: int, refs: list[str]) -> dict[str, Any]:
         older, _newer = refs
         return {"id": older if self.merged else "e" * 40}

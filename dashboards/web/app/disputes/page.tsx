@@ -58,6 +58,9 @@ export default function DisputesPage() {
   });
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  // Several analyses asked for at once (docs/specs/36 §3): the lead's own choice to spend.
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [sending, setSending] = useState(false);
   // The decision being written: the lead may add an answer the developer will read.
   const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; severity: string } | null>(null);
 
@@ -101,6 +104,29 @@ export default function DisputesPage() {
     }
   }
 
+  async function askAiMany(ids: number[]) {
+    if (!ids.length || !window.confirm(`Nhờ AI phân tích ${ids.length} khiếu nại? Mỗi khiếu nại là một lần gọi model (tốn ngân sách LLM).`)) return;
+    setSending(true);
+    try {
+      const out = await api.post<{ started: number[]; failed: { id: number; error: string }[] }>("/disputes/ai-check", { ids: ids.slice(0, 100) });
+      const why = out.failed
+        .slice(0, 5)
+        .map((x) => `#${x.id}: ${x.error}`)
+        .join("; ");
+      setMessage(
+        out.failed.length === 0
+          ? `Đã nhờ AI phân tích ${out.started.length} khiếu nại; kết quả hiện dần sau ít phút.`
+          : `Đã gửi ${out.started.length} khiếu nại, ${out.failed.length} không chạy được (${why}).`,
+      );
+      setPicked(new Set());
+      await mutate();
+    } catch (e) {
+      setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function askAi(dispute: Dispute) {
     setBusy(dispute.id);
     try {
@@ -116,6 +142,8 @@ export default function DisputesPage() {
 
   // "Cần duyệt" lists others' disputes; your own are under "Của tôi".
   const rows = (data ?? []).filter((d) => mine || d.raised_by !== me?.id);
+  const pickable = status === "pending" ? rows.filter((d) => d.can_ai_check) : [];
+  const chosen = pickable.filter((d) => picked.has(d.id));
   const counts = data && status === "all" ? tally(rows) : null;
   const title = mine ? "Khiếu nại của tôi" : isLead ? "Duyệt khiếu nại" : "Khiếu nại trong dự án";
 
@@ -176,10 +204,31 @@ export default function DisputesPage() {
         </Card>
       ) : (
         <Card flush>
+          {chosen.length > 0 && (
+            <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px" }} role="status">
+              <span>
+                Đã chọn <strong>{chosen.length}</strong> / {pickable.length}
+              </span>
+              <button className="primary sm" disabled={sending} onClick={() => askAiMany(chosen.map((d) => d.id))}>
+                {sending ? "Đang gửi…" : `Nhờ AI phân tích ${chosen.length} khiếu nại`}
+              </button>
+              <span className="muted small">AI mở mã nguồn của repo để kiểm từng luận điểm; mỗi khiếu nại một lần gọi model.</span>
+            </div>
+          )}
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
+                  {pickable.length > 0 && (
+                    <th style={{ width: 28 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Chọn tất cả khiếu nại có thể nhờ AI phân tích"
+                        checked={chosen.length === pickable.length}
+                        onChange={() => setPicked(chosen.length === pickable.length ? new Set() : new Set(pickable.map((d) => d.id)))}
+                      />
+                    </th>
+                  )}
                   <th>Gửi lúc</th>
                   <th>Finding</th>
                   {!mine && <th>Người khiếu nại</th>}
@@ -192,6 +241,25 @@ export default function DisputesPage() {
                   const canDecide = !!d.can_decide;
                   return (
                     <tr key={d.id}>
+                      {pickable.length > 0 && (
+                        <td>
+                          {d.can_ai_check && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Chọn khiếu nại của finding ${d.finding_title ?? d.finding_id}`}
+                              checked={picked.has(d.id)}
+                              onChange={() =>
+                                setPicked((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(d.id)) next.delete(d.id);
+                                  else next.add(d.id);
+                                  return next;
+                                })
+                              }
+                            />
+                          )}
+                        </td>
+                      )}
                       <td className="muted small">{d.created_at ? dateTime(d.created_at) : "—"}</td>
                       <td style={{ whiteSpace: "normal", minWidth: 220 }}>
                         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

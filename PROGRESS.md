@@ -404,4 +404,5 @@
 - 2026-12-24 11.2 Phân tích khiếu nại và kiểm đóng mở được mã nguồn (36 §3, `app/review/open_source.py`): bản sao chỉ-đọc của repo + Read / Grep / Glob, kèm repo cùng dự án được nhắc tên (D2); file cấu hình trong bản sao đã che giá trị, file nhạy cảm không có. Lỗi ở bước này thì chạy như cũ.
   Còn lại: chưa chạy trên dữ liệu thật (tốn tiền LLM, người dùng tự bấm — 11.6).
 - 2026-12-24 11.3 Phân tích khiếu nại có cấu trúc (36 §3, migration `b4d6f8a0c2e3`): cơ chế, mức đề xuất, hướng xử lý, bảng từng luận điểm (đã kiểm đúng / sai / lead cần xác minh kèm cách kiểm). Bằng chứng AI tự tìm trong repo chỉ tính khi AI đã mở file đó trong lượt chạy.
+- 2026-12-24 11.6 Chạy lại hàng tồn (36 §3): trang Duyệt khiếu nại có ô chọn + "Nhờ AI phân tích N khiếu nại" (`POST /disputes/ai-check`); Đóng finding dùng nút chạy nhiều có sẵn. Hệ thống không tự chạy lại hàng tồn (D6).
 

@@ -114,7 +114,14 @@
     duyệt bấm **Kiểm trên nhánh mặc định**; bước kiểm đọc code hiện tại của nhánh mặc định và không
     hỏi vị trí commit nữa. Hạn 30 ngày tính từ lúc gửi yêu cầu.
   - MCP: `close_state` là `pending`, nhãn "Chờ hợp nhất", lời nhắn nói rõ chờ commit vào nhánh mặc định.
-- 11.6 Chạy lại hàng tồn: nút chạy lại các mục đã chọn, người dùng tự bấm (D6).
+- 11.6 Chạy lại hàng tồn (D6: người dùng tự bấm, hệ thống không tự chạy lại):
+  - Đóng finding: ô chọn ở "Chờ duyệt" + *Chạy AI review N* (`POST /close-requests/run`, có từ
+    trước); lọc theo lý do (11.5a) để chọn đúng nhóm "không đạt"; yêu cầu *chờ hợp nhất* chạy
+    theo kiểu kiểm trên nhánh mặc định.
+  - Duyệt khiếu nại: ô chọn ở "Cần duyệt" + *Nhờ AI phân tích N khiếu nại*
+    (`POST /disputes/ai-check`, tối đa 100 mỗi lần). Mỗi mục theo đúng luật của nút đơn (quyền,
+    ngân sách tháng, repo cho dùng LLM ngoài); mục không chạy được báo kèm lý do, không chặn
+    mục khác.
 
 ## 4. Đợt 2 – giảm finding sai mức, dọn bảng (task 11.7–11.11)
 
