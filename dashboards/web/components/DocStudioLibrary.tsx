@@ -13,12 +13,12 @@ import { useApi } from "@/lib/api";
 import { DOC_KIND, type DocBrief, type DocDetail, type DocKind, type Kb, type KbItem, type StudioProject, generateRight, studioHolds, treeOrder } from "@/lib/docstudio";
 import { dateTime } from "@/lib/format";
 
-const KINDS: DocKind[] = ["brd", "srs", "testcases", "automation"];
-const SHORT: Record<DocKind, string> = { brd: "BRD", srs: "SRS", testcases: "TC", automation: "Auto" };
-const ICON: Record<DocKind, IconName> = { brd: "file", srs: "code", testcases: "check", automation: "terminal" };
-const EXPORTS: Record<DocKind, string[]> = { brd: ["docx", "md"], srs: ["docx", "md"], testcases: ["xlsx", "csv"], automation: [] };
+const KINDS: DocKind[] = ["brd", "srs", "testcases", "acceptance", "automation"];
+const SHORT: Record<DocKind, string> = { brd: "BRD", srs: "SRS", testcases: "TC", automation: "Auto", acceptance: "BB" };
+const ICON: Record<DocKind, IconName> = { brd: "file", srs: "code", testcases: "check", automation: "terminal", acceptance: "file" };
+const EXPORTS: Record<DocKind, string[]> = { brd: ["docx", "md"], srs: ["docx", "md"], testcases: ["xlsx", "csv"], automation: [], acceptance: ["docx", "md"] };
 /** What "＋" offers: a script is made from a test case set, not from a function. */
-const ADDABLE: DocKind[] = ["brd", "srs", "testcases"];
+const ADDABLE: DocKind[] = ["brd", "srs", "testcases", "acceptance"];
 
 const top = (key: string) => key.split("/")[0];
 const parentKey = (key: string) => (key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : null);

@@ -391,3 +391,19 @@ Khác mockup: mockup để AI đề xuất cách chia; ở đây cách chia đ�
   - Ca mới trong bộ: thêm vào cùng bộ Testcase. Ca không còn trong bộ: giữ trong Testcase, nêu trong `missing`.
   - Trả `{doc, updated, added, same, conflicts, missing}`. Trạng thái duyệt của ca đang có không đổi.
 
+### 12.8 Biên bản nghiệm thu (12.7)
+
+Loại tài liệu `acceptance` (migration mở rộng CHECK của `biz_docs.kind`), tạo ở *Sinh tài liệu* như BRD / SRS, cần
+`docstudio.generate`. **Không gọi model** dù `ai` là gì: bản nháp được viết ngay từ dữ liệu hệ thống đang có.
+
+1. *Thông tin chung*: dự án, ngày lập, phiên bản kho, *Căn cứ* = các BRD / SRS / bộ test case **đã duyệt** có phạm vi giao
+   với phạm vi chọn (tối đa 20).
+2. *Phạm vi nghiệm thu*: các chức năng trong phạm vi, module và số quy tắc.
+3. *Kết quả kiểm thử*: mỗi chức năng một dòng Số ca / Pass / Fail / Khác / Chưa chạy, lấy từ **lần chạy gần nhất**
+   (`test_run_tests`) của các ca mà bộ test case đã duyệt đã đưa sang Testcase; ca tính cho chức năng của quy tắc nó bám.
+   Chức năng chưa có ca trong Testcase để trống và được nêu trong cảnh báo.
+4. *Tồn tại và ghi chú*, 5. *Kết luận*, 6. *Ký xác nhận*: để người điền.
+
+Sửa, gửi duyệt, duyệt, tạo bản nháp mới, xuất docx / md như BRD / SRS. Không là cột trong ma trận truy vết. Số liệu là
+ảnh chụp lúc tạo: muốn số mới thì *Sinh lại*.
+

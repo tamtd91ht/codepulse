@@ -35,7 +35,7 @@ IMPORT_STATUSES = (
     "failed",
     "discarded",
 )
-DOC_KINDS = ("brd", "srs", "testcases", "automation")
+DOC_KINDS = ("brd", "srs", "testcases", "automation", "acceptance")  # §12.8
 DOC_STATUSES = (
     "queued",
     "writing",
@@ -211,7 +211,7 @@ class BizDoc(TimestampMixin, Base):
 
     __tablename__ = "biz_docs"
     __table_args__ = (
-        CheckConstraint("kind IN ('brd','srs','testcases','automation')", name="kind"),
+        CheckConstraint("kind IN ('brd','srs','testcases','automation','acceptance')", name="kind"),
         CheckConstraint(
             "status IN ('queued','writing','running','draft','review','returned','approved',"
             "'failed','discarded')",

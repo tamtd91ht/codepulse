@@ -511,6 +511,20 @@ def test_brd_testcases_testcase_module_and_trace(
     over = client.post(sync, json={"overwrite": True}, headers=admin).json()
     assert over["updated"] == 1 and over["conflicts"] == []
 
+    # §12.8: the acceptance report rests on the approved documents and the cases in Testcase.
+    report = client.post(
+        f"{API}/{bp}/docs", json={"kind": "acceptance", "scope": ["tai-khoan"]}, headers=an
+    )
+    assert report.status_code == 201, report.text
+    told = report.json()
+    assert told["status"] == "draft" and told["by_ai"] is False
+    assert told["title"] == "Biên bản nghiệm thu - Tài khoản"
+    assert f"BRD #{brd_id}" in told["body"] and f"Test case #{tc_id}" in told["body"]
+    assert "| Đăng nhập | 1 | 0 | 0 | 0 | 1 |" in told["body"]  # one case, never run
+    docx = client.get(f"{API}/docs/{told['id']}/export?format=docx", headers=an)
+    assert docx.status_code == 200
+    assert client.delete(f"{API}/docs/{told['id']}", headers=admin).status_code == 204
+
     # The rule changes: the BRD and the test cases need writing again.
     approve_all(
         client, an, admin, imported(client, db_session, an, bp, items_answer("Khoá sau 3 lần"))

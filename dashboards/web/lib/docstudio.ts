@@ -3,7 +3,7 @@
 export type ItemKind = "module" | "function" | "rule";
 export type Label = "new" | "changed" | "duplicate" | "conflict";
 export type Resolution = "keep_old" | "take_new" | "edited";
-export type DocKind = "brd" | "srs" | "testcases" | "automation";
+export type DocKind = "brd" | "srs" | "testcases" | "automation" | "acceptance";
 
 export interface KbItem {
   key: string;
@@ -60,7 +60,7 @@ export function studioHolds(p: StudioProject, key: string): boolean {
 }
 
 /** The right that writes a document of this kind. */
-export const generateRight = (kind: DocKind): string => (kind === "brd" || kind === "srs" ? "docstudio.generate" : "docstudio.generate_tests");
+export const generateRight = (kind: DocKind): string => (kind === "brd" || kind === "srs" || kind === "acceptance" ? "docstudio.generate" : "docstudio.generate_tests");
 
 /** What deleting an item takes with it: everything under it. */
 export const itemsUnder = (items: KbItem[], key: string): number => items.filter((i) => i.key.startsWith(`${key}/`)).length;
@@ -322,6 +322,8 @@ export const DOC_KIND: Record<DocKind, string> = {
   srs: "SRS",
   testcases: "Test case",
   automation: "Script automation",
+  // docs/specs/35 §12.8
+  acceptance: "Biên bản nghiệm thu",
 };
 
 export const IMPORT_STATUS: Record<string, { text: string; tone?: "good" | "info" | "warn" | "bad" }> = {

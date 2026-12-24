@@ -38,6 +38,7 @@ from app.config import Settings, get_settings
 from app.crypto import SecretBox
 from app.docs import synthesis
 from app.docstudio import (
+    acceptance,
     ai,
     automation,
     exports,
@@ -68,6 +69,7 @@ from app.models import (
     Project,
     TestCase,
     TestCaseRevision,
+    TestRunTest,
     TestSuite,
     User,
 )
@@ -145,6 +147,9 @@ class CompareOut(BaseModel):
 
 
 EDITABLE = ("draft", "returned", "approved")  # not while the approver reads it (§12.3)
+
+
+TEXT_KINDS = ("brd", "srs", "acceptance")  # a markdown text: edited whole, exported as docx / md
 
 
 class RollbackIn(BaseModel):
@@ -263,7 +268,7 @@ class ApproveDocIn(BaseModel):
 
 
 class DocIn(BaseModel):
-    kind: Literal["brd", "srs", "testcases", "automation"]
+    kind: Literal["brd", "srs", "testcases", "automation", "acceptance"]
     scope: list[str] = Field(default_factory=list, max_length=200)
     parent_id: int | None = None
     instruction: str | None = Field(default=None, max_length=ai.INSTRUCTION_MAX)
@@ -1937,10 +1942,123 @@ def _start_automation(
         raise HTTPException(503, "the job queue is not reachable") from None
 
 
+def _acceptance_doc(
+    session: Session, principal: Principal, bp_id: int, title: str, scope: list[str]
+) -> BizDoc:
+    """§12.8: the report as a draft: the functions in scope, the approved documents it rests
+    on, and how the cases those test case sets made in Testcase last ran."""
+    head = kb.current(session, bp_id)
+    items = list(head.items or []) if head else []
+    scoped = kb.descendants(items, scope) if scope else kb.ordered(items)
+    if not scoped:
+        raise HTTPException(422, "phạm vi đã chọn không còn trong kho")
+    keys = kb.by_key(items)
+    wanted = {f["key"] for f in acceptance.functions_of(scoped)}
+
+    def covers(doc: BizDoc) -> bool:
+        mine = list(doc.scope or [])
+        return (
+            not scope
+            or not mine
+            or any(
+                a == b or a.startswith(f"{b}/") or b.startswith(f"{a}/")
+                for a in scope
+                for b in mine
+            )
+        )
+
+    approved = [
+        d
+        for d in session.scalars(
+            select(BizDoc)
+            .where(
+                BizDoc.business_project_id == bp_id,
+                BizDoc.status == "approved",
+                BizDoc.kind.in_(("brd", "srs", "testcases")),
+            )
+            .order_by(BizDoc.id.desc())
+            .limit(LIST_LIMIT)
+        )
+        if covers(d)
+    ]
+    labels = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}
+    basis = acceptance.Basis([(labels[d.kind], d.id, d.title) for d in approved[:20]])
+    tallies: dict[str, acceptance.Tally] = {}
+    counted: set[tuple[str, int]] = set()
+    for doc in approved:
+        if doc.kind != "testcases" or not doc.case_ids:
+            continue
+        by_code = {
+            code: case_id
+            for case_id, code in session.execute(
+                select(TestCase.id, TestCase.code).where(TestCase.id.in_(doc.case_ids))
+            )
+        }
+        last: dict[int, str] = {}
+        for case_id, status in session.execute(
+            select(TestRunTest.case_id, TestRunTest.status)
+            .where(TestRunTest.case_id.in_(list(by_code.values())))
+            .order_by(func.coalesce(TestRunTest.tested_at, TestRunTest.created_at).desc())
+        ):
+            if case_id is not None:
+                last.setdefault(case_id, status)  # newest first: the first seen is the last
+        for case in (doc.result or {}).get("cases") or []:
+            case_id = by_code.get(f"TC-{case.get('id')}")
+            if case_id is None:
+                continue
+            for ref in case.get("refs") or []:
+                item = keys.get(ref)
+                at = (item.get("parent") if item and item["kind"] == "rule" else ref) or ""
+                if at in wanted and (at, case_id) not in counted:
+                    counted.add((at, case_id))
+                    tallies.setdefault(at, acceptance.Tally()).add(last.get(case_id))
+    project = session.get(BusinessProject, bp_id)
+    now = datetime.now(UTC)
+    text, warnings = acceptance.body(
+        project=project.name if project else "",
+        title=title,
+        items=scoped,
+        version=head.number if head else None,
+        basis=basis,
+        tallies=tallies,
+        today=now.strftime("%d/%m/%Y"),
+    )
+    doc = BizDoc(
+        business_project_id=bp_id,
+        kind="acceptance",
+        title=title,
+        status="draft",
+        by_ai=False,
+        scope=scope,
+        body=text,
+        warnings=warnings,
+        refs=trace.refs_of(scoped),
+        base_version=head.number if head else None,
+        requested_by=principal.user_id,
+        requested_at=now,
+        started_at=now,
+        finished_at=now,
+    )
+    session.add(doc)
+    session.flush()
+    audit(
+        session,
+        principal.user_id,
+        ds.PLAIN_ACTION,
+        f"biz_doc:{doc.id}",
+        business_project_id=bp_id,
+        kind="acceptance",
+    )
+    session.commit()
+    return doc
+
+
 def _generate_right(kind: str) -> str:
     """docs/specs/21 §18: writing a BRD / SRS is docstudio.generate; test cases and automation
     scripts docstudio.generate_tests."""
-    return "docstudio.generate" if kind in ("brd", "srs") else "docstudio.generate_tests"
+    return (
+        "docstudio.generate" if kind in ("brd", "srs", "acceptance") else "docstudio.generate_tests"
+    )
 
 
 def _plain_doc(
@@ -2058,6 +2176,13 @@ def create_doc(
         raise HTTPException(422, "kho nghiệp vụ trống: import và duyệt nghiệp vụ trước")
     if body.scope and not scope:
         raise HTTPException(422, "phạm vi đã chọn không có trong kho")
+    if body.kind == "acceptance":
+        # §12.8: written from what the system holds, whatever `ai` says.
+        ds.check_plain(session, principal.user_id)
+        names = [keys[k]["title"] for k in scope[:3]]
+        title = body.title or "Biên bản nghiệm thu - " + (", ".join(names) or "toàn bộ kho")
+        doc = _acceptance_doc(session, principal, bp_id, title[:200], scope)
+        return _doc_out(session, settings, principal, doc)
     parent_kinds = {"srs": ("brd",), "testcases": ("brd", "srs"), "brd": ()}[body.kind]
     parent = _check_parent(session, bp_id, body.parent_id, parent_kinds) if parent_kinds else None
     if parent is not None and not scope:
@@ -2139,8 +2264,8 @@ def edit_doc(
     if "title" in given and body.title:
         doc.title = " ".join(body.title.split())[:200]
     if "body" in given:
-        if doc.kind not in ("brd", "srs") or not body.body:
-            raise HTTPException(422, "cần nội dung văn bản (chỉ BRD / SRS)")
+        if doc.kind not in TEXT_KINDS or not body.body:
+            raise HTTPException(422, "cần nội dung văn bản (BRD / SRS / biên bản nghiệm thu)")
         doc.body = body.body
     if "cases" in given and body.cases is not None:
         if doc.kind != "testcases":
@@ -2483,7 +2608,7 @@ def export_doc(
     if doc.status not in DOC_WRITTEN:
         raise HTTPException(409, "tài liệu chưa có nội dung")
     name = kb.slug(doc.title) or f"tai-lieu-{doc.id}"
-    if doc.kind in ("brd", "srs"):
+    if doc.kind in TEXT_KINDS:
         if format == "md":
             data, mime = (doc.body or "").encode(), "text/markdown; charset=utf-8"
         elif format == "docx":
@@ -2882,7 +3007,11 @@ def trace_matrix(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -
     docs = list(
         session.scalars(
             select(BizDoc)
-            .where(BizDoc.business_project_id == bp_id, BizDoc.status.in_(DOC_WRITTEN))
+            .where(
+                BizDoc.business_project_id == bp_id,
+                BizDoc.status.in_(DOC_WRITTEN),
+                BizDoc.kind.in_(trace.COLUMNS),  # a report is about the others, not a column
+            )
             .order_by(BizDoc.id.desc())
             .limit(500)
         )

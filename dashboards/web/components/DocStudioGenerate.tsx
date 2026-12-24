@@ -32,9 +32,10 @@ const FORMATS: { kind: DocKind; label: string; icon: IconName; hint: string }[] 
   { kind: "brd", label: "BRD", icon: "file", hint: "Tài liệu yêu cầu nghiệp vụ theo Mẫu BRD dự án · .docx" },
   { kind: "srs", label: "SRS", icon: "code", hint: "Đặc tả yêu cầu phần mềm theo Mẫu SRS · .docx" },
   { kind: "testcases", label: "Test case manual", icon: "check", hint: "Mỗi ca bám một quy tắc Rx / AC · CSV, Excel" },
+  { kind: "acceptance", label: "Biên bản nghiệm thu", icon: "file", hint: "Phạm vi, kết quả test run gần nhất và kết luận nghiệm thu · .docx; không dùng AI" },
   { kind: "automation", label: "Script automation", icon: "terminal", hint: "Từ một bộ test case đã duyệt, chạy command .claude trên repo automation" },
 ];
-const SHORT: Record<Format, string> = { brd: "BRD", srs: "SRS", testcases: "TC" };
+const SHORT: Record<Format, string> = { brd: "BRD", srs: "SRS", testcases: "TC", acceptance: "BB" };
 /** Documents asked for at once: each is a request. With AI each is a run that takes minutes,
  * and the API lets a person have three of them going (jobs.ACTIVE_PER_USER). */
 const MAX_AT_ONCE = 20;
@@ -320,7 +321,9 @@ export function GenerateDocs({
         for (const kind of kinds) {
           // An SRS is written from a BRD; test cases may read either.
           const fits = contextDoc && (kind === "testcases" || (kind === "srs" && contextDoc.kind === "brd"));
-          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: useAi ? instruction.trim() || null : null, ai: useAi, ...(kind === "testcases" ? { case_form: caseForm } : {}) });
+          // The acceptance report is always written from what the system holds (§12.8).
+          const ai = useAi && kind !== "acceptance";
+          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: ai ? instruction.trim() || null : null, ai, ...(kind === "testcases" ? { case_form: caseForm } : {}) });
         }
       }
     }

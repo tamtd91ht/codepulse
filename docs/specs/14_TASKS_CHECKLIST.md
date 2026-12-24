@@ -176,7 +176,7 @@
 - [x] 12.4 Tab *Import*: thanh dự án, tìm và gập cây, nhóm nguồn kế thừa, thẻ loại nguồn, chọn nơi gắn trong form, *Đưa tất cả nguồn mới vào kho*, cột Phạm vi
 - [x] 12.5 Tài liệu: gửi duyệt / trả lại / rút lại, tạo bản nháp mới từ bản đã duyệt (migration)
 - [x] 12.6 Chia nhỏ nguồn theo chức năng; gói import theo module, duyệt / trả lại từng gói
-- [ ] 12.7 Test case: dạng Text / Steps, xuất theo mẫu, đồng bộ lại sang Testcase; Biên bản nghiệm thu
+- [x] 12.7 Test case: dạng Text / Steps, xuất theo mẫu, đồng bộ lại sang Testcase; Biên bản nghiệm thu
 
 **Demo:** thêm một nguồn văn bản, Đưa vào kho không tick AI → một mục chờ duyệt, không có lượt gọi model; tạo khung BRD
 từ kho; tick AI ở từng bước thì chạy như trước.

@@ -1509,7 +1509,7 @@ function DocDrawer({
       return out;
     });
 
-  const exportsFor: Record<DocKind, string[]> = { brd: ["docx", "md"], srs: ["docx", "md"], testcases: ["xlsx", "csv"], automation: [] };
+  const exportsFor: Record<DocKind, string[]> = { brd: ["docx", "md"], srs: ["docx", "md"], testcases: ["xlsx", "csv"], automation: [], acceptance: ["docx", "md"] };
   return (
     <Drawer
       title={d ? `${DOC_KIND[d.kind]}: ${d.title}` : `Tài liệu #${id}`}
@@ -1704,7 +1704,7 @@ function DocDrawer({
             </Alert>
           )}
 
-          {(d.kind === "brd" || d.kind === "srs") && d.body !== null && (
+          {(d.kind === "brd" || d.kind === "srs" || d.kind === "acceptance") && d.body !== null && (
             editing !== null ? (
               <div className="stack">
                 <textarea rows={24} value={editing} onChange={(e) => setEditing(e.target.value)} aria-label="Nội dung tài liệu (Markdown)" className="mono" />
