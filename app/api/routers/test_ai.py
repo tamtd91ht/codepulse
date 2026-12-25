@@ -508,6 +508,7 @@ def studio_sources(
         .where(
             BizDoc.business_project_id == bp.id,
             BizDoc.kind.in_(origin.STUDIO_KINDS),
+            BizDoc.replaced_by.is_(None),
             BizDoc.status.in_(origin.STUDIO_STATUSES),
         )
         .order_by(BizDoc.id.desc())
@@ -577,6 +578,7 @@ def _check_studio(
                     BizDoc.id.in_(picks),
                     BizDoc.business_project_id == bp_id,
                     BizDoc.kind.in_(origin.STUDIO_KINDS),
+                    BizDoc.replaced_by.is_(None),
                     BizDoc.status.in_(origin.STUDIO_STATUSES),
                 )
             )

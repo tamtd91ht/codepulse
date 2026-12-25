@@ -297,8 +297,23 @@ sửa và xoá được.
   lên một nhánh mới `docstudio/…` và có Merge / Pull Request về nhánh đích. Nhánh đích không bao giờ bị ghi
   thẳng.
 
-Mọi tài liệu sinh ra là **Nháp**. Người duyệt bấm **Duyệt**. Sửa một tài liệu đã duyệt thì nó về nháp và
-cần duyệt lại. **Sinh lại** tạo một bản mới từ kho hiện hành; bản cũ vẫn giữ để so.
+Mọi tài liệu sinh ra là **Nháp**. Soạn xong bấm **Gửi duyệt** và chọn người duyệt; người đó nhận thông báo, quá 2 ngày
+làm việc thì được nhắc lại. Người tạo, sửa hoặc gửi tài liệu không tự duyệt được, trừ khi dự án cho phép (tab *Cấu hình*
+› *Duyệt tài liệu*). Khung **Cần xử lý trước khi duyệt** nêu việc còn thiếu: cần sinh lại, chỗ "cần bổ sung", ca thiếu
+bước hoặc kết quả, quy tắc chưa có ca, nhận xét chưa xử lý. Người duyệt vẫn duyệt được nếu ghi lý do; lý do vào nhật ký.
+
+Tài liệu có nhãn *Cần sinh lại* mà nội dung vẫn đúng, hoặc bạn đã sửa cho đúng, thì bấm **Đã đối chiếu với kho** để gỡ nhãn.
+
+Muốn sửa tài liệu đã duyệt thì bấm **Mở bản sửa đổi**. Bản đã duyệt vẫn được dùng cho tới khi bản sửa đổi được duyệt.
+**Sinh lại** tạo một bản mới từ kho hiện hành; bản cũ vẫn giữ để so.
+
+**Soạn test case**: mở bộ test case, bấm vào một ca để sửa ngay tại chỗ: tiêu đề, loại, ưu tiên, dữ liệu, từng bước và
+quy tắc được kiểm. Nội dung tự lưu sau khi ngừng gõ. Có thêm ca, nhân bản, kéo đổi thứ tự, tick nhiều ca để đổi loại /
+ưu tiên hoặc bỏ; **Hoàn tác** (Ctrl+Z) lấy lại thao tác vừa làm. Lọc được ca thiếu bước, còn câu hỏi mở, cần xử lý hoặc
+đã sửa tay. Phím tắt xem ở nút **?** trên thanh đầu trang.
+
+**Rà soát từng ca**: người duyệt chọn *Đạt*, *Cần sửa* hoặc *Nên bỏ* và ghi nhận xét cho cả ca hoặc một bước. Người soạn
+lọc *Cần xử lý*, sửa ca rồi bấm **Đánh dấu đã xử lý**.
 
 **4. Truy vết** (tab *Truy vết*): mỗi mục nghiệp vụ có những BRD, SRS, test case, script nào dựa vào. Khi một
 mục đổi hoặc bị bỏ khỏi kho, mọi tài liệu dựa vào nó hiện **Cần sinh lại**. Tick *Chỉ quy tắc chưa có test

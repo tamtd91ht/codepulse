@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
-from app.api.routers.docstudio import _names
+from app.api.routers.docstudio import SettingsDep, _names
 from app.api.security import CurrentPrincipal, Principal
-from app.docstudio import changes, kb, library, moves
+from app.docstudio import approval, changes, kb, library, moves
 from app.docstudio import service as ds
 from app.models import BizChangeset
 from app.notifications.inbox import notify
@@ -303,7 +303,11 @@ def undo_step(
 
 @router.post("/docstudio/changesets/{changeset_id}/submit", response_model=ChangesetOut)
 def submit_changeset(
-    changeset_id: int, body: RevIn, principal: CurrentPrincipal, session: SessionDep
+    changeset_id: int,
+    body: RevIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
 ) -> ChangesetOut:
     row = _own(session, principal, changeset_id, body.rev)
     ds.project_for(session, principal, row.business_project_id, use=True)
@@ -313,6 +317,17 @@ def submit_changeset(
     row.status, row.submitted_at = "review", datetime.now(UTC)
     row.note = kb.clean_text(body.note, 1000) or None
     _log(session, principal, "submit", row, summary=changes.summary(row.steps))
+    bp_id = row.business_project_id
+    notify(
+        session,
+        approval.asked(session, settings, bp_id, "docstudio.approve"),
+        kind="docstudio.changeset",
+        title=f"Bản thay đổi kho nghiệp vụ chờ duyệt: {changes.summary(row.steps)}",
+        body=row.note,
+        link=f"/docstudio?project={bp_id}&tab=kb&view=items&changeset={row.id}",
+        actor_id=principal.user_id,
+        ref=f"biz_changeset:{row.id}",
+    )
     session.commit()
     return _out(session, principal, row)
 

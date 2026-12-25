@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.config import Settings
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, Shot, WebFetch, fetch_all
-from app.docstudio import ai, kb, library, originals, templates, trace
+from app.docstudio import ai, gate, kb, library, originals, templates, trace
 from app.models import BizDoc, BizImport, BizImportImage, BusinessProject
 from app.review.providers.base import LLMProvider, ReviewPrompt
 
@@ -344,7 +344,10 @@ def run_doc(
             values.update(title=written.title, body=written.body, refs=scope_refs)
         else:
             cases, warnings = ai.read_cases(answer.output, set(scope_refs))
-            values.update(result={"cases": cases}, refs=trace.case_refs(cases, scope_refs))
+            values.update(
+                result={"cases": cases, "origin": gate.origin(cases)},
+                refs=trace.case_refs(cases, scope_refs),
+            )
     except (ValueError, TypeError) as exc:
         return fail(f"AI trả về kết quả không dùng được ({exc}); thử lại.", **values)
     # Items may have changed place while the model wrote (38 §4); none does until this commits.

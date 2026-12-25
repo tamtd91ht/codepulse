@@ -70,12 +70,13 @@ def items_answer(body: str = "Sai 5 lần thì khoá 15 phút") -> dict[str, Any
     }
 
 
-def approve_doc(client: TestClient, who: dict[str, str], doc_id: int) -> Any:
-    """Approve what was read: the document's current content hash."""
+def approve_doc(client: TestClient, by: dict[str, str], who: dict[str, str], doc_id: int) -> Any:
+    """`by` sends it, `who` approves what was read: the document's current content hash, with a
+    reason for what is still open (docs/specs/38 §5)."""
+    client.post(f"{API}/docs/{doc_id}/submit", headers=by)
     seen = client.get(f"{API}/docs/{doc_id}", headers=who).json()
-    return client.post(
-        f"{API}/docs/{doc_id}/approve", json={"content_hash": seen["content_hash"]}, headers=who
-    )
+    said = {"content_hash": seen["content_hash"], "reason": "Chấp nhận phần còn thiếu"}
+    return client.post(f"{API}/docs/{doc_id}/approve", json=said, headers=who)
 
 
 def run_import(db: Session, import_id: int, answer: dict[str, Any]) -> str:
@@ -440,7 +441,7 @@ def test_brd_testcases_testcase_module_and_trace(
     assert client.post(f"{doc}/withdraw", headers=an).status_code == 409
     assert client.post(f"{doc}/clone", headers=an).status_code == 409  # only of an approved one
     assert client.post(f"{doc}/submit", headers=an).status_code == 200
-    assert approve_doc(client, admin, frame["id"]).status_code == 200
+    assert approve_doc(client, an, admin, frame["id"]).status_code == 200
     copy = client.post(f"{doc}/clone", headers=an)
     assert copy.status_code == 201, copy.text
     assert copy.json()["status"] == "draft" and copy.json()["title"] == "BRD Tài khoản (bản sửa)"
@@ -466,7 +467,8 @@ def test_brd_testcases_testcase_module_and_trace(
     assert brd["status"] == "draft" and brd["title"] == "BRD Đăng nhập"
     assert any("Thiếu mục của mẫu" in w for w in brd["warnings"])
     assert "tai-khoan/dang-nhap/r-r1" in brd["refs"]
-    assert approve_doc(client, an, brd_id).status_code == 403
+    assert approve_doc(client, an, an, brd_id).status_code == 403
+    assert client.post(f"{API}/docs/{brd_id}/withdraw", headers=an).status_code == 200
     # Edited after the approver read it: refused, the approver must look again.
     seen = client.get(f"{API}/docs/{brd_id}", headers=admin).json()["content_hash"]
     edited = client.patch(f"{API}/docs/{brd_id}", json={"body": body + "\nThêm."}, headers=an)
@@ -487,15 +489,14 @@ def test_brd_testcases_testcase_module_and_trace(
     assert (again.json()["title"], again.json()["status"]) == ("BRD sửa", "draft")
     # Approved while it was being edited: the save says so instead of undoing it.
     now = again.json()
-    assert approve_doc(client, admin, brd_id).status_code == 200
+    assert approve_doc(client, an, admin, brd_id).status_code == 200
     patch = {"body": "# Đè", "base_hash": now["content_hash"], "base_status": "draft"}
     assert client.patch(f"{API}/docs/{brd_id}", json=patch, headers=an).status_code == 409
+    # docs/specs/38 §5: an approved document is changed through a revision only.
     seen_ok = patch | {"body": now["body"], "base_status": "approved"}
-    redone = client.patch(f"{API}/docs/{brd_id}", json=seen_ok, headers=an)
-    assert redone.status_code == 200 and redone.json()["status"] == "draft"
+    assert client.patch(f"{API}/docs/{brd_id}", json=seen_ok, headers=an).status_code == 409
     late = client.post(f"{API}/docs/{brd_id}/approve", json={"content_hash": seen}, headers=admin)
     assert late.status_code == 409
-    assert approve_doc(client, admin, brd_id).status_code == 200
     docx = client.get(f"{API}/docs/{brd_id}/export?format=docx", headers=an)
     assert docx.status_code == 200
     assert "word/document.xml" in zipfile.ZipFile(io.BytesIO(docx.content)).namelist()
@@ -516,7 +517,7 @@ def test_brd_testcases_testcase_module_and_trace(
         ]
     }
     assert run_doc(db_session, tc_id, cases) == "draft"
-    assert approve_doc(client, admin, tc_id).status_code == 200
+    assert approve_doc(client, an, admin, tc_id).status_code == 200
     csv = client.get(f"{API}/docs/{tc_id}/export?format=csv", headers=an)
     assert csv.status_code == 200 and "R1" in csv.content.decode("utf-8-sig")
 
@@ -531,11 +532,22 @@ def test_brd_testcases_testcase_module_and_trace(
     # §12.7: the set changes, is approved again and goes over the case it made.
     doc_cases = client.get(f"{API}/docs/{tc_id}", headers=an).json()["result"]["cases"]
     doc_cases[0]["title"] = "Khoá sau 5 lần sai liên tiếp"
+    old_id = tc_id
+    revision = client.post(f"{API}/docs/{old_id}/clone", headers=an).json()
+    tc_id = revision["id"]
+    assert revision["revision_of"] == old_id
+    # One revision at a time: asked again, the one open is given.
+    assert client.post(f"{API}/docs/{old_id}/clone", headers=an).json()["id"] == tc_id
     changed = client.patch(f"{API}/docs/{tc_id}", json={"cases": doc_cases}, headers=an)
     assert changed.status_code == 200, changed.text
     sync = f"{API}/docs/{tc_id}/testcases/sync"
     assert client.post(sync, json={}, headers=admin).status_code == 409  # a draft again
-    assert approve_doc(client, admin, tc_id).status_code == 200
+    assert approve_doc(client, an, admin, tc_id).status_code == 200
+    replaced = client.get(f"{API}/docs/{old_id}", headers=admin).json()
+    assert (replaced["status"], replaced["replaced_by"]) == ("approved", tc_id)
+    assert not replaced["can_sync"] and not replaced["can_clone"]
+    old_sync = f"{API}/docs/{old_id}/testcases/sync"
+    assert client.post(old_sync, json={}, headers=admin).status_code == 409
     synced = client.post(sync, json={}, headers=admin)
     assert synced.status_code == 200, synced.text
     told = synced.json()

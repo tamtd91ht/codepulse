@@ -202,7 +202,8 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [ ] 14.2b Thùng rác 30 ngày cho mục, tài liệu và nguồn đã xoá
 - [x] 14.3 CRUD ngay trên cây kho: chọn nhiều, chuyển mục cha, mã Rx / AC; tìm, lọc, so sánh phiên bản
 - [ ] 14.3b Kho: mức ưu tiên của quy tắc, sắp thứ tự, lọc "chưa có test case" và "mới đổi"
-- [ ] 14.4 Soạn test case tại chỗ, câu hỏi mở, rà soát theo ca; quy trình duyệt có chặn
+- [x] 14.4 Soạn test case tại chỗ, câu hỏi mở, rà soát theo ca; quy trình duyệt có chặn
+- [ ] 14.4b AI gợi ý ca (đề xuất), sinh lại không ghi đè, giao câu hỏi mở và tạo task Jira
 - [ ] 14.5 Import: xem trước, tách theo cấu trúc, cảnh báo sai nơi gắn
 - [ ] 14.6 Tab Tổng quan; truy vết bấm được, đếm đúng, xuất Excel
 - [ ] 14.7 Nối với Testcase, Jira, biên bản nghiệm thu

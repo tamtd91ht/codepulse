@@ -75,6 +75,8 @@ def renamed(
             {**c, "refs": [moved.get(k, k) for k in c.get("refs") or []]} for c in result["cases"]
         ]
         result = {**result, "cases": cases}
+        if result.get("past_refs"):
+            result["past_refs"] = {moved.get(k, k): v for k, v in result["past_refs"].items()}
     return refs, result
 
 
@@ -91,6 +93,7 @@ def follow(
             BizDoc.refs.has_any(sql_cast(old, ARRAY(Text)))
             | BizDoc.scope.has_any(sql_cast(old, ARRAY(Text))),
         )
+        .order_by(BizDoc.id.desc())
         .with_for_update()
     ).all()
     for doc in docs:

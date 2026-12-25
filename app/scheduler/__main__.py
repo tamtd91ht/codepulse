@@ -9,6 +9,7 @@ from app.collector.sync import enqueue_syncs_job
 from app.commands.store import enqueue_cleanup_job
 from app.config import get_settings
 from app.dbwatch import watch_job as dbwatch_job
+from app.docstudio.approval import remind_job as docstudio_remind_job
 from app.docstudio.live import SWEEP_MIN as DOCSTUDIO_SWEEP_MIN
 from app.docstudio.live import sweep_job as docstudio_sweep_job
 from app.dpi.jobs import dpi_lock_job
@@ -318,6 +319,16 @@ def build_scheduler(
     scheduler.add_job(enqueue_rescan_job, "cron", hour=0, minute=0, id="finding-rescan", **common)
     # docs/specs/36 §4: deadlines of open critical/high findings; the day's reminders at 08:00.
     scheduler.add_job(due_remind_job, "cron", hour=8, minute=0, id="finding-due", **common)
+    # docs/specs/38 §5: documents waiting for their approver longer than the dự án allows.
+    scheduler.add_job(
+        docstudio_remind_job,
+        "cron",
+        day_of_week="mon-fri",
+        hour="8-17",
+        minute=5,
+        id="docstudio-remind",
+        **common,
+    )
     # docs/specs/20 (9.12): after the upgrade, fill the Insights data of existing repos once.
     scheduler.add_job(
         backfill_once_job,

@@ -326,6 +326,8 @@ link (§10.1); *Sinh lại* vẫn tạo bản nháp mới chứ không ghi đè;
 
 ### 12.3 Gửi duyệt, trả lại, bản nháp mới (12.5)
 
+> Từ 25/12/2026 việc duyệt và sửa bản đã duyệt theo 38 §5: chỉ duyệt bản đang chờ, sửa qua bản sửa đổi.
+
 Trạng thái tài liệu thêm `review` (Chờ duyệt) và `returned` (Trả lại); migration thêm `submitted_by/at`, `returned_by`,
 `return_note`.
 

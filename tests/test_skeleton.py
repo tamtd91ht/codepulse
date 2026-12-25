@@ -41,6 +41,7 @@ def test_scheduler_enqueues_syncs_on_the_configured_interval() -> None:
         "presence-sweep",
         "docstudio-watch",
         "docstudio-lost",
+        "docstudio-remind",
         "closure-merge-watch",
         "finding-rescan",
         "finding-due",

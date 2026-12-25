@@ -8,12 +8,14 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { ConfirmHost, ask } from "@/components/Confirm";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { forgetChoice } from "@/components/StudioDelete";
+import { ApprovalConfig, ApproverPick } from "@/components/StudioApproval";
+import { type CaseEditor, StudioCases } from "@/components/StudioCases";
 import { StudioDocEditor } from "@/components/StudioDocEditor";
 import { ItemBody } from "@/components/StudioOriginal";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
@@ -25,7 +27,6 @@ import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
 import {
-  CATEGORY,
   DOC_KIND,
   DOC_STATUS,
   DOC_WRITTEN,
@@ -33,7 +34,6 @@ import {
   IMPORT_STATUS,
   KIND_LABEL,
   LABEL,
-  PRIORITY,
   RESOLUTION,
   depth,
   treeOrder,
@@ -47,7 +47,6 @@ import {
   type Proposal,
   type Repo,
   type Resolution,
-  type StudioCase,
   type StudioProject,
   type StudioProjects,
   type Target,
@@ -892,7 +891,7 @@ const DOC_FILTERS: { value: string; label: string }[] = [
   { value: "approved", label: "Đã duyệt" },
 ];
 /** "Nháp" also holds what the approver sent back: it is the drafter's to change again. */
-const inFilter = (status: string, filter: string) => filter === "all" || status === filter || (filter === "draft" && status === "returned");
+const inFilter = ({ status, replaced_by: replaced }: DocBrief, filter: string) => filter === "all" || (status === filter && !replaced) || (filter === "draft" && status === "returned");
 
 function DocsTab({
   project,
@@ -913,7 +912,7 @@ function DocsTab({
   const docs = useApi<DocBrief[]>(`/docstudio/${project.id}/docs`, { refreshInterval: pollDocs });
   const workOf = useStudioWork(project.id, Boolean(docs.data?.some((d) => unfinished(d.status))));
   const [open, setOpen] = useState<number | null>(initialDoc);
-  const shownDocs = (docs.data ?? []).filter((d) => inFilter(d.status, filter));
+  const shownDocs = (docs.data ?? []).filter((d) => inFilter(d, filter));
   return (
     <>
       {(studioHolds(project, "docstudio.generate") || studioHolds(project, "docstudio.generate_tests")) && (
@@ -938,7 +937,7 @@ function DocsTab({
           <div className="filter-chips">
             {DOC_FILTERS.map((f) => (
               <button key={f.value} type="button" className={`fchip${filter === f.value ? " active" : ""}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
-                {f.label} <span className="n">{(docs.data ?? []).filter((d) => inFilter(d.status, f.value)).length}</span>
+                {f.label} <span className="n">{(docs.data ?? []).filter((d) => inFilter(d, f.value)).length}</span>
               </button>
             ))}
           </div>
@@ -982,6 +981,8 @@ function DocsTab({
                     </td>
                     <td>
                       <Pill tone={DOC_STATUS[d.status]?.tone}>{DOC_STATUS[d.status]?.text ?? d.status}</Pill>
+                      {d.replaced_by && <Pill>Đã có bản mới</Pill>}
+                      {d.revision_of && d.status !== "approved" && <Pill>Bản sửa đổi</Pill>}
                       {d.stale && (
                         <Pill tone="warn" icon="alert" title={`Mục đã đổi: ${d.stale_keys.join(", ")}`}>
                           Cần sinh lại
@@ -1014,51 +1015,13 @@ function DocsTab({
   );
 }
 
-function CasesTable({ cases, onDrop, busy }: { cases: StudioCase[]; onDrop?: (id: number) => void; busy?: boolean }) {
+function Blockers({ list }: { list: DocDetail["blockers"] }) {
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Mã</th>
-            <th>Test case</th>
-            <th>Bước → kết quả</th>
-            <th>Rx / AC</th>
-            {onDrop && <th aria-label="Thao tác" />}
-          </tr>
-        </thead>
-        <tbody>
-          {cases.map((c) => (
-            <tr key={c.id}>
-              <td className="mono small">TC-{c.id}</td>
-              <td>
-                <strong>{c.title}</strong>
-                <div className="small muted">
-                  {CATEGORY[c.category] ?? c.category} · {PRIORITY[c.priority] ?? c.priority}
-                </div>
-                {c.preconditions && <div className="small">Tiền điều kiện: {c.preconditions}</div>}
-              </td>
-              <td className="small">
-                <ol>
-                  {c.steps.map((s, i) => (
-                    <li key={i}>
-                      {s.action}
-                      {s.expected && <span className="muted"> → {s.expected}</span>}
-                    </li>
-                  ))}
-                </ol>
-              </td>
-              <td className="mono small">{c.refs.join(", ")}</td>
-              {onDrop && (
-                <td>
-                  <IconButton icon="remove" label={`Bỏ TC-${c.id}`} tone="danger" disabled={busy} onClick={() => onDrop(c.id)} />
-                </td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="studio-blockers">
+      {list.map((b) => (
+        <li key={b.code}>{b.text[0].toUpperCase() + b.text.slice(1)}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -1149,6 +1112,9 @@ function DocDrawer({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const cases = useRef<CaseEditor | null>(null);
+  /** Being sent: what is typed now would not be part of it. */
+  const [sending, setSending] = useState(false);
   const [comment, setComment] = useState("");
   const [showFile, setShowFile] = useState<string | null>(null);
   const d = doc.data;
@@ -1163,18 +1129,45 @@ function DocDrawer({
       return out;
     } catch (e) {
       setMessage(errorText(e));
+      if (e instanceof ApiError && e.status === 409) void doc.mutate(); // what it is now
       return null;
     } finally {
       setBusy(false);
     }
   }
 
-  const save = (patch: Record<string, unknown>, done = "Đã lưu; tài liệu là bản nháp, cần duyệt lại.") =>
-    run(async () => {
-      const out = await api.patch<DocDetail>(`/docstudio/docs/${id}`, patch);
-      await doc.mutate(out, { revalidate: false });
-      return out;
-    }, done);
+  /** What is typed goes into the file. */
+  const download = async (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!cases.current) return;
+    e.preventDefault();
+    const url = e.currentTarget.href;
+    if (await settled()) window.location.assign(url);
+  };
+
+  /** Cases still being typed are saved first: what is sent is what is seen. */
+  const settled = async () => {
+    if (!cases.current || (await cases.current.flush())) return true;
+    setMessage("Lỗi: còn thay đổi chưa lưu được trong bộ test case. Sửa ca được nêu rồi thử lại.");
+    return false;
+  };
+
+  /** Out of this document: saved first, and asked when something cannot be. */
+  const leave = async (then: () => void) => {
+    const editor = cases.current;
+    const unsaved = editor && !(await editor.flush());
+    const body = (
+      <p>
+        {unsaved ? "Bộ test case còn thay đổi chưa lưu được, ví dụ ca chưa có tiêu đề hoặc chưa gắn quy tắc." : "Còn nhận xét đã gõ nhưng chưa gửi."} Rời đi thì mất phần đó.
+      </p>
+    );
+    if (editor && (unsaved || editor.remark())) {
+      if (!(await ask({ title: "Rời đi khi chưa lưu hết?", action: "Rời đi và bỏ", body }))) return;
+      editor.discard();
+    }
+    onChanged();
+    then();
+  };
+  const go = (to: number) => void leave(() => onOpen(to));
 
   const post = (path: string, body?: unknown, done?: string) =>
     run(async () => {
@@ -1228,7 +1221,7 @@ function DocDrawer({
   return (
     <Drawer
       title={d ? `${DOC_KIND[d.kind]}: ${d.title}` : `Tài liệu #${id}`}
-      onClose={onClose}
+      onClose={() => void leave(onClose)}
       width="wide"
       actions={
         d && (
@@ -1241,9 +1234,23 @@ function DocDrawer({
             {d.can_submit && (
               <button
                 type="button"
-                className={d.can_approve ? "sm" : "primary sm"}
+                className="primary sm"
                 disabled={busy}
-                onClick={() => post("submit", {}, "Đã gửi người duyệt; rút lại nếu cần sửa tiếp.")}
+                onClick={async () => {
+                  if (!(await settled())) return;
+                  let approver: number | null = null;
+                  const sure = await ask({
+                    title: "Gửi duyệt?",
+                    action: "Gửi duyệt",
+                    danger: false,
+                    body: <ApproverPick projectId={projectId} docId={id} onPick={(who) => (approver = who)} />,
+                  });
+                  if (!sure) return;
+                  setSending(true);
+                  // Typed on while the dialog was opening is part of it too.
+                  if (await settled()) await post("submit", { approver_id: approver, content_hash: cases.current?.base() ?? d.content_hash }, "Đã gửi và báo cho người duyệt; rút lại nếu cần sửa tiếp.");
+                  setSending(false);
+                }}
               >
                 Gửi duyệt
               </button>
@@ -1276,13 +1283,13 @@ function DocDrawer({
                 type="button"
                 className="ghost sm"
                 disabled={busy}
-                title="Bản đã duyệt giữ nguyên; bản mới là một nháp để sửa"
+                title="Bản đã duyệt vẫn dùng cho tới khi bản sửa đổi được duyệt"
                 onClick={async () => {
                   const out = await run(() => api.post<DocDetail>(`/docstudio/docs/${id}/clone`, {}));
                   if (out) onOpen(out.id);
                 }}
               >
-                Tạo bản nháp mới
+                Mở bản sửa đổi
               </button>
             )}
             {d.can_approve && (
@@ -1290,14 +1297,27 @@ function DocDrawer({
                 type="button"
                 className="primary sm"
                 disabled={busy}
-                onClick={() => post("approve", { content_hash: d.content_hash }, "Đã duyệt tài liệu.")}
+                onClick={async () => {
+                  let reason: string | null = null;
+                  if (d.blockers.length) {
+                    const why = await ask({
+                      title: "Vẫn duyệt khi chưa xử lý hết?",
+                      action: "Duyệt kèm lý do",
+                      body: <Blockers list={d.blockers} />,
+                      input: { label: "Lý do bỏ qua (được ghi vào nhật ký)", min: 3, max: 1000, multiline: true },
+                    });
+                    if (!why) return;
+                    reason = why.text;
+                  }
+                  void post("approve", { content_hash: d.content_hash, reason }, "Đã duyệt tài liệu.");
+                }}
               >
                 Duyệt
               </button>
             )}
             {exportsFor[d.kind].map((f) =>
               DOC_WRITTEN.includes(d.status) ? (
-                <a key={f} className="button sm" href={`/api/v1/docstudio/docs/${id}/export?format=${f}`}>
+                <a key={f} className="button sm" onClick={download} href={`/api/v1/docstudio/docs/${id}/export?format=${f}`}>
                   <Icon name="download" size={14} /> {f.toUpperCase()}
                 </a>
               ) : null,
@@ -1308,6 +1328,7 @@ function DocDrawer({
                 <a
                   key={t}
                   className="button sm"
+                  onClick={download}
                   title={t === "text" ? "Mỗi ca một dòng: bước gộp trong cột Steps, kết quả trong cột Expected Result" : "Mỗi bước một dòng ở Steps (Step) / Steps (Expected Result)"}
                   href={`/api/v1/docstudio/docs/${id}/export?format=xlsx&template=${t}`}
                 >
@@ -1336,6 +1357,7 @@ function DocDrawer({
                 className="ghost sm"
                 disabled={busy}
                 onClick={async () => {
+                  if (!(await settled())) return;
                   // docs/specs/35 §12: an AI document is written again by the model, which costs.
                   const why = <p>Tốn ngân sách LLM. Bản hiện tại giữ nguyên, kể cả phần đã sửa tay; bản mới là một nháp khác.</p>;
                   if (d.by_ai && !(await ask({ title: "Sinh lại bằng AI từ kho hiện hành?", action: "Sinh lại", danger: false, body: why }))) return;
@@ -1390,9 +1412,33 @@ function DocDrawer({
           )}
           {d.status === "review" && (
             <p className="small muted">
-              Đang chờ duyệt{d.submitted_by ? ` · ${d.submitted_by} gửi${d.submitted_at ? ` lúc ${dateTime(d.submitted_at)}` : ""}` : ""}. Muốn sửa thì rút lại trước.
+              Đang chờ {d.approver ?? "người duyệt"} duyệt{d.submitted_by ? ` · ${d.submitted_by} gửi${d.submitted_at ? ` lúc ${dateTime(d.submitted_at)}` : ""}` : ""}. Muốn sửa thì rút lại trước.
+              {d.own && !d.can_approve ? " Bạn tạo, sửa hoặc gửi tài liệu này nên cần người khác duyệt." : ""}
             </p>
           )}
+          {d.replaced_by && (
+            <Alert tone="info">
+              Tài liệu này đã có bản mới được duyệt.{" "}
+              <button type="button" className="ghost sm" onClick={() => go(d.replaced_by!)}>
+                Mở bản mới
+              </button>
+            </Alert>
+          )}
+          {d.revision_of && d.status !== "approved" && (
+            <p className="small muted">
+              Bản sửa đổi của tài liệu #{d.revision_of}; bản đó vẫn dùng cho tới khi bản này được duyệt.{" "}
+              <button type="button" className="ghost sm" onClick={() => go(d.revision_of!)}>
+                Xem bản đang dùng
+              </button>
+            </p>
+          )}
+          {d.blockers.length > 0 && (
+            <Alert tone="warning">
+              Cần xử lý trước khi duyệt:
+              <Blockers list={d.blockers} />
+            </Alert>
+          )}
+          {d.override_note && <Alert tone="info">Được duyệt khi còn việc chưa xử lý. Lý do: {d.override_note}</Alert>}
           <div className="toolbar">
             <Pill tone={DOC_STATUS[d.status]?.tone}>{DOC_STATUS[d.status]?.text ?? d.status}</Pill>
             {d.stale && (
@@ -1410,7 +1456,26 @@ function DocDrawer({
           {d.stale && (
             <Alert tone="warning">
               Mục nghiệp vụ tài liệu dựa vào đã đổi hoặc bị bỏ khỏi kho: <span className="mono">{d.stale_keys.join(", ")}</span>. Bấm Sinh lại để
-              viết theo kho hiện hành.
+              viết theo kho hiện hành{d.can_edit ? ", hoặc sửa tay rồi xác nhận." : "."}{" "}
+              {d.can_edit && (
+                <button
+                  type="button"
+                  className="sm"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!(await settled())) return;
+                    const sure = await ask({
+                      title: "Tài liệu đã đúng với kho hiện hành?",
+                      action: "Xác nhận đã đối chiếu",
+                      danger: false,
+                      body: <p>Bạn đã xem các mục vừa đổi và tài liệu vẫn đúng, hoặc đã sửa cho đúng. Nhãn Cần sinh lại sẽ được gỡ; việc xác nhận được ghi vào nhật ký.</p>,
+                    });
+                    if (sure) void post("checked", { content_hash: cases.current?.base() ?? d.content_hash }, "Đã xác nhận tài liệu đúng với kho hiện hành.");
+                  }}
+                >
+                  Đã đối chiếu với kho
+                </button>
+              )}
             </Alert>
           )}
           {d.warnings.length > 0 && (
@@ -1442,22 +1507,16 @@ function DocDrawer({
           {d.body !== null && <DocMarkdown text={d.body} />}
 
           {d.kind === "testcases" && d.result?.cases && (
-            <CasesTable
-              cases={d.result.cases}
-              busy={busy}
-              onDrop={
-                d.can_edit && d.result.cases.length > 1
-                  ? async (caseId) => {
-                      const title = d.result?.cases?.find((c) => c.id === caseId)?.title;
-                      const note = d.status === "approved" ? " Bộ test case sẽ về nháp và cần duyệt lại." : "";
-                      if (!(await ask({ title: `Bỏ TC-${caseId}?`, action: "Bỏ ca", strong: d.status === "approved", body: <p>“{title}” sẽ bị bỏ khỏi bộ này.{note}</p> }))) return;
-                      // From the latest copy: a drop just before is not undone.
-                      const latest = doc.data?.result?.cases ?? [];
-                      void save({ cases: latest.filter((c) => c.id !== caseId) });
-                    }
-                  : undefined
-              }
+            <div inert={sending}>
+            <StudioCases
+              doc={d}
+              editor={cases}
+              onSaved={(out) => {
+                void doc.mutate(out, { revalidate: false });
+                if (out.status !== d.status) onChanged();
+              }}
             />
+            </div>
           )}
 
           {d.kind === "automation" && (
@@ -1817,6 +1876,7 @@ function Targets({ project }: { project: StudioProject }) {
 function ConfigTab({ project }: { project: StudioProject }) {
   return (
     <>
+      <ApprovalConfig projectId={project.id} />
       <Targets project={project} />
       <div className="grid two">
         <TemplateEditor project={project} kind="brd" />

@@ -53,3 +53,30 @@ Không có AI nào sửa chữ.
 - Endpoint: `GET /docstudio/{bp}/changeset` (của mình), `GET …/changesets`, `POST …/changeset/steps`,
   `POST /docstudio/changesets/{id}/undo | submit | approve | return | discard`. Các endpoint `kb/items` cũ còn
   cho công cụ gọi trực tiếp, màn hình không dùng nữa. Báo cho người duyệt khi có bản mới làm ở 14.4 (chọn người duyệt).
+
+## 5. Duyệt tài liệu và rà soát test case (yêu cầu 5.E, 5.F)
+
+- `draft` → `review` → `approved`, hoặc `returned` (có lý do) → `draft`. **Chỉ duyệt được bản đang chờ duyệt** (khác 35 §12.3).
+- Người tạo, sửa hoặc gửi tài liệu (mọi lần, `biz_docs.writers`) không tự duyệt được, kể cả quản trị. Ai có quyền duyệt cũng duyệt
+  được, kể cả khi tài liệu gửi cho người khác; người được chọn mất quyền thì báo cho những người còn lại. `biz_settings.self_approve` của dự án mở khoá việc này;
+  `remind_days` (mặc định 2) là số ngày làm việc, thứ Hai đến thứ Sáu, trước khi nhắc lại; 0 là không nhắc. Sửa cần `docstudio.config`.
+- **Chặn duyệt** (`DocOut.blockers`, `app/docstudio/gate.py`): `stale`, `questions` (còn `<cần bổ sung…>`), `incomplete` (ca thiếu
+  bước hoặc kết quả), `uncovered` (quy tắc trong phạm vi chưa có ca), `review` (ca bị yêu cầu sửa hoặc còn nhận xét chưa xử lý).
+  Duyệt vẫn được nếu gửi `reason`; lý do lưu ở tài liệu và Audit log.
+- Gửi duyệt chọn được `approver_id` (`GET /docstudio/{bp}/approvers`); không chọn thì báo cho mọi người có quyền duyệt được cấp ở dự
+  án. Người gửi nhận thông báo khi duyệt hoặc trả lại. Bản thay đổi kho gửi duyệt cũng báo như vậy.
+- Tài liệu đã duyệt không sửa tại chỗ: `POST …/clone` mở **bản sửa đổi** (`revision_of`), mỗi lúc một bản. Bản cũ vẫn dùng cho tới khi
+  bản sửa đổi được duyệt, khi đó nó có `replaced_by` và không còn được tính, đồng bộ, tạo MR hay làm nguồn. Bản mới nhận `suite_id`, `case_ids` của bản cũ
+  lúc duyệt; xoá bản mới thì bản cũ dùng lại và nhận về. Sinh lại BRD / SRS đã duyệt cũng là một bản sửa đổi.
+- **Đã đối chiếu với kho** (`POST …/docs/{id}/checked`): người soạn xác nhận tài liệu đúng với kho hiện hành, gỡ `stale`, ghi Audit.
+  Quy tắc của ca đã bỏ giữ mã băm cũ (`result.past_refs`), nên hoàn tác không làm mất nhãn.
+- **Soạn ca tại chỗ**: `PATCH …/docs/{id}` với cả danh sách ca, tự lưu sau khi ngừng gõ, có `base_hash` nên không ghi đè người khác
+  (`lib/docstudioSave.ts`). Ca chưa đủ để lưu không giữ các ca khác lại. Tối đa 160 ca, 40 bước, 20 quy tắc; quá thì từ chối, không cắt.
+  Hoàn tác / làm lại giữ ở trình duyệt khi còn mở. Audit ghi một dòng cho mỗi lượt sửa (10 phút). Số ca không dùng lại (`last_id`).
+- Ca gắn với quy tắc; chỉ gắn chức năng / module khi nơi đó chưa có quy tắc. Liên kết cũ do AI tạo vẫn giữ.
+- `result.origin` giữ mã băm từng ca lúc AI viết, để biết ca nào đã sửa tay.
+- **Rà soát theo ca** (`case_review`, `POST …/docs/{id}/cases/{case}/review`): Đạt / Cần sửa / Nên bỏ cần `docstudio.doc_approve`; nhận xét
+  trên ca hoặc bước cần quyền góp ý. Đánh giá gửi kèm `digest` của ca đã đọc.
+  Ca được sửa sau khi đánh giá thì hiện "cần xem lại". Không đổi `content_hash`.
+- Phần sau (14.4b): AI gợi ý ca thiếu, rà trùng, viết lại bước; sinh lại chỉ các ca bị ảnh hưởng, có màn so sánh; giao câu hỏi mở cho
+  người khác và tạo task Jira.

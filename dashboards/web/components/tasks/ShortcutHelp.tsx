@@ -2,7 +2,7 @@
 
 import { Modal } from "@/components/CriteriaParts";
 
-import { FRAME_SHORTCUTS, GLOBAL_SHORTCUTS, TASK_SHORTCUTS, type TaskShortcut, useTaskShortcuts, VIEW_SHORTCUTS } from "./useTaskShortcuts";
+import { CASE_SHORTCUTS, FRAME_SHORTCUTS, GLOBAL_SHORTCUTS, TASK_SHORTCUTS, type TaskShortcut, useTaskShortcuts, VIEW_SHORTCUTS } from "./useTaskShortcuts";
 
 /**
  * Mounted by the task detail: runs the task shortcuts (E, A, S, C, .). The "?" overlay itself is
@@ -45,6 +45,7 @@ export function ShortcutHelpModal({ onClose }: { onClose: () => void }) {
       <Keys title="Trang Task" list={FRAME_SHORTCUTS} />
       <Keys title="Thanh lọc, Board, ngăn chi tiết" list={VIEW_SHORTCUTS} />
       <Keys title="Khi đang mở một task" list={TASK_SHORTCUTS} />
+      <Keys title="Soạn test case trong DocStudio (chạy cả khi đang gõ)" list={CASE_SHORTCUTS} />
     </Modal>
   );
 }

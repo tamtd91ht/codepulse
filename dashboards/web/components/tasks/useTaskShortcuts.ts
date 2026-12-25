@@ -30,6 +30,16 @@ export const GLOBAL_SHORTCUTS: TaskShortcut[] = [
   { keys: ["?"], label: "Hiện / ẩn danh sách phím tắt" },
 ];
 
+/** On a set of test cases in DocStudio (StudioCases). */
+export const CASE_SHORTCUTS: TaskShortcut[] = [
+  { keys: ["↑ ↓"], label: "Chuyển ca" },
+  { keys: ["Enter"], label: "Mở ca để sửa, đóng lại" },
+  { keys: ["Ctrl", "D"], label: "Nhân bản ca" },
+  { keys: ["Ctrl", "Enter"], label: "Thêm bước" },
+  { keys: ["Ctrl", "Z"], label: "Hoàn tác (thêm Shift: làm lại)" },
+  { keys: ["Alt ↑ ↓"], label: "Đổi thứ tự ca" },
+];
+
 export const TASK_SHORTCUTS: TaskShortcut[] = [
   { keys: ["E"], label: "Sửa mô tả" },
   { keys: ["A"], label: "Chọn người làm" },

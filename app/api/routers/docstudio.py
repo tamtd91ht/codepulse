@@ -11,7 +11,7 @@ import hashlib
 import json
 import logging
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rq import Queue
-from sqlalchemy import Text, delete, func, or_, select
+from sqlalchemy import Text, delete, func, or_, select, update
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
@@ -43,9 +43,11 @@ from app.docs import synthesis
 from app.docstudio import (
     acceptance,
     ai,
+    approval,
     automation,
     changes,
     exports,
+    gate,
     impact,
     jobs,
     kb,
@@ -81,7 +83,7 @@ from app.models import (
     TestSuite,
     User,
 )
-from app.models.docstudio import DOC_KINDS, DOC_WRITTEN
+from app.models.docstudio import DOC_KINDS, DOC_OPEN, DOC_WRITTEN
 from app.testcases import approval as tc_approval
 from app.testcases import service as tc
 from app.testcases import sources as case_sources
@@ -154,7 +156,10 @@ class CompareOut(BaseModel):
     changes: list[dict[str, Any]]
 
 
-EDITABLE = ("draft", "returned", "approved")  # not while the approver reads it (§12.3)
+# Not while the approver reads it (§12.3); an approved one through a revision (38 §5).
+EDITABLE = ("draft", "returned")
+EDIT_SITTING = timedelta(minutes=10)
+CASES_MAX = ai.MAX_CASES * 2  # in one set
 
 
 TEXT_KINDS = ("brd", "srs", "acceptance")  # a markdown text: edited whole, exported as docx / md
@@ -298,6 +303,8 @@ class PackagesIn(DecideIn):
 class ApproveDocIn(BaseModel):
     # The content the approver read (DocOut.content_hash): a change since then is refused.
     content_hash: str = Field(min_length=1, max_length=64)
+    # Needed when something is still open (DocOut.blockers); kept and audited.
+    reason: str | None = Field(default=None, min_length=3, max_length=1000)
 
 
 class DocIn(BaseModel):
@@ -334,6 +341,8 @@ class DocBrief(BaseModel):
     mr_url: str | None
     suite_id: int | None
     running: bool
+    revision_of: int | None  # 38 §5: the approved document this one is to replace
+    replaced_by: int | None  # the one approved in its place
 
 
 class DocOut(DocBrief):
@@ -355,6 +364,19 @@ class DocOut(DocBrief):
     can_withdraw: bool  # back from the approver, to change it
     can_return: bool  # the approver sends it back with a reason
     can_clone: bool  # a new draft of an approved document, which stays as it is
+    # 38 §5: what keeps it from being approved, [{code, text}]; and who may not, being its author.
+    blockers: list[dict[str, str]]
+    own: bool
+    can_judge: bool  # says of each case whether it will do
+    approver: str | None
+    override_note: str | None
+    # Of a test case set: each case under review by its number, the rules a case may test, the
+    # keys of those in the scope, and the number of the next case.
+    case_info: dict[str, Any]
+    rules: list[dict[str, Any]]
+    scope_rules: list[str]
+    next_case_id: int
+    cases_max: int
     submitted_by: str | None
     submitted_at: datetime | None
     returned_by: str | None
@@ -375,7 +397,7 @@ class DocPatch(BaseModel):
     base_status: str | None = Field(default=None, max_length=20)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     body: str | None = Field(default=None, min_length=1, max_length=ai.DOC_MAX)
-    cases: list[dict[str, Any]] | None = Field(default=None, max_length=ai.MAX_CASES * 2)
+    cases: list[dict[str, Any]] | None = Field(default=None, max_length=CASES_MAX)
     files: list[dict[str, Any]] | None = Field(default=None, max_length=automation.MAX_FILES)
 
 
@@ -625,7 +647,7 @@ def content_hash(doc: BizDoc) -> str:
 
 
 def _staleness(doc: BizDoc, current: dict[str, dict[str, Any]]) -> trace.Staleness:
-    if doc.status not in DOC_WRITTEN or not doc.refs:
+    if doc.status not in DOC_WRITTEN or not doc.refs or doc.replaced_by:
         return trace.Staleness()
     return trace.staleness(dict(doc.refs), current)
 
@@ -664,6 +686,8 @@ def _doc_brief(
         suite_id=doc.suite_id,
         running=doc.status == "running"
         or jobs.running(doc.status, doc.requested_at, doc.started_at),
+        revision_of=doc.revision_of,
+        replaced_by=doc.replaced_by,
     )
 
 
@@ -674,8 +698,11 @@ def _in_progress(doc: BizDoc) -> bool:
     return jobs.running(doc.status, doc.requested_at, doc.started_at)
 
 
+DOC_CONTENT = [undefer(BizDoc.body), undefer(BizDoc.result), undefer(BizDoc.case_review)]
+
+
 def _doc_for(session: Session, principal: Principal, doc_id: int) -> BizDoc:
-    doc = session.get(BizDoc, doc_id, options=[undefer(BizDoc.body), undefer(BizDoc.result)])
+    doc = session.get(BizDoc, doc_id, options=DOC_CONTENT)
     if doc is None or not ds.may_view(principal, doc.business_project_id):
         raise HTTPException(404, "tài liệu không tồn tại")
     return doc
@@ -765,14 +792,77 @@ def _sync_run(session: Session, settings: Settings, doc: BizDoc) -> None:
     session.commit()
 
 
+def case_states(doc: BizDoc) -> dict[int, dict[str, Any]]:
+    result = doc.result or {}
+    kept = doc.case_review or {}
+    return {
+        int(c["id"]): gate.case_state(c, kept.get(str(c["id"])) or {}, result.get("origin"))
+        for c in (result.get("cases") or [] if doc.kind == "testcases" else [])
+    }
+
+
+def _blockers(
+    doc: BizDoc, items: list[dict[str, Any]], states: dict[int, dict[str, Any]]
+) -> list[dict[str, str]]:
+    return gate.blockers(
+        doc.kind,
+        stale=_staleness(doc, kb.by_key(items)).stale,
+        body=doc.body,
+        cases=list((doc.result or {}).get("cases") or []),
+        states=states,
+        items=items,
+        scope=list(doc.scope or []),
+    )
+
+
+def _rules_out(doc: BizDoc, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a case of the set may be linked to: the rules of the scope and those it inherits,
+    and a place in it only while it has no rule (38 §5)."""
+    if doc.kind != "testcases" or doc.status not in DOC_WRITTEN:
+        return {"rules": [], "scope_rules": [], "next_case_id": 1, "cases_max": CASES_MAX}
+    scope = list(doc.scope or [])
+    inside = kb.descendants(items, scope) if scope else kb.ordered(items)
+    shared = kb.inherited(items, scope) if scope else []
+    titles = kb.by_key(items)
+    wide = gate.places_with_rules(items)
+    result = doc.result or {}
+    ids = [int(c["id"]) for c in result.get("cases") or []]
+    return {
+        "rules": [
+            {
+                "key": i["key"],
+                "code": i.get("code"),
+                "title": i["title"],
+                "place": (titles.get(i.get("parent") or "") or {}).get("title"),
+            }
+            for i in [*inside, *shared]
+            if i["kind"] == "rule" or i["key"] not in wide
+        ],
+        "scope_rules": [i["key"] for i in inside if i["kind"] == "rule"],
+        "cases_max": CASES_MAX,
+        "next_case_id": max([int(result.get("last_id") or 0), *ids]) + 1,
+    }
+
+
 def _own_comment(principal: Principal, bp_id: int, comment: BizDocComment) -> bool:
     return comment.user_id == principal.user_id and ds.may_comment(principal, bp_id)
 
 
-def _doc_out(session: Session, settings: Settings, principal: Principal, doc: BizDoc) -> DocOut:
+def _doc_out(
+    session: Session,
+    settings: Settings,
+    principal: Principal,
+    doc: BizDoc,
+    items: list[dict[str, Any]] | None = None,
+) -> DocOut:
+    """`items`: the current knowledge, when the caller has read it."""
     _sync_run(session, settings, doc)
     bp = doc.business_project_id
-    current = kb.by_key(kb.current_items(session, bp))
+    if items is None:
+        items = kb.current_items(session, bp)
+    current = kb.by_key(items)
+    states = case_states(doc)
+    own = approval.own(doc, principal.user_id)
     comments = list(
         session.scalars(
             select(BizDocComment)
@@ -784,7 +874,9 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
     names = _names(
         session,
         {doc.requested_by, doc.approved_by, doc.edited_by, doc.submitted_by, doc.returned_by}
-        | {c.user_id for c in comments},
+        | {doc.approver_id}
+        | {c.user_id for c in comments}
+        | {n.get("by") for s in states.values() for n in s["notes"]},
     )
     target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
     return DocOut(
@@ -815,13 +907,24 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         ],
         can_comment=ds.may_comment(principal, bp),
         can_edit=doc.status in EDITABLE and ds.may(principal, "docstudio.draft", bp),
-        can_approve=doc.status in ("draft", "review")
-        and ds.may(principal, "docstudio.doc_approve", bp),
+        can_approve=doc.status == "review"
+        and ds.may(principal, "docstudio.doc_approve", bp)
+        and (not own or approval.settings_of(session, bp)[0]),
+        own=own,
+        can_judge=doc.status in DOC_OPEN and ds.may(principal, "docstudio.doc_approve", bp),
+        blockers=_blockers(doc, items, states) if doc.status in DOC_OPEN else [],
+        approver=names.get(doc.approver_id or 0),
+        override_note=doc.override_note if doc.status == "approved" else None,
+        case_info={
+            str(k): {**s, "notes": [{**n, "by": names.get(n.get("by") or 0)} for n in s["notes"]]}
+            for k, s in states.items()
+        },
+        **_rules_out(doc, items),
         can_submit=doc.status in ("draft", "returned") and ds.may(principal, "docstudio.draft", bp),
         can_withdraw=doc.status == "review" and ds.may(principal, "docstudio.draft", bp),
         can_return=doc.status == "review" and ds.may(principal, "docstudio.doc_approve", bp),
         can_clone=doc.status == "approved"
-        and doc.kind != "automation"
+        and doc.replaced_by is None
         and ds.may(principal, "docstudio.draft", bp),
         # Of the state it is in now: an approved document does not still say it was sent back.
         submitted_by=names.get(doc.submitted_by or 0) if doc.status == "review" else None,
@@ -830,18 +933,21 @@ def _doc_out(session: Session, settings: Settings, principal: Principal, doc: Bi
         return_note=doc.return_note if doc.status == "returned" else None,
         can_push=doc.kind == "testcases"
         and doc.status == "approved"
+        and doc.replaced_by is None
         and not (doc.case_ids and doc.suite_id is not None)
         and ds.may(principal, "docstudio.push_tests", bp)
         and tc.may_edit(principal, bp)
         and tc.may(principal, "tests.suites", bp),  # the screen always makes a new suite
         can_sync=doc.kind == "testcases"
         and doc.status == "approved"
+        and doc.replaced_by is None
         and bool(doc.case_ids)
         and doc.suite_id is not None
         and ds.may(principal, "docstudio.push_tests", bp)
         and tc.may_edit(principal, bp),
         can_mr=doc.kind == "automation"
         and doc.status == "approved"
+        and doc.replaced_by is None
         and not doc.mr_url
         and ds.may(principal, "docstudio.mr", bp),
         can_regenerate=doc.status in (*DOC_WRITTEN, "failed")
@@ -986,6 +1092,7 @@ def _written_docs(
         .where(
             BizDoc.business_project_id == bp_id,
             BizDoc.status.in_(DOC_WRITTEN),
+            BizDoc.replaced_by.is_(None),
             BizDoc.kind.in_(kinds),
         )
         .order_by(BizDoc.id.desc())
@@ -2091,6 +2198,8 @@ def list_docs(
     if status:
         # The library of approved documents: its newest 100, not the newest 100 of any kind.
         query = query.where(BizDoc.status == status)
+    if status == "approved":
+        query = query.where(BizDoc.replaced_by.is_(None))
     rows = list(session.scalars(query))
     for doc in rows:
         if doc.status == "running":
@@ -2119,6 +2228,8 @@ def _check_parent(
     parent = session.get(BizDoc, parent_id, options=[undefer(BizDoc.result)])
     if parent is None or parent.business_project_id != bp_id or parent.kind not in kinds:
         raise HTTPException(422, "tài liệu nguồn không hợp lệ")
+    if parent.replaced_by is not None:
+        raise HTTPException(422, f"tài liệu nguồn đã có bản mới được duyệt (#{parent.replaced_by})")
     if parent.status not in DOC_WRITTEN:
         raise HTTPException(422, "tài liệu nguồn chưa có nội dung")
     return parent
@@ -2255,6 +2366,7 @@ def _acceptance_doc(
             .where(
                 BizDoc.business_project_id == bp_id,
                 BizDoc.status == "approved",
+                BizDoc.replaced_by.is_(None),
                 BizDoc.kind.in_(("brd", "srs", "testcases")),
             )
             .order_by(BizDoc.id.desc())
@@ -2551,10 +2663,22 @@ def _editable(
     doc = _doc_for(session, principal, doc_id)
     session.refresh(doc, with_for_update=True)
     # The refresh leaves the deferred content unloaded, and the brief counts cases from it.
-    session.refresh(doc, ["body", "result"])
+    session.refresh(doc, ["body", "result", "case_review"])
     if not ds.may(principal, need, doc.business_project_id):
         raise ds.denied(need)
     return doc
+
+
+def _check_steps(raw: Any, n: int) -> None:
+    """What a person typed is refused, never cut without a word."""
+    if not isinstance(raw, dict):
+        return
+    steps = [s for s in raw.get("steps") or [] if isinstance(s, dict)]
+    if len(steps) > 40 or len(raw.get("refs") or []) > 20:
+        raise HTTPException(422, f"ca {n}: tối đa 40 bước và 20 quy tắc")
+    for i, step in enumerate(steps, start=1):
+        if str(step.get("expected") or "").strip() and not str(step.get("action") or "").strip():
+            raise HTTPException(422, f"ca {n}: bước {i} có kết quả mà chưa có thao tác")
 
 
 @router.patch("/docstudio/docs/{doc_id}", response_model=DocOut)
@@ -2565,10 +2689,12 @@ def edit_doc(
     session: SessionDep,
     settings: SettingsDep,
 ) -> DocOut:
-    """§5: editing an approved document sends it back to draft (it needs approving again)."""
+    """A draft, or one sent back. An approved document stays as it is: a revision is edited."""
     doc = _editable(session, principal, doc_id)
     if doc.status == "review":
         raise HTTPException(409, "tài liệu đang chờ duyệt: rút lại rồi mới sửa")
+    if doc.status == "approved":
+        raise HTTPException(409, "tài liệu đã duyệt: mở bản sửa đổi để sửa")
     if doc.status not in EDITABLE:
         raise HTTPException(409, "tài liệu chưa sẵn sàng để sửa")
     if body.base_hash and body.base_hash != content_hash(doc):
@@ -2576,6 +2702,7 @@ def edit_doc(
     if body.base_status and body.base_status != doc.status:
         raise HTTPException(409, "tài liệu vừa đổi trạng thái (duyệt, trả lại) trong lúc bạn sửa")
     given = body.model_fields_set
+    items: list[dict[str, Any]] | None = None
     if "title" in given and body.title:
         doc.title = " ".join(body.title.split())[:200]
     if "body" in given:
@@ -2585,8 +2712,14 @@ def edit_doc(
     if "cases" in given and body.cases is not None:
         if doc.kind != "testcases":
             raise HTTPException(422, "chỉ bộ test case có danh sách ca")
-        current = kb.by_key(kb.current_items(session, doc.business_project_id))
-        valid = set(current)  # a case may only point at what the knowledge holds now
+        items = kb.current_items(session, doc.business_project_id)
+        current = kb.by_key(items)
+        # Also the rules of a case dropped since: taking that back is accepted.
+        old_refs = {**((doc.result or {}).get("past_refs") or {}), **(doc.refs or {})}
+        # What the knowledge holds now, and what the set rested on: a rule gone since stays
+        # named (the set is stale) instead of being dropped by a save.
+        valid = set(current) | set(old_refs)
+        wide = gate.places_with_rules(items) - set(old_refs)
         cases = []
         # A case keeps its number (it is the case's code in Testcase); one sent without a
         # number takes the next one never used, and no two share one.
@@ -2598,21 +2731,24 @@ def edit_doc(
             if isinstance(raw, dict) and not isinstance(raw.get("id"), int):
                 raw = {**raw, "id": max(used, default=0) + 1}
                 used.add(raw["id"])
+            _check_steps(raw, n)
             case = ai.clean_case(raw, valid, n)
             if case is None:
                 raise HTTPException(422, f"ca {n}: cần tiêu đề và ít nhất một Rx/AC hợp lệ")
+            if any(r in wide for r in case["refs"]):
+                raise HTTPException(422, f"ca {n}: gắn với quy tắc cụ thể, không gắn cả chức năng")
             if case["id"] in taken:
                 raise HTTPException(422, f"ca {n}: số {case['id']} đã dùng cho một ca khác")
             taken.add(case["id"])
             cases.append(case)
         if not cases:
             raise HTTPException(422, "bộ test case cần ít nhất một ca")
-        old_refs = dict(doc.refs or {})
         refs = {}
         for key in {r for c in cases for r in c["refs"]}:
             # A ref kept keeps the content it was written from (staleness stays visible).
             refs[key] = old_refs.get(key) or current[key]["hash"]
-        doc.result = {**(doc.result or {}), "cases": cases}
+        last = max(int((doc.result or {}).get("last_id") or 0), *used, *taken)
+        doc.result = {**(doc.result or {}), "cases": cases, "last_id": last, "past_refs": old_refs}
         doc.refs = refs
     if "files" in given and body.files is not None:
         if doc.kind != "automation":
@@ -2631,26 +2767,71 @@ def edit_doc(
                 raise HTTPException(422, "tổng dung lượng file quá 2 MB")
             files.append({"path": path, "content": content, "size": len(content.encode())})
         doc.result = {**(doc.result or {}), "files": files}
-    if doc.status in ("approved", "returned"):
-        # Changed after it was approved, or after it came back: a draft to send again.
-        doc.status = "draft"
-        doc.approved_by, doc.approved_at = None, None
-    doc.edited_by = principal.user_id
-    audit(
-        session,
-        principal.user_id,
-        "docstudio.doc.edit",
-        f"biz_doc:{doc.id}",
-        business_project_id=doc.business_project_id,
+    # Cases are saved as they are typed: one line of audit for a sitting, not one a save.
+    sitting = (
+        given <= {"cases", "base_hash", "base_status"}
+        and doc.edited_by == principal.user_id
+        and doc.status == "draft"
+        and doc.updated_at > datetime.now(UTC) - EDIT_SITTING
     )
+    doc.status = "draft"  # one sent back, once changed, is to be sent again
+    doc.edited_by = principal.user_id
+    approval.wrote(doc, principal.user_id)
+    if not sitting:
+        audit(
+            session,
+            principal.user_id,
+            "docstudio.doc.edit",
+            f"biz_doc:{doc.id}",
+            business_project_id=doc.business_project_id,
+        )
     session.commit()
-    return _doc_out(session, settings, principal, doc)
+    return _doc_out(session, settings, principal, doc, items)
+
+
+def _replaced(session: Session, doc: BizDoc) -> BizDoc | None:
+    """The approved document `doc` takes the place of: the one it was made from, or, that one
+    gone or replaced since, the one that holds now. The dự án is locked."""
+    at = doc.revision_of
+    seen = {doc.id}
+    while at is not None and at not in seen:
+        seen.add(at)
+        old = session.get(BizDoc, at, options=DOC_CONTENT, with_for_update=True)
+        if old is None:
+            return None
+        if old.status == "approved":
+            if old.replaced_by is None:
+                return old
+            at = old.replaced_by
+        elif old.status == "discarded":
+            at = old.revision_of
+        else:
+            return None
+    return None
+
+
+def _give_back(session: Session, doc: BizDoc) -> None:
+    """An approved document goes: what it replaced is replaced by what replaced it, or holds
+    again, with the cases it has in Testcase now. The dự án is locked."""
+    for old in session.scalars(
+        select(BizDoc)
+        .where(BizDoc.replaced_by == doc.id)
+        .options(*DOC_CONTENT)
+        .order_by(BizDoc.id.desc())
+        .with_for_update()
+    ):
+        old.replaced_by = doc.replaced_by
+        if doc.replaced_by is None and old.kind == "testcases" and doc.suite_id is not None:
+            old.suite_id, old.case_ids = doc.suite_id, list(doc.case_ids or [])
+            last = [int((d.result or {}).get("last_id") or 0) for d in (old, doc)]
+            old.result = {**(old.result or {}), "last_id": max(last)}
 
 
 @router.delete("/docstudio/docs/{doc_id}", status_code=204, dependencies=ds.CONFIRMED)
 def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
     """A draft or a failed run is dropped (kept as `discarded`, never deleted); an approved
     document needs the approver too."""
+    ds.lock(session, _doc_for(session, principal, doc_id).business_project_id)
     doc = _editable(session, principal, doc_id, "docstudio.doc_delete")
     if doc.status == "approved" and not ds.may(
         principal, "docstudio.doc_approve", doc.business_project_id
@@ -2665,6 +2846,8 @@ def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -
         raise HTTPException(409, "tài liệu đang được sinh; đợi xong rồi xoá")
     if doc.status == "discarded":
         raise HTTPException(409, "tài liệu đã bị xoá")
+    if doc.status == "approved":
+        _give_back(session, doc)
     doc.status = "discarded"
     audit(
         session,
@@ -2685,17 +2868,32 @@ def approve_doc(
     session: SessionDep,
     settings: SettingsDep,
 ) -> DocOut:
-    """The approver approves what they read: a change since (`content_hash`) is refused."""
-    doc = _doc_for(session, principal, doc_id)
-    session.refresh(doc, with_for_update=True)
-    if not ds.may(principal, "docstudio.doc_approve", doc.business_project_id):
-        raise ds.denied("docstudio.doc_approve")
-    if doc.status not in ("draft", "review"):
-        raise HTTPException(409, "chỉ duyệt được bản nháp hoặc bản đang chờ duyệt")
+    """The approver approves what they read: a change since (`content_hash`) is refused. 38 §5:
+    only what was sent for approval, not one's own, and nothing left open without a reason.
+    Whoever holds the right may, also when somebody else was asked."""
+    ds.lock(session, _doc_for(session, principal, doc_id).business_project_id)
+    doc = _editable(session, principal, doc_id, "docstudio.doc_approve")
+    bp = doc.business_project_id
+    if doc.status != "review":
+        raise HTTPException(409, "chỉ duyệt được tài liệu đang chờ duyệt")
+    if approval.own(doc, principal.user_id) and not approval.settings_of(session, bp)[0]:
+        raise HTTPException(403, "bạn tạo, sửa hoặc gửi tài liệu này: cần người khác duyệt")
     if body.content_hash != content_hash(doc):
         raise HTTPException(409, "tài liệu vừa được sửa; tải lại và xem bản mới trước khi duyệt")
+    left = _blockers(doc, kb.current_items(session, bp), case_states(doc))
+    reason = " ".join((body.reason or "").split())
+    if left and not reason:
+        raise HTTPException(409, "chưa duyệt được: " + "; ".join(b["text"] for b in left))
     doc.status = "approved"
     doc.approved_by, doc.approved_at = principal.user_id, datetime.now(UTC)
+    doc.override_note = reason if left else None
+    old = _replaced(session, doc)
+    if old is not None:
+        old.replaced_by = doc.id
+        if old.kind == "testcases" and old.suite_id is not None:
+            # Pushed or synced since the revision was opened: the same cases go on.
+            doc.suite_id, doc.case_ids = old.suite_id, list(old.case_ids or [])
+    approval.decided(session, doc, actor_id=principal.user_id)
     audit(
         session,
         principal.user_id,
@@ -2703,9 +2901,20 @@ def approve_doc(
         f"biz_doc:{doc.id}",
         business_project_id=doc.business_project_id,
         kind=doc.kind,
+        **({"override": [b["code"] for b in left], "reason": reason} if left else {}),
     )
     session.commit()
     return _doc_out(session, settings, principal, doc)
+
+
+def _not_replaced(doc: BizDoc) -> None:
+    if doc.replaced_by is not None:
+        raise HTTPException(409, f"đã có bản mới được duyệt (#{doc.replaced_by}): dùng bản đó")
+
+
+class SubmitDocIn(BaseModel):
+    approver_id: int | None = None  # None: whoever may approve in the dự án
+    content_hash: str | None = Field(default=None, max_length=64)  # what the sender saw
 
 
 class ReturnDocIn(BaseModel):
@@ -2729,15 +2938,33 @@ def _moved(
 
 @router.post("/docstudio/docs/{doc_id}/submit", response_model=DocOut)
 def submit_doc(
-    doc_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+    doc_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    body: SubmitDocIn | None = None,
 ) -> DocOut:
     """§12.3 "Gửi duyệt": a draft, or one that came back, goes to the approver and is not
     changed until it is approved, returned or withdrawn."""
     doc = _editable(session, principal, doc_id)
     if doc.status not in ("draft", "returned"):
         raise HTTPException(409, "chỉ gửi duyệt được bản nháp")
+    if body and body.content_hash and body.content_hash != content_hash(doc):
+        raise HTTPException(409, "tài liệu vừa được người khác lưu: xem lại rồi gửi")
+    bp = doc.business_project_id
+    approver = body.approver_id if body else None
+    if approver is not None:
+        may = approval.holders(session, settings, bp, "docstudio.doc_approve")
+        if approver not in {u.id for u, _ in may}:
+            raise HTTPException(422, "người được chọn không có quyền duyệt tài liệu ở dự án này")
+        mine = approver == principal.user_id or approval.own(doc, approver)
+        if mine and not approval.settings_of(session, bp)[0]:
+            raise HTTPException(422, "người được chọn đã tạo hoặc sửa tài liệu: chọn người khác")
     doc.status = "review"
     doc.submitted_by, doc.submitted_at = principal.user_id, datetime.now(UTC)
+    doc.approver_id, doc.reminded_at = approver, None
+    approval.wrote(doc, principal.user_id)
+    approval.waits(session, settings, doc, actor_id=principal.user_id)
     return _moved(session, settings, principal, doc, "submit")
 
 
@@ -2767,6 +2994,7 @@ def return_doc(
         raise HTTPException(409, "chỉ trả lại được tài liệu đang chờ duyệt")
     doc.status = "returned"
     doc.returned_by, doc.return_note = principal.user_id, " ".join(body.note.split())
+    approval.decided(session, doc, actor_id=principal.user_id, note=doc.return_note)
     return _moved(session, settings, principal, doc, "return")
 
 
@@ -2774,11 +3002,22 @@ def return_doc(
 def clone_doc(
     doc_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
 ) -> DocOut:
-    """ "Tạo bản nháp mới": a draft with the content of an approved document, which stays
-    approved as it is (changing it in place would take its approval away)."""
+    """ "Mở bản sửa đổi" (38 §5): a draft with the content of an approved document, which stays
+    approved as it is until the revision is. One at a time: the one open already is given."""
     old = _editable(session, principal, doc_id)
-    if old.status != "approved" or old.kind == "automation":
-        raise HTTPException(409, "chỉ tạo bản nháp mới từ BRD / SRS / test case đã duyệt")
+    if old.status != "approved":
+        raise HTTPException(409, "chỉ mở bản sửa đổi từ tài liệu đã duyệt")
+    if old.replaced_by is not None:
+        raise HTTPException(409, f"tài liệu đã có bản mới được duyệt (#{old.replaced_by})")
+    open_ = session.scalar(
+        select(BizDoc.id)
+        .where(BizDoc.revision_of == old.id, BizDoc.status.in_(DOC_OPEN))
+        .order_by(BizDoc.id.desc())
+        .limit(1)
+    )
+    if open_ is not None:
+        session.rollback()
+        return _doc_out(session, settings, principal, _doc_for(session, principal, open_))
     ds.check_plain(session, principal.user_id)
     now = datetime.now(UTC)
     suffix = " (bản sửa)"
@@ -2795,6 +3034,8 @@ def clone_doc(
         case_ids=list(old.case_ids or []),
         scope=list(old.scope or []),
         parent_id=old.parent_id,
+        target_id=old.target_id,
+        revision_of=old.id,
         instruction=old.instruction,
         body=old.body,
         result=dict(old.result) if old.result else None,
@@ -2834,19 +3075,85 @@ def regenerate_doc(
     """A new document of the same kind, scope and sources from today's knowledge (the old one
     stays as it was, to compare)."""
     old = _doc_for(session, principal, doc_id)
+    parent_id = old.parent_id
+    while parent_id is not None:  # from the approved one that holds now
+        newer = session.scalar(select(BizDoc.replaced_by).where(BizDoc.id == parent_id))
+        if newer is None:
+            break
+        parent_id = newer
     body = DocIn(
         kind=old.kind,
         scope=list(old.scope or []),
-        parent_id=old.parent_id,
+        parent_id=parent_id,
         instruction=old.instruction,
         target_id=old.target_id,
         title=old.title,
         case_form=old.case_form if old.case_form in ("text", "steps") else None,
         ai=old.by_ai,  # as it was made: a filled template is not handed to a model unasked
     )
-    return create_doc(
+    revises = old.id if old.status == "approved" else old.revision_of
+    out = create_doc(
         old.business_project_id, body, principal, session, settings, queue, command_queue
     )
+    # A text written again takes the place of the approved one. Not a set of cases: its numbers
+    # start again, and would go over other cases in Testcase.
+    if revises is not None and old.kind in TEXT_KINDS:
+        session.execute(update(BizDoc).where(BizDoc.id == out.id).values(revision_of=revises))
+        session.commit()
+        out.revision_of = revises
+    return out
+
+
+class CheckedIn(BaseModel):
+    content_hash: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/docstudio/docs/{doc_id}/checked", response_model=DocOut)
+def checked_doc(
+    doc_id: int,
+    body: CheckedIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> DocOut:
+    """ "Đã đối chiếu với kho" (38 §5): a person read what changed in the knowledge and says the
+    document holds, corrected by hand or as it is. It rests on today's items from now on."""
+    doc = _editable(session, principal, doc_id)
+    if doc.status not in EDITABLE:
+        raise HTTPException(409, "chỉ xác nhận được trên bản nháp")
+    if body.content_hash != content_hash(doc):
+        raise HTTPException(409, "tài liệu vừa được sửa: tải lại rồi xác nhận")
+    head = kb.current(session, doc.business_project_id)
+    items = list(head.items or []) if head else []
+    current = kb.by_key(items)
+    result = dict(doc.result or {})
+    if doc.kind == "testcases":
+        cases = [
+            {**c, "refs": [r for r in c.get("refs") or [] if r in current]}
+            for c in result.get("cases") or []
+        ]
+        bare = [f"TC-{c['id']}" for c in cases if not c["refs"]]
+        if bare:
+            said = ", ".join(bare[:8])
+            raise HTTPException(409, f"quy tắc của {said} không còn trong kho: gắn lại hoặc bỏ ca")
+        result["cases"] = cases
+    if result:
+        doc.result = {**result, "past_refs": {}}
+    changed = _staleness(doc, current)
+    doc.refs = {k: current[k]["hash"] for k in doc.refs or {} if k in current}
+    doc.base_version = head.number if head else None
+    approval.wrote(doc, principal.user_id)
+    audit(
+        session,
+        principal.user_id,
+        "docstudio.doc.checked",
+        f"biz_doc:{doc.id}",
+        business_project_id=doc.business_project_id,
+        changed=changed.changed[:50],
+        removed=changed.removed[:50],
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc, items)
 
 
 @router.post("/docstudio/docs/{doc_id}/comments", response_model=DocOut, status_code=201)
@@ -3049,6 +3356,7 @@ def sync_testcases(
         raise ds.denied("docstudio.push_tests")
     if doc.kind != "testcases" or doc.status != "approved":
         raise HTTPException(409, "chỉ đồng bộ được bộ test case đã duyệt")
+    _not_replaced(doc)
     if not doc.case_ids or doc.suite_id is None:
         raise HTTPException(409, "bộ test case này chưa được đưa vào Testcase")
     if not tc.may_edit(principal, bp):
@@ -3156,6 +3464,7 @@ def push_testcases(
         raise ds.denied("docstudio.push_tests")
     if doc.kind != "testcases" or doc.status != "approved":
         raise HTTPException(409, "chỉ đưa được bộ test case đã duyệt")
+    _not_replaced(doc)
     if doc.case_ids and doc.suite_id is not None:
         raise HTTPException(409, "bộ test case này đã được đưa vào Testcase")
     doc.case_ids = []  # the suite it was in is gone: pushed anew
@@ -3233,6 +3542,7 @@ def merge_request(
         raise ds.denied("docstudio.mr")
     if doc.kind != "automation" or doc.status != "approved":
         raise HTTPException(409, "chỉ tạo MR được cho script automation đã duyệt")
+    _not_replaced(doc)
     if doc.mr_url:
         raise HTTPException(409, "đã tạo MR cho tài liệu này")
     target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None

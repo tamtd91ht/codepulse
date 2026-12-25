@@ -288,6 +288,31 @@ class BizDoc(TimestampMixin, Base):
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     returned_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     return_note: Mapped[str | None]
+    # docs/specs/38 §5: the approver asked (None: whoever may), and when they were asked again.
+    approver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    override_note: Mapped[str | None]  # why it was approved with something still open
+    # A change of an approved document is another one, which takes its place once approved.
+    revision_of: Mapped[int | None] = mapped_column(ForeignKey("biz_docs.id", ondelete="SET NULL"))
+    replaced_by: Mapped[int | None] = mapped_column(ForeignKey("biz_docs.id", ondelete="SET NULL"))
+    # Everyone who changed or sent it: none of them approves it.
+    writers: Mapped[list[int]] = mapped_column(JSONB, server_default="[]", default=list)
+    # {case id: {verdict, digest, by, at, notes: [{id, step, text, by, at, done}]}}
+    case_review: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSONB))
+
+
+class BizSettings(TimestampMixin, Base):
+    """How a dự án approves its documents (docs/specs/38 §5); no row = the defaults."""
+
+    __tablename__ = "biz_settings"
+    __table_args__ = (CheckConstraint("remind_days BETWEEN 0 AND 30", name="remind_days"),)
+
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    self_approve: Mapped[bool] = mapped_column(server_default="false", default=False)
+    remind_days: Mapped[int] = mapped_column(server_default="2", default=2)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class BizDocComment(Base):

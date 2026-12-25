@@ -23952,6 +23952,138 @@ li.studio-pick:has(> input[type="checkbox"]:checked) {
   flex: none;
   gap: 2px;
 }
+.studio-case-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+.studio-case-stats > div {
+  display: grid;
+}
+.studio-case-rule {
+  max-width: 220px;
+}
+.studio-case-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 4px 0;
+  background: var(--surface);
+}
+.studio-case-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.studio-case.dragged {
+  opacity: 0.5;
+}
+.studio-grip {
+  cursor: grab;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  .studio-grip {
+    display: none; /* the arrows do it there */
+  }
+}
+.studio-case-form,
+.studio-case-text,
+.studio-case-review {
+  margin-top: 12px;
+}
+.studio-case-form label,
+.studio-picker,
+.studio-answer label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.studio-case-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.studio-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+.studio-step textarea,
+.studio-case-form input,
+.studio-case-form textarea,
+.studio-case-form select {
+  width: 100%;
+}
+.studio-answer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.studio-answer label {
+  flex: 1;
+}
+.studio-found {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.studio-found button {
+  width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+.studio-unlink {
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+@media (pointer: coarse) {
+  .studio-unlink {
+    width: 40px;
+    height: 40px;
+  }
+  .studio-case > input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+  }
+}
+.studio-case-review {
+  padding: 12px;
+  border-left: 2px solid var(--border);
+}
+.studio-case-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.studio-blockers {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+@media (max-width: 640px) {
+  .studio-step {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .studio-step > textarea,
+  .studio-step > .studio-row-actions {
+    grid-column: 2;
+  }
+}
 .studio-list:focus {
   outline: none; /* focused by the screen itself, never by Tab */
 }

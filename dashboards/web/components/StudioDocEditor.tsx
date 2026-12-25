@@ -160,7 +160,7 @@ export function StudioDocEditor({ doc, onSaved, onDone }: { doc: DocDetail; onSa
   async function settle(mine: boolean) {
     const sure = await ask(
       mine
-        ? { title: "Ghi đè bản mới nhất?", action: "Ghi đè", body: <p>Nội dung của bạn thay cho bản vừa lưu. Nếu bản đó đã duyệt thì tài liệu về bản nháp và cần duyệt lại.</p> }
+        ? { title: "Ghi đè bản mới nhất?", action: "Ghi đè", body: <p>Nội dung của bạn thay cho bản vừa lưu.</p> }
         : { title: "Lấy bản mới nhất?", action: "Bỏ phần đã sửa", body: <p>Phần bạn vừa sửa sẽ mất.</p> },
     );
     if (!sure) return;
@@ -285,11 +285,6 @@ export function StudioDocEditor({ doc, onSaved, onDone }: { doc: DocDetail; onSa
                 </button>
               </>
             )}
-          </Alert>
-        )}
-        {saved.status === "approved" && (
-          <Alert tone="warning">
-            Tài liệu đã duyệt: lưu nháp sẽ đưa nó về bản nháp và cần duyệt lại. Muốn giữ bản đã duyệt thì thoát ra và bấm Tạo bản nháp mới.
           </Alert>
         )}
         <label className="adm-field">

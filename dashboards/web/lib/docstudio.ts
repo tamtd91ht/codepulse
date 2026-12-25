@@ -1,5 +1,7 @@
 /** DocStudio (docs/specs/35): the shapes the API returns and the labels shown for them. */
 
+import type { CaseInfo, CaseRule } from "./docstudioCases";
+
 export type ItemKind = "module" | "function" | "rule";
 export type Label = "new" | "changed" | "duplicate" | "conflict";
 export type Resolution = "keep_old" | "take_new" | "edited";
@@ -232,6 +234,9 @@ export interface DocBrief {
   mr_url: string | null;
   suite_id: number | null;
   running: boolean;
+  /** docs/specs/38 §5: the approved document this one is to replace; the one approved in its place. */
+  revision_of: number | null;
+  replaced_by: number | null;
 }
 
 export interface DocDetail extends DocBrief {
@@ -256,6 +261,18 @@ export interface DocDetail extends DocBrief {
   can_withdraw: boolean;
   can_return: boolean;
   can_clone: boolean;
+  /** What keeps it from being approved without a reason. */
+  blockers: { code: string; text: string }[];
+  /** Made, changed or sent by the viewer. */
+  own: boolean;
+  can_judge: boolean;
+  approver: string | null;
+  override_note: string | null;
+  case_info: Record<string, CaseInfo>;
+  rules: CaseRule[];
+  scope_rules: string[];
+  next_case_id: number;
+  cases_max: number;
   submitted_by: string | null;
   submitted_at: string | null;
   returned_by: string | null;
