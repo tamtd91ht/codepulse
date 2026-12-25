@@ -293,7 +293,7 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
   bao giờ mở trong trang; chỉ ảnh hiện tại chỗ (`?inline=1`).
 - **Lưu**: bảng `feedback_attachments` (id, item_id → CASCADE, name, content_type, size, data
   `bytea`, uploaded_by). Lưu trong DB vì số lượng nhỏ, không cần thêm volume, xoá phản ánh là file
-  đi theo. File không gửi cho LLM; phân tích không chạy lại khi thêm / gỡ file.
+  đi theo. Phân tích đọc nội dung file (§12); không tự chạy lại khi thêm / gỡ file.
 - **API**: `POST /feedback/{id}/attachments?filename=` (thân request là nội dung file) ·
   `GET /feedback/attachments/{id}[?inline=1]` · `DELETE /feedback/attachments/{id}`. `ItemOut` có
   `attachments[]`, `can_attach`; dòng danh sách có `files` (số file); `/feedback/meta` trả
@@ -302,5 +302,29 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
   tả); file được tải lên ngay sau khi phản ánh tạo xong, file lỗi được nêu tên và đính kèm lại
   được từ khung chi tiết. Khung chi tiết có khối *Đính kèm (n)*: ảnh hiện thu nhỏ, mỗi file một
   dòng tên · dung lượng · nút **Tải** (và Gỡ nếu được phép). Danh sách hiện số file.
-- **Export**: file `.md` chỉ ghi **tên** file và chỗ tải (`/feedback?item=<id>`); nội dung file
-  không nhúng vào gói.
+- **Export**: gói có file đính kèm thì tải về là `.zip` (§12).
+
+## 12. Link, câu hỏi, liên kết và nghiệm thu (gói phản ánh #11, 2026-12-25)
+
+- **Link**: `links` ≤ 10 địa chỉ `http(s)`, ≤ 1 000 ký tự, có tên miền, không chứa tài khoản / mật
+  khẩu, bỏ trùng; sai → 422 nêu rõ link nào. Máy chủ **không mở** link. Hiện ở chi tiết, đi vào
+  prompt (chỉ địa chỉ) và export.
+- **AI đọc đính kèm** (`app/feedback/reading.py`): chữ của Word, Excel, CSV, PDF, TXT (≤ 12 000 ký
+  tự mỗi file, ≤ 30 000 tổng) và ≤ 3 ảnh PNG/JPG/WEBP/GIF ≤ 5 MB (đọc bằng công cụ Read của CLI
+  trong thư mục tạm chỉ có các ảnh đó). `.xls`, `.bmp`, file hỏng → prompt chỉ ghi tên và lý do.
+  Tất cả là DỮ LIỆU trong rào. Form gửi có file: `files_follow: true` → chưa xếp hàng, tải file
+  xong thì gọi `/analyze`; nếu không gọi được, phản ánh báo "chưa phân tích" và có nút phân tích lại.
+- **Câu hỏi cần làm rõ**: tác giả (khi chưa xong / từ chối) và người quản lý trả lời từng câu:
+  `POST /feedback/{id}/answers {question, answer}`; câu trả lời lưu ở `answers`, giữ khi phân tích
+  lại, được đưa vào prompt và export. Bên kia nhận chuông.
+- **Trùng**: so với 60 phản ánh đang mở và 40 phản ánh đã xong / từ chối gần nhất.
+- **Liên kết tay** (`feedback_relations`, quyền `feedback.manage`): liên quan · trùng với · phát
+  sinh từ. Hai phản ánh chỉ có một liên kết (đặt lại là thay). `POST /feedback/{id}/relations`,
+  `DELETE /feedback/relations/{id}`. Tác giả không thấy (là phản ánh của người khác).
+- **Đã xong** cần **phiên bản phát hành** và **người nghiệm thu** (`done_version`, `accepted_by`),
+  ở cả chuyển một, chuyển nhiều và form phân loại; thiếu → 422. Phản ánh đã xong từ trước giữ
+  nguyên. Rời "Đã xong" thì hai ô này được xoá.
+- **Mở lại**: `POST /feedback/{id}/reopen {reason ≥ 10 ký tự}`, tác giả hoặc người quản lý, chỉ từ
+  "Đã xong" → "Đã nhận"; lý do, bản và người nghiệm thu cũ được nối vào ghi chú.
+- **Export kèm file**: gói có đính kèm tải về là `.zip`: `<gói>.md` + `files/<mã>/<n>-<tên>`; tổng
+  > 60 MB thì file không vừa được liệt kê trong `files/KHONG-KEM-DUOC.txt`. File là của lúc tải.

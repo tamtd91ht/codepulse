@@ -457,3 +457,4 @@
 ## Phase 15 – Gói phản ánh #10 đến #13
 - 15.1–15.2 (2026-12-25): BRD/SRS/test case/biên bản có sẵn vào thẳng kho tài liệu (`biz_docs.imported`, 38 §11), giữ đúng file gốc, duyệt chung một luồng; BRD đã duyệt trước đây hiện trên cây để xếp loại. Hình của file tải lên trước khi có lưu bản gốc phải tải lại.
 - 15.3 (2026-12-25): người gửi khiếu nại đọc được nhận xét của AI, dẫn chứng còn thiếu, lần xem xét cuối, độ tin cậy theo mức; bị từ chối thì bổ sung dẫn chứng để xét lại, tối đa 3 lần từ chối mỗi finding (37 §10). Kèm sửa 15 lỗi reviewer nêu cho 15.1–15.2.
+- 15.4 Phản ánh (#11, YC-6): link có kiểm tra, AI đọc nội dung file và ảnh đính kèm, trả lời câu hỏi, liên kết phản ánh, "Đã xong" cần bản phát hành + người nghiệm thu, mở lại, so trùng với mục đã đóng, export kèm file (.zip). Spec 32 §12, migration `f3b5d7e9a1c2`.

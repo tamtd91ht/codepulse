@@ -19,6 +19,7 @@ from sqlalchemy import (
     Index,
     LargeBinary,
     String,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -90,6 +91,36 @@ class FeedbackItem(TimestampMixin, Base):
     export_count: Mapped[int] = mapped_column(server_default="0", default=0)
     triaged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     triaged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # docs/specs/32 §12. Web addresses the author gave; [{question, answer, by, at}], kept when
+    # the analysis runs again; which release has it and who accepted it (needed for `done`).
+    links: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
+    answers: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, server_default="[]", default=list)
+    done_version: Mapped[str | None]
+    accepted_by: Mapped[str | None]
+
+
+RELATION_KINDS = ("related", "duplicate", "from")
+
+
+class FeedbackRelation(Base):
+    """A manager's link between two reports (§12): `item_id` is related to, a duplicate of, or
+    came from `other_id`."""
+
+    __tablename__ = "feedback_relations"
+    __table_args__ = (
+        CheckConstraint(f"kind IN {RELATION_KINDS}", name="kind"),
+        CheckConstraint("item_id <> other_id", name="two"),
+        UniqueConstraint("item_id", "other_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("feedback_items.id", ondelete="CASCADE"))
+    other_id: Mapped[int] = mapped_column(
+        ForeignKey("feedback_items.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str]
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class FeedbackAttachment(TimestampMixin, Base):

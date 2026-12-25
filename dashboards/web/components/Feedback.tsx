@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { FeedbackFiles, FilePicker, clipboardFiles, takeFiles } from "@/components/FeedbackFiles";
+import { LinkList, LinksField, Questions, Relations, Reopen, linksProblem } from "@/components/FeedbackParts";
+import { DoneFields, StatusDialog } from "@/components/FeedbackStatusDialog";
 import { StatusMenu } from "@/components/FeedbackStatusMenu";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Avatar, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
@@ -26,6 +28,7 @@ import {
   isAnalysing,
   itemMdUrl,
   setFeedbackStatus,
+  splitLinks,
   uploadFeedbackFile,
 } from "@/lib/feedback";
 import { dateTimeMin, relative } from "@/lib/format";
@@ -122,11 +125,12 @@ export function FeedbackForm({
   const [body, setBody] = useState("");
   const [page, setPage] = useState(from ?? "");
   const [files, setFiles] = useState<File[]>([]);
+  const [links, setLinks] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setArea(meta.suggested_area), [meta.suggested_area]);
 
-  const ready = body.trim().length >= 10; // the title is optional
+  const ready = body.trim().length >= 10 && !linksProblem(meta, links); // the title is optional
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
@@ -139,6 +143,8 @@ export function FeedbackForm({
         title: title.trim(),
         body: body.trim(),
         page_url: page.trim() || null,
+        links: splitLinks(links),
+        files_follow: files.length > 0,
       });
       // The report exists; its files follow one by one. One that fails is named, and can be
       // attached again from the report while it is still new.
@@ -150,7 +156,16 @@ export function FeedbackForm({
           missed.push(`${f.name} (${errorText(err)})`);
         }
       }
+      if (files.length) {
+        // The analysis reads the files too, so it starts after them.
+        try {
+          await api.post(`/feedback/${item.id}/analyze`);
+        } catch (err) {
+          missed.push(`AI chưa phân tích (${errorText(err)})`);
+        }
+      }
       setTitle("");
+      setLinks("");
       setBody("");
       setFiles([]);
       onSent(item, missed);
@@ -231,6 +246,7 @@ export function FeedbackForm({
           }}
         />
       </label>
+      <LinksField meta={meta} value={links} onChange={setLinks} disabled={busy} />
       <FilePicker meta={meta} files={files} onChange={setFiles} disabled={busy} />
       {error && <Alert tone="error">{error}</Alert>}
       <div className="fbk-form-foot">
@@ -269,11 +285,13 @@ export function FeedbackView({
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   const [wasAnalysing, setWasAnalysing] = useState(false);
   useEffect(() => {
     setNote(null);
     setEditing(false);
     setConfirmDelete(false);
+    setFinishing(false);
   }, [id]);
   // The list's status follows when the analysis finishes.
   useEffect(() => {
@@ -293,8 +311,10 @@ export function FeedbackView({
       await mutate();
       onChanged?.();
       setNote(ok);
+      return true;
     } catch (err) {
       setNote(`Lỗi: ${errorText(err)}`);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -329,7 +349,11 @@ export function FeedbackView({
             variant="chip"
             current={item.status}
             disabled={busy}
-            onPick={(to) => void act(() => setFeedbackStatus([item.id], to), `Đã chuyển sang “${STATUS_LABEL[to]}”.`)}
+            onPick={(to) =>
+              to === "done"
+                ? setFinishing(true)
+                : void act(() => setFeedbackStatus([item.id], to), `Đã chuyển sang “${STATUS_LABEL[to]}”.`)
+            }
           />
         ) : (
           <StatusPill status={item.status} />
@@ -388,6 +412,19 @@ export function FeedbackView({
         </div>
       )}
 
+      <Reopen item={item} busy={busy} onReopen={(reason) => act(() => api.post(`/feedback/${item.id}/reopen`, { reason }), "Đã mở lại phản ánh.")} />
+      {finishing && (
+        <StatusDialog
+          rows={[item]}
+          status="done"
+          onClose={() => setFinishing(false)}
+          onDone={() => {
+            setFinishing(false);
+            void act(async () => undefined, `Đã chuyển sang “${STATUS_LABEL.done}”.`);
+          }}
+        />
+      )}
+
       {editing ? (
         <EditForm item={item} meta={meta} busy={busy} onCancel={() => setEditing(false)} onSave={(body) => act(async () => {
           await api.patch(`/feedback/${item.id}`, body);
@@ -418,6 +455,14 @@ export function FeedbackView({
               </>
             )}
           </section>
+          {!item.analysing && (
+            <Questions
+              key={item.id}
+              item={item}
+              busy={busy}
+              onAnswer={(question, answer) => act(() => api.post(`/feedback/${item.id}/answers`, { question, answer }), "Đã lưu câu trả lời.")}
+            />
+          )}
           <details className="fbk-raw" open={item.analysis_status !== "ready"}>
             <summary className="small">Nội dung gốc của tác giả</summary>
             <p className="fbk-raw-title">
@@ -431,6 +476,7 @@ export function FeedbackView({
         </>
       )}
 
+      {!editing && <LinkList links={item.links} />}
       <FeedbackFiles
         itemId={item.id}
         meta={meta}
@@ -442,6 +488,15 @@ export function FeedbackView({
         }}
       />
 
+      {item.can_manage && (
+        <Relations
+          key={`rel-${item.id}`}
+          item={item}
+          busy={busy}
+          onAdd={(other, kind) => act(() => api.post(`/feedback/${item.id}/relations`, { other_id: other, kind }), `Đã liên kết với #${other}.`)}
+          onRemove={(id) => void act(() => api.delete(`/feedback/relations/${id}`), "Đã bỏ liên kết.")}
+        />
+      )}
       {item.can_manage && <Triage key={`${item.id}-${item.triaged_at}`} item={item} meta={meta} features={features ?? []} busy={busy} onSave={(body) => act(() => api.patch(`/feedback/${item.id}`, body), "Đã lưu phân loại.")} />}
     </article>
   );
@@ -464,6 +519,7 @@ function EditForm({
   const [body, setBody] = useState(item.body);
   const [kind, setKind] = useState<FeedbackKind>(item.author_kind);
   const [area, setArea] = useState(item.author_area);
+  const [links, setLinks] = useState(item.links.join("\n"));
   return (
     <div className="fbk-edit">
       <div className="fbk-form-grid">
@@ -496,6 +552,7 @@ function EditForm({
         <span className="small muted">Mô tả</span>
         <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={8} maxLength={meta.body_max} />
       </label>
+      <LinksField meta={meta} value={links} onChange={setLinks} disabled={busy} />
       <div className="fbk-form-foot">
         <button type="button" className="ghost" onClick={onCancel} disabled={busy}>
           Huỷ
@@ -503,8 +560,8 @@ function EditForm({
         <button
           type="button"
           className="primary"
-          disabled={busy || body.trim().length < 10}
-          onClick={() => onSave({ title, body, kind, area })}
+          disabled={busy || body.trim().length < 10 || !!linksProblem(meta, links)}
+          onClick={() => onSave({ title, body, kind, area, links: splitLinks(links) })}
         >
           Lưu và cho AI đọc lại
         </button>
@@ -531,6 +588,8 @@ function Triage({
   const [priority, setPriority] = useState(item.priority ?? "");
   const [status, setStatus] = useState<FeedbackStatus>(item.status);
   const [note, setNote] = useState(item.triage_note ?? "");
+  const [version, setVersion] = useState(item.done_version ?? "");
+  const [acceptedBy, setAcceptedBy] = useState(item.accepted_by ?? "");
   const [title, setTitle] = useState(item.ai_title ?? "");
   const listId = `fbk-features-${item.id}`;
   const titleChanged = title.trim() !== (item.ai_title ?? "");
@@ -540,7 +599,10 @@ function Triage({
     feature !== (item.feature === "Chưa phân loại" ? "" : item.feature) ||
     priority !== (item.priority ?? "") ||
     status !== item.status ||
+    (status === "done" && (version !== (item.done_version ?? "") || acceptedBy !== (item.accepted_by ?? ""))) ||
     note !== (item.triage_note ?? "");
+  // Moving to Đã xong needs both (§12); a report finished earlier without them may stay so.
+  const missing = status === "done" && item.status !== "done" && (!version.trim() || !acceptedBy.trim());
   return (
     <section className="fbk-triage" aria-label="Phân loại và xử lý">
       <div className="eyebrow">Phân loại & xử lý</div>
@@ -590,6 +652,7 @@ function Triage({
           </select>
         </label>
       </div>
+      {status === "done" && <DoneFields version={version} acceptedBy={acceptedBy} onVersion={setVersion} onAcceptedBy={setAcceptedBy} />}
       <label className="adm-field">
         <span className="small muted">Ghi chú (tác giả thấy, đi kèm file export)</span>
         <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={4000} placeholder="Ví dụ: Sẽ làm trong sprint 12, gộp với #31." />
@@ -599,7 +662,7 @@ function Triage({
         <button
           type="button"
           className="primary sm"
-          disabled={busy || !changed}
+          disabled={busy || !changed || missing}
           onClick={() =>
             onSave({
               ai_area: area,
@@ -607,6 +670,7 @@ function Triage({
               ...(priority ? { priority } : {}),
               status,
               triage_note: note,
+              ...(status === "done" ? { done_version: version.trim(), accepted_by: acceptedBy.trim() } : {}),
               ...(titleChanged ? { ai_title: title.trim() || null } : {}),
             })
           }

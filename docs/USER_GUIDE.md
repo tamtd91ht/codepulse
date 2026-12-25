@@ -162,6 +162,10 @@ mỗi file ≤ 10 MB. File loại khác, file có macro hoặc file đổi đuô
 xem khối **Đính kèm**: bấm tên file hoặc nút tải để tải về; tác giả thêm / gỡ file khi phản ánh
 còn **Mới**.
 
+**Link, câu hỏi, mở lại**: dán các link liên quan vào ô **Link liên quan** (mỗi dòng một link). AI đọc
+cả nội dung file đính kèm. Khi AI nêu **Câu hỏi cần làm rõ**, bấm **Trả lời** ngay trong phản ánh.
+Phản ánh **Đã xong** mà chưa đạt thì bấm **Chưa đạt, mở lại** và nêu tiêu chí chưa đạt.
+
 Người có quyền **feedback.manage** (admin; cấp thêm ở Admin › Phân quyền) thấy tab **Tổng hợp**:
 cây Lĩnh vực ▸ Chức năng bên trái, danh sách có ô chọn ở giữa, chi tiết + phân loại bên phải.
 Tick các phản ánh (hoặc cả nhánh cây), bấm **Export .md** ở thanh dưới: ra một file Markdown cho
@@ -172,7 +176,9 @@ agent code (hướng dẫn, bảng tóm tắt, từng mục với tác giả, ti
 chọn rồi dùng **Chuyển trạng thái ⌄** ở thanh chọn đầu danh sách (có ô ghi chú cho tác giả).
 Người gửi nhận thông báo trên chuông mỗi khi phản ánh của họ đổi trạng thái. Sau khi agent nâng
 cấp xong một gói, bấm icon ✓ cạnh gói đó trong **Lịch sử export** để chọn lại đúng các mục của gói,
-rồi chuyển sang **Đã xong**.
+rồi chuyển sang **Đã xong**. Chuyển sang Đã xong cần ghi phiên bản phát hành và người nghiệm thu.
+Khung chi tiết có **Phản ánh liên kết** để nối hai phản ánh (liên quan, trùng, phát sinh từ). Gói
+export có file đính kèm thì tải về là file `.zip`.
 
 ## 3d. Trạng thái online
 

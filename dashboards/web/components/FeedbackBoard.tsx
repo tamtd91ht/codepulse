@@ -5,7 +5,8 @@ import { useSWRConfig } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
 import { AnalysisBadge, FeedbackView, KindPill, StatusPill } from "@/components/Feedback";
-import { StatusDot, StatusMenu } from "@/components/FeedbackStatusMenu";
+import { StatusDialog } from "@/components/FeedbackStatusDialog";
+import { StatusMenu } from "@/components/FeedbackStatusMenu";
 import { Icon, IconButton } from "@/components/icons";
 import { MultiSelect } from "@/components/MultiSelect";
 import { Alert, Avatar, EmptyState, Loading, Message, Pill } from "@/components/ui";
@@ -29,7 +30,6 @@ import {
   inNode,
   isAnalysing,
   isItemKey,
-  setFeedbackStatus,
 } from "@/lib/feedback";
 import { dateTimeMin, relative } from "@/lib/format";
 
@@ -263,7 +263,7 @@ export function FeedbackBoard({ meta }: { meta: FeedbackMeta }) {
                   disabled={picked.size > EXPORT_MAX}
                   title={picked.size > EXPORT_MAX ? `Tối đa ${EXPORT_MAX} phản ánh mỗi gói` : undefined}
                 >
-                  <Icon name="download" size={14} /> Export .md
+                  <Icon name="download" size={14} /> Export
                 </button>
               </div>
             )}
@@ -352,7 +352,7 @@ export function FeedbackBoard({ meta }: { meta: FeedbackMeta }) {
           onDone={async (row) => {
             setExporting(false);
             setPicked(new Set());
-            setNote(`Đã export "${row.title}" (${row.items} phản ánh). File đang tải về; tải lại ở Lịch sử export.`);
+            setNote(`Đã export "${row.title}" (${row.items} phản ánh${row.files ? `, ${row.files} file đính kèm, dạng .zip` : ""}). File đang tải về; tải lại ở Lịch sử export.`);
             // The new batch goes into the history at once (the shared key also feeds the report's
             // "đã export N lần" pill), and the lists are refreshed before the download starts: a
             // download fired first could leave those refreshes behind and the counts stale.
@@ -510,93 +510,13 @@ function ExportHistory({
                 <IconButton icon="check" label="Chọn các phản ánh của gói này" className="tip-right" onClick={() => onPick(r)} />
               </span>
               <span className="muted small">
-                {r.items} phản ánh · {r.created_by?.name ?? "?"} · {relative(r.created_at)}
+                {r.items} phản ánh{r.files ? ` · ${r.files} file` : ""} · {r.created_by?.name ?? "?"} · {relative(r.created_at)}
               </span>
             </li>
           ))}
         </ul>
       )}
     </details>
-  );
-}
-
-function StatusDialog({
-  rows,
-  status,
-  onClose,
-  onDone,
-}: {
-  rows: FeedbackRow[];
-  status: FeedbackStatus;
-  onClose: () => void;
-  onDone: (changed: number, unchanged: number) => void;
-}) {
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const already = rows.filter((r) => r.status === status).length;
-  const moved = rows.length - already;
-  const go = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const got = await setFeedbackStatus(rows.map((r) => r.id), status, note);
-      onDone(got.changed.length, got.unchanged.length);
-    } catch (err) {
-      setError(errorText(err));
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal
-      title={`Chuyển ${rows.length} phản ánh sang “${STATUS_LABEL[status]}”`}
-      onClose={onClose}
-      busy={busy}
-      width={468}
-      footer={
-        <>
-          <button type="button" className="ghost" onClick={onClose} disabled={busy}>
-            Đóng
-          </button>
-          <button type="button" className="primary ink" onClick={() => void go()} disabled={busy || moved === 0}>
-            {busy ? "Đang chuyển…" : `Chuyển ${moved} phản ánh`}
-          </button>
-        </>
-      }
-    >
-      <p className="muted small fbk-status-lead">
-        Tác giả thấy trạng thái mới ở tab “Của tôi”.{already ? ` ${already} phản ánh đã ở trạng thái này, giữ nguyên.` : ""}
-      </p>
-      <label className="adm-field">
-        <span className="small muted">Ghi chú cho tác giả (tuỳ chọn, thêm dưới ghi chú đang có)</span>
-        <textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          rows={2}
-          maxLength={1000}
-          placeholder={status === "done" ? "Ví dụ: Đã lên bản 19/11." : status === "rejected" ? "Lý do từ chối…" : ""}
-          autoFocus
-        />
-      </label>
-      <ul className="fbk-status-preview" aria-label="Các phản ánh sẽ chuyển">
-        {rows.map((r) => (
-          <li key={r.id} className={r.status === status ? "same" : undefined}>
-            <span className="fbk-id">#{r.id}</span>
-            <span className="fbk-status-preview-title">{r.title}</span>
-            <span className="fbk-status-preview-move">
-              <StatusDot status={r.status} /> {STATUS_LABEL[r.status]}
-              {r.status !== status && (
-                <>
-                  <Icon name="chevronRight" size={12} />
-                  <StatusDot status={status} /> {STATUS_LABEL[status]}
-                </>
-              )}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {error && <Alert tone="error">{error}</Alert>}
-    </Modal>
   );
 }
 
@@ -619,6 +539,7 @@ function ExportDialog({
   const [error, setError] = useState<string | null>(null);
   const groups = new Map<string, FeedbackRow[]>();
   for (const r of rows) groups.set(r.area, [...(groups.get(r.area) ?? []), r]);
+  const attached = rows.reduce((n, r) => n + r.files, 0);
   const unanalysed = rows.filter((r) => r.analysis_status !== "ready").length;
   const go = async () => {
     setBusy(true);
@@ -648,13 +569,13 @@ function ExportDialog({
             Huỷ
           </button>
           <button type="button" className="primary" onClick={() => void go()} disabled={busy || !title.trim()}>
-            <Icon name="download" size={14} /> {busy ? "Đang tạo…" : `Tạo file .md (${rows.length})`}
+            <Icon name="download" size={14} /> {busy ? "Đang tạo…" : `Tạo file ${attached ? ".zip" : ".md"} (${rows.length})`}
           </button>
         </>
       }
     >
       <p className="muted small" style={{ marginTop: 0 }}>
-        Một file Markdown: hướng dẫn cho agent, bảng tóm tắt, rồi từng phản ánh theo lĩnh vực ▸ chức năng (P1 trước) với tác giả, phân tích, tiêu chí chấp nhận, ghi chú duyệt và nội dung gốc.
+        Một file Markdown: hướng dẫn cho agent, bảng tóm tắt, rồi từng phản ánh theo lĩnh vực ▸ chức năng (P1 trước) với tác giả, phân tích, tiêu chí chấp nhận, ghi chú duyệt và nội dung gốc.{attached ? ` Kèm ${attached} file đính kèm, đóng gói thành .zip.` : ""}
       </p>
       <label className="adm-field">
         <span className="small muted">Tên gói</span>

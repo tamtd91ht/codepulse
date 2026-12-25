@@ -7,7 +7,9 @@ Every report shows its author. Its author may attach documents and pictures (§1
 the report downloads them.
 """
 
+import io
 import re
+import zipfile
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -16,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rq import Queue
-from sqlalchemy import func, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.orm import Session, undefer
 from starlette.concurrency import run_in_threadpool
 
@@ -26,6 +28,7 @@ from app.api.security import CurrentPrincipal, Principal, require
 from app.avatars import avatar_url
 from app.feedback import analysis
 from app.feedback import files as fb_files
+from app.feedback import links as fb_links
 from app.feedback.areas import (
     AREAS,
     KIND_LABEL,
@@ -49,6 +52,7 @@ from app.models import (
     FeedbackAttachment,
     FeedbackExport,
     FeedbackItem,
+    FeedbackRelation,
     Team,
     TeamMember,
     User,
@@ -83,6 +87,7 @@ LIST_MAX = 2_000
 EXPORT_MAX = 200
 STATUS_MAX = 500
 TRIAGE_NOTE_MAX = 4_000
+ANSWERS_MAX = 40
 
 
 # -- shapes ----------------------------------------------------------------------------------------
@@ -110,6 +115,7 @@ class MetaOut(BaseModel):
     per_day: int
     title_max: int
     body_max: int
+    links_max: int
     files_max: int  # per report
     file_max_mb: int
     file_types: list[str]  # extensions taken, e.g. ".pdf"
@@ -123,6 +129,24 @@ class FileOut(BaseModel):
     image: bool  # shown in the page with ?inline=1
     url: str
     can_delete: bool = False
+
+
+class AnswerOut(BaseModel):
+    question: str
+    answer: str
+    by: str | None
+    at: str
+
+
+class RelationOut(BaseModel):
+    """Seen from the report shown: `kind` with `reverse` False reads "this one is … of other"."""
+
+    id: int
+    kind: str
+    reverse: bool
+    other: int
+    title: str
+    status: str
 
 
 class ItemRow(BaseModel):
@@ -159,6 +183,13 @@ class ItemOut(ItemRow):
     can_delete: bool = False  # the author, while new; feedback.delete, always
     can_manage: bool
     can_attach: bool = False  # the author, while new and under the cap
+    can_answer: bool = False
+    can_reopen: bool = False  # a finished one: its author, or a manager
+    links: list[str] = []
+    answers: list[AnswerOut] = []
+    done_version: str | None = None
+    accepted_by: str | None = None
+    relations: list[RelationOut] = []  # managers only
     attachments: list[FileOut] = []
     triaged_by: Person | None
     triaged_at: str | None
@@ -192,6 +223,9 @@ class SubmitIn(BaseModel):
     title: str = Field(default="", max_length=analysis.TITLE_MAX)
     body: str = Field(min_length=10, max_length=analysis.BODY_MAX)
     page_url: str | None = Field(default=None, max_length=500)
+    links: list[str] = Field(default_factory=list, max_length=50)
+    # Files follow this call: the analysis waits for POST /feedback/{id}/analyze after them.
+    files_follow: bool = False
 
 
 class EditIn(BaseModel):
@@ -200,6 +234,7 @@ class EditIn(BaseModel):
     area: AreaKey | None = None
     title: str | None = Field(default=None, max_length=analysis.TITLE_MAX)
     body: str | None = Field(default=None, min_length=10, max_length=analysis.BODY_MAX)
+    links: list[str] | None = Field(default=None, max_length=50)
     # The manager's (triage).
     ai_kind: Kind | None = None
     ai_area: AreaKey | None = None
@@ -209,6 +244,23 @@ class EditIn(BaseModel):
     triage_note: str | None = Field(default=None, max_length=TRIAGE_NOTE_MAX)
     # Empty or null clears it: the author's title (or "Không có tiêu đề") shows again.
     ai_title: str | None = Field(default=None, max_length=analysis.TITLE_MAX)
+    # Needed to finish a report (§12).
+    done_version: str | None = Field(default=None, max_length=200)
+    accepted_by: str | None = Field(default=None, max_length=200)
+
+
+class AnswerIn(BaseModel):
+    question: str = Field(min_length=1, max_length=600)
+    answer: str = Field(min_length=1, max_length=2_000)
+
+
+class ReopenIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=1_000)
+
+
+class RelationIn(BaseModel):
+    other_id: int
+    kind: Literal["related", "duplicate", "from"]
 
 
 class ExportIn(BaseModel):
@@ -225,6 +277,8 @@ class StatusIn(BaseModel):
     item_ids: list[int] = Field(min_length=1, max_length=STATUS_MAX)
     status: Status
     note: str | None = Field(default=None, max_length=1_000)
+    done_version: str | None = Field(default=None, max_length=200)
+    accepted_by: str | None = Field(default=None, max_length=200)
 
 
 class StatusOut(BaseModel):
@@ -240,6 +294,7 @@ class ExportRow(BaseModel):
     item_ids: list[int]
     created_by: Person | None
     created_at: str
+    files: int = 0  # attachments that go along: the download is a .zip then
 
 
 # -- helpers ---------------------------------------------------------------------------------------
@@ -339,6 +394,70 @@ def _file(row: FeedbackAttachment, can_delete: bool = False) -> FileOut:
     )
 
 
+def _relations(session: Session, item_id: int) -> list[RelationOut]:
+    rows = session.execute(
+        select(FeedbackRelation, FeedbackItem)
+        .join(
+            FeedbackItem,
+            FeedbackItem.id
+            == case(
+                (FeedbackRelation.item_id == item_id, FeedbackRelation.other_id),
+                else_=FeedbackRelation.item_id,
+            ),
+        )
+        .where(or_(FeedbackRelation.item_id == item_id, FeedbackRelation.other_id == item_id))
+        .order_by(FeedbackRelation.id)
+    )
+    return [
+        RelationOut(
+            id=r.id,
+            kind=r.kind,
+            reverse=r.item_id != item_id,
+            other=other.id,
+            title=title_of(other),
+            status=other.status,
+        )
+        for r, other in rows
+    ]
+
+
+RELATION_TEXT = {
+    ("related", False): "liên quan #{}",
+    ("related", True): "liên quan #{}",
+    ("duplicate", False): "trùng với #{}",
+    ("duplicate", True): "được #{} báo trùng",
+    ("from", False): "phát sinh từ #{}",
+    ("from", True): "sinh ra #{}",
+}
+
+
+def _relation_lines(session: Session, item_id: int) -> list[str]:
+    return [
+        RELATION_TEXT[(r.kind, r.reverse)].format(r.other) for r in _relations(session, item_id)
+    ]
+
+
+def _links(raw: list[str]) -> list[str]:
+    try:
+        return fb_links.check_all(raw)
+    except fb_links.BadLink as bad:
+        raise HTTPException(422, str(bad)) from None
+
+
+def _finish(item: FeedbackItem, version: str | None, accepted: str | None) -> None:
+    """§12: a report is finished with the release that has it and who accepted it. One already
+    finished may have them corrected."""
+    version, accepted = (" ".join((v or "").split()) for v in (version, accepted))
+    if item.status != "done" and (not version or not accepted):
+        raise HTTPException(422, "chuyển sang Đã xong cần phiên bản phát hành và người nghiệm thu")
+    item.done_version = version or item.done_version
+    item.accepted_by = accepted or item.accepted_by
+
+
+def _unfinish(item: FeedbackItem) -> None:
+    item.done_version = item.accepted_by = None
+
+
 def _public(result: dict[str, Any] | None) -> dict[str, Any] | None:
     """The analysis as its author sees it: without the ids of other people's reports."""
     if result is None:
@@ -367,6 +486,13 @@ def _detail(session: Session, item: FeedbackItem, principal: Principal) -> ItemO
         can_edit=mine and item.status == "new",
         can_delete=_may_delete(principal, item),
         can_manage=manage,
+        can_answer=(mine and item.status not in ("done", "rejected")) or manage,
+        can_reopen=item.status == "done" and (mine or manage),
+        links=list(item.links or []),
+        answers=[AnswerOut(**a) for a in item.answers or []],
+        done_version=item.done_version,
+        accepted_by=item.accepted_by,
+        relations=_relations(session, item.id) if manage else [],
         can_attach=mine and item.status == "new" and len(attached) < fb_files.MAX_FILES,
         attachments=[_file(a, drop) for a in attached],
         triaged_by=people.get(item.triaged_by or 0),
@@ -522,6 +648,7 @@ def feedback_meta(
         per_day=analysis.PER_DAY,
         title_max=analysis.TITLE_MAX,
         body_max=analysis.BODY_MAX,
+        links_max=fb_links.MAX_LINKS,
         files_max=fb_files.MAX_FILES,
         file_max_mb=fb_files.MAX_FILE_BYTES // 1024 // 1024,
         file_types=list(fb_files.TYPES),
@@ -548,13 +675,20 @@ def submit_feedback(
         title=" ".join(body.title.split()),
         body=body.body.strip(),
         page_url=page,
+        links=_links(body.links),
         requested_at=datetime.now(UTC),
     )
+    if body.files_follow:
+        # Not queued: the form asks for the analysis once the files are here. Should it never
+        # come, the report says so and can be analysed from its own page.
+        item.analysis_status = "failed"
+        item.error = "Chưa phân tích: đang chờ file đính kèm. Bấm Phân tích lại nếu đã gửi xong."
     session.add(item)
     session.flush()
     audit(session, principal.user_id, "feedback.submit", f"feedback:{item.id}", kind=item.kind)
     session.commit()
-    _enqueue(session, queue, item)
+    if not body.files_follow:
+        _enqueue(session, queue, item)
     session.refresh(item)
     return _detail(session, item, principal)
 
@@ -616,8 +750,10 @@ def list_exports(principal: Manager, session: SessionDep) -> list[ExportRow]:
         select(FeedbackExport).order_by(FeedbackExport.id.desc()).limit(100)
     ).all()
     people = _people(session, {r.created_by or 0 for r in rows})
+    counts = _file_counts(session, list({i for r in rows for i in r.item_ids}))
     return [
         ExportRow(
+            files=sum(counts.get(i, 0) for i in r.item_ids),
             id=r.id,
             title=r.title,
             note=r.note,
@@ -656,6 +792,7 @@ def create_export(body: ExportIn, principal: Manager, session: SessionDep) -> Ex
         list(items),
         authors,
         files=attached,
+        relations={i: _relation_lines(session, i) for i in ids},
         title=title,
         note=body.note,
         by=me.name if me else f"#{principal.user_id}",
@@ -687,6 +824,7 @@ def create_export(body: ExportIn, principal: Manager, session: SessionDep) -> Ex
         note=row.note,
         items=len(ids),
         item_ids=ids,
+        files=sum(len(names) for names in attached.values()),
         created_by=me,
         created_at=row.created_at.isoformat(),
     )
@@ -717,10 +855,15 @@ def set_status(body: StatusIn, principal: Manager, session: SessionDep) -> Statu
     changed: list[int] = []
     unchanged: list[int] = []
     for item in items:
-        if item.status == body.status and not note:
+        said = note or body.done_version or body.accepted_by
+        if item.status == body.status and not said:
             unchanged.append(item.id)
             continue
         before = item.status
+        if body.status == "done":
+            _finish(item, body.done_version, body.accepted_by)
+        elif before == "done":
+            _unfinish(item)
         (changed if before != body.status else unchanged).append(item.id)
         item.status = body.status
         if note:
@@ -749,7 +892,62 @@ def download_export(export_id: int, principal: Manager, session: SessionDep) -> 
     if row is None:
         raise HTTPException(404, "không có gói export này")
     stamp = row.created_at.strftime("%Y%m%d")
-    return _md_response(row.body, f"codepulse-feedback-{stamp}-{_filename(row.title)}")
+    name = f"codepulse-feedback-{stamp}-{_filename(row.title)}"
+    pack = _with_files(session, row, name)
+    if pack is None:
+        return _md_response(row.body, name)
+    return Response(
+        pack,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}.zip"; '
+            f"filename*=UTF-8''{quote(name)}.zip",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+EXPORT_FILES_MAX = 60 * 1024 * 1024  # built in memory; what does not fit is named in the pack
+
+
+def _with_files(session: Session, row: FeedbackExport, name: str) -> bytes | None:
+    """§12: the batch's .md and its attachments, `files/<report>/<n>-<name>`; None when no
+    report of the batch has any (left)."""
+    files = session.execute(
+        select(
+            FeedbackAttachment.id,
+            FeedbackAttachment.item_id,
+            FeedbackAttachment.name,
+            FeedbackAttachment.size,
+        )
+        .where(FeedbackAttachment.item_id.in_(list(row.item_ids)))
+        .order_by(FeedbackAttachment.item_id, FeedbackAttachment.id)
+    ).all()
+    if not files:
+        return None
+    buffer = io.BytesIO()
+    room, missed = EXPORT_FILES_MAX, []
+    number: dict[int, int] = {}
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as pack:
+        pack.writestr(f"{name}.md", row.body)
+        for file_id, item_id, file_name, size in files:
+            number[item_id] = number.get(item_id, 0) + 1
+            # The name was cleaned when attached; no separator may lead out of the folder.
+            safe = re.sub(r'[\\/:*?"<>|]+', "_", file_name)
+            path = f"files/{item_id}/{number[item_id]}-{safe}"
+            if size > room:
+                missed.append(f"{path} (tải ở /feedback?item={item_id})")
+                continue
+            data = session.scalar(
+                select(FeedbackAttachment.data).where(FeedbackAttachment.id == file_id)
+            )
+            if data is None:
+                continue
+            room -= size
+            pack.writestr(path, data)
+        if missed:
+            pack.writestr("files/KHONG-KEM-DUOC.txt", "\n".join(missed))
+    return buffer.getvalue()
 
 
 # -- attachments (§11) -----------------------------------------------------------------------------
@@ -899,7 +1097,15 @@ def feedback_markdown(item_id: int, principal: CurrentPrincipal, session: Sessio
     author = Author(who.name, tuple(who.teams)) if who else Author("(không rõ)")
     name = re.sub(r"[/]", "-", path_of(item).rsplit("/", 1)[-1].removesuffix(".md"))
     names = [f"{a.name} ({a.size:,} B)" for a in _attachments(session, item.id)]
-    return _md_response(item_markdown(item, author, names), name)
+    return _md_response(
+        item_markdown(
+            item,
+            author,
+            names,
+            _relation_lines(session, item.id) if principal.can("feedback.manage") else None,
+        ),
+        name,
+    )
 
 
 @router.patch("/feedback/{item_id}", response_model=ItemOut)
@@ -914,7 +1120,7 @@ def edit_feedback(
     session.refresh(item, with_for_update=True)
     given = body.model_dump(exclude_unset=True)
     authored: dict[str, Any] = {
-        k: given[k] for k in ("kind", "area", "title", "body") if k in given
+        k: given[k] for k in ("kind", "area", "title", "body", "links") if k in given
     }
     triage = {k: v for k, v in given.items() if k not in authored}
     if authored:
@@ -930,11 +1136,21 @@ def edit_feedback(
                 value = " ".join(str(value).split())
             elif key == "body":
                 value = str(value).strip()
+            elif key == "links":
+                value = _links(value)
             setattr(item, key, value)
     if triage:
         if not principal.can("feedback.manage"):
             raise HTTPException(403, "thiếu quyền phân loại phản ánh")
         was = item.status
+        finished = triage.get("status") or was
+        if finished == "done":
+            _finish(item, triage.pop("done_version", None), triage.pop("accepted_by", None))
+        else:
+            triage.pop("done_version", None)
+            triage.pop("accepted_by", None)
+            if was == "done":
+                _unfinish(item)
         for name, value in triage.items():
             if name in ("feature", "ai_title"):
                 value = " ".join(str(value or "").split()) or None
@@ -958,6 +1174,153 @@ def edit_feedback(
         _ask_analysis(session, queue, item, principal)
     session.refresh(item)
     return _detail(session, item, principal)
+
+
+@router.post("/feedback/{item_id}/answers", response_model=ItemOut)
+def answer_feedback(
+    item_id: int, body: AnswerIn, principal: CurrentPrincipal, session: SessionDep
+) -> ItemOut:
+    """§12: the author or a manager answers a question the analysis asked. The answers stay when
+    the analysis runs again (which then reads them) and go into the export."""
+    item = _get(session, item_id, principal)
+    session.refresh(item, with_for_update=True)
+    mine = item.author_id == principal.user_id
+    manage = principal.can("feedback.manage")
+    if not manage and (not mine or item.status in ("done", "rejected")):
+        raise HTTPException(409, "phản ánh đã được xử lý; không trả lời được nữa")
+    question, answer = " ".join(body.question.split()), body.answer.strip()
+    kept = [dict(a) for a in item.answers or []]
+    asked = [" ".join(str(q).split()) for q in (item.ai_result or {}).get("questions") or []]
+    if question not in asked and question not in [a["question"] for a in kept]:
+        raise HTTPException(409, "câu hỏi này không còn trong bản phân tích; tải lại")
+    if not answer:
+        raise HTTPException(422, "cần câu trả lời")
+    me = _people(session, {principal.user_id}).get(principal.user_id)
+    new = {
+        "question": question,
+        "answer": answer,
+        "by": me.name if me else None,
+        "at": datetime.now(UTC).isoformat(),
+    }
+    item.answers = [*(a for a in kept if a["question"] != question), new][-ANSWERS_MAX:]
+    audit(session, principal.user_id, "feedback.answer", f"feedback:{item.id}")
+    other = item.triaged_by if mine else item.author_id
+    if other is not None:
+        notify(
+            session,
+            [other],
+            kind="feedback.status",
+            title=f"Phản ánh #{item.id}: một câu hỏi đã được trả lời",
+            body=f"{question}\n{answer[:300]}",
+            link=f"/feedback?item={item.id}",
+            tone="info",
+            actor_id=principal.user_id,
+            ref=f"feedback:{item.id}",
+        )
+    session.commit()
+    session.refresh(item)
+    return _detail(session, item, principal)
+
+
+@router.post("/feedback/{item_id}/reopen", response_model=ItemOut)
+def reopen_feedback(
+    item_id: int, body: ReopenIn, principal: CurrentPrincipal, session: SessionDep
+) -> ItemOut:
+    """§12: a finished report whose acceptance criteria do not hold goes back to "Đã nhận", by
+    its author or a manager; the reason and what it had shipped in stay in its note."""
+    item = _get(session, item_id, principal)
+    session.refresh(item, with_for_update=True)
+    if item.status != "done":
+        raise HTTPException(409, "chỉ mở lại phản ánh Đã xong")
+    if item.author_id != principal.user_id and not principal.can("feedback.manage"):
+        raise HTTPException(403, "không mở lại được phản ánh này")
+    reason = body.reason.strip()
+    if len(reason) < 10:
+        raise HTTPException(422, "nêu tiêu chí nào chưa đạt (ít nhất 10 ký tự)")
+    me = _people(session, {principal.user_id}).get(principal.user_id)
+    said = f"[Mở lại {datetime.now(UTC):%d/%m/%Y}, {me.name if me else '?'}] {reason}"
+    if item.done_version:
+        said += f" (trước đó: bản {item.done_version}, nghiệm thu {item.accepted_by or '-'})"
+    note = f"{item.triage_note}\n{said}" if item.triage_note else said
+    if len(note) > TRIAGE_NOTE_MAX:
+        raise HTTPException(422, f"ghi chú sẽ quá {TRIAGE_NOTE_MAX} ký tự; gửi phản ánh mới")
+    last = item.triaged_by
+    item.triage_note, item.status = note, "accepted"
+    _unfinish(item)
+    audit(session, principal.user_id, "feedback.reopen", f"feedback:{item.id}")
+    notify(
+        session,
+        [u for u in {last, item.author_id} if u is not None],
+        kind="feedback.status",
+        title=f"Phản ánh #{item.id} được mở lại",
+        body=reason[:500],
+        link=f"/feedback?item={item.id}",
+        tone="warn",
+        actor_id=principal.user_id,
+        ref=f"feedback:{item.id}",
+    )
+    session.commit()
+    session.refresh(item)
+    return _detail(session, item, principal)
+
+
+@router.post("/feedback/{item_id}/relations", response_model=ItemOut, status_code=201)
+def relate_feedback(
+    item_id: int, body: RelationIn, principal: Manager, session: SessionDep
+) -> ItemOut:
+    """§12: ties two reports; asked again for the same two, the kind is replaced."""
+    if body.other_id == item_id:
+        raise HTTPException(422, "chọn một phản ánh khác")
+    pair = sorted((item_id, body.other_id))
+    found = session.scalars(
+        select(FeedbackItem)
+        .where(FeedbackItem.id.in_(pair))
+        .order_by(FeedbackItem.id)
+        .with_for_update()
+    ).all()
+    if len(found) != 2:
+        raise HTTPException(404, f"không có phản ánh #{body.other_id}")
+    session.execute(
+        delete(FeedbackRelation).where(
+            FeedbackRelation.item_id.in_(pair), FeedbackRelation.other_id.in_(pair)
+        )
+    )
+    session.add(
+        FeedbackRelation(
+            item_id=item_id,
+            other_id=body.other_id,
+            kind=body.kind,
+            created_by=principal.user_id,
+        )
+    )
+    audit(
+        session,
+        principal.user_id,
+        "feedback.relate",
+        f"feedback:{item_id}",
+        other=body.other_id,
+        kind=body.kind,
+    )
+    session.commit()
+    item = _get(session, item_id, principal)
+    return _detail(session, item, principal)
+
+
+@router.delete("/feedback/relations/{relation_id}", status_code=204)
+def unrelate_feedback(relation_id: int, principal: Manager, session: SessionDep) -> Response:
+    row = session.get(FeedbackRelation, relation_id)
+    if row is None:
+        raise HTTPException(404, "liên kết không còn")
+    audit(
+        session,
+        principal.user_id,
+        "feedback.unrelate",
+        f"feedback:{row.item_id}",
+        other=row.other_id,
+    )
+    session.delete(row)
+    session.commit()
+    return Response(status_code=204)
 
 
 @router.post("/feedback/{item_id}/analyze", response_model=ItemOut)

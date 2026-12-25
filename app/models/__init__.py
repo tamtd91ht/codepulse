@@ -59,7 +59,7 @@ from app.models.dpi import (
     ReviewComment,
 )
 from app.models.evidence import EvidenceItem, EvidencePack
-from app.models.feedback import FeedbackAttachment, FeedbackExport, FeedbackItem
+from app.models.feedback import FeedbackAttachment, FeedbackExport, FeedbackItem, FeedbackRelation
 from app.models.identity import Account, Team, TeamMember, User
 from app.models.jira import JiraProject, JiraProjectScope
 from app.models.knowledge import ReviewKnowledge, ReviewKnowledgeEdit
@@ -194,6 +194,7 @@ __all__ = [
     "FeedbackAttachment",
     "FeedbackExport",
     "FeedbackItem",
+    "FeedbackRelation",
     "FindingClosure",
     "FindingDispute",
     "FindingDisputeEvent",

@@ -23043,6 +23043,60 @@ input.fb-cell-edit {
 .fbk-files-hint {
   margin: 0;
 }
+.fbk-links ul,
+.fbk-questions ul,
+.fbk-relations ul {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.fbk-links li {
+  overflow-wrap: anywhere;
+}
+.fbk-questions li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.fbk-questions p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fbk-answer {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+}
+.fbk-answer textarea {
+  width: 100%;
+}
+.fbk-relations li,
+.fbk-relation-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fbk-relation-title {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fbk-relation-add {
+  margin-top: 8px;
+}
+.fbk-relation-add input {
+  width: 96px;
+}
 .fbk-file-rows {
   display: grid;
   gap: 4px;

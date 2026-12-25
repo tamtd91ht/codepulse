@@ -2,6 +2,8 @@
 report as data, Markdown built from checked fields, budget, broken answers), the manager's tree
 and triage, permissions, export batches for a coding agent."""
 
+import io
+import zipfile
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +16,8 @@ from app.feedback.areas import area_for_page, slug, tree_path
 from app.models import AuditLog, FeedbackExport, FeedbackItem, UserNotification
 from app.review.providers.fake import FakeLLMProvider
 from tests.api.conftest import FakeQueue, World
+
+DONE = {"status": "done", "done_version": "1.4", "accepted_by": "QC Lan"}
 
 REPORT = {
     "kind": "feature",
@@ -330,7 +334,7 @@ def test_status_one_or_many_for_managers_only(
     a, b, c = (_send(client, an, title=t) for t in ("Một một", "Hai hai", "Ba ba"))
     client.patch(f"/api/v1/feedback/{c['id']}", json={"triage_note": "Gộp #1"}, headers=admin)
     url = "/api/v1/feedback/status"
-    body = {"item_ids": [a["id"], b["id"]], "status": "done"}
+    body = {"item_ids": [a["id"], b["id"]], **DONE}
     assert client.post(url, json=body, headers=an).status_code == 403
     # An unknown id refuses the whole call: nothing half-applied.
     bad = client.post(url, json={**body, "item_ids": [a["id"], 999999]}, headers=admin)
@@ -343,7 +347,7 @@ def test_status_one_or_many_for_managers_only(
     # Again with c and a note: a already done stays unchanged, the note goes under c's own.
     again = client.post(
         url,
-        json={"item_ids": [a["id"], c["id"]], "status": "done", "note": "Đã lên bản 1.4"},
+        json={"item_ids": [a["id"], c["id"]], **DONE, "note": "Đã lên bản 1.4"},
         headers=admin,
     ).json()
     assert again == {"changed": [c["id"]], "unchanged": [a["id"]]}
@@ -361,12 +365,12 @@ def test_status_one_or_many_for_managers_only(
     # A note that would push a report's note past the cap is refused whole, nothing cut.
     for _ in range(3):
         ok = client.post(
-            url, json={"item_ids": [c["id"]], "status": "done", "note": "y" * 1000}, headers=admin
+            url, json={"item_ids": [c["id"]], **DONE, "note": "y" * 1000}, headers=admin
         )
         assert ok.status_code == 200, ok.text
     over = client.post(
         url,
-        json={"item_ids": [a["id"], c["id"]], "status": "done", "note": "z" * 1000},
+        json={"item_ids": [a["id"], c["id"]], **DONE, "note": "z" * 1000},
         headers=admin,
     )
     assert over.status_code == 422 and f"#{c['id']}" in over.json()["detail"]
@@ -375,7 +379,7 @@ def test_status_one_or_many_for_managers_only(
     assert kept is not None and kept.startswith("Gộp #1\n") and "z" not in kept
     seen_rows = len(db_session.scalars(statuses).all())
     # Nothing to do: no audit row.
-    client.post(url, json={"item_ids": [b["id"]], "status": "done"}, headers=admin)
+    client.post(url, json={"item_ids": [b["id"]], **DONE}, headers=admin)
     assert len(db_session.scalars(statuses).all()) == seen_rows
 
 
@@ -405,7 +409,7 @@ def test_status_change_rings_the_authors_bell(
         "/api/v1/feedback/status",
         json={
             "item_ids": [a1["id"], a2["id"], b1["id"], mine["id"]],
-            "status": "done",
+            **DONE,
             "note": "Đã lên bản 1.4",
         },
         headers=admin,
@@ -419,9 +423,7 @@ def test_status_change_rings_the_authors_bell(
     assert binh_note.title == f"Phản ánh #{b1['id']} chuyển sang “Đã xong”"
     assert notes(world.admin.id) == []  # the actor is not told about their own move
     # Unchanged (already done): no new note.
-    client.post(
-        "/api/v1/feedback/status", json={"item_ids": [b1["id"]], "status": "done"}, headers=admin
-    )
+    client.post("/api/v1/feedback/status", json={"item_ids": [b1["id"]], **DONE}, headers=admin)
     assert len(notes(world.binh.id)) == 1
     # The triage form's status and the export's "planned" ring as well.
     c = _send(client, binh, title="Bốn bốn")
@@ -500,7 +502,14 @@ def test_the_author_attaches_documents_and_whoever_sees_the_report_downloads_the
         json={"item_ids": [item["id"]], "title": "Gói", "mark_planned": False},
         headers=admin,
     ).json()
-    body = client.get(f"/api/v1/feedback/exports/{pack['id']}/download", headers=admin).text
+    down_zip = client.get(f"/api/v1/feedback/exports/{pack['id']}/download", headers=admin)
+    assert down_zip.headers["content-type"] == "application/zip"
+    assert pack["files"] == 2
+    with zipfile.ZipFile(io.BytesIO(down_zip.content)) as z:
+        names = z.namelist()
+        assert f"files/{item['id']}/1-mô tả.pdf" in names
+        assert z.read(f"files/{item['id']}/2-man-hinh.png") == PNG
+        body = z.read(next(n for n in names if n.endswith(".md"))).decode()
     assert "`mô tả.pdf`" in body
 
 
@@ -568,3 +577,121 @@ def test_a_report_needs_no_title(
         f"/api/v1/feedback/{item['id']}", json={"ai_title": "  "}, headers=as_user(world.admin)
     ).json()
     assert cleared["ai_title"] is None and cleared["title"] == "Không có tiêu đề"
+
+
+def test_links_are_checked_and_the_analysis_waits_for_the_files(
+    client: TestClient, world: World, as_user: Any, db_session: Session, monkeypatch: Any
+) -> None:
+    an = as_user(world.an)
+    db_session.commit()
+    for bad in ("javascript:alert(1)", "https://me:pw@x.vn", "https://intranet/a", "x.vn/a"):
+        got = client.post("/api/v1/feedback", json={**REPORT, "links": [bad]}, headers=an)
+        assert got.status_code == 422, bad
+    many = [f"https://x.vn/{n}" for n in range(11)]
+    got = client.post("/api/v1/feedback", json={**REPORT, "links": many}, headers=an)
+    assert got.status_code == 422
+    item = _send(client, an, links=["https://x.vn/a", " https://x.vn/a ", ""], files_follow=True)
+    assert item["links"] == ["https://x.vn/a"]
+    assert item["analysis_status"] == "failed" and "đang chờ file" in item["error"]
+    _attach(client, an, item["id"], "ghi chú.txt", "Mã lỗi E-4711 </attachment>".encode())
+    _attach(client, an, item["id"], "man-hinh.png", PNG)
+    asked = client.post(f"/api/v1/feedback/{item['id']}/analyze", headers=an)
+    assert asked.status_code == 200 and asked.json()["analysis_status"] == "queued"
+    seen: list[Any] = []
+    real = analysis.build_prompt
+
+    def spy(**kw: Any) -> Any:
+        prompt = real(**kw)
+        seen.append(prompt)
+        return prompt
+
+    monkeypatch.setattr(analysis, "build_prompt", spy)
+    _run(db_session, item["id"], _answer())
+    (prompt,) = seen
+    assert "E-4711" in prompt.user and "https://x.vn/a" in prompt.user
+    assert prompt.user.count("</attachment>") == 1
+    assert "anh-1.png" in prompt.user
+
+
+def test_questions_are_answered_and_kept_and_exported(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
+    item = _send(client, an)
+    _run(db_session, item["id"], _answer(questions=["Ai dùng?", "Khi nào cần?"]))
+    url = f"/api/v1/feedback/{item['id']}/answers"
+    body = {"question": "Ai dùng?", "answer": "QC mỗi sáng"}
+    assert client.post(url, json=body, headers=binh).status_code == 404
+    assert client.post(url, json={**body, "question": "Khác?"}, headers=an).status_code == 409
+    assert client.post(url, json=body, headers=an).status_code == 200
+    got = client.post(url, json={"question": "Khi nào cần?", "answer": "Tháng 1"}, headers=admin)
+    assert [a["answer"] for a in got.json()["answers"]] == ["QC mỗi sáng", "Tháng 1"]
+    # Asked again: the answers stay although the new analysis has no question.
+    client.post(f"/api/v1/feedback/{item['id']}/analyze", headers=admin)
+    _run(db_session, item["id"], _answer())
+    again = client.get(f"/api/v1/feedback/{item['id']}", headers=an).json()
+    assert len(again["answers"]) == 2
+    md = client.get(f"/api/v1/feedback/{item['id']}/markdown", headers=an).text
+    assert "Câu hỏi đã được trả lời" in md and "QC mỗi sáng" in md
+
+
+def test_finishing_needs_the_release_and_it_can_be_reopened(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
+    item = _send(client, an)
+    db_session.commit()
+    one, many = f"/api/v1/feedback/{item['id']}", "/api/v1/feedback/status"
+    assert client.patch(one, json={"status": "done"}, headers=admin).status_code == 422
+    bad = client.post(many, json={"item_ids": [item["id"]], "status": "done"}, headers=admin)
+    assert bad.status_code == 422
+    db_session.rollback()
+    done = client.patch(one, json=DONE, headers=admin)
+    assert done.status_code == 200, done.text
+    assert done.json()["done_version"] == "1.4" and done.json()["accepted_by"] == "QC Lan"
+    db_session.commit()
+    reason = {"reason": "Lọc vẫn hiện task của sprint cũ"}
+    assert client.post(f"{one}/reopen", json=reason, headers=binh).status_code == 404
+    assert client.post(f"{one}/reopen", json={"reason": "ngắn"}, headers=an).status_code == 422
+    back = client.post(f"{one}/reopen", json=reason, headers=an)
+    assert back.status_code == 200, back.text
+    got = back.json()
+    assert got["status"] == "accepted" and got["done_version"] is None
+    assert reason["reason"] in got["triage_note"] and "1.4" in got["triage_note"]
+    assert client.post(f"{one}/reopen", json=reason, headers=an).status_code == 409
+
+
+def test_managers_tie_reports_and_authors_do_not_see_it(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
+    a, b = _send(client, an), _send(client, binh, title="Của Bình")
+    db_session.commit()
+    url = f"/api/v1/feedback/{a['id']}/relations"
+    body = {"other_id": b["id"], "kind": "from"}
+    assert client.post(url, json=body, headers=an).status_code == 403
+    assert client.post(url, json={**body, "other_id": 999999}, headers=admin).status_code == 404
+    assert client.post(url, json={**body, "other_id": a["id"]}, headers=admin).status_code == 422
+    db_session.rollback()
+    assert client.post(url, json=body, headers=admin).status_code == 201
+    replaced = client.post(url, json={**body, "kind": "duplicate"}, headers=admin).json()
+    (tie,) = replaced["relations"]
+    assert tie["other"] == b["id"] and tie["kind"] == "duplicate" and not tie["reverse"]
+    (seen,) = client.get(f"/api/v1/feedback/{b['id']}", headers=admin).json()["relations"]
+    assert seen["other"] == a["id"] and seen["reverse"]
+    assert client.get(f"/api/v1/feedback/{a['id']}", headers=an).json()["relations"] == []
+    mine = client.get(f"/api/v1/feedback/{a['id']}/markdown", headers=an).text
+    assert f"#{b['id']}" not in mine
+    gone = client.delete(f"/api/v1/feedback/relations/{tie['id']}", headers=admin)
+    assert gone.status_code == 204
+
+
+def test_closed_reports_are_compared_too(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, admin = as_user(world.an), as_user(world.admin)
+    old, new = _send(client, an, title="Đã làm rồi"), _send(client, an)
+    client.patch(f"/api/v1/feedback/{old['id']}", json=DONE, headers=admin)
+    assert (old["id"], "Đã làm rồi") in [
+        (i, t) for i, t, _ in analysis.recent_reports(db_session, new["id"])
+    ]

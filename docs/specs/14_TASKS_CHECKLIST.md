@@ -217,5 +217,5 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [x] 15.1 Import giữ file gốc, xem đủ hình và bảng, tải về đúng file, liệt kê file cũ thiếu bản gốc (38 §11; YC-1)
 - [x] 15.2 Tài liệu có sẵn vào kho tài liệu, duyệt chung một luồng, Chưa phân loại, độ phủ (38 §11; YC-2)
 - [x] 15.3 Khiếu nại: lý do ở mọi trạng thái, lần xem xét cuối, độ tin cậy theo mức, bổ sung sau từ chối (37 §10; YC-3)
-- [ ] 15.4 Phản ánh: trả lời câu hỏi, liên kết, ghi chú khi Đã xong, mở lại; AI đọc đính kèm, link (32 §12; YC-4, YC-6)
+- [x] 15.4 Phản ánh: trả lời câu hỏi, liên kết, ghi chú khi Đã xong, mở lại; AI đọc đính kèm, link (32 §12; YC-4, YC-6)
 - [ ] 15.5 Rà soát các phản ánh đã đóng #3 đến #9 (YC-5)

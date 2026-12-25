@@ -1,5 +1,7 @@
 import { api } from "./api";
 
+export { linkProblem, questionsOf, splitLinks } from "./feedbackText";
+
 /* Phản ánh & Đề xuất (docs/specs/32): shapes of app/api/routers/feedback.py and small helpers. */
 
 export type FeedbackKind = "bug" | "feature" | "improvement" | "question";
@@ -30,6 +32,7 @@ export interface FeedbackMeta {
   title_max: number;
   body_max: number;
   /** Attached files (docs/specs/32 §11): how many per report, how big, which extensions. */
+  links_max: number;
   files_max: number;
   file_max_mb: number;
   file_types: string[];
@@ -76,6 +79,36 @@ export interface FeedbackResult {
   questions?: string[];
 }
 
+export interface FeedbackAnswer {
+  question: string;
+  answer: string;
+  by: string | null;
+  at: string;
+}
+
+export type RelationKind = "related" | "duplicate" | "from";
+
+export interface FeedbackRelation {
+  id: number;
+  kind: RelationKind;
+  /** The other report is the one that says it. */
+  reverse: boolean;
+  other: number;
+  title: string;
+  status: FeedbackStatus;
+}
+
+export const RELATION_LABEL: Record<RelationKind, string> = {
+  related: "Liên quan",
+  duplicate: "Trùng với",
+  from: "Phát sinh từ",
+};
+
+export function relationText(r: Pick<FeedbackRelation, "kind" | "reverse">): string {
+  if (!r.reverse || r.kind === "related") return RELATION_LABEL[r.kind];
+  return r.kind === "duplicate" ? "Được báo trùng bởi" : "Sinh ra";
+}
+
 export interface FeedbackDetail extends FeedbackRow {
   raw_title: string;
   /** The analysed title, or the one a manager gave; null: the author's own shows. */
@@ -96,6 +129,15 @@ export interface FeedbackDetail extends FeedbackRow {
   /** The author, while new and under the cap. */
   can_attach: boolean;
   attachments: FeedbackFile[];
+  can_answer: boolean;
+  /** A finished report: its author or a manager may open it again. */
+  can_reopen: boolean;
+  links: string[];
+  answers: FeedbackAnswer[];
+  done_version: string | null;
+  accepted_by: string | null;
+  /** Managers only. */
+  relations: FeedbackRelation[];
   triaged_by: FeedbackPerson | null;
   triaged_at: string | null;
   exported_at: string | null;
@@ -129,6 +171,8 @@ export interface FeedbackExportRow {
   item_ids: number[];
   created_by: FeedbackPerson | null;
   created_at: string;
+  /** Attachments that go along: the download is a .zip then. */
+  files: number;
 }
 
 export interface FeedbackStatusResult {
@@ -141,8 +185,13 @@ export const EXPORTS_KEY = "/feedback/exports";
 export const STATUS_MAX = 500; // app/api/routers/feedback.py STATUS_MAX
 
 /** Move one or many reports to a status (feedback.manage). */
-export const setFeedbackStatus = (ids: number[], status: FeedbackStatus, note?: string) =>
-  api.post<FeedbackStatusResult>("/feedback/status", { item_ids: ids, status, note: note?.trim() || null });
+export const setFeedbackStatus = (ids: number[], status: FeedbackStatus, note?: string, done?: { version: string; acceptedBy: string }) =>
+  api.post<FeedbackStatusResult>("/feedback/status", {
+    item_ids: ids,
+    status,
+    note: note?.trim() || null,
+    ...(done ? { done_version: done.version.trim(), accepted_by: done.acceptedBy.trim() } : {}),
+  });
 
 /** Revalidate the open report views (keys `/feedback/<id>`), e.g. after an export or a bulk move. */
 export const isItemKey = (key: unknown) => typeof key === "string" && /^\/feedback\/\d+$/.test(key);
