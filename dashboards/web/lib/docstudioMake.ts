@@ -97,7 +97,7 @@ export function found(d: DocBrief, by: DocFind): boolean {
   return (
     (!text || plain(d.title).includes(text) || `#${d.id}` === text || String(d.id) === text) &&
     (!by.kind || d.kind === by.kind) &&
-    (!by.place || d.scope.length === 0 || d.scope.some((s) => meets(s, by.place))) &&
+    (!by.place || (d.scope.length === 0 && !d.imported) || d.scope.some((s) => meets(s, by.place))) &&
     (!by.person || d.requested_by === by.person) &&
     (!by.stale || d.stale)
   );

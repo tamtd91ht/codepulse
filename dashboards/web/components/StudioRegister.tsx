@@ -31,6 +31,9 @@ export function KindField({ value, onChange, none }: { value: UploadKind | ""; o
   );
 }
 
+/** A place deleted from the tree since is let go: the server would refuse it. */
+const standing = (tree: SourceTree | undefined, keys: string[]) => (tree ? keys.filter((k) => tree.nodes.some((n) => n.key === k)) : keys);
+
 function Places({ projectId, picked, onPick }: { projectId: number; picked: string[]; onPick: (keys: string[]) => void }) {
   const tree = useApi<SourceTree>(`/docstudio/${projectId}/tree`);
   if (!tree.data) return <p className="small muted">{tree.error ? "Không đọc được cây chức năng." : "Đang đọc cây chức năng…"}</p>;
@@ -49,22 +52,38 @@ function Places({ projectId, picked, onPick }: { projectId: number; picked: stri
 }
 
 /** `at`: the key of the place the source is at. */
-export function RegisterDocument({
-  projectId,
-  source,
-  at,
-  onClose,
-  onDone,
-}: {
+export function RegisterDocument({ before, ...rest }: RegisterProps & { before?: number | null }) {
+  const old = useApi<DocDetail>(before ? `/docstudio/docs/${before}` : null);
+  if (before && !old.data && !old.error)
+    return (
+      <Modal title="Thêm vào kho tài liệu" onClose={rest.onClose}>
+        <p className="small muted">Đang đọc bản đã duyệt…</p>
+      </Modal>
+    );
+  return <RegisterForm {...rest} old={old.data ?? null} />;
+}
+
+interface RegisterProps {
   projectId: number;
   source: { id: number; name: string };
   at: string | null;
   onClose: () => void;
   onDone: (doc: DocDetail) => void;
-}) {
-  const [kind, setKind] = useState<UploadKind>(guessKind(source.name));
-  const [title, setTitle] = useState(titleOf(source.name));
-  const [scope, setScope] = useState<string[]>(at ? [at] : []);
+}
+
+/** `old`: the approved document this newer file is to replace. */
+function RegisterForm({
+  projectId,
+  source,
+  at,
+  old,
+  onClose,
+  onDone,
+}: RegisterProps & { old: DocDetail | null }) {
+  const [kind, setKind] = useState<UploadKind>(old ? (old.kind as UploadKind) : guessKind(source.name));
+  const [title, setTitle] = useState(old?.title ?? titleOf(source.name));
+  const [scope, setScope] = useState<string[]>(old ? old.scope : at ? [at] : []);
+  const tree = useApi<SourceTree>(`/docstudio/${projectId}/tree`);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -72,7 +91,7 @@ export function RegisterDocument({
     setBusy(true);
     setMessage(null);
     try {
-      onDone(await api.post<DocDetail>(`/docstudio/sources/${source.id}/document`, { kind, title: title.trim() || null, scope, submit }));
+      onDone(await api.post<DocDetail>(`/docstudio/sources/${source.id}/document`, { kind, title: title.trim() || null, scope: standing(tree.data, scope), submit }));
     } catch (e) {
       setMessage(said(e));
       setBusy(false);
@@ -97,7 +116,9 @@ export function RegisterDocument({
     >
       <div className="stack">
         <Message text={message} onClose={() => setMessage(null)} />
-        <p className="small muted">File được giữ nguyên. Tài liệu hiện trong kho sau khi được duyệt.</p>
+        <p className="small muted">
+          File được giữ nguyên. Tài liệu hiện trong kho sau khi được duyệt{old && old.kind === kind ? `, thay cho #${old.id}` : ""}.
+        </p>
         <KindField value={kind} onChange={(v) => v && setKind(v)} />
         <label className="adm-field">
           <span className="small muted">Tên tài liệu</span>
@@ -121,13 +142,14 @@ export function PlaceDocument({
   onDone: (doc: DocDetail) => void;
 }) {
   const [scope, setScope] = useState(doc.scope);
+  const tree = useApi<SourceTree>(`/docstudio/${projectId}/tree`);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   async function save() {
     setBusy(true);
     try {
-      onDone(await api.patch<DocDetail>(`/docstudio/docs/${doc.id}/place`, { scope }));
+      onDone(await api.patch<DocDetail>(`/docstudio/docs/${doc.id}/place`, { scope: standing(tree.data, scope) }));
     } catch (e) {
       setMessage(said(e));
       setBusy(false);

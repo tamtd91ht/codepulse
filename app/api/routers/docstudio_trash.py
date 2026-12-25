@@ -15,7 +15,7 @@ from app.api.routers.docstudio import _names
 from app.api.security import CurrentPrincipal
 from app.docstudio import kb, library, trash
 from app.docstudio import service as ds
-from app.models import AuditLog, BizChangeset, BizDoc, BizSource, BizVersion
+from app.models import AuditLog, BizChangeset, BizDoc, BizSource, BizSourceVersion, BizVersion
 from app.models.docstudio import DOC_OPEN
 
 router = APIRouter(tags=["docstudio"])
@@ -219,6 +219,26 @@ def get_trash(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> T
     )
 
 
+def _one_of_its_file(session: Session, doc: BizDoc) -> None:
+    """38 §11: an uploaded document has one current document per source and kind."""
+    source = select(BizSourceVersion.source_id).where(BizSourceVersion.id == doc.source_version_id)
+    other = session.execute(
+        select(BizDoc.id)
+        .join(BizSourceVersion, BizSourceVersion.id == BizDoc.source_version_id)
+        .where(
+            BizSourceVersion.source_id == source.scalar_subquery(),
+            BizDoc.id != doc.id,
+            BizDoc.kind == doc.kind,
+            BizDoc.status.in_((*DOC_OPEN, "approved")),
+            BizDoc.replaced_by.is_(None),
+            BizDoc.id != (doc.revision_of or 0),
+        )
+        .limit(1)
+    ).first()
+    if other is not None:
+        raise HTTPException(409, f"file này đã có tài liệu khác trong kho (#{other.id})")
+
+
 def _bring_back(session: Session, doc: BizDoc) -> None:
     """A draft again whatever it was: what was approved then is approved anew. Refused while a
     revision of the same document is open: two would write the same cases in Testcase."""
@@ -238,6 +258,8 @@ def _bring_back(session: Session, doc: BizDoc) -> None:
             f"“{doc.title[:80]}” đang có một bản khác chưa duyệt (#{rival.id}): duyệt hoặc xoá bản "
             "đó trước rồi khôi phục",
         )
+    if doc.imported and doc.source_version_id is not None:
+        _one_of_its_file(session, doc)
     base = session.get(BizDoc, doc.revision_of) if doc.revision_of is not None else None
     if base is None or base.status != "approved" or base.replaced_by is not None:
         doc.revision_of = None  # on its own: what it was to replace holds no more

@@ -527,10 +527,12 @@ def dispute_updated(
     *,
     withdrawn: bool,
     quiet_for: timedelta | None = None,
+    evidence: str | None = None,
 ) -> list[UserNotification]:
     """The raiser added to, edited or withdrew a pending dispute: its deciders hear of it. With
     `quiet_for`, a decider told of this dispute that recently is not told again (a run of small
-    edits is one notice; the dispute page shows the latest text anyway)."""
+    edits is one notice; the dispute page shows the latest text anyway). `evidence`: what was
+    added to a rejected one, which is in their queue again (docs/specs/37 §10)."""
     finding = _dispute_finding(session, dispute)
     if dispute.raised_by is None or finding is None:
         return []
@@ -554,8 +556,13 @@ def dispute_updated(
         session,
         to,
         kind="dispute_update",
-        title=f"{who} đã rút khiếu nại" if withdrawn else f"{who} cập nhật phản biện khiếu nại",
+        title=f"{who} đã rút khiếu nại"
+        if withdrawn
+        else f"{who} bổ sung dẫn chứng, xin xét lại khiếu nại"
+        if evidence
+        else f"{who} cập nhật phản biện khiếu nại",
         body=f"{finding.severity} · {finding.title}"
+        + (f" — {evidence[:300]}" if evidence else "")
         + (" — finding trở lại trạng thái mở." if withdrawn else ""),
         link="/disputes",
         tone="info",
@@ -578,6 +585,8 @@ def dispute_decided(session: Session, dispute: FindingDispute) -> list[UserNotif
     )
     if note := dispute.decision_note:
         outcome += f" Phản hồi: {note[:300]}…" if len(note) > 300 else f" Phản hồi: {note}"
+    if dispute.decision == "rejected" and (needed := dispute.needed_evidence):
+        outcome += f" Cần bổ sung: {needed[:300]}"
     return notify(
         session,
         [dispute.raised_by],

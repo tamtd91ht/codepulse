@@ -388,3 +388,58 @@ def test_a_dispute_that_claims_an_adr_names_it(
     row.reason = "Rủi ro đã được chấp nhận."
     db_session.commit()
     assert client.get("/api/v1/disputes", headers=lead).json()[0]["missing_reference"] is True
+
+
+def test_evidence_puts_a_rejected_dispute_back_in_the_queue_a_few_times(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, lead = as_user(world.an), as_user(world.lead)
+    raised = dispute(client, world, an).json()
+    url = f"/api/v1/disputes/{raised['id']}"
+    more = {"add": "Bộ lọc ở app/filters.py dòng 12 đã chặn giá trị này."}
+    assert client.post(f"{url}/evidence", json=more, headers=an).status_code == 409  # pending
+    db_session.rollback()
+    (own,) = client.get("/api/v1/disputes", headers=an).json()
+    assert own["last_review"] is None and not own["can_add_evidence"]
+
+    def reject(note: str) -> None:
+        (row,) = client.get("/api/v1/disputes", headers=lead).json()
+        done = client.post(
+            f"{url}/decide",
+            json={
+                "decision": "rejected",
+                "note": note,
+                "needed_evidence": "Chỉ ra chỗ gọi đã kiểm tra",
+                "seen_edited_at": row["reason_edited_at"],
+            },
+            headers=lead,
+        )
+        assert done.status_code == 200, done.text
+
+    reject("Chưa thấy chỗ nào kiểm tra đầu vào.")
+    (own,) = client.get("/api/v1/disputes?pending=false", headers=an).json()
+    assert own["can_add_evidence"] and own["rounds_left"] == 2
+    assert own["needed_evidence"] and own["last_review"]["by"] == "person"
+    assert client.post(f"{url}/evidence", json=more, headers=lead).status_code == 404  # not theirs
+    db_session.rollback()
+    back = client.post(f"{url}/evidence", json=more, headers=an)
+    assert back.status_code == 200, back.text
+    assert back.json()["decision"] is None and more["add"] in back.json()["reason"]
+    assert [e["kind"] for e in back.json()["history"]] == ["raised", "rejected", "reopened"]
+    assert "Chỉ ra chỗ gọi" in back.json()["history"][1]["body"]
+    db_session.refresh(world.an_finding)
+    assert world.an_finding.status == "disputed"
+    told = db_session.scalars(
+        select(UserNotification).where(
+            UserNotification.user_id == world.lead.id, UserNotification.kind == "dispute_update"
+        )
+    ).all()
+    assert any("bổ sung dẫn chứng" in n.title for n in told)
+
+    reject("Bộ lọc đó không chạy ở luồng này.")
+    assert client.post(f"{url}/evidence", json=more, headers=an).status_code == 200
+    reject("Vẫn chưa đúng luồng đang nói.")
+    # Three rejections: neither more evidence nor a new dispute of the same finding.
+    assert client.post(f"{url}/evidence", json=more, headers=an).status_code == 409
+    db_session.rollback()
+    assert dispute(client, world, an).status_code == 409

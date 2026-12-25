@@ -318,11 +318,11 @@ def _activity(
         inside = [
             f"biz_doc:{d.id}"
             for d in session.execute(
-                select(BizDoc.id, BizDoc.refs, BizDoc.scope).where(
+                select(BizDoc.id, BizDoc.refs, BizDoc.scope, BizDoc.imported).where(
                     BizDoc.business_project_id == bp_id
                 )
             )
-            if trace.touches({"refs": d.refs, "scope": d.scope}, module)
+            if trace.touches({"refs": d.refs, "scope": d.scope, "imported": d.imported}, module)
         ]
         query = query.where(AuditLog.target.in_(inside))
     rows = []

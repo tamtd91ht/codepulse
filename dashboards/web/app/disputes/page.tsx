@@ -6,10 +6,11 @@ import { useState } from "react";
 import { CLOSED_AS } from "@/components/FindingClose";
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
-import { DisputeHistory, OwnDisputeActions } from "@/components/DisputeOwn";
+import { AddEvidence, DisputeHistory, OwnDisputeActions } from "@/components/DisputeOwn";
 import { mutate as mutateAll } from "swr";
 
 import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
+import { CONFIDENCE_NOTE, confidenceLevel, pendingText } from "@/lib/disputes";
 import { date, dateTime } from "@/lib/format";
 import type { Dispute, DisputeAiDetail, DisputeAiVerdict, Me, Severity } from "@/lib/types";
 
@@ -62,13 +63,13 @@ export default function DisputesPage() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [sending, setSending] = useState(false);
   // The decision being written: the lead may add an answer the developer will read.
-  const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; severity: string } | null>(null);
+  const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; needed: string; severity: string } | null>(null);
 
   /** Both lists (pending and all) and the finding's review hold this row. */
   const refreshAll = (d: Dispute) =>
     mutateAll((key) => typeof key === "string" && (key.startsWith("/disputes") || (!!d.review_id && key.startsWith(`/reviews/${d.review_id}`))));
 
-  async function decide(dispute: Dispute, decision: Decision, note: string, severity: string) {
+  async function decide(dispute: Dispute, decision: Decision, note: string, severity: string, needed: string) {
     if (decision === "rejected" && note.trim().length < REJECT_NOTE_MIN) {
       setMessage(`Ghi lý do từ chối (ít nhất ${REJECT_NOTE_MIN} ký tự) để người khiếu nại biết.`);
       return;
@@ -80,6 +81,7 @@ export default function DisputesPage() {
         decision,
         severity: decision === "lowered" ? severity : null,
         note: note.trim() || null,
+        needed_evidence: decision === "rejected" ? needed.trim() || null : null,
         seen_edited_at: dispute.reason_edited_at ?? null,
       });
       setMessage(
@@ -381,18 +383,25 @@ export default function DisputesPage() {
                         )}
                         {d.reason_edited_at && <div className="muted small">Sửa lúc {dateTime(d.reason_edited_at)}</div>}
                         {(d.earlier?.length ?? 0) > 0 && <Earlier d={d} />}
-                        <AiAnalysis d={d} />
+                        <AiAnalysis d={d} own={d.raised_by === me?.id} />
                         <DisputeHistory d={d} />
                       </td>
                       <td style={{ whiteSpace: "normal", minWidth: 220, maxWidth: 380 }}>
                         {d.decision ? (
-                          <Outcome d={d} />
+                          <Outcome
+                            d={d}
+                            own={d.raised_by === me?.id}
+                            onChanged={async (text) => {
+                              setMessage(text);
+                              await refreshAll(d);
+                            }}
+                          />
                         ) : canDecide && deciding?.id === d.id ? (
                           <form
                             style={{ display: "grid", gap: 6 }}
                             onSubmit={(e) => {
                               e.preventDefault();
-                              void decide(d, deciding.decision, deciding.note, deciding.severity);
+                              void decide(d, deciding.decision, deciding.note, deciding.severity, deciding.needed);
                             }}
                           >
                             <label className="adm-field">
@@ -414,6 +423,18 @@ export default function DisputesPage() {
                                 placeholder={deciding.decision === "rejected" ? "Vì sao finding vẫn đúng…" : "Ghi chú thêm…"}
                               />
                             </label>
+                            {deciding.decision === "rejected" && (
+                              <label className="adm-field">
+                                <span className="small muted">Cần bổ sung dẫn chứng gì để được xét lại (nên ghi)</span>
+                                <textarea
+                                  rows={2}
+                                  maxLength={1000}
+                                  value={deciding.needed}
+                                  onChange={(e) => setDeciding({ ...deciding, needed: e.target.value })}
+                                  placeholder="Vd. chỉ ra dòng code kiểm tra đầu vào, hoặc mã ADR…"
+                                />
+                              </label>
+                            )}
                             {deciding.decision === "lowered" && (
                               <label className="adm-field">
                                 <span className="small muted">Mức mới</span>
@@ -449,7 +470,7 @@ export default function DisputesPage() {
                               className={d.kind === "severity" ? "sm" : "primary sm"}
                               disabled={busy === d.id}
                               title="Finding sai: bỏ khỏi điểm."
-                              onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "", severity: "" })}
+                              onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "", needed: "", severity: "" })}
                             >
                               Chấp nhận
                             </button>
@@ -463,6 +484,7 @@ export default function DisputesPage() {
                                     id: d.id,
                                     decision: "lowered",
                                     note: "",
+                                    needed: "",
                                     severity:
                                       lowerLevels(d).find((s) => s === d.proposed_severity) ?? lowerLevels(d)[0],
                                   })
@@ -471,7 +493,7 @@ export default function DisputesPage() {
                                 Hạ mức
                               </button>
                             )}
-                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "", severity: "" })}>
+                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "", needed: "", severity: "" })}>
                               Từ chối
                             </button>
                             {(d.can_ai_check || d.ai_status === "queued" || d.ai_status === "running") && (
@@ -490,7 +512,7 @@ export default function DisputesPage() {
                             )}
                           </span>
                         ) : (
-                          <Waiting d={d} onChanged={async (text) => {
+                          <Waiting d={d} own={d.raised_by === me?.id} onChanged={async (text) => {
                             setMessage(text);
                             await refreshAll(d);
                           }} />
@@ -522,7 +544,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const startOfDay = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
 
 /** Pending: how long, who decides it (for its raiser), and the raiser's own actions. */
-function Waiting({ d, onChanged }: { d: Dispute; onChanged: (message: string) => Promise<void> }) {
+function Waiting({ d, own, onChanged }: { d: Dispute; own: boolean; onChanged: (message: string) => Promise<void> }) {
   // Calendar days, not 24-hour periods: sent at 23:00 yesterday is "1 ngày" this morning.
   const days = d.created_at ? Math.round((startOfDay(new Date()) - startOfDay(new Date(d.created_at))) / DAY_MS) : null;
   return (
@@ -534,8 +556,20 @@ function Waiting({ d, onChanged }: { d: Dispute; onChanged: (message: string) =>
       {(d.deciders?.length ?? 0) > 0 && (
         <span className="muted small">Người duyệt được: {d.deciders!.join(", ")}</span>
       )}
+      {own && <span className="small">{pendingText(d)}</span>}
+      <Reviewed d={d} />
       <OwnDisputeActions d={d} onChanged={onChanged} />
     </div>
+  );
+}
+
+/** The latest look at it, or that nobody looked yet (docs/specs/37 §10). */
+function Reviewed({ d }: { d: Dispute }) {
+  const last = d.last_review;
+  return (
+    <span className="muted small">
+      {last ? `Xem xét lần cuối: ${dateTime(last.at)} · ${last.by === "ai" ? "AI" : (last.name ?? "người duyệt")}` : "Chưa được xem xét lần nào"}
+    </span>
   );
 }
 
@@ -555,7 +589,7 @@ function Earlier({ d }: { d: Dispute }) {
 }
 
 /** A decided dispute: the decision, who and when, their answer, and the finding now. */
-function Outcome({ d }: { d: Dispute }) {
+function Outcome({ d, own, onChanged }: { d: Dispute; own: boolean; onChanged: (message: string) => Promise<void> }) {
   if (d.decision === "withdrawn")
     return (
       <div style={{ display: "grid", gap: 4 }}>
@@ -587,6 +621,14 @@ function Outcome({ d }: { d: Dispute }) {
           {d.decision_note}
         </blockquote>
       )}
+      {d.decision === "rejected" && !d.decision_note && <span className="small">Người duyệt chưa ghi lý do.</span>}
+      {d.decision === "rejected" && (d.needed_evidence || own) && (
+        <span className="small">
+          <strong>Cần bổ sung:</strong> {d.needed_evidence ?? "người duyệt chưa nêu dẫn chứng cụ thể."}
+        </span>
+      )}
+      <Reviewed d={d} />
+      {own && <AddEvidence d={d} onChanged={onChanged} />}
       <span className="muted small">
         {accepted ? "Không tính vào điểm; điểm đã được tính lại." : null}
         {lowered ? "Tính điểm theo mức mới; " : null}
@@ -626,7 +668,7 @@ const CLAIM: Record<string, { label: string; tone: "good" | "bad" | "warn" }> = 
 };
 
 /** The structured part of the analysis (docs/specs/36 §3): what to do, and each claim's fate. */
-function AiDetail({ detail, current }: { detail: DisputeAiDetail; current: Severity | null }) {
+function AiDetail({ detail, current, own }: { detail: DisputeAiDetail; current: Severity | null; own: boolean }) {
   const mechanism = detail.mechanism ? MECHANISM[detail.mechanism] : null;
   const claims = detail.claims ?? [];
   return (
@@ -659,11 +701,11 @@ function AiDetail({ detail, current }: { detail: DisputeAiDetail; current: Sever
               <tr key={i}>
                 <td style={{ whiteSpace: "normal", verticalAlign: "top" }}>{c.claim}</td>
                 <td style={{ whiteSpace: "normal", verticalAlign: "top" }}>
-                  <Pill tone={CLAIM[c.status]?.tone ?? "warn"}>{CLAIM[c.status]?.label ?? c.status}</Pill>
+                  <Pill tone={CLAIM[c.status]?.tone ?? "warn"}>{own && c.status === "to_verify" ? "Chưa chứng minh được" : (CLAIM[c.status]?.label ?? c.status)}</Pill>
                   {c.note && <div className="muted">{c.note}</div>}
                   {c.how && (
                     <div>
-                      <strong>Cần kiểm:</strong> {c.how}
+                      <strong>{own ? "Dẫn chứng còn thiếu:" : "Cần kiểm:"}</strong> {c.how}
                     </div>
                   )}
                 </td>
@@ -702,13 +744,13 @@ function AiDetail({ detail, current }: { detail: DisputeAiDetail; current: Sever
       <span className="muted">
         {detail.opened_source
           ? "AI đã tự mở mã nguồn của repo để kiểm các luận điểm."
-          : "AI chỉ đọc phần mã được gửi kèm, không mở được repo: luận điểm ngoài phần đó nằm ở “Lead cần xác minh”."}
+          : "AI chỉ đọc phần mã được gửi kèm, không mở được repo: luận điểm ngoài phần đó chưa kiểm được."}
       </span>
     </div>
   );
 }
 
-function AiAnalysis({ d }: { d: Dispute }) {
+function AiAnalysis({ d, own }: { d: Dispute; own: boolean }) {
   if (!d.ai_status) return null;
   const box = { marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)" } as const;
   if (d.ai_status === "queued" || d.ai_status === "running")
@@ -730,21 +772,24 @@ function AiAnalysis({ d }: { d: Dispute }) {
         {v && <Pill tone={v.tone}>{v.label}</Pill>}
         {/* "Not enough to conclude" has no side to be confident about: the number would mislead. */}
         {d.ai_confidence != null && d.ai_verdict !== "unclear" && (
-          <span className="muted">độ tin cậy {Math.round(d.ai_confidence * 100)}%</span>
+          <span className="muted" title={`${Math.round(d.ai_confidence * 100)}%. ${CONFIDENCE_NOTE}`}>
+            độ tin cậy {confidenceLevel(d.ai_confidence)}
+          </span>
         )}
         {d.ai_evidence && <code>{d.ai_evidence}</code>}
       </span>
       {d.ai_reason && <span>{d.ai_reason}</span>}
-      {d.ai_detail && <AiDetail detail={d.ai_detail} current={d.finding_severity} />}
-      {d.ai_stale && <span className="muted">Phản biện đã được sửa sau lần phân tích này: nên nhờ AI phân tích lại.</span>}
+      {d.ai_detail && <AiDetail detail={d.ai_detail} current={d.finding_severity} own={own} />}
+      {d.ai_stale && <span className="muted">Phản biện đã được sửa sau lần phân tích này{own ? "." : ": nên nhờ AI phân tích lại."}</span>}
       {/* Only a dispute from before the kinds: since then "already fixed" is a close request. */}
-      {!d.kind && d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (
+      {!own && !d.kind && d.ai_verdict !== "dispute_holds" && CITES_COMMIT.test(d.reason ?? "") && (
         <span className="muted">
           Khiếu nại dẫn một commit sửa: chấp nhận khiếu nại nghĩa là finding sai. Lỗi có thật lúc review và đã sửa
           sau đó thì thuộc luồng Đóng finding (đã sửa).
         </span>
       )}
-      <span className="muted">Chỉ để tham khảo: bạn vẫn là người chấp nhận hoặc từ chối.</span>
+      {d.ai_confidence != null && d.ai_verdict !== "unclear" && <span className="muted">Độ tin cậy: {CONFIDENCE_NOTE.charAt(0).toLowerCase() + CONFIDENCE_NOTE.slice(1)}</span>}
+      <span className="muted">{own ? "Nhận xét của AI chỉ để tham khảo; người duyệt quyết định." : "Chỉ để tham khảo: bạn vẫn là người chấp nhận hoặc từ chối."}</span>
     </div>
   );
 }

@@ -1591,7 +1591,7 @@ function DocDrawer({
               )}
             </Alert>
           )}
-          {["draft", "review", "returned"].includes(d.status) && d.kind !== "automation" && <OpenQuestions {...shared(d)} />}
+          {["draft", "review", "returned"].includes(d.status) && d.kind !== "automation" && !d.imported && <OpenQuestions {...shared(d)} />}
           {d.warnings.length > 0 && (
             <Alert tone="warning">
               {d.warnings.map((w) => (
@@ -1615,7 +1615,7 @@ function DocDrawer({
           {d.upload?.newer && !d.replaced_by && (
             <Alert tone="info">
               Nguồn đã có bản mới hơn.{" "}
-              <Link href={`/docstudio?project=${projectId}&tab=imports`}>Mở nguồn ở tab Import</Link> rồi bấm Thêm vào kho tài liệu để thay bản này.
+              <Link href={`/docstudio?project=${projectId}&tab=imports&source=${d.upload.source_id}`}>Mở nguồn ở tab Import</Link> rồi bấm Thêm vào kho tài liệu để thay bản này.
             </Alert>
           )}
           {d.kind === "testcases" && !d.imported && !d.suite_id && !d.replaced_by && d.status !== "approved" && (

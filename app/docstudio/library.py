@@ -500,6 +500,9 @@ def retryable(session: Session, row: BizImport) -> None:
     if not wanted:
         return
     source_ids = select(BizSourceVersion.source_id).where(BizSourceVersion.id.in_(wanted))
+    kept = select(BizSource.id).where(BizSource.id.in_(source_ids), BizSource.keep_only.is_(True))
+    if session.scalar(kept.limit(1)) is not None:
+        raise Refused("có nguồn đã chuyển sang chỉ lưu trữ: bấm Đưa vào kho lại cho các nguồn khác")
     now = {
         e.version.id
         for e in entries_of(session, BizSource.id.in_(source_ids))

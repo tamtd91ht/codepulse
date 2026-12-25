@@ -131,9 +131,11 @@ def test_lead_asks_and_reads_the_analysis_then_still_decides(
     db_session.refresh(world.an_finding)
     assert world.an_finding.status == "disputed"
 
-    # The developer does not see it.
+    # Its raiser reads the conclusion too, without the advice to the decider (37 §10).
     (own,) = client.get("/api/v1/disputes", headers=as_user(world.an)).json()
-    assert own["ai_status"] is None and own["can_ai_check"] is False
+    assert own["ai_verdict"] == "dispute_holds" and own["can_ai_check"] is False
+    assert own["last_review"]["by"] == "ai"
+    assert "action" not in (own["ai_detail"] or {}) and "related" not in (own["ai_detail"] or {})
 
     actions = list(db_session.scalars(select(AuditLog.action)))
     assert "dispute.ai_check" in actions and "dispute.ai_check.cost" in actions

@@ -135,10 +135,67 @@ export function OwnDisputeActions({ d, onChanged }: { d: Dispute; onChanged: (me
   );
 }
 
+/** A rejected dispute of one's own: more evidence puts it back in the queue (docs/specs/37 §10). */
+export function AddEvidence({ d, onChanged }: { d: Dispute; onChanged: (message: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!d.can_add_evidence) return null;
+  if (!open)
+    return (
+      <span className="row-actions" style={{ justifyContent: "flex-start" }}>
+        <button type="button" className="sm" onClick={() => setOpen(true)}>
+          Bổ sung dẫn chứng
+        </button>
+        <span className="muted small">còn {d.rounds_left} lần xét lại</span>
+      </span>
+    );
+  return (
+    <form
+      style={{ display: "grid", gap: 6 }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError(null);
+        try {
+          await api.post(`/disputes/${d.id}/evidence`, { add: text.trim() });
+          await onChanged("Đã bổ sung dẫn chứng; khiếu nại trở lại hàng chờ duyệt.");
+          setOpen(false);
+          setText("");
+        } catch (x) {
+          setError(x instanceof ApiError ? x.message : String(x));
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="adm-field">
+        <span className="small muted">{d.needed_evidence ? `Cần bổ sung: ${d.needed_evidence}` : "Dẫn chứng mới: file và dòng, commit, link tài liệu hoặc ticket"}</span>
+        <textarea rows={4} minLength={10} maxLength={REASON_MAX} required autoFocus value={text} onChange={(e) => setText(e.target.value)} />
+      </label>
+      {error && (
+        <span className="small" role="alert" style={{ color: "var(--bad-text)" }}>
+          {error}
+        </span>
+      )}
+      <span style={{ display: "flex", gap: 6 }}>
+        <button type="submit" className="primary sm" disabled={busy || text.trim().length < 10}>
+          {busy ? "Đang gửi…" : "Gửi xét lại"}
+        </button>
+        <button type="button" className="ghost sm" disabled={busy} onClick={() => setOpen(false)}>
+          Huỷ
+        </button>
+      </span>
+    </form>
+  );
+}
+
 const EVENT: Record<DisputeEvent["kind"], string> = {
   raised: "Gửi khiếu nại",
   edited: "Sửa phản biện",
   added: "Thêm phản biện",
+  reopened: "Bổ sung dẫn chứng, xét lại",
   accepted: "Chấp nhận",
   lowered: "Hạ mức",
   rejected: "Từ chối",

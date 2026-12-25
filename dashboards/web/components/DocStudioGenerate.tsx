@@ -5,6 +5,7 @@
  * document a format, or one a chosen item. A model writes only when ticked (§12.1). */
 
 import Link from "next/link";
+import { covers as isAbout } from "@/lib/docstudioLibrary";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyKnowledge } from "@/components/StudioEmpty";
@@ -257,7 +258,7 @@ export function GenerateDocs({
     if (!written.length) return out;
     for (const key of byKey.keys()) {
       const kinds = (Object.keys(SHORT) as Format[]).filter((k) =>
-        written.some((d) => d.kind === k && (d.scope.length === 0 || d.scope.some((s) => key === s || key.startsWith(`${s}/`)))),
+        written.some((d) => d.kind === k && isAbout(d, key)),
       );
       if (kinds.length) out.set(key, kinds);
     }

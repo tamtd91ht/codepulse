@@ -162,3 +162,40 @@ def test_approved_sources_that_are_no_document_are_listed(
     assert client.get(url, headers=an).json() == []
     got = client.get(f"{API}/docs/{made.json()['id']}/export?format=docx", headers=an)
     assert got.content == b"# BRD"  # no file to give back
+
+
+def test_an_upload_is_not_changed_here_and_covers_only_where_it_is_put(
+    client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
+) -> None:
+    an, admin = as_user(world.an), as_user(world.admin)
+    source = upload(client, bp, an, word("Khoá sau <cần bổ sung: mấy lần>"))
+    path = f"{API}/sources/{source['id']}/document"
+    doc = client.post(path, json={"kind": "brd"}, headers=an).json()
+    url = f"{API}/docs/{doc['id']}"
+    assert client.get(f"{url}/questions", headers=an).json()["questions"] == []
+    answer = {"case_id": None, "text": "mấy lần", "answer": "5 lần"}
+    assert client.post(f"{url}/questions/answer", json=answer, headers=an).status_code == 409
+    db_session.rollback()
+    row = db_session.get(BizDoc, doc["id"])
+    assert row is not None and row.writers == [world.an.id]
+    # The source finds its place: the document that hung nowhere follows.
+    moved = client.post(
+        f"{API}/sources/{source['id']}/move",
+        json={"place": "node", "module": "Tài khoản"},
+        headers=an,
+    )
+    assert moved.status_code == 200, moved.text
+    assert client.get(url, headers=an).json()["scope"] == ["tai-khoan"]
+    # A set of test cases uploaded has none to put into Testcase.
+    cases = client.post(path, json={"kind": "testcases", "submit": True}, headers=an).json()
+    ok = client.post(
+        f"{API}/docs/{cases['id']}/approve",
+        json={"content_hash": cases["content_hash"]},
+        headers=admin,
+    )
+    assert ok.status_code == 200, ok.text
+    assert (
+        client.post(f"{API}/docs/{cases['id']}/testcases", json={}, headers=admin).status_code
+        == 409
+    )
+    db_session.rollback()

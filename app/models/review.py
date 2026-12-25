@@ -232,6 +232,8 @@ class FindingDispute(TimestampMixin, Base):
     # The decider's answer to the developer: why accepted (optional) or rejected (required
     # since 2026-12-18). `decision` is also "withdrawn": the raiser took it back (decided_by).
     decision_note: Mapped[str | None]
+    # With a rejection: the evidence that would change it (docs/specs/37 §10).
+    needed_evidence: Mapped[str | None]
     # When the raiser last edited or added to `reason` (feedback #5); its history in events.
     reason_edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # An AI second look the lead asked for before deciding (app/review/dispute_check.py).
@@ -250,16 +252,19 @@ class FindingDispute(TimestampMixin, Base):
     ai_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-DISPUTE_EVENT_KINDS = ("edited", "added")
+DISPUTE_EVENT_KINDS = ("edited", "added", "rejected", "reopened")
 
 
 class FindingDisputeEvent(Base):
     """A change the raiser made to a pending dispute's argument (feedback #5): `edited` keeps the
     text it replaced, `added` the text added. Raising, deciding and withdrawing are on the
-    dispute itself; together they make its history."""
+    dispute itself; together they make its history. A rejection answered with more evidence
+    (docs/specs/37 §10) moves here as `rejected` (the decider, their note), then `reopened`."""
 
     __tablename__ = "finding_dispute_events"
-    __table_args__ = (CheckConstraint("kind IN ('edited', 'added')", name="kind"),)
+    __table_args__ = (
+        CheckConstraint("kind IN ('edited', 'added', 'rejected', 'reopened')", name="kind"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     dispute_id: Mapped[int] = mapped_column(

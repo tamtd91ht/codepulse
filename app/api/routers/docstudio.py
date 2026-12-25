@@ -109,6 +109,7 @@ REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
 LIST_MAX = 500
 ZIP_MAX = 30
+ZIP_BYTES = 60_000_000  # of the uploaded files put into one zip, held in memory
 TemplateKind = Literal["brd", "srs", "testcases", "acceptance"]
 MANY_GONE = 10  # items an import takes out of the knowledge: from here the approver says why
 COMMAND_QUEUE = "commands"  # as get_command_queue
@@ -1215,6 +1216,7 @@ def _written_docs(
             "status": d.status,
             "refs": dict(d.refs or {}),
             "scope": list(d.scope or []),
+            "imported": d.imported,
             "places": list(d.scope or []) if d.imported else [],
             "requested_by": d.requested_by,
             "cases": cases.get(d.id, []),
@@ -2498,6 +2500,8 @@ def _acceptance_doc(
 
     def covers(doc: BizDoc) -> bool:
         mine = list(doc.scope or [])
+        if scope and doc.imported and not mine:
+            return False  # an upload without a place is about none (38 §11)
         return (
             not scope
             or not mine
@@ -2762,6 +2766,12 @@ def create_doc(
     parent = _check_parent(session, bp_id, body.parent_id, parent_kinds) if parent_kinds else None
     if parent is not None and not scope:
         scope = list(parent.scope or [])
+        if parent.imported:  # its places may not be in the knowledge, and none is not "all"
+            scope = [k for k in scope if k in keys]
+            if not scope:
+                raise HTTPException(
+                    422, "tài liệu tải lên này chưa gắn chức năng nào có trong kho: chọn phạm vi"
+                )
     if body.ai:
         ds.llm_allowed(session, bp_id)
         ds.check_quota(session, principal.user_id)
@@ -3523,6 +3533,14 @@ def export_docs(
     }
     if len(found) != len(wanted):
         raise HTTPException(409, "có tài liệu đã xoá, chưa có nội dung hoặc không tải được")
+    size = session.scalar(
+        select(func.sum(BizSourceFile.size)).where(
+            BizSourceFile.n == 0,
+            BizSourceFile.version_id.in_([d.source_version_id or 0 for d in found.values()]),
+        )
+    )
+    if int(size or 0) > ZIP_BYTES:
+        raise HTTPException(413, f"file gốc vượt {ZIP_BYTES // 1_000_000} MB: chọn ít tài liệu hơn")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as pack:
         for doc_id in wanted:
@@ -3717,6 +3735,7 @@ def push_testcases(
         raise ds.denied("docstudio.push_tests")
     if doc.kind != "testcases" or doc.status != "approved":
         raise HTTPException(409, "chỉ đưa được bộ test case đã duyệt")
+    _written_here(doc)
     _not_replaced(doc)
     if doc.case_ids and doc.suite_id is not None:
         raise HTTPException(409, "bộ test case này đã được đưa vào Testcase")

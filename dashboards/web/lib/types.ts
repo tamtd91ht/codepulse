@@ -1017,7 +1017,14 @@ export interface Dispute {
   review_id: number | null;
   raised_by_name: string | null;
   decided_by_name?: string | null;
-  /** AI second look (POST /disputes/{id}/ai-check); only for who may decide. */
+  /** With a rejection: the evidence that would change it (docs/specs/37 §10). */
+  needed_evidence?: string | null;
+  /** Rejected and own: more evidence puts it back in the queue, `rounds_left` times more. */
+  can_add_evidence?: boolean;
+  rounds_left?: number;
+  /** The latest look at it, the AI's or a person's; null: nobody looked yet. */
+  last_review?: { at: string; by: "ai" | "person"; name: string | null } | null;
+  /** AI second look (POST /disputes/{id}/ai-check); for who may decide and its raiser. */
   ai_status?: DisputeAiStatus | null;
   ai_verdict?: DisputeAiVerdict | null;
   ai_confidence?: number | null;
@@ -1050,7 +1057,7 @@ export interface Dispute {
 export type DisputeDecision = "accepted" | "rejected" | "withdrawn" | "lowered";
 
 export interface DisputeEvent {
-  kind: "raised" | "edited" | "added" | "accepted" | "rejected" | "withdrawn" | "lowered";
+  kind: "raised" | "edited" | "added" | "reopened" | "accepted" | "rejected" | "withdrawn" | "lowered";
   at: string | null;
   by: string | null;
   body?: string | null;

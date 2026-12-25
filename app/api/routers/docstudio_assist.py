@@ -24,6 +24,7 @@ from app.api.routers.docstudio import (
     _editable,
     _enqueue,
     _staleness,
+    _written_here,
     content_hash,
 )
 from app.api.routers.test_bugs import (
@@ -159,6 +160,7 @@ def ask_assist(
     queue: QueueDep,
 ) -> RunOut:
     doc = _editable(session, principal, doc_id)
+    _written_here(doc)
     bp = doc.business_project_id
     if not ds.may(principal, "docstudio.generate_tests", bp):
         raise ds.denied("docstudio.generate_tests")
@@ -355,7 +357,7 @@ def _questions(session: Session, principal: Principal, doc: BizDoc) -> Questions
     names = {u.id: _name(u) for u in session.scalars(select(User).where(User.id.in_(ids)))}
     drafts = ds.may(principal, "docstudio.draft", bp)
     live = {(r.case_id, r.text): r for r in rows if r.answered_at is None}
-    there = gate.open_questions(doc.body, _cases(doc))
+    there = [] if doc.imported else gate.open_questions(doc.body, _cases(doc))
     out = []
     for case_id, text in there:
         r = live.get((case_id, text))
@@ -412,6 +414,7 @@ def ask_question(
 ) -> QuestionsOut:
     """Gives an open question to somebody of the dự án, or to somebody else than before."""
     doc = _editable(session, principal, doc_id)
+    _written_here(doc)
     if doc.status not in EDITABLE:
         raise HTTPException(409, "chỉ giao câu hỏi của bản nháp")
     asked = (body.case_id, " ".join(body.text.split()))
@@ -480,6 +483,7 @@ def answer_question(
     short_lock_wait(session)
     session.refresh(doc, with_for_update=True)
     session.refresh(doc, ["body", "result", "case_review"])
+    _written_here(doc)
     case_id, text = body.case_id, " ".join(body.text.split())
     row = session.scalar(
         select(BizQuestion)

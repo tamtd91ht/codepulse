@@ -1264,7 +1264,7 @@ function AddSource({
       try {
         await api.post(`/docstudio/sources/${id}/document`, { kind, keep_only: !alsoItems, submit: true });
       } catch (e) {
-        failed.push(`${name}: đã thêm nguồn nhưng chưa vào kho tài liệu (${errorText(e)}). Mở nguồn rồi bấm Thêm vào kho tài liệu.`);
+        failed.push(`${name}: đã thêm nguồn nhưng chưa vào kho tài liệu (${errorText(e)}). Mở nguồn rồi bấm Thêm vào kho tài liệu${alsoItems ? "" : " và tích Chỉ lưu trữ"}.`);
       }
     };
     for (const file of files) {
@@ -1374,7 +1374,7 @@ function AddSource({
             <KindField value={kind} onChange={setKind} none="Chỉ là nguồn nghiệp vụ, không đưa vào kho tài liệu" />
             {kind && (
               <>
-                <p className="small muted">File được giữ nguyên và gửi duyệt như tài liệu; duyệt xong thì hiện ở Kho nghiệp vụ, đúng chức năng đã gắn.</p>
+                <p className="small muted">File được giữ nguyên và gửi duyệt như tài liệu; duyệt xong thì hiện ở Kho nghiệp vụ, {at.place === "node" ? "đúng chức năng đã gắn" : "nhóm Chưa phân loại cho đến khi được gắn chức năng"}.</p>
                 <label className="inline-check small">
                   <input type="checkbox" checked={alsoItems} disabled={busy} onChange={(e) => setAlsoItems(e.target.checked)} />
                   Cũng dùng để tách mục nghiệp vụ (bỏ chọn: chỉ lưu trữ)
@@ -1793,6 +1793,7 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
           projectId={project.id}
           source={s}
           at={nodes.find((n) => n.id === s.node_id)?.key ?? null}
+          before={s.documents.find((x) => x.status === "approved")?.id}
           onClose={() => setRegistering(false)}
           onDone={(d) => {
             setRegistering(false);

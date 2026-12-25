@@ -55,6 +55,8 @@ def within(key: str, place: str | None) -> bool:
 
 def touches(doc: dict[str, Any], place: str | None) -> bool:
     """A document about something in this module or function (or about everything)."""
+    if place and doc.get("imported") and not doc.get("scope"):
+        return False  # an upload without a place is about none (38 §11)
     said = [*(doc.get("scope") or []), *(doc.get("refs") or {})]
     return not place or not said or any(within(k, place) for k in said)
 

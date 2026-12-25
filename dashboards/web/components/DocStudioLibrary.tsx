@@ -120,7 +120,8 @@ export function ApprovedLibrary({
   const srcMatch = (s: ApprovedSource) => type === "all" && (!term || s.name.toLowerCase().includes(term));
   const waiting = (sources.data ?? []).filter(srcMatch);
   const srcAt = (key: string) => waiting.filter((s) => s.key === key);
-  const srcLoose = waiting.filter((s) => !s.key || !tree.kinds.has(s.key));
+  // Before the tree is read nothing is known to hang nowhere.
+  const srcLoose = places.data ? waiting.filter((s) => !s.key || !tree.kinds.has(s.key)) : [];
   const withDoc = tree.functions.filter((f) => approved.some((d) => covers(d, f))).length;
   const count = (k: DocKind | "all") => approved.filter((d) => k === "all" || d.kind === k).length;
   const isOpen = (key: string) => Boolean(term) || !folded.has(key);
@@ -273,7 +274,7 @@ export function ApprovedLibrary({
     );
   }
 
-  const looseShown = loose.filter(docMatch);
+  const looseShown = places.data || places.error ? loose.filter(docMatch) : [];
   if (looseShown.length || srcLoose.length) {
     rows.push(
       <li key="loose" className="lib-row">
@@ -311,6 +312,21 @@ export function ApprovedLibrary({
       </div>
 
       <Message text={said} onClose={() => setSaid(null)} />
+      {(sources.error || places.error) && (
+        <Alert tone="warning">
+          Chưa đọc được hết cây chức năng và nguồn đã duyệt.{" "}
+          <button
+            type="button"
+            className="link-btn"
+            onClick={() => {
+              void sources.mutate();
+              void places.mutate();
+            }}
+          >
+            Thử lại
+          </button>
+        </Alert>
+      )}
       {adding && (
         <RegisterDocument
           projectId={project.id}

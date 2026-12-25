@@ -176,3 +176,15 @@ Hướng đi do đề xuất 25/12 nêu và người dùng yêu cầu làm. Agen
   - `ai_detail.related` theo repo, không theo người: lead của một thành viên thấy mã khiếu nại,
     mức AI đề xuất và quyết định của khiếu nại cùng lỗi trong cùng repo của thành viên khác
     (cùng dự án). Cần vậy để kết luận thống nhất.
+
+## 10. Minh bạch kết quả xét khiếu nại (phản ánh #10, tiếp #5 – người dùng 2026-12-25; task 15.3)
+
+- **Người gửi đọc được nhận xét của AI** về khiếu nại của mình (trước đây chỉ người duyệt): kết luận, lý do, từng luận điểm (đúng / sai / chưa chứng minh được, kèm
+  dẫn chứng còn thiếu). Không gồm hướng xử lý đề xuất cho người duyệt, hai mốc commit và khiếu nại của người khác.
+- **Lý do ở mọi trạng thái chưa được chấp nhận**: đang chờ thì nói rõ chưa ai xem, AI đang phân tích, hoặc AI đã nhận xét mà người duyệt chưa quyết; bị từ chối thì
+  có phản hồi và *Cần bổ sung* (`needed_evidence`, người duyệt nên ghi).
+- **Xem xét lần cuối** (`last_review`): lần mới nhất trong các quyết định (kể cả lần từ chối đã được xét lại) và lần phân tích của AI.
+- **Độ tin cậy theo mức**: cao (từ 80%), vừa (từ 60%), thấp; là mức chắc chắn của AI về chính kết luận đó, không phải khả năng được chấp nhận. Số thô ở chú thích khi rê chuột.
+- **Bổ sung sau từ chối**: `POST /disputes/{id}/evidence` `{add}` cho khiếu nại mới nhất của finding còn mở; khiếu nại về lại hàng chờ, người duyệt được báo kèm nội dung mới,
+  AI phân tích lại nếu trước đó đã từng được nhờ (cùng giới hạn 36 §2). Lần từ chối cũ chuyển vào lịch sử (`rejected`, `reopened`), không mất.
+- **Giới hạn**: một finding bị từ chối tối đa 3 lần, tính cả khiếu nại gửi mới; sau đó trao đổi trực tiếp với lead.

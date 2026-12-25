@@ -31,6 +31,7 @@ test("a document is found by its name without marks, its number, place, person a
   assert.ok(!by({ text: "#8" }) && !by({ kind: "srs" }) && !by({ person: "Bình" }) && !by({ stale: true }));
   assert.ok(by({ place: "m" }) && by({ place: "m/f/r1" }) && !by({ place: "m/fx" }));
   assert.ok(found({ ...d, scope: [] }, { ...NO_FIND, place: "m/fx" })); // of the whole knowledge
+  assert.ok(!found({ ...d, scope: [], imported: true }, { ...NO_FIND, place: "m/fx" })); // an upload without a place
 });
 
 test("a template that is not one is not read", () => {

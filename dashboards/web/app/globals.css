@@ -24960,3 +24960,15 @@ button.studio-doc-name {
   padding-left: 18px;
   overflow-y: auto;
 }
+@media (max-width: 700px) {
+  .lib-row {
+    flex-wrap: wrap;
+  }
+  .lib-row > .lib-main {
+    flex-basis: 100%;
+  }
+  .lib-row > .lib-side {
+    padding-left: 28px;
+    justify-content: flex-start;
+  }
+}

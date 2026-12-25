@@ -1090,6 +1090,15 @@ def move_source(
         entry.version.import_id = entry.version.kb_version = None
         if row.place == "inbox":
             row.suggestion = None
+        if node is not None:
+            # Its documents that hang nowhere yet follow it (38 §11).
+            its = select(BizSourceVersion.id).where(BizSourceVersion.source_id == row.id)
+            for doc in session.scalars(
+                select(BizDoc).where(
+                    BizDoc.source_version_id.in_(its), BizDoc.status != "discarded"
+                )
+            ):
+                doc.scope = doc.scope or [node.key]
         _log(session, principal, "move", row, place=row.place, node=row.node_id)
     session.commit()
     return _one(session, principal, row)

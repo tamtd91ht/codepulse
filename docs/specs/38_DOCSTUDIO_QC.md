@@ -209,4 +209,6 @@ BRD import rồi duyệt nên không bao giờ hiện trên cây.
 - **BRD đã duyệt trước đây**: `GET /docstudio/{bp}/library/sources` là các file đã duyệt vào kho nghiệp vụ mà chưa là tài liệu. Chúng hiện ngay trên cây, đúng chức năng,
   kèm nút *Thêm vào kho tài liệu*. Không tự chuyển thành "đã duyệt", vì chưa ai duyệt chúng như một tài liệu.
 - **File tải lên trước khi có lưu bản gốc** không khôi phục được hình: `GET …/library/text-only` liệt kê ở tab Import để tải lại.
-- Định dạng: docx, doc, pdf, xlsx, csv, md, txt, html đều giữ file gốc; riêng docx hiện được ảnh ngay trên màn hình.
+- Người tải file lên không tự duyệt được tài liệu đó. Câu hỏi "cần bổ sung" trong file tải lên không trả lời ở đây (file không đổi).
+- Sinh tài liệu từ một tài liệu tải lên mà không chọn phạm vi: chỉ lấy các chức năng có trong kho; không có thì phải chọn. Zip tối đa 60 MB file gốc.
+- Định dạng: docx, doc, pdf, xlsx, md, txt đều giữ file gốc; riêng docx hiện được ảnh ngay trên màn hình.

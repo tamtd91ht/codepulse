@@ -132,7 +132,8 @@ def add_document(
     doc = BizDoc(
         business_project_id=bp,
         kind=body.kind,
-        title=kb.clean_text(" ".join((body.title or name).split()), 200) or source.name[:200],
+        title=kb.clean_text(" ".join((body.title or (base.title if base else name)).split()), 200)
+        or source.name[:200],
         status="draft",
         by_ai=False,
         imported=True,
@@ -142,6 +143,8 @@ def add_document(
         base_version=version.kb_version,
         revision_of=base.id if base else None,
         requested_by=principal.user_id,
+        # Whoever uploaded the file does not approve it either (§5).
+        writers=[version.created_by] if version.created_by else [],
         requested_at=now,
         started_at=now,
         finished_at=now,
