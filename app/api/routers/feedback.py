@@ -862,8 +862,12 @@ def set_status(body: StatusIn, principal: Manager, session: SessionDep) -> Statu
     changed: list[int] = []
     unchanged: list[int] = []
     for item in items:
-        said = note or body.done_version or body.accepted_by
-        if item.status == body.status and not said:
+        # A finished report may have its release or acceptor corrected; the same ones say nothing.
+        given = ((body.done_version, item.done_version), (body.accepted_by, item.accepted_by))
+        corrected = body.status == "done" and any(
+            new and " ".join(new.split()) not in ("", old) for new, old in given
+        )
+        if item.status == body.status and not note and not corrected:
             unchanged.append(item.id)
             continue
         before = item.status
