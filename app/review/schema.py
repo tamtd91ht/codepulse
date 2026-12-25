@@ -17,6 +17,76 @@ DEFAULT_RULE_ID = "rubric:4"
 MAX_CONFIDENCE_WITHOUT_EVIDENCE = 0.6
 
 
+ENVIRONMENTS = ("production", "staging", "dev", "unknown")
+WINDOWS = ("unbounded", "bounded", "unknown")
+SCOPES = ("cross_tenant", "tenant", "user", "unknown")
+PRECONDITIONS = (
+    "none",
+    "authenticated",
+    "privileged",
+    "stolen_credential",
+    "internal_access",
+    "unknown",
+)
+
+
+class Exposure(BaseModel):
+    """Where and how far a finding's harm reaches (docs/specs/37 §2), as the model declares it.
+    Advisory input to app/review/exposure.py: a value it does not know reads `unknown`, which
+    lowers nothing, rather than failing the (paid) review."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    environment: Literal["production", "staging", "dev", "unknown"] = "unknown"
+    window: Literal["unbounded", "bounded", "unknown"] = "unknown"
+    scope: Literal["cross_tenant", "tenant", "user", "unknown"] = "unknown"
+    precondition: Literal[
+        "none", "authenticated", "privileged", "stolen_credential", "internal_access", "unknown"
+    ] = "unknown"
+    why: str = ""
+    # The finding is that a secret's value itself is written in the repository (it is rotated
+    # wherever the file runs): never lowered by the ladder, never covered by the register.
+    secret_in_code: bool = False
+
+    @field_validator("secret_in_code", mode="before")
+    @classmethod
+    def _flag(cls, value: object) -> bool:
+        if isinstance(value, str):
+            return value.strip().lower() in ("true", "yes", "1")
+        return value is True
+
+    @field_validator("environment", "window", "scope", "precondition", mode="before")
+    @classmethod
+    def _known(cls, value: object, info: Any) -> str:
+        allowed = {
+            "environment": ENVIRONMENTS,
+            "window": WINDOWS,
+            "scope": SCOPES,
+            "precondition": PRECONDITIONS,
+        }[info.field_name]
+        text = str(value).strip().lower() if value is not None else ""
+        return text if text in allowed else "unknown"
+
+    @field_validator("why", mode="before")
+    @classmethod
+    def _short_why(cls, value: object) -> str:
+        return " ".join(redact(str(value)).split())[:300] if value is not None else ""
+
+    def stated(self) -> dict[str, Any] | None:
+        """What is kept with the finding; None when nothing was declared."""
+        facts: dict[str, Any] = {
+            "environment": self.environment,
+            "window": self.window,
+            "scope": self.scope,
+            "precondition": self.precondition,
+        }
+        if all(v == "unknown" for v in facts.values()) and not self.secret_in_code:
+            return None
+        if self.secret_in_code:
+            facts["secret_in_code"] = True
+        return {**facts, "why": self.why}
+
+
 class LLMFinding(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -34,6 +104,21 @@ class LLMFinding(BaseModel):
     # docs/specs/22 §4: the component of each criteria set (set id -> component key) this
     # finding belongs to. Checked against the dự án's sets before it is stored.
     criteria: dict[str, str] | None = None
+    # docs/specs/37 §2: asked for on critical / high findings.
+    exposure: Exposure | None = None
+    # docs/specs/37 §3: introduced | worsened | pre_existing (anything else: not said).
+    origin: Literal["introduced", "worsened", "pre_existing"] | None = None
+
+    @field_validator("origin", mode="before")
+    @classmethod
+    def _origin(cls, value: object) -> str | None:
+        text = str(value).strip().lower() if value is not None else ""
+        return text if text in ("introduced", "worsened", "pre_existing") else None
+
+    @field_validator("exposure", mode="before")
+    @classmethod
+    def _exposure(cls, value: object) -> object:
+        return value if isinstance(value, dict) else None
 
     @field_validator("criteria", mode="before")
     @classmethod

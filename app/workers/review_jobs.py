@@ -93,6 +93,7 @@ def review_settings(settings: Settings, session: Session | None = None) -> Revie
         verify_max_turns=settings.verify_max_turns,
         verify_min_confidence_unverified=settings.verify_min_confidence_unverified,
         knowledge_tokens=settings.knowledge_tokens,
+        exposure_rules=settings.exposure_rules,
         auto_close_days=(
             int(edited.get("auto_close_days", settings.auto_close_days))
             if edited.get("auto_close_findings", settings.auto_close_findings)

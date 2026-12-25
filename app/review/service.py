@@ -58,6 +58,7 @@ from app.review.claude_repo import (
     load_shared_config,
     pack_instructions,
 )
+from app.review.exposure import enforce as enforce_exposure
 from app.review.live import LiveTracker, describe
 from app.review.postprocess import Finding, postprocess
 from app.review.prepare import (
@@ -190,6 +191,8 @@ class ReviewSettings:
     # Open critical/high findings of the repo from the last N days a finished review checks its
     # change against, to close the fixed ones (app/review/resolve.py); 0 = off.
     auto_close_days: int = 0
+    # docs/specs/37 §2: apply the exposure ladder to what the model declared.
+    exposure_rules: bool = True
     stale_running: timedelta = STALE_RUNNING  # see STALE_RUNNING
     # Review again once the LLM works again (app/review/llm_recovery.py).
     llm_auto_resume: bool = False
@@ -874,6 +877,23 @@ class ReviewService:
     def _finish(self, review: Review, status: str, error: str | None = None) -> Review:
         review.status, review.error = status, error
         review.finished_at = self._clock()
+        if status == "done":
+            # The same change at the same sha, reviewed under an older rubric, lives in a row
+            # of its own (uq_reviews_target has the rubric): once this one is done the older
+            # one is history, or the change would count twice (docs/specs/37 §2).
+            self._session.execute(
+                update(Review)
+                .where(
+                    Review.target_type == review.target_type,
+                    Review.mr_id.is_not_distinct_from(review.mr_id),
+                    Review.commit_sha.is_not_distinct_from(review.commit_sha),
+                    Review.reviewed_sha == review.reviewed_sha,
+                    Review.rubric_version != review.rubric_version,
+                    Review.status == "done",
+                    Review.id != review.id,
+                )
+                .values(status="superseded", superseded_by=review.id)
+            )
         # `deep` and `basis` are filled in place while the review runs (and the profile step
         # flushes in between): tell the session they changed, or the last keys are lost.
         for column in ("deep", "basis"):
@@ -1040,6 +1060,10 @@ class ReviewService:
         dự án accepted. What was applied goes into the review's basis."""
         bp = self._business(project)
         enforced = enforce(outcome.findings, project_rules(bp.severity_rules if bp else None))
+        # docs/specs/37 §2: then the ladder on the reach the model declared.
+        reach: list[dict[str, Any]] = []
+        if self._settings.exposure_rules:
+            enforced.findings, reach = enforce_exposure(enforced.findings)
         # A finding a dispute or a close already settled keeps that decision (_store).
         decided = frozenset(decided_before(self._session, review))
         outcome.findings, accepted = apply_risks(
@@ -1050,6 +1074,8 @@ class ReviewService:
         if review.basis is not None:
             if enforced.applied:
                 review.basis["severity_enforced"] = enforced.applied[:50]
+            if reach:
+                review.basis["exposure_enforced"] = reach[:50]
             if accepted:
                 review.basis["accepted_risks"] = accepted[:50]
         # Read from the database between two model calls: end the transaction (19 §4.6).
@@ -1474,6 +1500,7 @@ class ReviewService:
                     status=f.status,
                     verified=f.verified,
                     verification=f.verification,
+                    exposure=f.exposure,
                 )
             )
         self._session.add_all(stored)

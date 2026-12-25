@@ -378,6 +378,10 @@ export interface BasisRule {
 export interface ReviewBasis {
   /** Severity rules the code applied after the model answered (docs/specs/36 §4). */
   severity_enforced?: { rule: string; file_path: string; line_start: number; title: string; from: string; to: string }[];
+  /** The exposure ladder applied to what the review declared (docs/specs/37 §2). */
+  exposure_enforced?: { rule: string; file_path: string; line_start: number; title: string; from: string; to: string }[];
+  /** Findings another review of the repo already holds open (docs/specs/37 §3). */
+  duplicates?: { duplicate_of: number; review: number; file_path: string; line_start: number; title: string; from: string }[];
   /** .claude excerpts put in the prompt when there is no Tiền đề (app/review/service.py _guidance). */
   fast_guidance?: { path: string; source?: string; kind?: string }[];
   rubric?: { version: string; lens: string[] };

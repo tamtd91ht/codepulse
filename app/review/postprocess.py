@@ -6,12 +6,14 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from app.review.due import secret_in_code
 from app.review.prepare import DiffFile, redact
 from app.review.schema import LLMFinding
 
 MAX_EXCERPT_LINES = 40  # docs/specs/AGENTS.md: store at most 40 lines of the diff hunk
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 WHITESPACE = re.compile(r"\s+")
+PRE_EXISTING = "[có từ trước]"
 
 
 @dataclass
@@ -34,6 +36,8 @@ class Finding:
     status: str = "open"  # open; rejected when the verification refuted it
     # docs/specs/22 §4: the model's component per criteria set (set id -> key), unchecked here.
     criteria: dict[str, str] | None = None
+    # docs/specs/37 §2: where and how far the harm reaches, as the model declared it.
+    exposure: dict[str, Any] | None = None
 
 
 @dataclass
@@ -59,6 +63,19 @@ def fingerprint(file_path: str, category: str, code: str, title: str) -> str:
     """Stable across line moves: file + category + normalised flagged code (else the title)."""
     normalised = WHITESPACE.sub(" ", code).strip().lower() or title.strip().lower()
     return hashlib.sha256(f"{file_path}\x00{category}\x00{normalised}".encode()).hexdigest()
+
+
+def _replaces_lines(file: DiffFile, start: int, end: int) -> bool:
+    """The change replaced lines where the finding sits (a hunk over [start, end] removes
+    some): only then can the problem have been there before. Lines purely added, and a file
+    the change adds, are the change's own (docs/specs/37 §3)."""
+    if file.new_file:
+        return False
+    for hunk in file.hunks:
+        lo, hi = hunk.new_range
+        if lo <= end and start <= hi and any(op == "-" for op, _n, _t in hunk.lines):
+            return True
+    return False
 
 
 def postprocess(
@@ -91,6 +108,24 @@ def postprocess(
             severity = "info"  # points at unchanged context: keep as a hint, never penalise
             result.dropped["downgraded_to_info"] += 1
         code = "\n".join(added[n] for n in flagged)
+        exposure = f.exposure.stated() if f.exposure is not None else None
+        message = redact(f.message)
+        if (
+            f.origin == "pre_existing"
+            and severity != "info"
+            and _replaces_lines(file, f.line_start, f.line_end)
+            and not secret_in_code(f.category, f"{f.title} {f.message}", exposure)
+        ):
+            # docs/specs/37 §3: there before this change, which only touched the line: told
+            # to the author, not scored against them (like a finding outside the diff).
+            message = (
+                f"{PRE_EXISTING} {message}\n"
+                f"(Mức review báo: {severity}; không tính điểm cho thay đổi này.)"
+            )
+            severity = "info"
+            result.dropped["pre_existing_as_info"] += 1
+        elif f.origin == "pre_existing" and severity != "info":
+            result.dropped["pre_existing_refused"] += 1
         finding = Finding(
             severity=severity,
             category=f.category,
@@ -98,13 +133,14 @@ def postprocess(
             line_start=f.line_start,
             line_end=f.line_end,
             title=redact(f.title),
-            message=redact(f.message),
+            message=message,
             suggestion=redact(f.suggestion),
             confidence=round(f.confidence, 2),
             code_excerpt=_excerpt(file, f.line_start, f.line_end),
             fingerprint=fingerprint(file.path, f.category, code, f.title),
             rule_id=(f.rule_id or "").strip()[:120] or None,
             criteria=f.criteria,
+            exposure=exposure,
         )
         kept = best.get(finding.fingerprint)
         if kept is None or (SEVERITY_RANK[finding.severity], finding.confidence) > (

@@ -646,7 +646,7 @@ def test_agentic_pass_then_verification_scores_only_what_survived(
         {"rule_id": "rk:inv-sql", "applies": True, "where": "app/review/parser.py:5"},
         {"rule_id": "rk:chk-migrations", "applies": False, "where": ""},
     ]
-    assert review.basis["rubric"]["version"] == RUBRIC_VERSION == "v4"
+    assert review.basis["rubric"]["version"] == RUBRIC_VERSION == "v5"
     assert review.basis["profile_source"] == "cached"
     assert review.basis["profile"]["sha"] == "e" * 12
     assert review.summary == "Parser mới; đã đối chứng."
@@ -1475,3 +1475,70 @@ def test_static_analysis_is_skipped_when_every_slot_is_taken(
             "error": STATIC_BUSY,
             "version": None,
         }
+
+
+def dev_only(prompt: ReviewPrompt) -> dict[str, Any]:
+    answer = sqli(prompt)
+    answer["findings"][0]["exposure"] = {
+        "environment": "dev",
+        "window": "unbounded",
+        "scope": "cross_tenant",
+        "precondition": "none",
+        "why": "chỉ nạp ở profile dev (application-dev.yml:12)",
+    }
+    return answer
+
+
+def test_the_reach_a_finding_declares_lowers_it_and_is_kept(
+    db_session: Session, mr: tuple[Project, MergeRequest]
+) -> None:
+    """docs/specs/37 §2: a critical the review itself places in dev only is stored medium, says
+    which rule did it, and keeps what the review declared."""
+    project, merge_request = mr
+    review = run(db_session, FakeLLMProvider(dev_only), project, merge_request)
+    assert review.status == "done" and review.rubric_version == "v5"
+    finding = db_session.scalars(
+        select(ReviewFinding).where(ReviewFinding.review_id == review.id)
+    ).one()
+    assert finding.severity == "medium"
+    assert "Mức độ theo phạm vi ảnh hưởng «dev-only»" in (finding.message or "")
+    assert finding.exposure is not None and finding.exposure["environment"] == "dev"
+    assert [(a["rule"], a["from"], a["to"]) for a in review.basis["exposure_enforced"]] == [
+        ("dev-only", "critical", "medium")
+    ]
+    assert review.verdict != "block"
+
+
+def test_the_ladder_can_be_switched_off(
+    db_session: Session, mr: tuple[Project, MergeRequest]
+) -> None:
+    project, merge_request = mr
+    review = run(
+        db_session, FakeLLMProvider(dev_only), project, merge_request, exposure_rules=False
+    )
+    finding = db_session.scalars(
+        select(ReviewFinding).where(ReviewFinding.review_id == review.id)
+    ).one()
+    assert finding.severity == "critical" and "exposure_enforced" not in review.basis
+    assert finding.exposure is not None  # still kept, for the reader and the dispute's analysis
+
+
+def test_a_review_under_the_new_rubric_retires_the_older_one_of_the_same_sha(
+    db_session: Session, mr: tuple[Project, MergeRequest]
+) -> None:
+    """The rubric is part of a review's key, so the same change at the same sha has a row per
+    rubric: the older one stops counting once the new one is done (docs/specs/37 §2)."""
+    project, merge_request = mr
+    old = Review(
+        target_type="mr",
+        mr_id=merge_request.id,
+        reviewed_sha=HEAD,
+        rubric_version="v4",
+        status="done",
+    )
+    db_session.add(old)
+    db_session.flush()
+    review = run(db_session, FakeLLMProvider(sqli), project, merge_request)
+    assert review.status == "done" and review.id != old.id
+    db_session.refresh(old)
+    assert (old.status, old.superseded_by) == ("superseded", review.id)

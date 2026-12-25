@@ -428,3 +428,8 @@
 - 2026-12-24 DocStudio: sửa nốt các lỗi nhỏ reviewer nêu ở chia nhỏ nguồn, đồng bộ Testcase (lịch sử ca ghi `via = sync`, migration), sửa bộ test case và biên bản nghiệm thu (35 §12.11).
 - 2026-12-25 DocStudio: đưa vào kho không dùng AI giữ nguyên bản gốc (35 §12.12): đủ chữ, ảnh trong Word đúng chỗ, ảnh tải lên riêng, tải lại được file gốc (migration `biz_source_files`); import ghi rõ Dùng AI / Không dùng AI. Ảnh trong PDF / Excel và trang web chưa tách ra được.
 - 2026-12-25 DocStudio: chỉnh sửa và lưu nháp BRD / SRS / biên bản nghiệm thu (35 §12.13): trình soạn có xem trước, Ctrl+S, giữ phần chưa lưu trong trình duyệt, 409 khi người khác đã lưu trong lúc sửa. Không có migration.
+
+## Phase 13 – Chuẩn chấm mức độ, finding lặp lại, rủi ro đã biết, ADR (37)
+- 2026-12-25 13.1 Rubric v5 (37 §2, migration `f0a2b4c6d8e1`): finding critical / high khai `exposure` (môi trường, thời gian khai thác, phạm vi, điều kiện), code ép bậc thang 5 quy tắc (`app/review/exposure.py`, tắt bằng `EXPOSURE_RULES=false`), ghi vào finding và căn cứ review; phân tích khiếu nại dùng cùng chuẩn. Sửa lỗi nền: "secret trong code" trước đây khớp mọi finding có chữ token / password (finding thu hồi token không bao giờ được hạ hay được sổ rủi ro che). Review rubric cũ của cùng sha chuyển `superseded` khi review v5 xong.
+  Quyết định (E1, agent chọn mặc định): bậc thang như bảng 37 §2. Còn: chưa chạy `make eval` với v5 (tốn tiền model).
+- 2026-12-25 13.2 Lỗi có từ trước (37 §3): `origin = pre_existing` thành ghi chú `info` "[có từ trước]", chỉ khi thay đổi thay thế dòng ở chỗ đó; không áp cho secret trong code.

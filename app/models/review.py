@@ -183,6 +183,9 @@ class ReviewFinding(TimestampMixin, Base):
     verification: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # docs/specs/22 §4: the component the model placed it in, per criteria set: {set_id: key}.
     criteria: Mapped[dict[str, str] | None] = mapped_column(JSONB)
+    # docs/specs/37 §2: where and how far the harm reaches, as the review declared it
+    # ({environment, window, scope, precondition, why}); None: nothing declared, or before v5.
+    exposure: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 DISPUTE_KINDS = ("not_a_bug", "severity")

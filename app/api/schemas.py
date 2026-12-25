@@ -580,6 +580,8 @@ class FindingOut(ORM):
     # docs/specs/19 §4.3: the independent verification's verdict on this finding.
     verified: str | None = None
     verification: dict[str, Any] | None = None
+    # docs/specs/37 §2: the reach the review declared for it (None before rubric v5).
+    exposure: dict[str, Any] | None = None
     # docs/specs/22 §4: the component the model placed it in, per criteria set.
     criteria: dict[str, str] | None = None
 

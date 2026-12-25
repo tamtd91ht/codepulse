@@ -26,7 +26,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.review.due import SECRET
+from app.review.due import own_words, secret_in_code
 from app.review.postprocess import SEVERITY_RANK, Finding
 
 MAX_RULES = 50
@@ -160,8 +160,8 @@ def project_rules(raw: Any) -> list[PathRule]:
 
 
 def about_secret(finding: Finding) -> bool:
-    return finding.category == "security" and bool(
-        SECRET.search(f"{finding.title} {finding.message}")
+    return secret_in_code(
+        finding.category, f"{finding.title} {own_words(finding.message)}", finding.exposure
     )
 
 

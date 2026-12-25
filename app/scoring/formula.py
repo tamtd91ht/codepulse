@@ -28,6 +28,7 @@ WEIGHTS_BY_RUBRIC: Mapping[str, Mapping[str, float]] = {
     "v2": DEFAULT_WEIGHTS,
     "v3": WEIGHTS_V3,
     "v4": WEIGHTS_V3,
+    "v5": WEIGHTS_V3,
 }
 SEVERITIES = frozenset(DEFAULT_WEIGHTS)
 # Statuses that never count: a dispute the lead accepted, a finding the verification refuted.
@@ -58,6 +59,8 @@ SIZE_RULES: Mapping[str, SizeRule] = {
     "v2": SizeRule(sqrt_size=False, high_cap=None),
     "v3": SizeRule(sqrt_size=True, high_cap=HIGH_SCORE_CAP),
     "v4": SizeRule(sqrt_size=True, high_cap=HIGH_SCORE_CAP, verified_only=True),
+    # v5 (docs/specs/37): the rubric's severity standard changed, the arithmetic did not.
+    "v5": SizeRule(sqrt_size=True, high_cap=HIGH_SCORE_CAP, verified_only=True),
 }
 
 

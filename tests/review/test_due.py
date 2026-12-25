@@ -45,4 +45,6 @@ def test_a_secret_in_the_code_needs_rotating() -> None:
     assert needs_rotation(f("security", "Token registry npm hardcode trong .yarnrc.yml"))
     assert needs_rotation(f("security", "Lộ khoá", "API key nằm trong file cấu hình"))
     assert not needs_rotation(f("security", "SQL injection"))
+    # About tokens, but no secret is written in the code (docs/specs/37 §2).
+    assert not needs_rotation(f("security", "Thiếu kiểm tra thu hồi token ở route /users"))
     assert not needs_rotation(f("maintainability", "Đổi tên biến password"))

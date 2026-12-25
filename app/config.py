@@ -243,6 +243,9 @@ class Settings(BaseSettings):
     # one night looks at (GitLab only, free), how many of those may go to the model (0: the free
     # step only), and after how many days a finding is looked at again.
     rescan_enabled: bool = True
+    # docs/specs/37 §2: apply the exposure ladder to what the model declared (false: the model
+    # still declares it, the severity stays as the model judged).
+    exposure_rules: bool = True
     rescan_max_findings: int = Field(default=200, ge=0, le=5000)
     rescan_max_ai: int = Field(default=10, ge=0, le=500)
     rescan_every_days: int = Field(default=7, ge=1, le=90)

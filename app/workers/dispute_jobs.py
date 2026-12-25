@@ -472,6 +472,7 @@ def run_dispute_check(
         "code_excerpt": finding.code_excerpt,
         "line_start": finding.line_start,
         "line_end": finding.line_end,
+        "exposure": finding.exposure,
     }
     reason, project_path, external_id = (
         dispute.reason or "",

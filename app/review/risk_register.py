@@ -26,6 +26,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import AcceptedRisk, FindingClosure, Project, ReviewFinding
+from app.review.exposure import said as before_exposure_note
 from app.review.postprocess import SEVERITY_RANK, Finding
 from app.review.prepare import redact
 from app.review.severity_rules import NOTE, about_secret, matches
@@ -61,7 +62,8 @@ def covers(risk: AcceptedRisk, finding: Finding) -> bool:
         return False  # nothing to lower
     if risk.category and risk.category != finding.category:
         return False
-    said = finding.message.split(f"\n{NOTE}")[0]  # not the note a severity rule appended
+    # Not the notes a severity rule or the exposure ladder appended.
+    said = before_exposure_note(finding.message).split(f"\n{NOTE}")[0]
     if risk.keyword and risk.keyword.lower() not in f"{finding.title} {said}".lower():
         return False
     return matches(finding.file_path, list(risk.paths or []))

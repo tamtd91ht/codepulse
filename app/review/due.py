@@ -13,6 +13,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -29,18 +30,63 @@ MAX_ROWS = 5000
 
 # A secret that reached the repository is compromised whatever the code does next: the board
 # puts these first and says the secret must be rotated (docs/specs/36 §4).
-SECRET = re.compile(
-    r"hard-?cod|secret|token|password|passwd|mật khẩu|api[ _-]?key|private key|credential|"
-    r"khoá bí mật|khóa bí mật|access key|bí mật",
-    re.IGNORECASE,
+#
+# Until 2026-12-25 any security finding that named a token or a password counted ("thiếu kiểm
+# tra thu hồi token" was flagged for rotation, and no severity rule or register entry could
+# ever apply to it). A secret *in the code* is a secret word next to a word saying its value
+# is written there; the review also says so itself (`exposure.secret_in_code`, rubric v5).
+_NOUN = (
+    r"(?:secret|token|password|passwd|pwd|passphrase|mật khẩu|api[ _-]?key|private key|"
+    r"credential|thông tin đăng nhập|connection string|chuỗi kết nối|access key|signing key|"
+    r"encryption key|kh(?:oá|óa|oa) (?:bí mật|ký|mã hoá|mã hóa|api|riêng)|bí mật)"
 )
+_WRITTEN = (
+    r"(?:hard[- ]?cod\w*|ghi cứng|gán cứng|viết cứng|cứng trong|nhúng|embedded|plain ?text|"
+    r"bản rõ|(?:đã|được|bị) commit|committed|commit (?:lên|vào)|check(?:ed)?[- ]in|"
+    r"\*\*\*REDACTED\*\*\*|mặc định|default|"
+    r"(?:nằm |ngay )?trong (?:file|code|cấu hình|config|mã nguồn|source|repo)|"
+    r"in (?:the )?(?:code|config|source|repo))"
+)
+# Between the two: the same sentence (a dot inside a file name does not end it), 80 characters.
+_GAP = r"(?:[^\n;.]|\.(?! ))" + "{0,80}"
+SECRET = re.compile(rf"{_NOUN}{_GAP}{_WRITTEN}|{_WRITTEN}{_GAP}{_NOUN}", re.IGNORECASE)
+# Notes CodePulse appends to a finding's message (severity rules, the exposure ladder, the
+# risk register, duplicates, merged lines): not the review's words, never matched for a secret.
+APPENDED = (
+    "\nQuy tắc mức độ «",
+    "\nMức độ theo phạm vi ảnh hưởng «",
+    "\nRủi ro đã chấp nhận (",
+    "\nTrùng finding #",
+    "\nCùng vùng dòng, review còn nêu: ",
+    "\nCùng mục sổ rủi ro, còn ở: ",
+    "\n(Mức review báo: ",
+)
+
+
+def own_words(message: str | None) -> str:
+    """A finding's message as the review wrote it, without what CodePulse appended."""
+    text = message or ""
+    cut = [i for i in (text.find(mark) for mark in APPENDED) if i >= 0]
+    return text[: min(cut)] if cut else text
+
+
+def secret_in_code(category: str | None, text: str, exposure: Any = None) -> bool:
+    """A security finding that a secret's value is written in the repository: the review said
+    so, or its words do. Rotated, never accepted or lowered for where the file runs."""
+    if category != "security":
+        return False
+    if isinstance(exposure, dict) and exposure.get("secret_in_code") is True:
+        return True
+    return bool(SECRET.search(own_words(text)))
 
 
 def needs_rotation(finding: ReviewFinding) -> bool:
     """A security finding about a secret in the code: closing it takes rotating the secret."""
-    if finding.category != "security":
-        return False
-    return bool(SECRET.search(f"{finding.title or ''} {finding.message or ''}"))
+    return secret_in_code(
+        finding.category,
+        f"{finding.title or ''} {own_words(finding.message)}",
+        getattr(finding, "exposure", None),
+    )
 
 
 def due_days(severity: str, project: BusinessProject | None, settings: Settings) -> int | None:

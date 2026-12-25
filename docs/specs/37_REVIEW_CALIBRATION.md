@@ -46,13 +46,22 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   Tức critical chỉ còn cho lỗi khai thác được ở production, không giới hạn thời gian, và hoặc vượt
   tenant hoặc không cần điều kiện gì (quy tắc mẫu của đề xuất).
 - Không bao giờ hạ: finding về secret nằm trong code (như 36 §4).
+- **Sửa lỗi nhận diện "secret trong code"** (`due.secret_in_code`): trước đây mọi finding bảo mật
+  có chữ `token` / `password` / `secret` đều bị coi là secret trong code, nên finding "thiếu kiểm
+  tra thu hồi token" không được quy tắc nào hạ, không mục sổ rủi ro nào che, và mang cờ "Cần thu
+  hồi secret" trên Critical Board. Nay phải có từ chỉ bí mật **đi cùng** dấu hiệu giá trị nằm
+  trong code (hard-code, ghi cứng, mặc định, đã commit, plaintext, `***REDACTED***`…), hoặc model
+  tự khai `exposure.secret_in_code = true`. Áp cho cả cờ trên Critical Board của finding cũ.
 - Quy tắc áp được ghi vào mô tả finding ("Mức độ theo phạm vi ảnh hưởng «id»: … — hạ từ X xuống
   Y") và căn cứ review (`basis.exposure_enforced`). `exposure` lưu ở `review_findings.exposure`
   (JSONB) để trang review và bước phân tích khiếu nại đọc lại.
 - Tắt phần code ép: `EXPOSURE_RULES=false` (model vẫn khai, mức giữ như model chấm).
 - **Một chuẩn cho cả hai bước**: bước phân tích khiếu nại (`dispute_check`) nhận cùng bảng yếu tố
   và cùng bậc thang khi đề xuất `suggested_severity`, và được đưa `exposure` mà review đã khai.
-- Chỉ áp cho review mới. Review cũ (v4) không so sánh như cùng rubric; chấm lại bằng *Review lại*.
+- Chỉ áp cho review mới. Review cũ (v4) không so sánh như cùng rubric và không chạy lại tại chỗ
+  được (*Review lại* trả 409 như trước); muốn chấm lại theo v5 thì dùng **Yêu cầu review** cho
+  thay đổi đó. Khi review v5 của cùng thay đổi, cùng sha xong, review rubric cũ chuyển
+  `superseded` (trước đây cả hai cùng `done` và thay đổi bị tính hai lần).
 
 ## 3. Hướng 2 – Lỗi lặp lại, lỗi có từ trước (task 13.2, 13.3)
 
@@ -60,8 +69,10 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   `worsened` (có từ trước, thay đổi này làm nặng thêm), `pre_existing` (có từ trước, thay đổi này
   chỉ chạm vào dòng đó). `pre_existing` được lưu ở mức `info` với tiền tố "[có từ trước]" và ghi
   mức review báo: báo cho tác giả, **không tính điểm** cho thay đổi này (như finding ngoài phần
-  thay đổi, spec 18). Không nhận lời khai `pre_existing` khi: file là file mới của thay đổi này;
-  finding về secret trong code. Đếm ở `deep.dropped.pre_existing_as_info`.
+  thay đổi, spec 18). Chỉ nhận lời khai `pre_existing` khi thay đổi **thay thế** dòng ở chỗ
+  đó (hunk chứa finding có dòng bị xoá): dòng thêm thuần tuý và file mới là của chính thay đổi
+  này. Không nhận với finding về secret trong code. Đếm ở `deep.dropped.pre_existing_as_info` /
+  `pre_existing_refused`.
 - 13.3 **Trùng finding đang mở ở review khác** (`review_findings.duplicate_of`). Sau khi model trả
   lời, finding đang mở (trên `info`) được so với finding **chưa xử lý** (`open` / `disputed`, trên
   `info`) của các review hiện hành (`done`) cùng repo nhưng **khác** MR / commit: cùng fingerprint,

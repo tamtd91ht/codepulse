@@ -157,6 +157,38 @@ export function BasisCard({
             </ul>
           </div>
         )}
+        {(basis.exposure_enforced?.length ?? 0) > 0 && (
+          <div>
+            <h4>Hạ mức theo phạm vi ảnh hưởng ({basis.exposure_enforced!.length})</h4>
+            <ul className="small">
+              {basis.exposure_enforced!.map((r, i) => (
+                <li key={i}>
+                  <code>{r.rule}</code>: {r.title}{" "}
+                  <span className="muted">
+                    ({r.file_path}:{r.line_start}) hạ từ {r.from} xuống {r.to}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {(basis.duplicates?.length ?? 0) > 0 && (
+          <div>
+            <h4>Trùng finding đang mở ở review khác ({basis.duplicates!.length})</h4>
+            <ul className="small">
+              {basis.duplicates!.map((r, i) => (
+                <li key={i}>
+                  {r.title}{" "}
+                  <span className="muted">
+                    ({r.file_path}:{r.line_start}) trùng finding #{r.duplicate_of} của{" "}
+                  </span>
+                  <Link href={`/reviews/${r.review}`}>review #{r.review}</Link>
+                  <span className="muted">; không tính lại (review báo {r.from})</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {basis.knowledge && (
           <KnowledgeSection knowledge={basis.knowledge} applied={basis.applied_rules ?? []} projectId={projectId} />
         )}

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.review.prepare import redact
 from app.review.prompt import ReviewParseError, validate_output
 from app.review.providers.base import LLMError, LLMProvider, ReviewPrompt, ReviewResult
+from app.review.rubric import EXPOSURE_VI
 
 log = logging.getLogger(__name__)
 
@@ -168,7 +169,8 @@ SYSTEM = "\n".join(
         'hoặc điều kiện hẹp hơn finding nói), "unknown" (không đủ dữ liệu).',
         "- suggested_severity: mức bạn cho là đúng (critical / high / medium / low) khi cơ chế "
         "có thật; null khi finding sai hoặc không đủ dữ liệu. severity_reason: 1-2 câu vì sao "
-        "(ai khai thác được, cần quyền gì, ảnh hưởng tới đâu), hoặc null.",
+        "(môi trường nào, khai thác được bao lâu, phạm vi tới đâu, cần điều kiện gì), hoặc null. "
+        "Chấm theo chuẩn ở cuối lời nhắn này, không theo cảm giác.",
         "- action: hướng xử lý đề xuất cho lead. "
         '"keep": finding đúng, mức đúng, từ chối khiếu nại. '
         '"lower": finding đúng nhưng mức quá nặng, hạ xuống suggested_severity. '
@@ -200,6 +202,10 @@ SYSTEM = "\n".join(
         "- Commit không đọc được hoặc không liên quan tới finding: nói rõ, đừng suy đoán nội "
         "dung của nó.",
         "Chỉ dựa vào dữ liệu được đưa; không bịa hàm, file hay hành vi không thấy trong đó.",
+        "",
+        EXPOSURE_VI,
+        'Dòng "phạm vi ảnh hưởng review đã khai" trong <finding> là điều review đã cho là đúng '
+        "khi chấm mức: kiểm lại nó như mọi dữ liệu khác, và nói rõ khi code cho thấy khác.",
     ]
 )
 
@@ -290,6 +296,29 @@ def numbered_window(
     return "\n".join(rows[n] for n in range(lo, hi + 1)), lo
 
 
+EXPOSURE_KEYS = (
+    ("environment", "môi trường"),
+    ("window", "thời gian khai thác"),
+    ("scope", "phạm vi"),
+    ("precondition", "điều kiện"),
+)
+
+
+def exposure_line(exposure: Any) -> str | None:
+    """The reach a review declared for its finding (docs/specs/37 §2), on one line."""
+    if not isinstance(exposure, dict):
+        return None
+    parts = [
+        f"{label} = {exposure[key]}"
+        for key, label in EXPOSURE_KEYS
+        if exposure.get(key) and exposure[key] != "unknown"
+    ]
+    if not parts:
+        return None
+    why = " ".join(str(exposure.get("why") or "").split())[:300]
+    return "; ".join(parts) + (f" (vì: {why})" if why else "")
+
+
 def build_prompt(
     *,
     project: str,
@@ -320,6 +349,7 @@ def build_prompt(
             ("file", f"{path}:{finding.get('line_start')}-{finding.get('line_end')}"),
             ("mô tả", finding.get("message")),
             ("gợi ý sửa", finding.get("suggestion")),
+            ("phạm vi ảnh hưởng review đã khai", exposure_line(finding.get("exposure"))),
             ("đoạn code review trích", finding.get("code_excerpt")),
         )
         if value

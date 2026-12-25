@@ -147,3 +147,37 @@ def test_a_remark_on_a_whole_block_does_not_swallow_one_on_a_few_lines() -> None
     near = at(48, 55, "Không kiểm tra quyền trước khi xoá")
     kept, merged = merge_overlapping([near, narrow])
     assert merged == 1 and len(kept) == 1 and "Cùng vùng dòng" in kept[0].message
+
+
+def test_a_problem_that_was_there_before_is_a_note_not_a_score() -> None:
+    """docs/specs/37 §3: the change only touched the line; the author is told, not charged."""
+    said = {
+        "severity": "high",
+        "title": "Thiếu kiểm tra thu hồi token",
+        "message": "Route không gọi requireNotRevoked(); có từ trước, commit chỉ đổi thứ tự.",
+    }
+    result = postprocess([finding(**said, origin="pre_existing")], FILES, 0.5)
+    (note,) = result.findings
+    assert note.severity == "info"
+    assert note.message.startswith("[có từ trước] Route không gọi")
+    assert "Mức review báo: high" in note.message
+    assert result.dropped["pre_existing_as_info"] == 1
+    # Introduced or worsened by the change, or not said: scored as reported.
+    for origin in ("introduced", "worsened", None, "whatever"):
+        (kept,) = postprocess([finding(**said, origin=origin)], FILES, 0.5).findings
+        assert kept.severity == "high"
+    # A secret written in the code is rotated whoever wrote it first.
+    secret = finding(origin="pre_existing", title="Hard-coded API key", message="Key ghi cứng.")
+    assert postprocess([secret], FILES, 0.5).findings[0].severity == "critical"
+    # Lines the change only adds are its own: nothing was there before.
+    added = (
+        "@@ -10,2 +10,4 @@\n conn = db()\n+q = build(user)\n+rows = conn.execute(q)\n return rows\n"
+    )
+    only_added = {"app/auth.py": parse_diff("app/auth.py", added)}
+    refused = postprocess([finding(**said, origin="pre_existing")], only_added, 0.5)
+    assert refused.findings[0].severity == "high"
+    assert refused.dropped["pre_existing_refused"] == 1
+    # Nothing is pre-existing in a file the change adds.
+    new = {"app/auth.py": parse_diff("app/auth.py", DIFF, new_file=True)}
+    (charged,) = postprocess([finding(**said, origin="pre_existing")], new, 0.5).findings
+    assert charged.severity == "high"
