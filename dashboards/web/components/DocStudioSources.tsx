@@ -249,7 +249,7 @@ export function SourceLibrary({
                 <>
                   <label
                     className="inline-check small"
-                    title="Tick: AI đọc nguồn và tách thành chức năng, quy tắc (tốn ngân sách LLM). Không tick: mỗi nguồn vào kho nguyên bản thành một mục, đủ chữ và ảnh; riêng code cần AI."
+                    title="Tick: AI đọc nguồn và tách thành chức năng, quy tắc (tốn ngân sách LLM). Không tick: tách theo tiêu đề và mã quy tắc của tài liệu, giữ nguyên chữ và ảnh; riêng code cần AI."
                   >
                     <input type="checkbox" checked={pushAi} disabled={busy} onChange={(e) => setPushAi(e.target.checked)} />
                     Dùng AI tách mục

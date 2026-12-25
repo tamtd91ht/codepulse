@@ -9,7 +9,7 @@ import { DocMarkdown } from "@/components/DocMarkdown";
 import { Icon } from "@/components/icons";
 import { Loading } from "@/components/ui";
 import { useApi } from "@/lib/api";
-import type { KbItem } from "@/lib/docstudio";
+import type { ItemSource, KbItem } from "@/lib/docstudio";
 import { withPictures, type SourceVersion } from "@/lib/docstudioSources";
 
 /** Word files show their pictures in place; of the others only the text can be shown. */
@@ -26,7 +26,7 @@ export function OriginalPicture({ versionId, name }: { versionId: number; name: 
 
 /** `instead`: what an item keeps of it, shown when the original cannot be opened. Memoized: a long
  * document is not read again for each key typed beside it. */
-export const OriginalText = memo(function OriginalText({ versionId, instead }: { versionId: number; instead?: string }) {
+export const OriginalText = memo(function OriginalText({ versionId, instead, from, to }: { versionId: number; instead?: string; from?: number; to?: number }) {
   const full = useApi<SourceVersion>(`/docstudio/source-versions/${versionId}`, { fixed: true });
   if (!full.data) {
     if (!full.error || instead === undefined) return <Loading error={full.error} rows={4} />;
@@ -42,8 +42,13 @@ export const OriginalText = memo(function OriginalText({ versionId, instead }: {
       </>
     );
   }
-  const { meta, text } = full.data;
+  const { meta } = full.data;
+  // An item cut from a document shows its own lines of it.
+  const text = from && to ? (full.data.text ?? "").split("\n").slice(from - 1, to).join("\n") : full.data.text;
   const plain = meta.plain ?? meta.pasted;
+  if (!full.data.text) {
+    return meta.mime?.startsWith("image/") ? <OriginalPicture versionId={versionId} name="Ảnh của nguồn" /> : <p className="small muted">Nguồn này không lưu phần chữ để đối chiếu.</p>;
+  }
   return (
     <>
       {meta.original && (
@@ -61,14 +66,27 @@ export const OriginalText = memo(function OriginalText({ versionId, instead }: {
   );
 });
 
+/** Not read again each time something beside it changes. */
+const Said = memo(function Said({ text }: { text: string }) {
+  return <DocMarkdown text={text} offset={3} anchors={false} />;
+});
+
 /** What an item says: its original when it is one, else its own text. `later`: among many, a long
  * original waits to be asked for. */
 export function ItemBody({ item, muted, later }: { item: Pick<KbItem, "title" | "body" | "original">; muted?: boolean; later?: boolean }) {
   const { original } = item;
   const [asked, setAsked] = useState(false);
   const text = <div className={`studio-body${muted ? " muted" : ""}`}>{item.body}</div>;
+  // Cut from a document and all there: nothing to fetch for it.
+  if (original?.kind === "text" && original.whole && original.lines) {
+    return (
+      <div className={`studio-body studio-original${muted ? " muted" : ""}`}>
+        <Said text={item.body} />
+      </div>
+    );
+  }
   if (original?.kind === "text") {
-    if (!later || asked) return <OriginalText versionId={original.version} instead={item.body} />;
+    if (!later || asked) return <OriginalText versionId={original.version} instead={item.body} from={original.lines?.[0]} to={original.lines?.[1]} />;
     return (
       <>
         {text}
@@ -80,8 +98,26 @@ export function ItemBody({ item, muted, later }: { item: Pick<KbItem, "title" | 
   }
   return (
     <>
-      {original && <OriginalPicture versionId={original.version} name={item.title} />}
+      {original?.kind === "image" && <OriginalPicture versionId={original.version} name={item.title} />}
       {item.body && text}
     </>
+  );
+}
+
+const AROUND = 4;
+/** Where an item is from; its place in the document opens under it, a few lines around. */
+export function SourceSpot({ source, last }: { source: ItemSource; last?: number }) {
+  const [open, setOpen] = useState(false);
+  if (!source.name) return null;
+  const said = `Nguồn: ${source.name}${source.where ? ` · ${source.where}` : ""}`;
+  if (!source.version) return <div className="small muted">{said}</div>;
+  return (
+    <div className="small muted">
+      {said}{" "}
+      <button type="button" className="ghost sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Ẩn nguồn" : "Đối chiếu nguồn"}
+      </button>
+      {open && <OriginalText versionId={source.version} from={source.line && Math.max(1, source.line - AROUND)} to={source.line && (last ?? source.line) + AROUND} />}
+    </div>
   );
 }

@@ -92,3 +92,32 @@ Không có AI nào sửa chữ.
 - **Câu hỏi mở** (`biz_questions`): mỗi `<cần bổ sung: …>` trong tài liệu, giao được cho người của dự án (có thông báo), tạo được task ở
   CodePulse hoặc Jira tuỳ nơi dự án quản lý task. Trả lời thì điền thẳng vào chỗ đó. Người được hỏi trả lời được dù không có quyền
   soạn, và việc trả lời không tính là người soạn (vẫn duyệt được tài liệu).
+
+## 6. Import có kiểm soát chất lượng (yêu cầu 5.B)
+
+- **Luôn có bước xem trước**: đọc xong, import ở `ready` (có AI hay không) và chưa ai phải duyệt. Người import sửa rồi *Gửi duyệt*
+  (`review`, báo cho người duyệt). Thay cho 35 §10.3, nơi import tự chuyển sang chờ duyệt.
+- **Không dùng AI: tách theo cấu trúc** (`app/docstudio/outline.py`): tiêu đề, dòng bảng có mã ở cột đầu, dòng mở đầu bằng mã
+  (R, BR, AC, FR, NFR, QT, UC, US, REQ, RULE, VR, YC + số). Chữ còn lại dưới một tiêu đề là một mục mang tên tiêu đề đó, nên không
+  có đoạn nào bị bỏ âm thầm. Nguồn gắn vào module: tiêu đề gần nhất có tên riêng thành chức năng. Mục lục, lịch sử, phê duyệt được
+  đề xuất nhưng không chọn sẵn. Thay "mỗi nguồn một mục" của 35 §12.1; chữ và ảnh vẫn nguyên văn (35 §12.12).
+- `original.lines` là các dòng của nguồn mà mục đứng trên đó; `digest` tính trên riêng phần đó, nên sửa chỗ khác trong file không làm
+  mục này thành *đã đổi*. Dòng bảng không có `original`: nội dung là các ô kèm tên cột.
+- **Chặn** (`preview.held`, chỉ với import không dùng AI): `whole` là cả nguồn thành một mục, `long` là dài hơn 1.500 ký tự. Còn mục như vậy
+  đang chọn thì gửi duyệt và duyệt đều 422, kể cả import cũ đang chờ. Gỡ bằng cách tách tay, bỏ chọn, chạy lại với AI; mục `whole` ngắn thì đặt lại tên
+  cũng được, vì khi đó một người đã nói đó là một quy tắc. Ảnh tải lên riêng không bị chặn.
+- **Sửa ở bước xem trước** (`docstudio_preview.py`; người import khi `ready`, người duyệt khi `review`):
+  `PATCH /docstudio/imports/{id}/items/{n}` tên, mã, nội dung, nơi đặt; `POST …/items/move` nhiều mục;
+  `POST …/items/{n}/cut` `{lines}` tách tại các dòng của nguồn. Nơi mới (module, chức năng) được đề xuất kèm mục. Mục có ảnh không gõ lại
+  chữ được: tách trước. Mục chỉ có một dòng (ô bảng, đoạn dài) tách theo cột và câu (`units`). Sửa không bao giờ tự gỡ nhãn mâu thuẫn.
+  Chỗ đã sửa được nhớ (`source.as`, `source.was`: mã và hash nguồn đưa ra ban đầu), nên bản sau của nguồn vẫn nhận ra mục và giữ chữ
+  đã sửa khi nguồn không đổi ở đó. Mã dùng lại trong cùng tài liệu: mục sau để trống mã, có cảnh báo.
+- **Sai nơi gắn** (B3): không gọi AI; so tên module / chức năng với tiêu đề và số lần nhắc trong nội dung. Không thấy nhắc tới thì cảnh báo và gợi ý nơi
+  khác trong cây hoặc module mới. Chỉ cảnh báo, không chặn.
+- **Vị trí nguồn** (B4): `source.version`, `source.line` đi theo mục vào kho; màn hình có *Đối chiếu nguồn*. Word không lưu số trang nên vị trí
+  là tiêu đề và dòng.
+- Một lần import giữ tối đa 300 mục: nguồn không vừa thì chờ lần sau, không vào một nửa (trừ nguồn đầu tiên).
+- **Bản mới của một nguồn** (B5): mục kho lấy từ chính nguồn đó (theo `source.version`; dữ liệu cũ theo tên, khi chỉ một nguồn mang
+  tên đó) và nguồn đã được đọc trọn, mà bản mới không còn thì có nhãn `gone`, mặc định giữ lại; chọn thì
+  khi duyệt sẽ gỡ khỏi kho trong cùng phiên bản. Gỡ từ 10 mục trở lên cần ghi chú. Tài liệu và ca bị ảnh hưởng lấy từ `kb/impact`.
+- **Lịch sử** (B6): `GET …/imports?gone=true` là các lần đã huỷ, `limit` tới 500; lọc theo trạng thái và người gửi.

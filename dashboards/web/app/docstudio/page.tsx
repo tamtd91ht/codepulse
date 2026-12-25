@@ -8,7 +8,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type MouseEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { ConfirmHost, ask } from "@/components/Confirm";
@@ -18,7 +18,7 @@ import { ApprovalConfig, ApproverPick } from "@/components/StudioApproval";
 import { CaseAssist, OpenQuestions } from "@/components/StudioAssist";
 import { type CaseEditor, StudioCases } from "@/components/StudioCases";
 import { StudioDocEditor } from "@/components/StudioDocEditor";
-import { ItemBody } from "@/components/StudioOriginal";
+import { type Choice, ImportImpact, MoveMany, ProposalRow, usePlaces } from "@/components/StudioPreview";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
 import { ApprovedLibrary } from "@/components/DocStudioLibrary";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
@@ -35,7 +35,6 @@ import {
   IMPORT_STATUS,
   KIND_LABEL,
   LABEL,
-  RESOLUTION,
   depth,
   treeOrder,
   type DocBrief,
@@ -93,6 +92,7 @@ function DocStudio() {
   const linkedDoc = Number(params.get("doc")) || null;
   const linkedItem = params.get("item");
   const linkedSource = Number(params.get("source")) || null;
+  const linkedImport = Number(params.get("import")) || null;
   const linkedChangeset = Number(params.get("changeset")) || null;
   const linkedItems = params.get("tab") === "kb" && (params.get("view") === "items" || linkedItem !== null);
   const projects = useApi<StudioProjects>("/docstudio/projects");
@@ -105,10 +105,10 @@ function DocStudio() {
   }, [projectId, list]);
   // A notification opened while already here only changes the address.
   useEffect(() => {
-    if (!linkedSource) return;
+    if (!linkedSource && !linkedImport) return;
     if (linkedProject) setProjectId(linkedProject);
     setTab("imports");
-  }, [linkedSource, linkedProject]);
+  }, [linkedSource, linkedImport, linkedProject]);
   useEffect(() => {
     if (!linkedItems) return;
     if (linkedProject) setProjectId(linkedProject);
@@ -195,7 +195,12 @@ function DocStudio() {
             )}
             {tab === "imports" && (
               <ImportsTab
+                key={linkedImport}
                 project={project}
+                initialImport={project.id === linkedProject ? linkedImport : null}
+                onImportClosed={() => {
+                  if (linkedImport) router.replace(`/docstudio?project=${project.id}&tab=imports`, { scroll: false });
+                }}
                 initialSource={project.id === linkedProject ? linkedSource : null}
                 onSourceClosed={() => {
                   if (linkedSource) router.replace(`/docstudio?project=${project.id}&tab=imports`, { scroll: false });
@@ -268,16 +273,44 @@ function KbArea({
 
 const importText = (i: ImportBrief) => i.summary ?? i.sources.map((s) => s.name ?? s.url).join(", ");
 
+const IMPORTS_PAGE = 100;
+const IMPORTS_PAGES = 5; // the server gives at most 500
+const DISCARD_MAX = 100; // in one request
+type ImportShow = "all" | "ready" | "review" | "applied" | "failed" | "gone";
+const SHOWS: Record<ImportShow, { text: string; fits: (i: ImportBrief) => boolean }> = {
+  all: { text: "Tất cả", fits: () => true },
+  ready: { text: "Xem trước", fits: (i) => i.status === "ready" },
+  review: { text: "Chờ duyệt", fits: (i) => i.status === "review" },
+  applied: { text: "Đã vào kho", fits: (i) => i.status === "applied" },
+  failed: { text: "Lỗi", fits: (i) => i.status === "failed" },
+  gone: { text: "Đã huỷ", fits: () => true },
+};
+
 function ImportsTab({
   project,
+  initialImport,
+  onImportClosed,
   initialSource,
   onSourceClosed,
 }: {
   project: StudioProject;
+  initialImport: number | null;
+  onImportClosed: () => void;
   initialSource: number | null;
   onSourceClosed: () => void;
 }) {
-  const list = useApi<ImportBrief[]>(`/docstudio/${project.id}/imports`, { refreshInterval: pollImports });
+  // docs/specs/38 §6: older ones are asked for with the newest, so every row on show is kept up to
+  // date; the dropped ones only when chosen.
+  const [show, setShow] = useState<ImportShow>("all");
+  const [person, setPerson] = useState("");
+  const [pages, setPages] = useState(1);
+  const path = `/docstudio/${project.id}/imports?limit=${IMPORTS_PAGE * pages}`;
+  const list = useApi<ImportBrief[]>(path, { refreshInterval: pollImports, keepPreviousData: true });
+  const dropped = useApi<ImportBrief[]>(show === "gone" ? `${path}&gone=true` : null, { keepPreviousData: show === "gone" });
+  const from = show === "gone" ? dropped : list;
+  const loaded = from.data ?? [];
+  const people = [...new Set([...loaded.map((i) => i.requested_by), person].filter((n): n is string => Boolean(n)))].sort((a, b) => a.localeCompare(b, "vi"));
+  const rows = loaded.filter((i) => SHOWS[show].fits(i) && (!person || i.requested_by === person));
   // The tree the library above shows (one request for both): the name of where an import came
   // from, and every place with sources still to push.
   const tree = useApi<SourceTree>(`/docstudio/${project.id}/tree`);
@@ -298,10 +331,10 @@ function ImportsTab({
       danger: false,
       body: (
         <>
-          <p>{places.length} nơi, mỗi nơi một lần import chờ duyệt.</p>
+          <p>{places.length} nơi, mỗi nơi một lần import để xem trước.</p>
           <p className="small muted">
-            Không dùng AI: mỗi nguồn thành một mục nguyên bản, đủ chữ và ảnh; code ở lại. Muốn AI tách mục thì đưa vào kho từng nơi với ô “Dùng AI
-            tách mục”.
+            Không dùng AI: tài liệu được tách theo tiêu đề và mã quy tắc, giữ nguyên chữ và ảnh; code ở lại. Bạn xem trước rồi mới gửi duyệt. Muốn AI
+            tách mục thì đưa vào kho từng nơi với ô “Dùng AI tách mục”.
           </p>
         </>
       ),
@@ -327,13 +360,14 @@ function ImportsTab({
     void list.mutate();
     void refreshSources(project.id);
   }
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(initialImport);
   const workOf = useStudioWork(project.id, Boolean(list.data?.some((i) => unfinished(i.status))));
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   // Only what can still be dropped is ticked, whatever happened since.
-  const free = (list.data ?? []).filter((i) => i.can_discard);
+  const free = rows.filter((i) => i.can_discard).slice(0, DISCARD_MAX);
+  const freeIds = new Set(free.map((i) => i.id));
   const picked = new Map(free.filter((i) => ticked.has(i.id)).map((i) => [i.id, `#${i.id} · ${importText(i)}`]));
   const pick = (id: number) => {
     const next = new Set(picked.keys());
@@ -359,7 +393,7 @@ function ImportsTab({
       <Card
         title="Các lần import"
         collapsible={false}
-        subtitle="Mỗi lần đưa vào kho là một lần import chờ duyệt; mỗi lần duyệt tạo phiên bản kho mới của dự án."
+        subtitle="Xem trước và sửa kết quả tách, rồi gửi duyệt; mỗi lần duyệt tạo một phiên bản kho mới."
         actions={
           picked.size === 0 ? (
             studioHolds(project, "docstudio.use") &&
@@ -397,9 +431,22 @@ function ImportsTab({
         }
       >
         <Message text={message} onClose={() => setMessage(null)} />
-        {list.error || !list.data ? (
-          <Loading error={list.error} />
-        ) : list.data.length === 0 ? (
+        <div className="toolbar studio-options">
+          <Segmented label="Lọc lần import" value={show} onChange={setShow} options={(Object.keys(SHOWS) as ImportShow[]).map((v) => ({ value: v, label: SHOWS[v].text }))} />
+          {(people.length > 1 || person !== "") && (
+            <select aria-label="Lọc theo người gửi" value={person} onChange={(e) => setPerson(e.target.value)}>
+              <option value="">Mọi người gửi</option>
+              {people.map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          )}
+        </div>
+        {from.error || !from.data ? (
+          <Loading error={from.error} />
+        ) : rows.length === 0 && (show !== "all" || person !== "") ? (
+          <p className="muted">Không có lần import nào khớp bộ lọc.</p>
+        ) : rows.length === 0 ? (
           <EmptyState icon="upload" title="Chưa có lần import nào">
             {project.can_use ? "Thêm nguồn vào cây ở trên rồi bấm Đưa vào kho." : "Người có quyền DocStudio sẽ import nghiệp vụ ở đây."}
           </EmptyState>
@@ -431,7 +478,7 @@ function ImportsTab({
                 </tr>
               </thead>
               <tbody>
-                {list.data.map((i) => (
+                {rows.map((i) => (
                   <tr key={i.id} className="clickable" onClick={() => setOpen(i.id)}>
                     <td onClick={(e) => e.stopPropagation()}>
                       <span className={free.length > 0 ? "studio-pick" : undefined}>
@@ -439,9 +486,9 @@ function ImportsTab({
                           <input
                             type="checkbox"
                             checked={picked.has(i.id)}
-                            disabled={!i.can_discard}
+                            disabled={!freeIds.has(i.id)}
                             aria-label={`Chọn import #${i.id}`}
-                            title={i.can_discard ? undefined : "Bạn không có quyền xoá import này"}
+                            title={freeIds.has(i.id) ? undefined : i.can_discard ? `Mỗi lần xoá tối đa ${DISCARD_MAX} import` : "Bạn không có quyền xoá import này"}
                             onChange={() => pick(i.id)}
                           />
                         )}
@@ -478,6 +525,11 @@ function ImportsTab({
             </table>
           </div>
         )}
+        {from.data && loaded.length >= IMPORTS_PAGE * pages && pages < IMPORTS_PAGES && (
+          <button type="button" className="ghost sm" disabled={from.isValidating} onClick={() => setPages(pages + 1)}>
+            Tải các lần cũ hơn
+          </button>
+        )}
       </Card>
       </div>
       {open !== null && (
@@ -485,7 +537,11 @@ function ImportsTab({
           key={open}
           id={open}
           project={project}
-          onClose={() => setOpen(null)}
+          onClose={() => {
+            setOpen(null);
+            void list.mutate(); // picked and corrected meanwhile
+            onImportClosed();
+          }}
           onChanged={() => {
             void mutateGlobal(`/docstudio/${project.id}/kb`); // an approval made a new version
             list.mutate();
@@ -500,6 +556,9 @@ function ImportsTab({
 /** Whether a model read an import: said on each, so nobody has to guess. */
 const AiPill = ({ ai }: { ai: boolean }) => <Pill tone={ai ? "info" : undefined}>{ai ? "Dùng AI" : "Không dùng AI"}</Pill>;
 
+const NO_ITEMS: Proposal[] = [];
+const UNSAVED = "Lưu hoặc đóng mục đang sửa trước";
+
 function ImportDrawer({
   id,
   project,
@@ -512,23 +571,50 @@ function ImportDrawer({
   onChanged: () => void;
 }) {
   const row = useApi<ImportDetail>(`/docstudio/imports/${id}`, { refreshInterval: pollImport });
-  // Choices go one at a time; an older answer never overwrites a newer one.
-  const seq = useRef(0);
-  const [busy, setBusy] = useState(false);
+  // Everything written here goes in turn: each answer is the import as it is after the one before.
+  const chain = useRef<Promise<unknown>>(Promise.resolve());
+  const [waiting, setWaiting] = useState(0);
+  const busy = waiting > 0;
+  const { mutate } = row;
+  const save = useCallback(
+    (call: () => Promise<ImportDetail>): Promise<void> => {
+      setWaiting((n) => n + 1);
+      const done = chain.current.then(async () => {
+        await mutate(await call(), { revalidate: false });
+      });
+      chain.current = done.catch(() => undefined);
+      return done.finally(() => setWaiting((n) => n - 1));
+    },
+    [mutate],
+  );
+  // The button pressed may be gone with the answer: the keyboard stays in the drawer.
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!busy && document.activeElement === document.body) body.current?.closest(".side-drawer")?.querySelector<HTMLElement>(".side-drawer-head button:last-child")?.focus({ preventScroll: true });
+  }, [busy]);
+  // The rows with a form open: they stay on show, and nothing is sent over what is typed in them.
+  const [editing, setEditing] = useState<ReadonlySet<number>>(new Set());
+  const onEditing = useCallback((item: number, on: boolean) => {
+    setEditing((now) => {
+      const next = new Set(now);
+      if (on) next.add(item);
+      else next.delete(item);
+      return next;
+    });
+  }, []);
   const [message, setMessage] = useState<string | null>(null);
-  const [note, setNote] = useState("");
-  const [filter, setFilter] = useState<"all" | Label>("all");
+  const note = useRef<HTMLInputElement>(null);
+  const said = () => note.current?.value.trim() || null;
+  const [filter, setFilter] = useState<"all" | "held" | Label>("all");
   const data = row.data;
   const active = Boolean(data && unfinished(data.status));
   const workOf = useStudioWork(project.id, active);
 
   /** Whether it was done. */
   async function act(path: string, body?: unknown, done?: string): Promise<boolean> {
-    setBusy(true);
     try {
       const url = `/docstudio/imports/${id}/${path}`;
-      const out = await api.post<ImportDetail>(path === "discard" ? confirmed(url) : url, body);
-      await row.mutate(out, { revalidate: false });
+      await save(() => api.post<ImportDetail>(path === "discard" ? confirmed(url) : url, body));
       onChanged();
       if (path === "approve") void refreshProjects();
       if (path === "discard") {
@@ -543,25 +629,29 @@ function ImportDrawer({
       // Refused because something moved on: the items are shown again as they are now.
       if (e instanceof ApiError && e.status === 409) void row.mutate();
       return false;
-    } finally {
-      setBusy(false);
     }
   }
 
-  async function choose(items: { id: number; decision?: string | null; label?: Label; resolution?: Resolution | null; body?: string }[]) {
-    const mine = ++seq.current;
-    setBusy(true);
-    try {
-      const out = await api.patch<ImportDetail>(`/docstudio/imports/${id}/items`, { items });
-      if (mine === seq.current) await row.mutate(out, { revalidate: false });
-    } catch (e) {
-      setMessage(errorText(e));
-    } finally {
-      if (mine === seq.current) setBusy(false);
-    }
-  }
+  const choose = useCallback(
+    async (items: ({ id: number } & Choice)[]) => {
+      try {
+        await save(() => api.patch<ImportDetail>(`/docstudio/imports/${id}/items`, { items }));
+      } catch (e) {
+        setMessage(errorText(e));
+      }
+    },
+    [id, save],
+  );
+  const chooseOne = useCallback((item: number, c: Choice) => void choose([{ id: item, ...c }]), [choose]);
 
-  const shown = (data?.items ?? []).filter((i) => filter === "all" || i.label === filter);
+  const items = data?.items ?? NO_ITEMS;
+  const places = usePlaces(project.id, items);
+  const [moving, setMoving] = useState(false);
+  const stuck = items.filter((i) => i.held && i.decision === "approve" && i.stage !== "applied").length;
+  const fits = (i: Proposal) => filter === "all" || (filter === "held" ? Boolean(i.held) : i.label === filter);
+  const shown = items.filter((i) => fits(i) || editing.has(i.id));
+  const typing = editing.size > 0;
+  const toMove = shown.filter((i) => fits(i) && i.kind === "rule" && i.label !== "gone" && i.decision === "approve" && i.stage !== "applied").map((i) => i.id);
   // docs/specs/35 §12.5: one package a module (the first part of an item's key), settled apart.
   const [picks, setPicks] = useState<ReadonlySet<string>>(new Set());
   const packages = useMemo(() => {
@@ -581,7 +671,7 @@ function ImportDrawer({
   const open = packages.filter((p) => p.stage === "");
   const chosen = open.filter((p) => picks.has(p.key)).map((p) => p.key);
   const settle = (path: "approve" | "return") =>
-    act(path, { note: note.trim() || null, modules: chosen }, path === "approve" ? `Đã duyệt ${chosen.length} gói vào kho.` : `Đã trả lại ${chosen.length} gói.`).then(() => setPicks(new Set()));
+    act(path, { note: said(), modules: chosen }, path === "approve" ? `Đã duyệt ${chosen.length} gói vào kho.` : `Đã trả lại ${chosen.length} gói.`).then(() => setPicks(new Set()));
   return (
     <Drawer
       title={`Import #${id}`}
@@ -591,17 +681,17 @@ function ImportDrawer({
         data && (
           <>
             {data.status === "ready" && data.can_edit && (
-              <button type="button" className="primary sm" disabled={busy || !data.counts.approve} onClick={() => act("submit", undefined, "Đã gửi duyệt.")}>
+              <button type="button" className="primary sm" disabled={busy || typing || !data.counts.approve || stuck > 0} title={typing ? UNSAVED : stuck ? "Còn mục phải tách hoặc bỏ chọn" : undefined} onClick={() => act("submit", undefined, "Đã gửi duyệt.")}>
                 Gửi duyệt ({data.counts.approve})
               </button>
             )}
             {data.can_decide && (
-              <button type="button" className="primary sm" disabled={busy} onClick={() => act("approve", { note: note.trim() || null }, "Đã duyệt vào kho.")}>
+              <button type="button" className="primary sm" disabled={busy || typing} title={typing ? UNSAVED : undefined} onClick={() => act("approve", { note: said() }, "Đã duyệt vào kho.")}>
                 {open.length < packages.length ? `Duyệt ${open.length} gói còn lại` : "Duyệt vào kho"}
               </button>
             )}
             {data.can_decide && (
-              <button type="button" className="sm" disabled={busy} onClick={() => act("return", { note: note.trim() || null }, "Đã trả lại người import.")}>
+              <button type="button" className="sm" disabled={busy} onClick={() => act("return", { note: said() }, "Đã trả lại người import.")}>
                 Trả lại
               </button>
             )}
@@ -653,7 +743,7 @@ function ImportDrawer({
       {row.error || !data ? (
         <Loading error={row.error} rows={6} />
       ) : (
-        <div className="stack">
+        <div className="stack" ref={body}>
           <Message text={message} onClose={() => setMessage(null)} />
           <div className="toolbar">
             <Pill tone={IMPORT_STATUS[data.status]?.tone}>{IMPORT_STATUS[data.status]?.text ?? data.status}</Pill>
@@ -677,11 +767,20 @@ function ImportDrawer({
               ))}
             </Alert>
           )}
+          {data.can_edit && stuck > 0 && (
+            <Alert tone="error">
+              {stuck} mục là cả một file hoặc quá dài nên chưa gửi duyệt được. Tách mục, bỏ chọn, hoặc huỷ import rồi đưa vào kho lại với “Dùng AI tách mục”.{" "}
+              <button type="button" className="sm" onClick={() => setFilter("held")}>
+                Xem các mục này
+              </button>
+            </Alert>
+          )}
           {data.summary && <p>{data.summary}</p>}
+          {(data.status === "ready" || data.status === "review") && <ImportImpact projectId={project.id} items={items} />}
           {data.can_decide && (
             <label className="adm-field">
               <span className="small muted">Ghi chú khi duyệt / trả lại</span>
-              <input value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} />
+              <input ref={note} maxLength={1000} />
             </label>
           )}
           {packages.length > 1 && (
@@ -734,7 +833,7 @@ function ImportDrawer({
               </div>
               {data.can_decide && (
                 <div className="row-actions">
-                  <button type="button" className="sm" disabled={busy || !chosen.length} onClick={() => void settle("approve")}>
+                  <button type="button" className="sm" disabled={busy || typing || !chosen.length} title={typing ? UNSAVED : undefined} onClick={() => void settle("approve")}>
                     Duyệt gói đã chọn ({chosen.length})
                   </button>
                   <button type="button" className="sm" disabled={busy || !chosen.length} onClick={() => void settle("return")}>
@@ -753,16 +852,20 @@ function ImportDrawer({
                   onChange={setFilter}
                   options={[
                     { value: "all", label: `Tất cả (${data.counts.total})` },
-                    ...(["new", "changed", "duplicate", "conflict"] as Label[]).map((l) => ({
+                    ...(["new", "changed", "duplicate", "conflict", "gone"] as Label[]).map((l) => ({
                       value: l,
                       label: `${LABEL[l].text} (${data.counts[l] ?? 0})`,
                     })),
+                    ...(items.some((i) => i.held) || filter === "held" ? [{ value: "held" as const, label: `Phải tách (${items.filter((i) => i.held).length})` }] : []),
                   ]}
                 />
                 <span className="spacer" />
                 {data.can_edit && (
                   <>
-                    <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.filter((i) => i.stage !== "applied").map((i) => ({ id: i.id, decision: "approve" })))}>
+                    <button type="button" className="ghost sm" disabled={busy || !toMove.length} onClick={() => setMoving(true)}>
+                      Chuyển mục đã chọn ({toMove.length})
+                    </button>
+                    <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.filter((i) => i.stage !== "applied" && (i.label !== "gone" || filter === "gone")).map((i) => ({ id: i.id, decision: "approve" })))}>
                       Chọn hết
                     </button>
                     <button type="button" className="ghost sm" disabled={busy} onClick={() => choose(shown.filter((i) => i.stage !== "applied").map((i) => ({ id: i.id, decision: "skip" })))}>
@@ -771,115 +874,35 @@ function ImportDrawer({
                   </>
                 )}
               </div>
+              {moving && data.can_edit && toMove.length > 0 && <MoveMany importId={id} ids={toMove} places={places} save={save} onClose={() => setMoving(false)} />}
+              {shown.length === 0 && (
+                <p className="muted">
+                  {filter === "held" ? "Không còn mục nào phải tách." : "Không có mục nào với nhãn này."}{" "}
+                  <button type="button" className="ghost sm" onClick={() => setFilter("all")}>
+                    Xem tất cả
+                  </button>
+                </p>
+              )}
               {shown.map((item) => (
-                <ProposalRow key={item.id} item={item} byAi={data.ai} later={data.items.length > 3} editable={data.can_edit && item.stage !== "applied"} busy={busy} onChoose={(c) => choose([{ id: item.id, ...c }])} />
+                <ProposalRow
+                  key={`${item.id}-${item.hash}`}
+                  importId={id}
+                  item={item}
+                  places={places}
+                  byAi={data.ai}
+                  later={data.items.length > 3}
+                  editable={data.can_edit && item.stage !== "applied"}
+                  busy={busy}
+                  onChoose={chooseOne}
+                  onEditing={onEditing}
+                  save={save}
+                />
               ))}
             </>
           )}
         </div>
       )}
     </Drawer>
-  );
-}
-
-function ProposalRow({
-  item,
-  byAi,
-  later,
-  editable,
-  busy,
-  onChoose,
-}: {
-  item: Proposal;
-  byAi: boolean;
-  /** Among many: a long original is opened when asked for. */
-  later: boolean;
-  editable: boolean;
-  busy: boolean;
-  onChoose: (c: { decision?: string | null; label?: Label; resolution?: Resolution | null; body?: string }) => void;
-}) {
-  const [body, setBody] = useState(item.edited_body ?? item.body);
-  return (
-    <div className={`studio-proposal${item.decision === "approve" ? " picked" : ""}`}>
-      <div className="toolbar">
-        {editable ? (
-          <label className="small">
-            <input
-              type="checkbox"
-              checked={item.decision === "approve"}
-              disabled={busy}
-              onChange={(e) => onChoose({ decision: e.target.checked ? "approve" : "skip" })}
-            />{" "}
-            Đưa vào kho
-          </label>
-        ) : (
-          <Pill tone={item.decision === "approve" ? "good" : undefined}>{item.decision === "approve" ? "Đưa vào kho" : "Bỏ qua"}</Pill>
-        )}
-        <Pill tone={LABEL[item.label].tone}>{LABEL[item.label].text}</Pill>
-        <Pill>{KIND_LABEL[item.kind]}</Pill>
-        {item.stage === "applied" && <Pill tone="good">Gói đã vào kho</Pill>}
-        {item.stage === "returned" && <Pill tone="bad">Gói bị trả lại</Pill>}
-        <strong>
-          {item.code ? `${item.code} · ` : ""}
-          {item.title}
-        </strong>
-        <span className="mono small muted">{item.key}</span>
-        <span className="spacer" />
-        {editable && (
-          <select aria-label="Đổi nhãn" value={item.label} disabled={busy} onChange={(e) => onChoose({ label: e.target.value as Label })}>
-            {(Object.keys(LABEL) as Label[]).map((l) => (
-              <option key={l} value={l}>
-                {LABEL[l].text}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      {item.reason && <div className="small muted">{byAi ? `AI: ${item.reason}` : item.reason}</div>}
-      <div className={item.existing ? "grid two" : undefined}>
-        {item.existing && (
-          <div>
-            <div className="small muted">Mục trong kho</div>
-            <ItemBody item={item.existing} muted later />
-          </div>
-        )}
-        <div>
-          {item.existing && <div className="small muted">Bản mới</div>}
-          <ItemBody item={item} later={later} />
-          {item.source.name && (
-            <div className="small muted">
-              Nguồn: {item.source.name}
-              {item.source.where ? ` · ${item.source.where}` : ""}
-            </div>
-          )}
-        </div>
-      </div>
-      {item.label === "conflict" && (
-        <div className="stack studio-options">
-          {editable ? (
-            <Segmented
-              label="Xử lý mâu thuẫn"
-              value={item.resolution ?? ("" as Resolution)}
-              onChange={(r) => onChoose({ resolution: r, ...(r === "edited" ? { body } : {}) })}
-              // The words of a source longer than an item are not retyped here: what is past them would go.
-              options={(Object.keys(RESOLUTION) as Resolution[]).filter((r) => r !== "edited" || !item.original || item.original.whole).map((r) => ({ value: r, label: RESOLUTION[r] }))}
-            />
-          ) : (
-            <span className="small">Xử lý: {item.resolution ? RESOLUTION[item.resolution] : "chưa chọn"}</span>
-          )}
-          {item.resolution === "edited" && editable && (
-            <>
-              <textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Nội dung sửa tay" />
-              <div>
-                <button type="button" className="sm" onClick={() => onChoose({ resolution: "edited", body })}>
-                  Lưu nội dung
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-    </div>
   );
 }
 

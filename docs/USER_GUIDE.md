@@ -219,7 +219,8 @@ lịch sử.
    Mục đã có trong kho phải xoá ở tab *Kho nghiệp vụ* trước; nguồn đang xử lý hoặc chờ duyệt chưa xoá được.
    Việc đang chạy hiện rõ đang chờ, đang ở phần mấy hay đã dừng. Việc bị dừng (ví dụ máy chủ khởi động lại) tự chuyển
    sang *Lỗi* sau vài phút; mở ra rồi bấm **Chạy lại**.
-   Bảng *Các lần import* cũng tick được để huỷ nhiều lần import; lần đã vào kho thì không huỷ được.
+   Bảng *Các lần import* cũng tick được để huỷ nhiều lần import, lọc được theo trạng thái
+   và người gửi; lần đã huỷ xem ở *Đã huỷ*.
 2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
    - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
    - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).
@@ -233,14 +234,23 @@ lịch sử.
    hoặc **Chọn khác**.
 4. Bấm **Đưa vào kho (n)** để gửi các nguồn chưa vào kho ở nơi đang chọn (module gồm cả chức năng bên trong), tối đa
    20 nguồn mỗi lần:
-   - **Không tick *Dùng AI tách mục*** (mặc định): không có AI nào đọc. Mỗi nguồn thành một mục **giữ nguyên bản gốc**:
-     đủ chữ, bảng và ảnh trong file Word, ảnh tải lên riêng, và **Tải file gốc**. Với PDF, Excel, .doc và HTML, màn hình hiện
+   - **Không tick *Dùng AI tách mục*** (mặc định): không có AI nào đọc. Tài liệu được tách theo tiêu đề, bảng quy tắc
+     có mã và các dòng R1, AC-1; mỗi mục **giữ nguyên bản gốc**: đủ chữ, bảng và ảnh trong file Word, ảnh tải lên riêng, và
+     **Tải file gốc**. Với PDF, Excel, .doc và HTML, màn hình hiện
      phần chữ; hình và bố cục xem ở file gốc. Riêng nguồn Code cần AI nên ở lại.
    - **Tick *Dùng AI tách mục***: AI đọc nguồn, tách thành chức năng, quy tắc và so với kho. AI chỉ đọc phần chữ của tài
      liệu, chưa xem ảnh nằm trong đó.
 
    Mỗi import ghi rõ *Dùng AI* hay *Không dùng AI*. Mỗi mục có nhãn **Mới**, **Thay đổi**, **Trùng** hoặc **Mâu thuẫn**.
-   Kết quả vào thẳng *Chờ duyệt*. File tải lên trước 25/12/2026 chỉ còn phần chữ: tải lại để có ảnh và file gốc.
+   Đọc xong, import ở **Xem trước**, chưa gửi cho ai:
+   - **Sửa** tên, mã, nội dung hoặc nơi đặt của từng mục; *Chuyển mục đã chọn* để chuyển nhiều mục sang module / chức năng khác.
+   - **Tách mục**: tick những dòng bắt đầu mục mới. Mục là cả một file hoặc dài hơn 1.500 ký tự phải tách (hoặc bỏ tick)
+     thì mới gửi duyệt được.
+   - **Đối chiếu nguồn** mở đúng đoạn trong tài liệu gốc. Nội dung lệch với nơi gắn thì có cảnh báo kèm gợi ý.
+   - Đưa bản mới của một nguồn vào kho: mục không còn trong bản mới có nhãn **Bị bỏ**, tick thì mới gỡ khỏi kho.
+     *Xem tài liệu bị ảnh hưởng* cho biết tài liệu và test case nào phải sinh lại.
+
+   Xong thì bấm **Gửi duyệt**. File tải lên trước 25/12/2026 chỉ còn phần chữ: tải lại để có ảnh và file gốc.
 5. Người duyệt mở lần import, bỏ tick mục không muốn lấy, xử lý từng mục **Mâu thuẫn** (*Giữ bản cũ*, *Lấy bản
    mới*, *Sửa tay*) rồi bấm **Duyệt vào kho**. **Trả lại** thì người import chọn lại mục và bấm **Gửi duyệt**.
 

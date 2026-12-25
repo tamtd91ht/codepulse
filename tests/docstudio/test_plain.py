@@ -39,11 +39,11 @@ def test_what_needs_a_model_is_left_out_and_said() -> None:
         source(6, "dài", "khác"),
     ]
     items, warnings, left = plain.items_of(sources)
-    assert left == {1, 3, 4, 6}  # the last one has the name of another at the same place
-    assert [i["title"] for i in items] == ["Dài"]
+    assert left == {1, 3, 4}
+    assert [i["title"] for i in items] == ["Dài", "dài (2)"]  # the same name twice: both kept
     said = " | ".join(warnings)
     assert "mã nguồn không được chép vào kho" in said
-    assert "không đọc được" in said and "trùng tên" in said and "Dài" not in said
+    assert "không đọc được" in said and "Dài" not in said
     assert not any("def f()" in str(i) for i in items)  # no code in the knowledge
 
 
@@ -61,7 +61,8 @@ def test_a_source_stays_as_it_was_given() -> None:
     assert left == set()
     by = {i["title"]: i for i in items}
     assert by["Dài"]["body"].endswith("…") and len(by["Dài"]["body"]) == kb.BODY_MAX
-    assert by["Dài"]["original"] == {"version": 1, "digest": "d1", "kind": "text", "whole": False}
+    dài = by["Dài"]["original"]
+    assert (dài["version"], dài["kind"], dài["whole"], dài["lines"]) == (1, "text", False, [1, 1])
     assert by["Ảnh chụp"]["original"]["kind"] == "image"
     assert by["Ảnh chụp"]["body"] == "Màn đăng nhập"
     assert by["Có ảnh"]["body"] == "Trước\n\n[Ảnh 1]\n\nSau"

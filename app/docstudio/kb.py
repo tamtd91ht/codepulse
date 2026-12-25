@@ -26,7 +26,7 @@ TITLE_MAX = 300
 BODY_MAX = 8_000
 CODE_MAX = 20
 SOURCE_MAX = 200
-RULE_CODE = re.compile(r"^[A-Za-z]{1,6}[-_. ]?\d{1,4}[a-z]?$")
+RULE_CODE = re.compile(r"^[A-Za-z]{1,6}[-_. ]?\d{1,4}(?:\.\d{1,4})*[a-z]?$")
 
 
 def slug(text: str) -> str:
@@ -82,6 +82,12 @@ def make_item(
     title = clean_text(title, TITLE_MAX) or key
     body = clean_text(body, BODY_MAX)
     said = body
+    given = source or {}
+    spot: dict[str, Any] = {
+        k: int(given[k]) for k in ("version", "line") if isinstance(given.get(k), int)
+    }
+    # Corrected in the preview of its import: the key and hash the source itself gave it.
+    spot |= {k: str(given[k])[:400] for k in ("as", "was") if given.get(k)}
     if original is not None and not original.get("whole"):
         said = f"original\0{original['digest']}"
         if original["kind"] == "image":  # its note is a text of its own
@@ -97,6 +103,7 @@ def make_item(
         "source": {
             "name": clean_text((source or {}).get("name"), SOURCE_MAX),
             "where": clean_text((source or {}).get("where"), SOURCE_MAX),
+            **spot,  # the version of the source and the line in it (docs/specs/38 §6)
         },
         "hash": item_hash(kind, title, said),
         **({"original": original} if original else {}),
@@ -454,6 +461,78 @@ def moved_on(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> list[
     return moved
 
 
+def _shown(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "title": item["title"],
+        "body": item["body"][:1_500],
+        "hash": item["hash"],
+        "original": item.get("original"),
+    }
+
+
+def carried(proposals: list[dict[str, Any]], kb: list[dict[str, Any]], theirs: set[str]) -> None:
+    """In place: what a person corrected or moved in the preview of an earlier version of the
+    source (`theirs`: keys it put in the knowledge) is found again under where they put it, and
+    keeps their words as long as the source says what it said then."""
+    index = {
+        i["source"]["as"]: i
+        for i in kb
+        if i["key"] in theirs and i["kind"] == "rule" and (i.get("source") or {}).get("as")
+    }
+    taken = {p["key"] for p in proposals}
+    for p in proposals:
+        mine = index.get(p["key"])
+        if p["kind"] != "rule" or mine is None:
+            continue
+        if mine["key"] != p["key"] and mine["key"] in taken:
+            continue
+        was = p["hash"]
+        same = was == mine["source"].get("was")
+        words = mine if same else p
+        original = p.get("original") if not same or mine.get("original") else None
+        made = make_item(
+            kind="rule",
+            key=mine["key"],
+            title=words["title"],
+            body=words["body"],
+            code=mine.get("code"),
+            source={**p["source"], "as": p["key"], "was": was},
+            original=original,
+        )
+        if original is None:
+            p.pop("original", None)
+        if same:
+            p["named"] = True
+            if original is None:
+                p["size"] = len(made["body"])
+                p["at"] = None
+        p.update(made)
+        taken.add(made["key"])
+
+
+def gone(
+    proposals: list[dict[str, Any]], kb: list[dict[str, Any]], theirs: Iterable[str]
+) -> list[dict[str, Any]]:
+    """The rules that came from the sources of an import (`theirs`: their keys) and are not in
+    what those say now: proposed to be taken out, never picked by themselves (docs/specs/38 §6)."""
+    said = {p["key"] for p in proposals} | {p.get("matches") for p in proposals}
+    keys = by_key(kb)
+    return [
+        {
+            **keys[key],
+            "label": "gone",
+            "matches": key,
+            "existing": _shown(keys[key]),
+            "reason": "Có ở bản trước của nguồn này, không thấy ở bản mới.",
+            "decision": "skip",
+            "resolution": None,
+            "edited_body": None,
+        }
+        for key in dict.fromkeys(theirs)
+        if key in keys and keys[key]["kind"] == "rule" and key not in said
+    ]
+
+
 def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> None:
     """The server's own check of the AI's labels (docs/specs/35 §4.3), in place: the same key
     and content is a duplicate; the same key with other content is at least a change; a match
@@ -461,6 +540,10 @@ def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> 
     keys = by_key(kb)
     for p in proposals:
         p.pop("filled", None)  # only for putting the answers together (ai.absorb)
+        if p.get("label") == "gone":  # an item to take out: it is there, or it went already
+            there = keys.get(p["key"])
+            p["existing"] = _shown(there) if there else None
+            continue
         matched = p.get("matches")
         if matched and (matched not in keys or keys[matched]["kind"] != p["kind"]):
             matched = None  # a rule never replaces a module (or the other way round)
@@ -469,16 +552,7 @@ def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> 
             matched = p["key"]
         p["matches"] = matched
         old = keys.get(matched) if matched else None
-        p["existing"] = (
-            {
-                "title": old["title"],
-                "body": old["body"][:1_500],
-                "hash": old["hash"],
-                "original": old.get("original"),
-            }
-            if old
-            else None
-        )
+        p["existing"] = _shown(old) if old else None
         label = p.get("label") if p.get("label") in LABELS else "new"
         if old is None:
             label = "new"
@@ -496,8 +570,12 @@ def apply(
     A conflict goes in only resolved: kept (nothing), taken, or with the approver's own text."""
     keys = by_key(kb)
     changed = 0
+    out: set[str] = set()
     for p in proposals:
         if p.get("decision") != "approve":
+            continue
+        if p.get("label") == "gone":
+            out.add(p["key"])
             continue
         target = p.get("matches") or p["key"]
         label = p.get("label")
@@ -526,4 +604,5 @@ def apply(
             continue
         keys[target] = new
         changed += 1
-    return ordered(list(keys.values())), changed
+    left, went = without(list(keys.values()), out)
+    return ordered(left), changed + len(went)

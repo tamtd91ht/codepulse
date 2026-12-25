@@ -56,6 +56,7 @@ from app.docstudio import (
     moves,
     originals,
     plain,
+    preview,
     questions,
     reading,
     templates,
@@ -86,6 +87,7 @@ from app.models import (
     User,
 )
 from app.models.docstudio import DOC_KINDS, DOC_OPEN, DOC_WRITTEN
+from app.notifications.inbox import notify
 from app.testcases import approval as tc_approval
 from app.testcases import service as tc
 from app.testcases import sources as case_sources
@@ -101,6 +103,7 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
+MANY_GONE = 10  # items an import takes out of the knowledge: from here the approver says why
 COMMAND_QUEUE = "commands"  # as get_command_queue
 AUTOMATION_CHARS = 1_000_000  # of the knowledge given to a command as a file
 CASE_TYPE = {k: v[1] for k, v in ai.CATEGORIES.items()}
@@ -586,13 +589,23 @@ def _counts(items: list[dict[str, Any]]) -> dict[str, int]:
     return out
 
 
+def _by_ai(row: BizImport) -> bool:
+    return (row.input or {}).get("ai") is not False
+
+
+def _fit_to_go_in(row: BizImport, items: list[dict[str, Any]]) -> None:
+    """§38.6: a whole file, or more than a rule holds, is no item of the knowledge."""
+    if stuck := preview.waiting(items, _by_ai(row)):
+        raise HTTPException(422, preview.refusal(stuck))
+
+
 def _import_brief(
     principal: Principal, row: BizImport, names: dict[int, str], items: list[dict[str, Any]]
 ) -> ImportBrief:
     return ImportBrief(
         id=row.id,
         status=row.status,
-        ai=(row.input or {}).get("ai") is not False,
+        ai=_by_ai(row),
         place=row.place,
         node_id=row.node_id,
         packages=_packages(items),
@@ -629,16 +642,18 @@ def _may_discard(principal: Principal, row: BizImport) -> bool:
 
 def _import_out(session: Session, principal: Principal, row: BizImport) -> ImportOut:
     items = list(row.items or [])
+    by_ai = _by_ai(row)
     names = _names(session, {row.requested_by, row.submitted_by, row.decided_by})
     head = kb.current(session, row.business_project_id)
     bp = row.business_project_id
     return ImportOut(
         **_import_brief(principal, row, names, items).model_dump(),
-        items=items,
+        items=[
+            i if by_ai else {**i, "held": preview.held(i), "units": preview.units(i)} for i in items
+        ],
         warnings=list(row.warnings or []),
         current_version=head.number if head else None,
-        can_edit=(row.status == "ready" and ds.may_use(principal, bp))
-        or (row.status == "review" and ds.may_approve(principal, bp)),
+        can_edit=_may_choose(principal, row),
         can_decide=row.status == "review" and ds.may_approve(principal, bp),
         model=row.model,
         cost_usd=float(row.cost_usd) if row.cost_usd is not None else None,
@@ -1581,15 +1596,26 @@ def work_in_progress(
 
 
 @router.get("/docstudio/{bp_id}/imports", response_model=list[ImportBrief])
-def list_imports(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> list[ImportBrief]:
+def list_imports(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    gone: bool = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = LIST_LIMIT,
+) -> list[ImportBrief]:
+    """Newest first. `gone`: only those dropped."""
     ds.project_for(session, principal, bp_id)
+    dropped = BizImport.status == "discarded"
     rows = list(
         session.scalars(
             select(BizImport)
             .options(undefer(BizImport.items))
-            .where(BizImport.business_project_id == bp_id, BizImport.status != "discarded")
+            .where(
+                BizImport.business_project_id == bp_id,
+                dropped if gone else ~dropped,
+            )
             .order_by(BizImport.id.desc())
-            .limit(LIST_LIMIT)
+            .limit(limit)
         )
     )
     names = _names(
@@ -1806,23 +1832,34 @@ def get_import(import_id: int, principal: CurrentPrincipal, session: SessionDep)
     return _import_out(session, principal, _import_for(session, principal, import_id))
 
 
+def _may_choose(principal: Principal, row: BizImport) -> bool:
+    bp = row.business_project_id
+    if row.status == "ready":
+        own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
+        return own or ds.may_approve(principal, bp)
+    return row.status == "review" and ds.may_approve(principal, bp)
+
+
+def may_choose(principal: Principal, row: BizImport) -> None:
+    if row.status not in ("ready", "review"):
+        raise HTTPException(409, "import không còn chỉnh được")
+    if not _may_choose(principal, row):
+        raise HTTPException(
+            403,
+            "import đang chờ duyệt: chỉ người duyệt sửa được"
+            if row.status == "review"
+            else "chỉ người import hoặc người duyệt chọn mục được",
+        )
+
+
 @router.patch("/docstudio/imports/{import_id}/items", response_model=ImportOut)
 def choose_items(
     import_id: int, body: ItemsIn, principal: CurrentPrincipal, session: SessionDep
 ) -> ImportOut:
     """The importer picks while the result is ready; the approver adjusts while it waits."""
-    row = _import_for(session, principal, import_id)
-    session.refresh(row, with_for_update=True)
+    row = _locked_import(session, principal, import_id)
+    may_choose(principal, row)
     bp = row.business_project_id
-    if row.status == "ready":
-        own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
-        if not own and not ds.may_approve(principal, bp):
-            raise HTTPException(403, "chỉ người import hoặc người duyệt chọn mục được")
-    elif row.status == "review":
-        if not ds.may_approve(principal, bp):
-            raise HTTPException(403, "import đang chờ duyệt: chỉ người duyệt sửa được")
-    else:
-        raise HTTPException(409, "import không còn chỉnh được")
     items = [dict(i) for i in row.items or []]
     by_id = {i.get("id"): i for i in items}
     for choice in body.items:
@@ -1834,6 +1871,8 @@ def choose_items(
         given = choice.model_fields_set
         if "decision" in given:
             item["decision"] = choice.decision
+        if item.get("label") == "gone":
+            continue  # only taken out or kept
         if "label" in given and choice.label is not None:
             item["label"] = choice.label
         if "resolution" in given:
@@ -1867,7 +1906,9 @@ def _locked_import(session: Session, principal: Principal, import_id: int) -> Bi
 
 
 @router.post("/docstudio/imports/{import_id}/submit", response_model=ImportOut)
-def submit_import(import_id: int, principal: CurrentPrincipal, session: SessionDep) -> ImportOut:
+def submit_import(
+    import_id: int, principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> ImportOut:
     row = _locked_import(session, principal, import_id)
     bp = row.business_project_id
     own = row.requested_by == principal.user_id and ds.may_use(principal, bp)
@@ -1879,6 +1920,7 @@ def submit_import(import_id: int, principal: CurrentPrincipal, session: SessionD
     left = [i for i in items if i.get("stage") != "applied"]
     if not any(i.get("decision") == "approve" for i in left):
         raise HTTPException(422, "chọn ít nhất một mục để đưa vào kho")
+    _fit_to_go_in(row, left)
     for item in left:
         item.pop("stage", None)  # a module sent back is looked at again
     row.items = items
@@ -1890,6 +1932,17 @@ def submit_import(import_id: int, principal: CurrentPrincipal, session: SessionD
         "docstudio.import.submit",
         f"biz_import:{row.id}",
         business_project_id=row.business_project_id,
+    )
+    picked = sum(1 for i in left if i.get("decision") == "approve")
+    notify(
+        session,
+        approval.asked(session, settings, bp, "docstudio.approve"),
+        kind="docstudio.import",
+        title=f"Import #{row.id} chờ duyệt vào kho nghiệp vụ: {picked} mục",
+        body=row.summary,
+        link=f"/docstudio?project={bp}&tab=imports&import={row.id}",
+        actor_id=principal.user_id,
+        ref=f"biz_import:{row.id}",
     )
     session.commit()
     return _import_out(session, principal, row)
@@ -1920,6 +1973,10 @@ def approve_import(
     chosen = [i for i in mine if i.get("decision") == "approve"]
     if not chosen and not (mine and row.applied_version):
         raise HTTPException(422, "không có mục nào được chọn")
+    _fit_to_go_in(row, chosen)
+    removed = sum(1 for i in chosen if i.get("label") == "gone")
+    if removed >= MANY_GONE and not (body.note or "").strip():
+        raise HTTPException(422, f"duyệt gỡ {removed} mục khỏi kho cần ghi chú lý do")
     # Against today's knowledge: what was corrected or deleted since is looked at again first,
     # or an old import would silently undo it (§3.1).
     moved = kb.moved_on(chosen, current)

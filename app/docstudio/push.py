@@ -3,7 +3,7 @@ part become one import. Long texts go in pieces over several model calls, some a
 what comes back is held to the place each source was put in, and waits for the approver."""
 
 import logging
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.collector.gitlab.client import GitLabError
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, LinkError, Shot
-from app.docstudio import ai, jobs, kb, library, originals, plain, reading
+from app.docstudio import ai, jobs, kb, library, originals, outline, plain, reading
 from app.models import BizImport, BizNode, BizSource, BizSourceVersion, BusinessProject
 from app.review.prepare import redact
 from app.review.providers.base import LLMProvider, ReviewResult
@@ -39,6 +39,8 @@ class Item:
     shot: Shot | None = None
     error: str | None = None
     partly: str | None = None  # read, but not all of it
+    source_id: int = 0
+    complete: bool = True  # all of it was read: what it does not say, it dropped
 
     def facts(self) -> dict[str, Any]:
         return {
@@ -81,6 +83,8 @@ def load(session: Session, wanted: list[int]) -> list[Item]:
             place=place_of(node, parent),
             text=version.text or "",
             digest=version.digest,
+            source_id=source.id,
+            complete=not (version.meta or {}).get("cut"),
         )
         if version.data:
             mime = str(item.meta.get("mime") or "image/png")
@@ -143,6 +147,7 @@ def read_code(session: Session, bp_id: int, items: list[Item], gitlab: ClientFac
                 # Secrets are blanked as in a review: this text goes to the model.
                 item.text = redact(reading.read_code(client, repo, item.meta))
             if item.meta.get("skipped"):
+                item.complete = False
                 item.partly = f"bỏ {len(item.meta['skipped'])} file quá dài hoặc không phải chữ"
         except (LinkError, GitLabError) as exc:
             item.error = str(exc)[:300]
@@ -162,6 +167,85 @@ def merge(into: dict[str, dict[str, Any]], items: list[dict[str, Any]]) -> list[
     return notes
 
 
+def theirs_of(
+    session: Session, bp_id: int, items: list[Item], current: list[dict[str, Any]]
+) -> dict[int, set[str]]:
+    """{source id: the keys of the rules it put in the knowledge}, of these sources. An item says
+    which version it is from; one that does not, or whose source was deleted, goes by the name,
+    when only one source is called that."""
+    said = {i["source"]["version"] for i in current if (i.get("source") or {}).get("version")}
+    owner = {
+        version_id: source_id
+        for version_id, source_id in session.execute(
+            select(BizSourceVersion.id, BizSourceVersion.source_id)
+            .join(BizSource, BizSource.id == BizSourceVersion.source_id)
+            .where(BizSourceVersion.id.in_(said), BizSource.deleted_at.is_(None))
+        )
+    }
+    names = Counter(
+        session.scalars(
+            select(BizSource.name).where(
+                BizSource.business_project_id == bp_id, BizSource.deleted_at.is_(None)
+            )
+        )
+    )
+    out: dict[int, set[str]] = {i.source_id: set() for i in items}
+    for rule in current:
+        origin = rule.get("source") or {}
+        mine = owner.get(origin.get("version") or 0)
+        if rule["kind"] != "rule":
+            continue
+        if mine is not None:
+            if mine in out:
+                out[mine].add(rule["key"])
+            continue
+        for item in items:
+            name = kb.clean_text(item.name, kb.SOURCE_MAX)
+            inside = rule["key"].startswith(item.place.root + "/")
+            if inside and origin.get("name") == name and names[item.name] == 1:
+                out[item.source_id].add(rule["key"])
+    return out
+
+
+def fitting(
+    result: list[dict[str, Any]], items: list[Item]
+) -> tuple[list[dict[str, Any]], set[int]]:
+    """(what one import holds, versions of the sources that wait for the next): a source goes in
+    with all it says or not at all, but for the first."""
+    if len(result) <= ai.MAX_ITEMS:
+        return result, set()
+    counts = Counter(i["source"].get("version") for i in result)
+    room, left = ai.MAX_ITEMS - counts[None], set()
+    for n, item in enumerate(i for i in items if counts[i.version_id]):
+        if n and counts[item.version_id] > room:
+            left.add(item.version_id)
+        else:
+            room -= counts[item.version_id]
+    kept = [i for i in result if i["source"].get("version") not in left]
+    return kept[: ai.MAX_ITEMS], left
+
+
+def strays(items: list[Item], places: list[tuple[str, str]]) -> list[str]:
+    """The sources that say nothing about where they were put (docs/specs/38 §6), by their words
+    alone. `places`: (key, name) of the source tree."""
+    out = []
+    for item in items:
+        if item.error or item.type == "code" or item.place.module_key == kb.COMMON_KEY:
+            continue
+        mine = [n for n in (item.place.function, item.place.module) if n]
+        found = outline.misplaced(item.name, item.text, mine, [name for _, name in places])
+        if found is None:
+            continue
+        topic, better = found
+        hint = (
+            f"gợi ý chuyển sang “{better}”" if better else "gợi ý tạo module mới cho nội dung này"
+        )
+        out.append(
+            f"{item.name}: nội dung nói về “{topic}”, không thấy nhắc tới “{mine[0]}”; {hint}."
+        )
+    return out
+
+
 def run(
     session: Session,
     row: BizImport,
@@ -172,7 +256,7 @@ def run(
     over_budget: Callable[[], bool],
     audit_cost: Callable[[float, str], None],
 ) -> str:
-    import_id, bp_id, asked_by = row.id, row.business_project_id, row.requested_by
+    import_id, bp_id = row.id, row.business_project_id
     given = dict(row.input or {})
     bp = session.get(BusinessProject, bp_id)
     project = bp.name if bp else ""
@@ -221,6 +305,7 @@ def run(
     current = list(head.items or []) if head else []
     near, far = ai.split_knowledge(current, sorted({i.place.root for i in items}))
     warnings = [f"{i.name}: {i.error or i.partly}" for i in items if i.error or i.partly]
+    warnings += strays(items, [(n.key, n.name) for n in library.nodes(session, bp_id)])
     unread = {i.version_id for i in items if i.error}
     base, known = head.number if head else 0, kb.by_key(current)
     cost, model = 0.0, None
@@ -232,7 +317,8 @@ def run(
         if not whole:
             reasons = "; ".join(dict.fromkeys(warnings))
             return fail(f"Không nguồn nào vào kho được khi không dùng AI. {reasons}", sources=facts)
-        found = {i["key"]: i for i in whole}
+        # A place the knowledge has already keeps what it says there.
+        found = {i["key"]: i for i in whole if i["kind"] == "rule" or i["key"] not in known}
 
     def ask(call: list[Part]) -> Callable[[], ReviewResult]:
         """One model call, ready for a thread of its own: nothing in it touches our session."""
@@ -343,21 +429,45 @@ def run(
         names = ", ".join(i.name[:60] for i in items if i.version_id in unread and not i.error)
         warnings.append(f"{empty}/{len(calls)} phần chưa tách được mục ({names}): đưa vào kho lại.")
     result = list(found.values())
-    if len(result) > ai.MAX_ITEMS:
-        warnings.append(f"Chỉ giữ {ai.MAX_ITEMS} / {len(result)} mục; đưa vào kho ít nguồn hơn.")
-        result = result[: ai.MAX_ITEMS]
+    if use_ai:  # a model names the source; which version of it is known here
+        called = Counter(i.name for i in items)
+        versions = {i.name: i.version_id for i in items if called[i.name] == 1}
+        for item in result:
+            if version := versions.get(item["source"]["name"]):
+                item["source"]["version"] = version
+    theirs = theirs_of(session, bp_id, items, current)
+    kb.carried(result, current, set().union(*theirs.values()))
     kb.settle_labels(result, current)
+    everything = result
+    result, over = fitting(result, items)
+    if len(result) < len(everything):
+        names = ", ".join(i.name[:60] for i in items if i.version_id in over)
+        warnings.append(
+            f"Một lần import giữ tối đa {ai.MAX_ITEMS} mục, lần này có {len(everything)}"
+            + (f"; còn chờ lần sau: {names}." if names else ".")
+        )
+    unread |= over
+    read = [i for i in items if i.complete and i.version_id not in unread]
+    lost = kb.gone(everything, current, [k for i in read for k in sorted(theirs[i.source_id])])
+    room = ai.MAX_ITEMS - len(result)
+    if lost:
+        warnings.append(
+            f"{len(lost)} mục có ở bản trước nhưng không còn ở bản mới: xem nhãn Bị bỏ, "
+            "chọn mục nào muốn gỡ khỏi kho."
+            + (f" Chỉ hiện {room} mục." if len(lost) > room else "")
+        )
+    result += lost[:room]
     for n, item in enumerate(result, start=1):
-        if not use_ai and item["label"] != "new":
-            # A whole source under the key of something the knowledge holds: the approver
-            # chooses, and the rule keeps its code whatever the source is called.
+        if not use_ai and item["label"] in ("changed", "duplicate") and not item.get("at"):
+            # A picture under the key of something the knowledge holds: a person chooses,
+            # and the rule keeps its code whatever the source is called.
             old = known.get(item.get("matches") or "") or {}
             item["code"] = item["code"] or old.get("code")
             if item["label"] == "changed":
                 item["decision"] = "skip"
                 warnings.append(
                     f"{item['title']}: kho đã có mục cùng tên ở đây với nội dung khác; "
-                    "mục này chưa được chọn, người duyệt xem rồi quyết."
+                    "mục này chưa được chọn, xem rồi quyết."
                 )
         # Everything is picked; a conflict still has to be settled before the approval passes.
         item["id"], item["decision"] = n, item["decision"] or "approve"
@@ -382,9 +492,9 @@ def run(
             .where(BizSourceVersion.id.in_(unread), BizSourceVersion.import_id == ours)
             .values(import_id=None)
         )
-    now = datetime.now(UTC)
+    # §6: a person looks at what was read before anybody is asked to approve it.
     done = move(
-        "review",
+        "ready",
         sources=facts,
         base_version=base,
         items=result,
@@ -392,8 +502,6 @@ def run(
         warnings=list(dict.fromkeys(warnings))[:40],
         model=model,
         cost_usd=cost,
-        finished_at=now,
-        submitted_by=asked_by,
-        submitted_at=now,
+        finished_at=datetime.now(UTC),
     )
-    return "review" if done else "superseded"
+    return "ready" if done else "superseded"

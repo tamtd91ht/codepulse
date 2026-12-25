@@ -30,6 +30,14 @@ def unmark(text: str) -> str:
     return MARK.sub(lambda m: f"[{m.group(1)}]", text)
 
 
+def lines_of(text: str, original: dict[str, Any]) -> str:
+    """The part of a source's text an item is: all of it, or the lines it names."""
+    if not original.get("lines"):
+        return text
+    first, last = original["lines"]
+    return "\n".join(text.split("\n")[first - 1 : last])
+
+
 def pictures_in(text: str) -> list[int]:
     return sorted({int(m.group(2)) for m in MARK.finditer(text)})
 
@@ -54,7 +62,7 @@ def expand(
     """The items with the whole text of their originals, as far as `room` characters go, and
     what had to stay short. For what reads the knowledge to write from it."""
     short = {
-        i["key"]: int(i["original"]["version"])
+        i["key"]: i["original"]
         for i in items
         if (i.get("original") or {}).get("kind") == "text" and not i["original"].get("whole")
     }
@@ -64,14 +72,16 @@ def expand(
         row.id: row.text
         for row in session.execute(
             select(BizSourceVersion.id, BizSourceVersion.text).where(
-                BizSourceVersion.id.in_(set(short.values()))
+                BizSourceVersion.id.in_({int(o["version"]) for o in short.values()})
             )
         )
     }
     size = weight(items)
     out, warnings = [], []
     for item in items:
-        full = unmark(texts.get(short.get(item["key"], 0)) or "").strip()
+        original = short.get(item["key"])
+        text = texts.get(int(original["version"])) if original else None
+        full = unmark(lines_of(text or "", original or {})).strip()
         more = len(full) - len(item.get("body") or "")
         if full and size + more <= room:
             size += more

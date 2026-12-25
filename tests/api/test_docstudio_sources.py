@@ -94,6 +94,10 @@ def run_plain(db: Session, import_id: int) -> str:
     return status
 
 
+def send(client: TestClient, import_id: int, by: dict[str, str]) -> int:
+    return int(client.post(f"{API}/imports/{import_id}/submit", headers=by).status_code)
+
+
 def read(db: Session, version_id: int, text: str) -> str:
     out = reading.run_source(
         db,
@@ -195,12 +199,15 @@ def test_from_sources_to_the_knowledge(
     assert nothing.status_code == 422
 
     status, model = run(db_session, import_id, {"summary": "s", "items": [rule("Khoá 15 phút")]})
-    assert status == "review"
+    assert status == "ready"  # §38.6: the importer looks first
     assert model.repo_calls and "https://x.vn/login" in model.repo_calls[0]["prompt"].user
     got = client.get(f"{API}/imports/{import_id}", headers=an).json()
     assert [i["key"] for i in got["items"]] == ["tai-khoan/dang-nhap/r-r1"]
     assert got["items"][0]["decision"] == "approve" and got["can_decide"] is False
     assert client.get(f"{API}/sources/{source['id']}", headers=an).json()["status"] == "review"
+    early = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=admin)
+    assert early.status_code == 409  # nobody sent it yet
+    assert send(client, import_id, an) == 200
     denied = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=an)
     assert denied.status_code == 403
     done = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=admin)
@@ -224,7 +231,8 @@ def test_from_sources_to_the_knowledge(
     assert old["text"].startswith("Sai 5 lần") and old["kb_version"] == 1
     second = client.post(f"{API}/{bp}/push", json={**place, "ai": True}, headers=an).json()
     answer = {"summary": "s", "items": [rule("Không khoá", label="conflict")]}
-    assert run(db_session, second["import_id"], answer)[0] == "review"
+    assert run(db_session, second["import_id"], answer)[0] == "ready"
+    assert send(client, second["import_id"], an) == 200
     blocked = client.post(f"{API}/imports/{second['import_id']}/approve", json={}, headers=admin)
     assert blocked.status_code == 422  # a conflict is settled one by one
     dropped = client.post(f"{API}/imports/{second['import_id']}/discard", params=SURE, headers=an)
@@ -261,7 +269,7 @@ def test_a_failed_push_runs_again_only_on_the_same_sources(
     client.post(f"{API}/sources/{source['id']}/versions", json={"text": "Múi giờ +8"}, headers=an)
     assert client.post(retry, headers=an).status_code == 409
     again = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an).json()
-    assert run(db_session, again["import_id"], answer)[0] == "review"
+    assert run(db_session, again["import_id"], answer)[0] == "ready"
     got = client.get(f"{API}/imports/{again['import_id']}", headers=an).json()
     assert [i["key"] for i in got["items"]] == ["chung-toan-du-an/chung/r-r1"]
 
@@ -290,7 +298,8 @@ def test_a_source_not_read_does_not_count_as_in_the_knowledge(
     world.project.allow_external_llm = False  # forbidden since: its code is not sent
     db_session.commit()
     answer = {"summary": "s", "items": [{**rule("Giờ Việt Nam"), "function": ""}]}
-    assert run(db_session, made["import_id"], answer)[0] == "review"
+    assert run(db_session, made["import_id"], answer)[0] == "ready"
+    assert send(client, made["import_id"], an) == 200
     done = client.post(f"{API}/imports/{made['import_id']}/approve", json={}, headers=admin)
     assert done.status_code == 200, done.text
     states = {s["id"]: s["status"] for s in client.get(f"{url}?place=common", headers=an).json()}
@@ -540,7 +549,7 @@ def test_without_ai_a_source_goes_in_whole_and_no_model_is_asked(
     assert made.status_code == 201, made.text
     assert made.json()["taken"] == 2 and made.json()["held"] == 0  # the picture as it is too
     import_id = made.json()["import_id"]
-    assert run_plain(db_session, import_id) == "review"
+    assert run_plain(db_session, import_id) == "ready"
     got = client.get(f"{API}/imports/{import_id}", headers=an).json()
     assert got["ai"] is False
     assert got["model"] is None and not got["cost_usd"]
@@ -549,6 +558,15 @@ def test_without_ai_a_source_goes_in_whole_and_no_model_is_asked(
     assert by["Quy định khoá"]["key"] == "tai-khoan/chung/r-quy-dinh-khoa"
     assert by["Quy định khoá"]["body"] == "Sai 5 lần thì khoá"
     assert by["a.png"]["original"]["kind"] == "image" and by["a.png"]["label"] == "new"
+    # §38.6: a whole file is no rule until somebody names it or cuts it.
+    one = by["Quy định khoá"]
+    assert one["held"] == "whole" and by["a.png"]["held"] is None
+    assert send(client, import_id, an) == 422
+    item = f"{API}/imports/{import_id}/items/{one['id']}"
+    renamed = client.patch(item, json={"title": "Khoá sau 5 lần sai"}, headers=an)
+    assert renamed.status_code == 200, renamed.text
+    assert send(client, import_id, an) == 200
+    assert client.patch(item, json={"title": "Khác"}, headers=an).status_code == 403
     done = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=admin)
     assert done.status_code == 200, done.text
     row = client.get(f"{API}/sources/{text.json()['id']}", headers=an).json()
@@ -580,11 +598,22 @@ def test_a_word_file_goes_in_as_it_was_given(
     assert made.status_code == 201, made.text
     source = made.json()
     pushed = client.post(f"{API}/{bp}/push", json=place, headers=an).json()
-    assert run_plain(db_session, pushed["import_id"]) == "review"
+    assert run_plain(db_session, pushed["import_id"]) == "ready"
+    assert send(client, pushed["import_id"], an) == 422  # nothing in it to cut it by
+    whole = client.get(f"{API}/imports/{pushed['import_id']}", headers=an).json()["items"][0]
+    assert whole["held"] == "whole"
+    lines = list(range(21, whole["at"]["lines"][1], 20))
+    at = f"{API}/imports/{pushed['import_id']}/items/{whole['id']}/cut"
+    cut = client.post(at, json={"lines": lines}, headers=an)
+    assert cut.status_code == 200, cut.text
+    assert not [i for i in cut.json()["items"] if i["held"]]
+    assert send(client, pushed["import_id"], an) == 200
     done = client.post(f"{API}/imports/{pushed['import_id']}/approve", json={}, headers=admin)
     assert done.status_code == 200, done.text
     held = client.get(f"{API}/{bp}/kb", headers=an).json()
-    (item,) = [i for i in held["items"] if i["kind"] == "rule"]
+    made_rules = [i for i in held["items"] if i["kind"] == "rule"]
+    assert len(made_rules) == len(lines) + 1
+    item = next(i for i in made_rules if not i["original"]["whole"])  # the one with the picture
     assert item["original"]["version"] == source["version_id"]
     at = f"{API}/source-versions/{item['original']['version']}"
     text = client.get(at, headers=an).json()["text"]
@@ -730,3 +759,82 @@ def test_the_pictures_of_a_part_stay_with_the_whole(
     assert "![Ảnh 2](asset:2)" in client.get(at, headers=an).json()["text"]
     assert client.get(f"{at}/assets/2", headers=an).content == PNG
     assert client.get(f"{at}/original", headers=an).status_code == 404  # the whole has it
+
+
+BRD = """# BRD Bảng giá
+
+## Tạo bảng giá
+
+| Mã | Quy tắc |
+|---|---|
+| R1 | Tên là duy nhất |
+| R2 | Giá lớn hơn 0 |
+"""
+
+
+def test_a_document_is_previewed_corrected_and_its_new_version_compared(
+    client: TestClient,
+    db_session: Session,
+    bp: int,
+    an: dict[str, str],
+    admin: dict[str, str],
+) -> None:
+    """docs/specs/38 §6: cut by its structure, corrected before it is sent, one version of the
+    knowledge; then what the next version of the file drops."""
+    module = client.post(f"{API}/{bp}/nodes", json={"name": "Bảng giá"}, headers=an).json()
+    place = {"place": "node", "node_id": module["id"]}
+    body = {**place, "type": "doc", "name": "BRD Bảng giá", "text": BRD}
+    source = client.post(f"{API}/{bp}/sources", json=body, headers=an).json()
+
+    def pushed() -> dict[str, Any]:
+        made = client.post(f"{API}/{bp}/push", json=place, headers=an).json()
+        assert run_plain(db_session, made["import_id"]) == "ready"
+        return dict(client.get(f"{API}/imports/{made['import_id']}", headers=an).json())
+
+    first = pushed()
+    by = {i["code"]: i for i in first["items"] if i["kind"] == "rule"}
+    assert set(by) == {"R1", "R2"} and not any(i["held"] for i in by.values())
+    at = f"{API}/imports/{first['id']}"
+    moved = client.post(
+        f"{at}/items/move",
+        json={"ids": [by["R2"]["id"]], "module": "bang-gia", "function": "Sửa bảng giá"},
+        headers=an,
+    )
+    assert moved.status_code == 200, moved.text
+    fixed = {"title": "Tên không trùng", "code": "R9"}
+    done = client.patch(f"{at}/items/{by['R1']['id']}", json=fixed, headers=an)
+    assert done.status_code == 200, done.text
+    taken = client.patch(f"{at}/items/999", json={"title": "x"}, headers=an)
+    assert taken.status_code == 422
+    assert send(client, first["id"], an) == 200
+    assert client.post(f"{at}/approve", json={}, headers=admin).status_code == 200
+    held = client.get(f"{API}/{bp}/kb", headers=an).json()
+    keys = {i["key"]: i for i in held["items"]}
+    assert held["version"] == 1
+    assert keys["bang-gia/sua-bang-gia/r-r2"]["source"]["line"] == 8
+    assert keys["bang-gia/sua-bang-gia"]["title"] == "Sửa bảng giá"
+
+    fresh = {"text": BRD.replace("| R2 | Giá lớn hơn 0 |\n", "")}
+    client.post(f"{API}/sources/{source['id']}/versions", json=fresh, headers=an)
+    second = pushed()
+    lost = {i["code"]: i for i in second["items"] if i["label"] == "gone"}
+    assert set(lost) == {"R2"} and lost["R2"]["decision"] == "skip"
+    again = next(i for i in second["items"] if i["code"] == "R9")
+    assert again["label"] == "duplicate" and again["title"] == "Tên không trùng"
+    at = f"{API}/imports/{second['id']}"
+    picks = {"items": [{"id": lost["R2"]["id"], "decision": "approve"}]}
+    assert client.patch(f"{at}/items", json=picks, headers=an).status_code == 200
+    assert send(client, second["id"], an) == 200
+    assert client.post(f"{at}/approve", json={}, headers=admin).status_code == 200
+    now = {i["key"] for i in client.get(f"{API}/{bp}/kb", headers=an).json()["items"]}
+    assert "bang-gia/sua-bang-gia/r-r2" not in now
+
+    # What was dropped is still in the history when asked for.
+    third = client.post(f"{API}/{bp}/sources", json={**body, "name": "B"}, headers=an)
+    assert third.status_code == 201
+    last = pushed()
+    client.post(f"{API}/imports/{last['id']}/discard", params=SURE, headers=an)
+    listed = client.get(f"{API}/{bp}/imports", headers=an).json()
+    assert [i["id"] for i in listed] == [second["id"], first["id"]]
+    gone = client.get(f"{API}/{bp}/imports", params={"gone": True}, headers=an).json()
+    assert [i["id"] for i in gone] == [last["id"]]

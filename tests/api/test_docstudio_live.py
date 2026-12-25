@@ -186,7 +186,7 @@ def test_a_push_says_how_far_it_is(
             audit_cost=lambda cost, model: costs.append(cost),
         )
 
-    assert run() == "review"
+    assert run() == "ready"
     assert seen[:2] == [(0, 2, ["A"]), (0, 2, ["A", "B"])]
     assert len(costs) == 2
 

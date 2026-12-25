@@ -3,7 +3,7 @@
 import type { CaseInfo, CaseRule } from "./docstudioCases";
 
 export type ItemKind = "module" | "function" | "rule";
-export type Label = "new" | "changed" | "duplicate" | "conflict";
+export type Label = "new" | "changed" | "duplicate" | "conflict" | "gone";
 export type Resolution = "keep_old" | "take_new" | "edited";
 export type DocKind = "brd" | "srs" | "testcases" | "automation" | "acceptance";
 
@@ -13,6 +13,15 @@ export interface Original {
   kind: "text" | "image";
   /** The item's `body` is all of it; else only its beginning. */
   whole: boolean;
+  /** docs/specs/38 §6: the lines of the source it is, first and last; all of it when absent. */
+  lines?: [number, number];
+}
+
+export interface ItemSource {
+  name: string;
+  where: string;
+  version?: number;
+  line?: number;
 }
 
 export interface KbItem {
@@ -22,7 +31,7 @@ export interface KbItem {
   code: string | null;
   title: string;
   body: string;
-  source: { name: string; where: string };
+  source: ItemSource;
   hash: string;
   original?: Original | null;
 }
@@ -122,6 +131,11 @@ export interface Proposal extends KbItem {
   resolution: Resolution | null;
   edited_body: string | null;
   existing: { title: string; body: string; hash: string; original?: Original | null } | null;
+  /** docs/specs/38 §6: where it stands in the source, and why it cannot go in as it is. */
+  at?: { version: number; lines: [number, number] } | null;
+  held?: "whole" | "long" | null;
+  /** An item of one line: the pieces it can be cut at. */
+  units?: string[] | null;
   /** docs/specs/35 §12.5: its module's package is in the knowledge, or was sent back. */
   stage?: "applied" | "returned" | null;
 }
@@ -333,6 +347,12 @@ export const LABEL: Record<Label, { text: string; tone: "good" | "info" | "warn"
   changed: { text: "Thay đổi", tone: "info" },
   duplicate: { text: "Trùng", tone: "warn" },
   conflict: { text: "Mâu thuẫn", tone: "bad" },
+  gone: { text: "Bị bỏ", tone: "bad" },
+};
+
+export const HELD: Record<"whole" | "long", { pill: string; text: string }> = {
+  whole: { pill: "Cả nguồn là một mục", text: "Chưa đưa vào kho được: tách thành từng quy tắc, hoặc đặt lại tên nếu nguồn này đúng là một quy tắc." },
+  long: { pill: "Quá dài", text: "Dài hơn 1.500 ký tự nên chưa đưa vào kho được: tách thành nhiều mục." },
 };
 
 export const RESOLUTION: Record<Resolution, string> = {
@@ -354,11 +374,11 @@ export const IMPORT_STATUS: Record<string, { text: string; tone?: "good" | "info
   queued: { text: "Đang chờ", tone: "info" },
   fetching: { text: "Đang đọc nguồn", tone: "info" },
   writing: { text: "AI đang tách mục", tone: "info" },
-  ready: { text: "Chờ chọn mục", tone: "warn" },
+  ready: { text: "Xem trước", tone: "warn" },
   review: { text: "Chờ duyệt", tone: "warn" },
   applied: { text: "Đã vào kho", tone: "good" },
   failed: { text: "Lỗi", tone: "bad" },
-  discarded: { text: "Đã bỏ" },
+  discarded: { text: "Đã huỷ" },
 };
 
 /** A document with a content to read and export, approved or not yet. */

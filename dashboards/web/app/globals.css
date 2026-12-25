@@ -24266,6 +24266,39 @@ li.studio-pick:has(> input[type="checkbox"]:checked) {
   flex-direction: column;
   gap: 8px;
 }
+.studio-place {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.studio-place > .adm-field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.studio-place > .studio-code {
+  flex: 0 1 120px;
+}
+.studio-place > .studio-wide {
+  flex: 4 1 260px;
+}
+.studio-cut {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.studio-cut li.on {
+  border-top: 2px solid var(--good);
+}
+.studio-cut label {
+  display: grid;
+  grid-template-columns: auto 3.5ch minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
 .studio-proposal.picked {
   border-color: var(--border-strong);
   box-shadow: inset 3px 0 0 var(--good);
