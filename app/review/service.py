@@ -88,6 +88,7 @@ from app.review.providers.base import AgenticProvider, LLMError, LLMProvider, Re
 from app.review.resolve import check, close_finding, current_files, recent_open, repo_path
 from app.review.risk_register import apply as apply_risks
 from app.review.risk_register import in_force as risks_in_force
+from app.review.risk_register import render as render_risks
 from app.review.rubric import RUBRIC_LENS, RUBRIC_VERSION
 from app.review.rules import collect_rules, rule_files
 from app.review.schema import AgentFinding, Intent, LLMFinding
@@ -994,7 +995,13 @@ class ReviewService:
                 for s in sets
             ]
         )
+        # docs/specs/37 §4: the model sees the register, so a known gap is one note citing its
+        # entry instead of a finding per route (the code still decides what an entry covers).
+        known = risks_in_force(self._session, project, self._clock().date())
+        target.risks = render_risks(known)
         review.basis = self._pending_basis.pop(review.id, None)
+        if review.basis is not None and target.risks:
+            review.basis["risk_register"] = {"shown": target.risks.count("\n") + 1}
         if review.basis is not None and sets:
             review.basis["criteria"] = [
                 {"set_id": s.set_id, "name": s.name, "version": s.version} for s in sets

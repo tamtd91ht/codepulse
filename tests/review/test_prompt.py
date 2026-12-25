@@ -106,3 +106,21 @@ def test_gives_up_after_one_repair() -> None:
     with pytest.raises(ReviewParseError, match="invalid after repair"):
         review_chunk(provider, PROMPT)
     assert len(provider.prompts) == 2
+
+
+def test_the_register_and_the_exposure_ladder_reach_both_prompts() -> None:
+    """docs/specs/37 §2, §4: the model judges by the ladder and sees the accepted risks."""
+    from app.review.agent import build_agent_prompt
+
+    piece = a_chunk()
+    target = ReviewTarget(
+        project="demo/p", title="Login", risks="risk:7 | ở: toàn dự án | loại: security"
+    )
+    for prompt in (build_prompt(target, piece), build_agent_prompt(target, piece)):
+        assert "<accepted_risks>\nrisk:7 | ở: toàn dự án" in prompt.user
+        assert 'rule_id "risk:<id>"' in prompt.user
+        assert "Exposure (fill `exposure`" in prompt.system
+        assert "Origin (fill `origin`" in prompt.system
+        assert "exposure" in str(prompt.json_schema) and "origin" in str(prompt.json_schema)
+    bare = build_prompt(ReviewTarget(project="demo/p", title="Login"), piece)
+    assert "accepted_risks" not in bare.user

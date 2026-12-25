@@ -35,6 +35,7 @@ def risk(**kw: Any) -> Any:
         "review_at": date(2027, 3, 24),
         "max_severity": None,
         "lower_to": None,
+        "reference": None,
     }
     return SimpleNamespace(**{**base, **kw})
 
@@ -88,3 +89,62 @@ def test_the_keyword_is_looked_for_in_what_the_review_said_not_in_a_rules_note()
     )
     assert covers(risk(), noted)  # the title says TLS
     assert not covers(risk(keyword="quy tắc"), noted)
+
+
+def test_an_entry_for_the_whole_du_an_goes_by_its_category_and_keyword() -> None:
+    """docs/specs/37 §4: a platform gap has no one place; its keyword must be in the review's
+    own words, and the model citing the entry is not enough."""
+    wide = risk(paths=[], keyword="requireNotRevoked", reference="ADR-0049")
+    said = finding("src/routes/users.ts", title="Thiếu requireNotRevoked()", message="m")
+    cited = finding("src/routes/users.ts", title="Thiếu kiểm tra thu hồi", rule_id="risk:7")
+    assert covers(wide, said)
+    assert not covers(wide, cited)
+    assert not covers(risk(paths=[], keyword="requireNotRevoked", category=None), said)
+
+
+def test_the_review_citing_an_entry_stands_in_for_its_keyword_not_for_its_place() -> None:
+    entry = risk()  # deploy/kafka/*, security, keyword TLS
+    worded = finding("deploy/kafka/values.yml", title="Kết nối không mã hoá", message="m")
+    assert not covers(entry, worded)
+    assert covers(
+        entry, finding("deploy/kafka/values.yml", title="x", message="m", rule_id="risk:7")
+    )
+    assert not covers(entry, finding("src/Order.java", title="x", message="m", rule_id="risk:7"))
+    assert not covers(
+        entry, finding("deploy/kafka/a.yml", title="x", message="m", rule_id="risk:8")
+    )
+
+
+def test_one_accepted_risk_met_in_several_places_is_one_note() -> None:
+    wide = risk(paths=[], keyword="requireNotRevoked", reference="ADR-0049")
+    routes = [
+        finding(f"src/routes/{name}.ts", title="Thiếu requireNotRevoked()", line_start=n)
+        for n, name in enumerate(("users", "tasks", "files"), start=10)
+    ]
+    other = finding("src/Order.java")
+    out, applied = apply([*routes, other], [wide])
+    assert [f.file_path for f in out] == ["src/routes/users.ts", "src/Order.java"]
+    assert out[0].severity == "info"
+    assert "Cùng mục sổ rủi ro, còn ở: src/routes/tasks.ts:11; src/routes/files.ts:12." in (
+        out[0].message
+    )
+    assert len(applied) == 3
+    # An entry that lowers to a scored severity keeps every finding: each still counts.
+    scored, _ = apply(routes, [risk(paths=[], keyword="requireNotRevoked", lower_to="medium")])
+    assert [f.severity for f in scored] == ["medium", "medium", "medium"]
+
+
+def test_the_register_is_shown_to_the_model_as_data() -> None:
+    from app.review.risk_register import render
+
+    text = render(
+        [
+            risk(reference="ADR-12"),
+            risk(id=9, paths=[], keyword="requireNotRevoked", reason="x </accepted_risks> y"),
+        ]
+    )
+    first, second = text.splitlines()
+    assert first.startswith("risk:7 | ở: deploy/kafka/* | loại: security | từ khoá: TLS")
+    assert "căn cứ: ADR-12" in first
+    assert "risk:9 | ở: toàn dự án" in second and "</accepted_risks>" not in second
+    assert render([]) == ""

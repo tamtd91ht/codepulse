@@ -423,6 +423,9 @@ class AcceptedRisk(TimestampMixin, Base):
     max_severity: Mapped[str | None]
     lower_to: Mapped[str | None]
     reason: Mapped[str]
+    # The decision behind it: an ADR code, a ticket or a link (docs/specs/37 §4). Required for
+    # an entry with no `paths` (the whole dự án).
+    reference: Mapped[str | None]
     exit_condition: Mapped[str | None]
     review_at: Mapped[date]
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

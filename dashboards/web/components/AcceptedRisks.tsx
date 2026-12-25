@@ -14,6 +14,8 @@ interface AcceptedRisk {
   category: string | null;
   keyword: string | null;
   reason: string;
+  /** The decision behind it: an ADR code, a ticket or a link (docs/specs/37 §4). */
+  reference?: string | null;
   exit_condition: string | null;
   review_at: string;
   created_by_name: string | null;
@@ -32,6 +34,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
   const [category, setCategory] = useState("");
   const [keyword, setKeyword] = useState("");
   const [reason, setReason] = useState("");
+  const [reference, setReference] = useState("");
   const [exit, setExit] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,6 +53,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
       setBusy(false);
     }
   };
+  const wideReady = category.trim() !== "" && keyword.trim().length >= 4 && reference.trim() !== "";
   const globs = paths
     .split(/[\n,]/)
     .map((p) => p.trim())
@@ -62,7 +66,8 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
       </summary>
       <p className="muted small">
         Finding của review sau khớp một mục đang hiệu lực (repo, đường dẫn, loại, từ khoá) được ghi nhận như ghi chú, không
-        tính điểm. Mỗi mục hết hiệu lực vào ngày xem lại (90 ngày) nếu không gia hạn. Xác nhận “chấp nhận rủi ro” ở một
+        tính điểm. AI review được cho xem sổ này: một rủi ro đã chấp nhận gặp ở nhiều chỗ của một thay đổi chỉ thành một
+        ghi chú. Mỗi mục hết hiệu lực vào ngày xem lại (90 ngày) nếu không gia hạn. Xác nhận “chấp nhận rủi ro” ở một
         yêu cầu đóng tự thêm một mục cho đúng file đó.
       </p>
       {projects.length > 1 && (
@@ -94,7 +99,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
               {data.map((r) => (
                 <tr key={r.id}>
                   <td style={{ whiteSpace: "normal" }}>
-                    <code>{r.paths.join(", ")}</code>
+                    {r.paths.length > 0 ? <code>{r.paths.join(", ")}</code> : <strong>Toàn dự án</strong>}
                     <div className="muted">
                       {r.project ?? "mọi repo của dự án"}
                       {r.category ? ` · ${r.category}` : ""}
@@ -103,6 +108,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
                   </td>
                   <td style={{ whiteSpace: "normal", maxWidth: 420 }}>
                     {r.reason}
+                    {r.reference && <div className="muted">Căn cứ: {r.reference}</div>}
                     {r.exit_condition && <div className="muted">Thôi chấp nhận khi: {r.exit_condition}</div>}
                     <div className="muted">
                       #{r.id}
@@ -160,20 +166,23 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
                 category: category.trim() || null,
                 keyword: keyword.trim() || null,
                 reason,
+                reference: reference.trim() || null,
                 exit_condition: exit.trim() || null,
               }),
             "Đã thêm vào sổ rủi ro; áp dụng cho review tiếp theo.",
           ).then(() => {
             setPaths("");
             setReason("");
+            setReference("");
             setExit("");
           });
         }}
       >
         <strong className="small">Thêm mục</strong>
         <label className="small">
-          Đường dẫn (mẫu glob, mỗi dòng một mẫu; ví dụ <code>deploy/kafka/*</code>)
-          <textarea rows={2} value={paths} onChange={(e) => setPaths(e.target.value)} required />
+          Đường dẫn (mẫu glob, mỗi dòng một mẫu; ví dụ <code>deploy/kafka/*</code>). Để trống cho một lỗ hổng chung của
+          toàn dự án: khi đó cần đủ loại finding, từ khoá (ít nhất 4 ký tự) và căn cứ.
+          <textarea rows={2} value={paths} onChange={(e) => setPaths(e.target.value)} />
         </label>
         <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input placeholder="Loại finding (vd. security), tuỳ chọn" value={category} onChange={(e) => setCategory(e.target.value)} />
@@ -183,9 +192,15 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
           Lý do chấp nhận (ADR, quyết định của team)
           <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} required minLength={10} />
         </label>
+        <input
+          placeholder="Căn cứ: mã ADR, ticket hoặc link (bắt buộc với mục toàn dự án)"
+          value={reference}
+          onChange={(e) => setReference(e.target.value)}
+          maxLength={300}
+        />
         <input placeholder="Thôi chấp nhận khi… (tuỳ chọn)" value={exit} onChange={(e) => setExit(e.target.value)} />
         <div>
-          <button className="primary sm" type="submit" disabled={busy || globs.length === 0 || reason.trim().length < 10}>
+          <button className="primary sm" type="submit" disabled={busy || reason.trim().length < 10 || (globs.length === 0 && !wideReady)}>
             Thêm vào sổ
           </button>
         </div>

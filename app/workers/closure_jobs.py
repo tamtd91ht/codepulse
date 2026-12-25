@@ -49,6 +49,7 @@ from app.notifications import inbox
 from app.review.masking import is_config, mask_code, mask_config
 from app.review.open_source import InRepo, opened, siblings
 from app.review.prepare import DiffFile, PreparedDiff, prepare, redact
+from app.review.project_context import for_analysis
 from app.review.providers import LLMProvider, build_provider
 from app.review.resolve import MAX_SOURCE_CHARS, author_claims, check, mark_fixed, repo_path
 
@@ -469,6 +470,10 @@ def run_close_request(
     others_named = siblings(
         session, project, " ".join(t for t in (closure.argument, closure.note) if t)
     )
+    # What the dự án's leads declared (docs/specs/37 §4, §6): only an argued request needs it.
+    declared = (
+        for_analysis(session, project, datetime.now(UTC).date()) if closure.argument else None
+    )
     session.commit()  # nothing open while GitLab answers
 
     # (when, position given, sha, title, diff entries) per commit: shown to the model oldest
@@ -598,6 +603,7 @@ def run_close_request(
             deleted=prepared.deleted,
             code_at=code_at,
             code_has_change=code_has_change,
+            context=declared,
             # Asked after the answer: evidence counts only when it came from the copy.
             in_repo=(
                 (lambda f, n, own: asker.has_lines(repo_path(f), n, own))

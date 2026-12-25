@@ -39,6 +39,7 @@ from app.review.dispute_check import (
 from app.review.masking import is_config, mask_code, mask_config
 from app.review.open_source import InRepo, opened, siblings
 from app.review.prepare import HUNK_HEADER, prepare, redact
+from app.review.project_context import for_analysis
 from app.review.providers import LLMProvider, build_provider
 from app.review.resolve import repo_path
 from app.workers.closure_jobs import TREE_LIMIT, _closeness, _committed, _matches, _named
@@ -501,6 +502,8 @@ def run_dispute_check(
     )
     # Other repositories of the dự án that the dispute names: opened next to this one.
     others_named = siblings(session, project, reason)
+    # What the dự án's leads declared (docs/specs/37 §4, §6): accepted risks, system facts.
+    declared = for_analysis(session, project, clock().date())
     # A sensitive file (SENSITIVE_PATHS) is never read for this: the model sees the finding only.
     sensitive = path is not None and (
         is_ignored(path, sensitive_paths) or is_ignored(path.rsplit("/", 1)[-1], sensitive_paths)
@@ -574,6 +577,7 @@ def run_dispute_check(
         ],
         commits=render_cited(cited, path, settings),
         others=others,
+        context=declared,
     )
     # The repository open at the reviewed commit (docs/specs/36 §3): what the dispute cites
     # elsewhere is opened and checked, not answered with "not in the data I was given".

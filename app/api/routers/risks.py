@@ -16,7 +16,7 @@ from app.api.deps import get_session
 from app.api.schemas import ORM
 from app.api.security import Principal, guard_setup, require_setup
 from app.models import AcceptedRisk, BusinessProject, Project, User
-from app.review.risk_register import REVIEW_DAYS
+from app.review.risk_register import MIN_WIDE_KEYWORD, REVIEW_DAYS
 from app.review.severity_rules import Category, Glob, checked_paths
 
 router = APIRouter(tags=["accepted-risks"])
@@ -27,18 +27,20 @@ MAX_DAYS = 365
 
 class RiskIn(BaseModel):
     project_id: int | None = None  # one repo of the dự án; None: all of them
-    paths: list[Glob] = Field(min_length=1, max_length=20)
+    # Empty: the whole dự án (docs/specs/37 §4), then category, keyword and reference are due.
+    paths: list[Glob] = Field(default_factory=list, max_length=20)
     category: Category | None = None
     keyword: str | None = Field(default=None, max_length=100)
     max_severity: Literal["critical", "high", "medium", "low"] | None = None
     reason: str = Field(min_length=10, max_length=1000)
+    reference: str | None = Field(default=None, max_length=300)  # ADR code, ticket or link
     exit_condition: str | None = Field(default=None, max_length=500)
     review_in_days: int = Field(default=REVIEW_DAYS, ge=1, le=MAX_DAYS)
 
     @field_validator("paths")
     @classmethod
     def _narrow(cls, value: list[str]) -> list[str]:
-        return checked_paths(value)
+        return checked_paths(value) if any(p.strip() for p in value) else []
 
 
 class ExtendIn(BaseModel):
@@ -56,6 +58,7 @@ class RiskOut(ORM):
     max_severity: str | None
     lower_to: str | None
     reason: str
+    reference: str | None = None
     exit_condition: str | None
     review_at: date
     created_by: int | None
@@ -139,6 +142,17 @@ def add_risk(bp_id: int, body: RiskIn, principal: Setup, session: SessionDep) ->
         raise HTTPException(
             422, "mẫu có ký tự đại diện cần kèm loại finding hoặc từ khoá để khoanh đúng rủi ro"
         )
+    reference = (body.reference or "").strip() or None
+    if not paths and not (
+        body.category and keyword and len(keyword) >= MIN_WIDE_KEYWORD and reference
+    ):
+        # Nothing but the finding's own words tells such an entry apart: it needs them all,
+        # and the decision it rests on.
+        raise HTTPException(
+            422,
+            "mục cho toàn dự án (không có đường dẫn) cần đủ loại finding, từ khoá "
+            f"(ít nhất {MIN_WIDE_KEYWORD} ký tự) và mã ADR / ticket / link làm căn cứ",
+        )
     if body.project_id is not None:
         repo = session.get(Project, body.project_id)
         if repo is None or repo.business_project_id != bp_id:
@@ -152,6 +166,7 @@ def add_risk(bp_id: int, body: RiskIn, principal: Setup, session: SessionDep) ->
         keyword=keyword,
         max_severity=body.max_severity,
         reason=body.reason.strip(),
+        reference=reference,
         exit_condition=(body.exit_condition or "").strip() or None,
         review_at=today + timedelta(days=body.review_in_days),
         created_by=principal.user_id,
@@ -168,6 +183,7 @@ def add_risk(bp_id: int, body: RiskIn, principal: Setup, session: SessionDep) ->
         category=body.category,
         keyword=keyword,
         max_severity=body.max_severity,
+        reference=reference,
     )
     session.commit()
     return _out(session, risk, today)

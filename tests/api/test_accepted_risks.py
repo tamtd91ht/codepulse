@@ -50,3 +50,31 @@ def test_an_admin_adds_extends_and_revokes_and_others_cannot(
     db_session.expire_all()
     assert in_force(db_session, world.project, today) == []
     assert db_session.scalars(select(AcceptedRisk)).one().revoked_at is not None  # kept, revoked
+
+
+def test_an_entry_for_the_whole_du_an_needs_its_category_keyword_and_reference(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/37 §4: a platform gap has no path; then nothing but the finding's words and
+    the decision behind the entry tell it apart."""
+    url = f"/api/v1/business-projects/{world.project.business_project_id}/accepted-risks"
+    wide = {
+        "paths": [],
+        "category": "security",
+        "keyword": "requireNotRevoked",
+        "reference": "ADR-0049",
+        "reason": "Kiểm tra thu hồi token là lỗ hổng chung của nền tảng, xử lý ở gateway.",
+    }
+    for missing in ("category", "keyword", "reference"):
+        refused = client.post(
+            url, json={k: v for k, v in wide.items() if k != missing}, headers=as_user(world.admin)
+        )
+        assert refused.status_code == 422, missing
+    short = client.post(url, json={**wide, "keyword": "jwt"}, headers=as_user(world.admin))
+    assert short.status_code == 422
+    made = client.post(url, json=wide, headers=as_user(world.admin))
+    assert made.status_code == 201, made.text
+    assert made.json()["paths"] == [] and made.json()["reference"] == "ADR-0049"
+    # An entry with a place may name its decision too, and need not.
+    placed = client.post(url, json={**ENTRY, "reference": "OPS-12"}, headers=as_user(world.admin))
+    assert placed.status_code == 201 and placed.json()["reference"] == "OPS-12"

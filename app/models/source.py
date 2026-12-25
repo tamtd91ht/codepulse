@@ -39,6 +39,19 @@ class BusinessProject(TimestampMixin, Base):
     # The dự án's own severity rules, enforced in code after the model answers
     # (app/review/severity_rules.py): a list of {id, paths, categories, lower_to, reason}.
     severity_rules: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # docs/specs/37 §6: declared system facts, a list of {key, value, source}
+    # (app/review/facts.py): one source of truth for the review and the analyses.
+    review_facts: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # docs/specs/37 §5: the repo of this dự án that holds its documents and ADRs; the checks
+    # that follow a review always open it beside the finding's repo.
+    docs_project_id: Mapped[int | None] = mapped_column(
+        ForeignKey(
+            "projects.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_business_projects_docs_project_id_projects",
+        )
+    )
     # Optional shared .claude repo (skills, agents, rules, CLAUDE.md for every repo of the dự án;
     # outside the spec, requested by the user, see PROGRESS.md). Read by the deep review at
     # `claude_repo_ref` (NULL = its default branch). `claude_repo_include`: extra globs,

@@ -18,6 +18,7 @@ until someone extends it: accepting a risk is a decision that is looked at again
 """
 
 import glob
+import re
 from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
@@ -32,6 +33,14 @@ from app.review.prepare import redact
 from app.review.severity_rules import NOTE, about_secret, matches
 
 REVIEW_DAYS = 90
+# docs/specs/37 §4: the register as the reviewing model sees it.
+MAX_PROMPT_RISKS = 30
+MAX_PROMPT_CHARS = 6_000
+MIN_WIDE_KEYWORD = 4  # an entry for the whole dự án is told apart by its keyword alone
+ALSO = "Cùng mục sổ rủi ro, còn ở: "
+MAX_ALSO = 10
+_TAG = re.compile(r"<\s*(/?)\s*accepted_risks\b", re.IGNORECASE)
+_SPACE = re.compile(r"\s+")
 
 
 def in_force(session: Session, project: Project, today: date) -> list[AcceptedRisk]:
@@ -62,11 +71,50 @@ def covers(risk: AcceptedRisk, finding: Finding) -> bool:
         return False  # nothing to lower
     if risk.category and risk.category != finding.category:
         return False
+    paths = list(risk.paths or [])
     # Not the notes a severity rule or the exposure ladder appended.
     said = before_exposure_note(finding.message).split(f"\n{NOTE}")[0]
-    if risk.keyword and risk.keyword.lower() not in f"{finding.title} {said}".lower():
+    keyword = (risk.keyword or "").lower()
+    named = bool(keyword) and keyword in f"{finding.title} {said}".lower()
+    if not paths:
+        # The whole dự án (docs/specs/37 §4): only its category and keyword tell it apart, so
+        # both must hold in the review's own words; the model citing it is not enough.
+        return bool(risk.category) and named
+    # The review saying which entry this is (`risk:<id>`, it was shown the register) stands in
+    # for the keyword; the place, the category and the limit above are still checked here.
+    cited = (finding.rule_id or "").strip().lower() == f"risk:{risk.id}"
+    if risk.keyword and not (named or cited):
         return False
-    return matches(finding.file_path, list(risk.paths or []))
+    return matches(finding.file_path, paths)
+
+
+def render(risks: list[AcceptedRisk]) -> str:
+    """The entries in force as the reviewing model reads them (docs/specs/37 §4): one line an
+    entry, written by the dự án's leads, so redacted and unable to close its tag. "" when the
+    register is empty."""
+    lines: list[str] = []
+    used = 0
+    for risk in risks[:MAX_PROMPT_RISKS]:
+        parts = [
+            f"risk:{risk.id}",
+            "ở: " + (", ".join(list(risk.paths or [])[:6]) or "toàn dự án"),
+            f"loại: {risk.category or 'bất kỳ'}",
+        ]
+        if risk.keyword:
+            parts.append(f"từ khoá: {risk.keyword}")
+        if risk.max_severity:
+            parts.append(f"nặng nhất được che: {risk.max_severity}")
+        if risk.reference:
+            parts.append(f"căn cứ: {risk.reference}")
+        parts.append(f"lý do: {risk.reason[:300]}")
+        line = _SPACE.sub(" ", " | ".join(parts)).strip()
+        if used + len(line) + 1 > MAX_PROMPT_CHARS:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    if not lines:
+        return ""
+    return _TAG.sub(r"<\1 accepted_risks", redact("\n".join(lines)))
 
 
 def apply(
@@ -77,6 +125,8 @@ def apply(
     decision (service._store) and are left alone here."""
     out: list[Finding] = []
     applied: list[dict[str, Any]] = []
+    noted: dict[int, int] = {}  # entry id -> where its note sits in `out`
+    also: dict[int, list[str]] = {}
     for f in findings:
         risk = (
             next((r for r in risks if covers(r, f)), None)
@@ -102,7 +152,20 @@ def apply(
                 "to": to,
             }
         )
+        if to == "info" and risk.id in noted:
+            # One accepted risk met in several places of one change is one note (a platform
+            # gap is not a finding per route): the first stands, the rest are named in it.
+            also.setdefault(risk.id, []).append(f"{f.file_path}:{f.line_start}")
+            continue
+        if to == "info":
+            noted[risk.id] = len(out)
         out.append(replace(f, severity=to, message=f"{f.message}\n{note}"))
+    for risk_id, places in also.items():
+        at = noted[risk_id]
+        more = f" và {len(places) - MAX_ALSO} chỗ khác" if len(places) > MAX_ALSO else ""
+        out[at] = replace(
+            out[at], message=f"{out[at].message}\n{ALSO}{'; '.join(places[:MAX_ALSO])}{more}."
+        )
     return out, applied
 
 
@@ -146,6 +209,7 @@ def add_from_closure(
         max_severity=before,
         lower_to=after,
         reason=redact(said)[:1000],
+        reference=None,
         exit_condition=None,
         review_at=today + timedelta(days=REVIEW_DAYS),
         created_by=actor_id,
