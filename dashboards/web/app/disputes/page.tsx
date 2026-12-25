@@ -371,6 +371,14 @@ export default function DisputesPage() {
                           </div>
                         )}
                         <span style={{ whiteSpace: "pre-wrap" }}>{d.reason}</span>
+                        {d.missing_reference && (
+                          <div>
+                            <Pill tone="warn">Chưa dẫn ADR / ticket</Pill>{" "}
+                            <span className="muted">
+                              Lý do nói đã có ADR hoặc rủi ro đã chấp nhận nhưng không dẫn mã, link: yêu cầu bổ sung trước khi duyệt.
+                            </span>
+                          </div>
+                        )}
                         {d.reason_edited_at && <div className="muted small">Sửa lúc {dateTime(d.reason_edited_at)}</div>}
                         {(d.earlier?.length ?? 0) > 0 && <Earlier d={d} />}
                         <AiAnalysis d={d} />
@@ -663,6 +671,30 @@ function AiDetail({ detail, current }: { detail: DisputeAiDetail; current: Sever
             ))}
           </tbody>
         </table>
+      )}
+      {detail.anchors?.head_sha && detail.anchors.lines && (
+        <span>
+          <strong>Hai mốc:</strong> review đọc commit <code>{(detail.anchors.reviewed_sha ?? "").slice(0, 8)}</code>; nhánh
+          mặc định hiện ở <code>{detail.anchors.head_sha.slice(0, 8)}</code>, các dòng bị gắn cờ{" "}
+          {detail.anchors.lines === "unchanged" ? (
+            "còn nguyên."
+          ) : (
+            <>
+              <Pill tone="warn">{detail.anchors.lines === "file_gone" ? "không còn (file đã xoá / đổi tên)" : "đã thay đổi"}</Pill>{" "}
+              Nếu lỗi đã được sửa sau review: từ chối khiếu nại và hướng tác giả dùng <strong>Yêu cầu đóng</strong> kèm
+              commit sửa, finding được ghi là đã sửa thay vì sai.
+            </>
+          )}
+        </span>
+      )}
+      {detail.related && detail.related.length > 0 && (
+        <span className="muted">
+          Cùng gốc với:{" "}
+          {detail.related
+            .map((r) => `#${r.id}${r.suggested_severity ? ` (AI đề xuất ${r.suggested_severity})` : ""}`)
+            .join(", ")}
+          . AI đã được cho xem các phân tích đó để kết luận nhất quán.
+        </span>
       )}
       <span className="muted">
         {detail.opened_source

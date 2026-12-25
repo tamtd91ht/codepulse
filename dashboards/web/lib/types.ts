@@ -979,6 +979,14 @@ export interface DisputeAiDetail {
   claims?: DisputeAiClaim[];
   /** The model read the repository with tools (not only the excerpts sent). */
   opened_source?: boolean;
+  /** The commit the review read and the default branch now (docs/specs/37 §6). */
+  anchors?: {
+    reviewed_sha: string | null;
+    head_sha: string | null;
+    lines: "unchanged" | "changed" | "file_gone" | null;
+  };
+  /** Earlier analyses of other disputes about the same problem, shown to this one. */
+  related?: { id: number; suggested_severity: Severity | null; action: string | null; decision: string | null }[];
 }
 
 export interface Dispute {
@@ -1023,6 +1031,8 @@ export interface Dispute {
   can_decide?: boolean;
   /** The argument changed after the AI analysis (it read the earlier text). */
   ai_stale?: boolean;
+  /** The argument says an ADR / accepted risk exists and names none (docs/specs/37 §5). */
+  missing_reference?: boolean;
   reason_edited_at?: string | null;
   /** The raiser's own actions while pending (feedback #5). */
   can_edit?: boolean;
@@ -1124,6 +1134,12 @@ export interface SeverityPathRule {
   reason: string;
 }
 
+export interface ReviewFact {
+  key: string;
+  value: string;
+  source?: string | null;
+}
+
 export interface BusinessProject {
   id: number;
   name: string;
@@ -1132,6 +1148,10 @@ export interface BusinessProject {
   due_days_critical?: number | null;
   due_days_high?: number | null;
   severity_rules?: SeverityPathRule[] | null;
+  /** Declared system facts every review and analysis of the dự án is told (docs/specs/37 §6). */
+  review_facts?: ReviewFact[] | null;
+  /** The repo of the dự án holding its documents / ADRs (docs/specs/37 §5). */
+  docs_project_id?: number | null;
   repos: number;
   /** People granted the dự án. */
   grants: number;

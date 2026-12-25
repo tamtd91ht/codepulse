@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.admin_settings import monthly_budget_usd, with_overrides
@@ -24,7 +24,14 @@ from app.collector.sync import ClientFactory, client_factory
 from app.config import Settings, get_settings
 from app.crypto import secret_box
 from app.db import get_sessionmaker
-from app.models import Connection, FindingDispute, Review, ReviewFinding
+from app.models import (
+    Commit,
+    Connection,
+    FindingDispute,
+    MergeRequest,
+    Review,
+    ReviewFinding,
+)
 from app.review.dispute_check import (
     MAX_CITED,
     MAX_DIFF_CHARS,
@@ -44,6 +51,7 @@ from app.review.providers import LLMProvider, build_provider
 from app.review.references import missing_reference
 from app.review.resolve import repo_path
 from app.workers.closure_jobs import TREE_LIMIT, _closeness, _committed, _matches, _named
+from app.workers.finding_rescan import still_there
 
 log = logging.getLogger(__name__)
 
@@ -389,6 +397,128 @@ def other_files(
     return shown
 
 
+MAX_RELATED = 3
+LINES_NOW = {
+    "unchanged": "còn nguyên",
+    "changed": "đã thay đổi hoặc bị xoá",
+    "file_gone": "không còn (file đã bị xoá hoặc đổi tên)",
+}
+
+
+def current_state(
+    client: Any, project_id: int, branch: str, path: str | None, excerpt: str | None, ref: str
+) -> dict[str, Any]:
+    """Where the default branch stands now against the reviewed commit (docs/specs/37 §6): its
+    head, and whether the lines the review flagged are still in the finding's file there (the
+    free comparison of the nightly re-scan). Anything GitLab does not answer stays None."""
+    out: dict[str, Any] = {"reviewed_sha": ref, "head_sha": None, "lines": None}
+    try:
+        info = client.commit(project_id, branch)
+        if isinstance(info, dict) and info.get("id"):
+            out["head_sha"] = str(info["id"])
+    except (GitLabError, ValueError):
+        return out
+    if out["head_sha"] == ref:
+        out["lines"] = "unchanged"
+        return out
+    if not path:
+        return out
+    try:
+        text = client.file_raw(project_id, path, branch)
+    except GitLabError as exc:
+        if exc.status_code == 404:
+            out["lines"] = "file_gone"
+        return out
+    if len(text) > MAX_FILE_BYTES or "\x00" in text:
+        return out
+    there = still_there(excerpt, text)
+    if there is not None:
+        out["lines"] = "unchanged" if there else "changed"
+    return out
+
+
+def state_fact(state: dict[str, Any]) -> str | None:
+    """One sentence of the server's own about `current_state` (shas and its own words only)."""
+    head, lines = state.get("head_sha"), state.get("lines")
+    if not head or lines not in LINES_NOW:
+        return None
+    if head == state.get("reviewed_sha"):
+        return "Đầu nhánh mặc định hiện tại chính là commit được review: code chưa đổi từ đó."
+    return (
+        f"Trên nhánh mặc định hiện tại (đầu nhánh {head[:12]}), các dòng review gắn cờ trong "
+        f"file của finding: {LINES_NOW[lines]}."
+    )
+
+
+def related_analyses(
+    session: Session, project_id: int, finding: ReviewFinding, dispute_id: int
+) -> list[dict[str, Any]]:
+    """Finished analyses of other disputes about the same problem (docs/specs/37 §6): same
+    repo and file, and the same fingerprint, the same title or overlapping lines. Newest
+    first, at most MAX_RELATED: the new analysis is shown them, so two disputes of one problem
+    do not end at two severities for no reason."""
+    if not finding.file_path:
+        return []
+    same = [func.lower(ReviewFinding.title) == (finding.title or "").strip().lower()]
+    if finding.fingerprint:
+        same.append(ReviewFinding.fingerprint == finding.fingerprint)
+    if finding.line_start is not None:
+        same.append(
+            (ReviewFinding.line_start <= (finding.line_end or finding.line_start))
+            & (
+                func.coalesce(ReviewFinding.line_end, ReviewFinding.line_start)
+                >= finding.line_start
+            )
+        )
+    rows = session.execute(
+        select(FindingDispute, ReviewFinding)
+        .join(ReviewFinding, ReviewFinding.id == FindingDispute.finding_id)
+        .join(Review, Review.id == ReviewFinding.review_id)
+        .outerjoin(MergeRequest, MergeRequest.id == Review.mr_id)
+        .outerjoin(Commit, Commit.sha == Review.commit_sha)
+        .where(
+            func.coalesce(MergeRequest.project_id, Commit.project_id) == project_id,
+            FindingDispute.id != dispute_id,
+            FindingDispute.finding_id != finding.id,
+            FindingDispute.ai_status == "done",
+            FindingDispute.ai_detail.is_not(None),
+            ReviewFinding.file_path == finding.file_path,
+            or_(*same),
+        )
+        .order_by(FindingDispute.ai_finished_at.desc().nulls_last(), FindingDispute.id.desc())
+        .limit(MAX_RELATED)
+    ).all()
+    out: list[dict[str, Any]] = []
+    for other, theirs in rows:
+        detail = other.ai_detail if isinstance(other.ai_detail, dict) else {}
+        out.append(
+            {
+                "id": other.id,
+                "lines": f"{theirs.line_start}-{theirs.line_end or theirs.line_start}",
+                "reported": other.severity_before or theirs.severity,
+                "suggested_severity": detail.get("suggested_severity"),
+                "action": detail.get("action"),
+                "mechanism": detail.get("mechanism"),
+                "severity_reason": str(detail.get("severity_reason") or "")[:400],
+                "decision": other.decision,
+            }
+        )
+    return out
+
+
+def render_related(related: list[dict[str, Any]]) -> str | None:
+    if not related:
+        return None
+    return "\n".join(
+        f"- Khiếu nại #{r['id']} (cùng file, dòng {r['lines']}, mức review báo {r['reported']}): "
+        f"cơ chế {r['mechanism'] or '?'}, mức AI đề xuất {r['suggested_severity'] or 'không nêu'}, "
+        f"hướng xử lý {r['action'] or '?'}"
+        + (f", lead đã quyết: {r['decision']}" if r["decision"] else "")
+        + (f". Lý do về mức: {r['severity_reason']}" if r["severity_reason"] else ".")
+        for r in related
+    )
+
+
 def _finish(session: Session, dispute_id: int, token: datetime, status: str, **values: Any) -> str:
     """Write this run's result only while the run is still the dispute's current one (a lead
     may have asked again after it was given up as stale)."""
@@ -510,6 +640,9 @@ def run_dispute_check(
     others_named = siblings(session, project, reason)
     # What the dự án's leads declared (docs/specs/37 §4, §6): accepted risks, system facts.
     declared = for_analysis(session, project, clock().date())
+    # Earlier analyses of the same problem, and what to compare the default branch with.
+    related = related_analyses(session, project.id, finding, dispute_id)
+    branch, excerpt = project.default_branch, finding.code_excerpt
     # A sensitive file (SENSITIVE_PATHS) is never read for this: the model sees the finding only.
     sensitive = path is not None and (
         is_ignored(path, sensitive_paths) or is_ignored(path.rsplit("/", 1)[-1], sensitive_paths)
@@ -517,6 +650,7 @@ def run_dispute_check(
     session.commit()  # nothing open while GitLab and the model work
 
     source: str | None = None
+    state: dict[str, Any] = {"reviewed_sha": ref, "head_sha": None, "lines": None}
     cited: list[Cited] = []
     unread = 0
     others: dict[str, str] = {}
@@ -540,6 +674,10 @@ def run_dispute_check(
                         "dispute check: file not read",
                         extra={"dispute_id": dispute_id, "status": exc.status_code},
                     )
+            if branch:
+                state = current_state(
+                    client, external_id, branch, None if sensitive else path, excerpt, ref
+                )
             cited, unread = read_cited(client, external_id, shas, ref, sure)
             others = other_files(
                 client,
@@ -579,11 +717,13 @@ def run_dispute_check(
             f"Review chấm {'head của MR' if target_type == 'mr' else 'commit'} {ref[:12]} "
             f"(review tạo {_stamp(review_created)}).",
             *said,
+            *([now] if (now := state_fact(state)) else []),
             *about,
         ],
         commits=render_cited(cited, path, settings),
         others=others,
         context=declared,
+        earlier=render_related(related),
     )
     # The repository open at the reviewed commit (docs/specs/36 §3): what the dispute cites
     # elsewhere is opened and checked, not answered with "not in the data I was given".
@@ -645,6 +785,11 @@ def run_dispute_check(
     if detail is not None:
         # Whether the model read the code itself: the lead weighs "verified" by it.
         detail["opened_source"] = opened_source
+        # docs/specs/37 §6: the two anchors, and the analyses of the same problem it was shown.
+        detail["anchors"] = state
+        detail["related"] = [
+            {k: r[k] for k in ("id", "suggested_severity", "action", "decision")} for r in related
+        ]
         if a.suggested_severity == facts["severity"] and a.action == "lower":
             detail["action"] = "keep"  # "lower" to the level it already has is no lowering
     return _finish(

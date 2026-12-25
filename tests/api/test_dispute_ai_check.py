@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.collector.gitlab.client import GitLabError
 from app.config import Settings
-from app.models import AuditLog, FindingDispute
+from app.models import AuditLog, FindingDispute, ReviewFinding
 from app.review.providers import FakeLLMProvider
 from app.workers.dispute_jobs import run_dispute_check
 from app.workers.knowledge_jobs import month_spend_breakdown
@@ -394,3 +394,70 @@ def test_several_analyses_are_asked_for_at_once_and_each_refusal_is_told(
         "/api/v1/disputes/ai-check", headers=as_user(world.an), json={"ids": [dispute_id]}
     )
     assert own.status_code == 403 or own.json()["started"] == []
+
+
+class Moved(FakeClient):
+    """GitLab whose default branch has moved on and no longer holds the flagged line."""
+
+    def commit(self, project_id: int, sha: str) -> Any:
+        return {"id": "f" * 40}
+
+    def file_raw(self, project_id: int, path: str, ref: str) -> str:
+        text = super().file_raw(project_id, path, ref)
+        return text.replace("' + v", "' + quote(v)") if ref == "main" else text
+
+
+def test_the_analysis_says_where_the_code_stands_now_and_reads_the_same_problems_analysis(
+    client: TestClient, world: World, as_user: Any, db_session: Session, settings: Settings
+) -> None:
+    """docs/specs/37 §6: the reviewed commit and the default branch now are two anchors the
+    lead sees; an earlier analysis of the same problem is shown to the new one."""
+    world.project.default_branch = "main"
+    world.an_finding.code_excerpt = "+    q = 'select * from t where a = ' + v"
+    world.an_finding.line_end = 3
+    twin = ReviewFinding(
+        review_id=world.binh_review.id,
+        severity="critical",
+        category="security",
+        file_path="app/a.py",
+        line_start=3,
+        line_end=3,
+        title="SQL injection",
+        status="disputed",
+    )
+    db_session.add(twin)
+    db_session.flush()
+    earlier = FindingDispute(
+        finding_id=twin.id,
+        raised_by=world.binh.id,
+        reason="Chỉ chạy ở dev.",
+        ai_status="done",
+        ai_detail={
+            "mechanism": "correct",
+            "suggested_severity": "medium",
+            "action": "lower",
+            "severity_reason": "Chỉ ảnh hưởng môi trường dev.",
+            "claims": [],
+        },
+    )
+    db_session.add(earlier)
+    db_session.commit()
+    dispute_id = raise_dispute(client, world, as_user)
+    assert ask(client, as_user, world.lead, dispute_id).status_code == 202
+    answer = {**HOLDS, "verdict": "finding_holds", "mechanism": "correct", "action": "close_fixed"}
+    status, provider = work(db_session, settings, dispute_id, {**answer, "claims": []}, Moved())
+    assert status == "done"
+    user = provider.prompts[0].user
+    assert "đầu nhánh ffffffffffff" in user and "đã thay đổi hoặc bị xoá" in user
+    assert f"Khiếu nại #{earlier.id}" in user and "mức AI đề xuất medium" in user
+    db_session.expire_all()
+    row = db_session.get(FindingDispute, dispute_id)
+    assert row is not None and isinstance(row.ai_detail, dict)
+    detail: dict[str, Any] = row.ai_detail
+    assert detail["anchors"] == {
+        "reviewed_sha": world.an_review.reviewed_sha,
+        "head_sha": "f" * 40,
+        "lines": "changed",
+    }
+    assert [r["id"] for r in detail["related"]] == [earlier.id]
+    assert detail["related"][0]["suggested_severity"] == "medium"

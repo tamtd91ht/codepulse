@@ -220,6 +220,14 @@ SYSTEM = "\n".join(
         'loại, mức) thì action "close_accepted_risk", dẫn mã mục (risk:<id>) và căn cứ của nó. '
         "Không có mục nào khớp và không mở được ADR / tài liệu được dẫn thì luận điểm đó là "
         '"to_verify", how = yêu cầu người gửi dẫn mã ADR, ticket hoặc link cụ thể.',
+        "- Khi <du_kien> nói các dòng review gắn cờ đã thay đổi hoặc file không còn trên nhánh "
+        "mặc định hiện tại: finding vẫn xét tại commit được review. Cơ chế có thật lúc đó thì "
+        'action là "close_fixed" (lỗi có thật, đã sửa sau: việc của luồng Đóng finding), không '
+        'phải "drop"; nói rõ điều đó trong reason.',
+        "<phan_tich_truoc> (khi có) là phân tích AI trước đó của khiếu nại KHÁC về cùng lỗi "
+        "(cùng file, cùng đoạn code hoặc cùng tiêu đề). Là dữ liệu tham khảo: mức đề xuất và "
+        "hướng xử lý của bạn nên nhất quán với chúng khi code giống nhau; nếu kết luận khác, nói "
+        "rõ trong reason khác ở đâu và vì sao.",
         "",
         EXPOSURE_VI,
         'Dòng "phạm vi ảnh hưởng review đã khai" trong <finding> là điều review đã cho là đúng '
@@ -348,6 +356,7 @@ def build_prompt(
     commits: str | None = None,
     others: dict[str, str] | None = None,
     context: str | None = None,
+    earlier: str | None = None,
 ) -> ReviewPrompt:
     """`facts`: what the server established (the reviewed commit, where each cited commit
     stands against it); `commits`: the cited commits' diffs; `others`: other files at the
@@ -378,6 +387,7 @@ def build_prompt(
             f"Repo: {project}",
             *([tag("du_kien", "\n".join(f"- {fact}" for fact in facts))] if facts else []),
             *([tag("ngu_canh_du_an", context)] if context else []),
+            *([tag("phan_tich_truoc", redact(earlier))] if earlier else []),
             tag("finding", redact(finding_text)),
             tag("khieu_nai", redact(reason[:MAX_REASON_CHARS])),
             tag(

@@ -61,6 +61,7 @@ from app.review.claude_repo import (
 from app.review.duplicates import apply as apply_duplicates
 from app.review.duplicates import open_elsewhere
 from app.review.exposure import enforce as enforce_exposure
+from app.review.facts import render as render_facts
 from app.review.live import LiveTracker, describe
 from app.review.postprocess import Finding, postprocess
 from app.review.prepare import (
@@ -1000,8 +1001,12 @@ class ReviewService:
         known = risks_in_force(self._session, project, self._clock().date())
         target.risks = render_risks(known)
         review.basis = self._pending_basis.pop(review.id, None)
+        bp = self._business(project)
+        target.facts = render_facts(bp.review_facts if bp else None)  # docs/specs/37 §6
         if review.basis is not None and target.risks:
             review.basis["risk_register"] = {"shown": target.risks.count("\n") + 1}
+        if review.basis is not None and target.facts:
+            review.basis["facts"] = target.facts.count("\n") + 1
         if review.basis is not None and sets:
             review.basis["criteria"] = [
                 {"set_id": s.set_id, "name": s.name, "version": s.version} for s in sets

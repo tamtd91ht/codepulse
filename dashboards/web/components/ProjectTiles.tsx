@@ -7,6 +7,7 @@ import { AddRepoFields } from "@/components/AddRepoFields";
 import { type SubTab, SubPanel, SubTabs } from "@/components/AdminTabs";
 import { ClaudeRepoEditor } from "@/components/ClaudeRepoEditor";
 import { FindingPolicy } from "@/components/FindingPolicy";
+import { ReviewContext } from "@/components/ReviewContext";
 import { Icon, IconButton } from "@/components/icons";
 import { ProjectCriteria } from "@/components/ProjectCriteria";
 import { ProjectGrants } from "@/components/ProjectGrants";
@@ -579,6 +580,8 @@ function RulesEditor({
       <RuleFilesPanel project={project} typedChars={rules.trim().length} />
 
       <FindingPolicy key={`policy-${project.id}`} project={project} />
+
+      <ReviewContext key={`context-${project.id}`} project={project} repos={repos} />
 
       {repos.length > 0 && (
         <>
