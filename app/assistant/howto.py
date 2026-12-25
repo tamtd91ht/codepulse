@@ -198,6 +198,30 @@ sau 12 giờ không chọn lại. Màn chỉ có tuần/tháng (Dự án, Team) 
 khoảng ngày, có dòng ghi chú. Critical Board và Đóng finding không theo (là hàng đợi việc).
 """
 
+FINDING_CHANNELS = """Chọn đúng kênh cho một finding (docs/specs/37):
+- Finding SAI (cơ chế không xảy ra) hoặc chấm QUÁ NẶNG: Khiếu nại (finding > Khiếu nại; "sai mức
+  độ" thì nêu mức đề xuất). Lead duyệt: Chấp nhận, Hạ mức hoặc Từ chối.
+- Lỗi có thật và ĐÃ SỬA sau review: không khiếu nại. Dùng Yêu cầu đóng trên finding, dẫn commit
+  sửa; finding được ghi "Đã sửa", giữ mức và điểm.
+- Lỗi có thật nhưng team ĐÃ CHẤP NHẬN rủi ro (có ADR / quyết định): không khiếu nại. Dùng Yêu cầu
+  đóng kèm phản biện dẫn mã ADR, ticket hoặc link. Lead xác nhận thì có thể ghi luôn vào Sổ rủi
+  ro của dự án để các review sau không tính lại.
+- Khiếu nại nói "đã có ADR" / "rủi ro đã chấp nhận" phải dẫn căn cứ cụ thể (ADR-0049, SEC-123,
+  link, đường dẫn file tài liệu); thiếu thì hệ thống không nhận.
+Chỉnh chuẩn chấm của dự án (admin, Lead / Manager dự án). Sổ rủi ro nằm ở cuối màn Đóng finding;
+ba mục còn lại ở Admin > Dự án & Repo > dự án > Quy tắc review:
+- Sổ rủi ro đã chấp nhận: mỗi mục có phạm vi (đường dẫn, hoặc toàn dự án với loại + từ khoá + căn
+  cứ), lý do, hạn xem lại. AI review được xem sổ: finding khớp thành ghi chú không tính điểm,
+  nhiều chỗ cùng một mục chỉ một ghi chú.
+- Repo tài liệu / ADR: AI mở repo này khi phân tích khiếu nại và kiểm yêu cầu đóng.
+- Tham số hệ thống (vd. thời hạn access token): mọi review và phân tích dùng chung con số này.
+- Quy tắc mức độ theo đường dẫn, hạn xử lý critical / high.
+Mức độ từ rubric v5: AI khai môi trường bị ảnh hưởng, thời gian khai thác, phạm vi, điều kiện
+tiên quyết; critical chỉ khi ở production, không giới hạn thời gian, phạm vi rộng. Chỉ ảnh hưởng
+dev: tối đa medium. Lỗi có từ trước trên dòng vừa sửa, và finding trùng một finding đang mở ở thay
+đổi khác: ghi chú, không tính điểm cho thay đổi hiện tại. Review cũ (rubric v4) muốn chấm lại theo
+chuẩn mới: Yêu cầu review cho MR / commit đó."""
+
 QUEUE = """
 **Thứ tự chạy review**: yêu cầu của member chạy trước review tự động: /review qua Telegram, "Chạy lại"
 một review, kiểm AI của yêu cầu đóng finding (web/MCP) và của khiếu nại. Không ưu tiên: lô commit
@@ -256,6 +280,27 @@ TOPICS: tuple[Topic, ...] = (
         ("thoi gian", "khoang ngay", "bo loc", "dong bo", "tuan", "thang"),
         ("/overview", "/insights", "/members", "/teams", "/projects", "/mcp-report", "/dpi"),
         TIME_SCOPE,
+    ),
+    Topic(
+        "finding-channels",
+        "Finding: khiếu nại, Yêu cầu đóng, sổ rủi ro; chuẩn chấm mức độ chỉnh ở đâu",
+        (
+            "khieu nai",
+            "dong finding",
+            "yeu cau dong",
+            "rui ro",
+            "accepted risk",
+            "adr",
+            "muc do",
+            "qua nang",
+            "ha muc",
+            "trung",
+            "co tu truoc",
+            "chuan cham",
+            "tham so",
+        ),
+        ("/disputes", "/reviews", "/critical", "/admin", "/projects"),
+        FINDING_CHANNELS,
     ),
     Topic(
         "queue",

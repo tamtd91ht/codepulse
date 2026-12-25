@@ -63,6 +63,15 @@ tính vào điểm và mọi chỉ số liên quan được tính lại ngay.
   - **Đã duyệt hoặc đã rút thì không sửa được nữa**. Bị từ chối mà bạn có thêm bằng chứng thì gửi **khiếu nại mới** cho finding đó; khiếu nại mới hiện kèm kết quả và lý do của các lần trước để người duyệt có ngữ cảnh.
   - **Lịch sử**: mỗi khiếu nại có mục *Lịch sử* (bấm để mở): gửi, sửa (kèm bản cũ), thêm, duyệt hoặc rút; ai làm và khi nào.
   - **Thông báo**: có kết quả là bạn nhận thông báo kèm phản hồi. Trang thành viên (thẻ *Khiếu nại*) lưu lại mọi khiếu nại bạn đã gửi.
+  - **Chọn đúng kênh** (khiếu nại không phải kênh cho mọi trường hợp):
+
+    | Tình huống | Dùng |
+    |---|---|
+    | Finding sai, hoặc chấm quá nặng | **Khiếu nại** (sai mức độ thì nêu mức đề xuất) |
+    | Lỗi có thật, bạn đã sửa sau review | **Yêu cầu đóng** trên finding, dẫn commit sửa |
+    | Lỗi có thật, team đã chấp nhận rủi ro (có ADR / quyết định) | **Yêu cầu đóng** kèm phản biện dẫn mã ADR, ticket hoặc link |
+
+  - Khiếu nại viết "đã có ADR" hoặc "rủi ro đã được chấp nhận" phải **dẫn căn cứ cụ thể** (vd. `ADR-0049`, `SEC-123`, link, đường dẫn file tài liệu); thiếu thì hệ thống không nhận và nhắc bạn bổ sung.
 - Mỗi thứ Hai bạn nhận email báo cáo cá nhân (chỉ dữ liệu của bạn).
 
 ## 3. Lead
@@ -83,6 +92,13 @@ tính vào điểm và mọi chỉ số liên quan được tính lại ngay.
   - **Đóng nhờ phản biện / ghi chú, không có commit** (chấp nhận rủi ro): người xác nhận chọn **Hạ xuống medium**, **Hạ xuống low** (AI có đề xuất sẵn) hoặc **Finding sai** (loại khỏi điểm); điểm review, kết luận merge và chỉ số tuần/tháng được **tính lại**. Hạ critical thẳng xuống low chỉ manager hoặc admin làm được, kèm lý do. Admin đóng thủ công cũng phải chọn: *Đã sửa* (dán commit) hoặc *Chấp nhận rủi ro* (chọn mức).
   - Admin **mở lại** finding thì mức gốc được khôi phục và điểm tính lại.
 - **Nhờ AI phân tích (lại)**: trước khi quyết định, bấm nút này để AI đọc lại finding, lý do khiếu nại và đoạn mã (±40 dòng, đã che secret) ở commit đã review, rồi nêu *finding đúng* / *khiếu nại có lý* / *chưa đủ để kết luận*, kèm độ tin cậy, lý do và dòng làm bằng chứng. Khiếu nại có dẫn commit của cùng repo (link hoặc mã commit, tối đa 3) thì AI đọc cả diff của commit đó, và hệ thống tự kiểm rồi ghi kèm: commit đó đã nằm trong code được review hay đến sau, có sửa file của finding không, CodePulse có review riêng cho nó không. File khác mà finding hoặc khiếu nại nêu tên (đường dẫn, tên file, tên class) cũng được đọc ở commit đã review. Lỗi có thật lúc review nhưng đã sửa ở commit sau thì AI vẫn báo *finding đúng* và nói rõ commit nào sửa: trường hợp đó thuộc luồng Đóng finding (đã sửa), còn chấp nhận khiếu nại nghĩa là finding sai. Chỉ để tham khảo: AI không tự duyệt. Tốn ngân sách LLM tháng; repo không cho gửi mã ra LLM ngoài thì không dùng được. Người khiếu nại không thấy phân tích này.
+- **Chuẩn chấm mức độ và ngữ cảnh của dự án** (rubric v5; sổ rủi ro ở cuối màn *Đóng finding*, các mục còn lại ở *Admin › Dự án & Repo › (dự án) › Quy tắc review*):
+  - AI khai cho mỗi finding: môi trường bị ảnh hưởng, thời gian khai thác được, phạm vi, điều kiện tiên quyết. Hệ thống áp bậc thang: **critical chỉ khi ở production, không giới hạn thời gian, phạm vi rộng**; chỉ ảnh hưởng dev → tối đa medium; cửa sổ ngắn (theo TTL) hoặc phạm vi một tenant → tối đa high. Secret nằm trong code không bị hạ. Mức bị hạ ghi rõ trong finding và ở *Căn cứ review*.
+  - **Lỗi có từ trước** trên dòng thay đổi vừa sửa và **finding trùng** một finding đang mở ở thay đổi khác: ghi chú, không tính điểm cho thay đổi hiện tại; finding gốc vẫn mở với người phụ trách của nó.
+  - **Sổ rủi ro đã chấp nhận**: mỗi mục có căn cứ (ADR / ticket / link); mục *toàn dự án* (không đường dẫn) cần đủ loại finding, từ khoá và căn cứ. AI review được xem sổ; nhiều chỗ khớp một mục chỉ thành một ghi chú.
+  - **Repo tài liệu / ADR**: AI mở repo này khi phân tích khiếu nại và kiểm yêu cầu đóng. **Tham số hệ thống** (vd. thời hạn access token): mọi review và phân tích dùng chung.
+  - Màn Duyệt khiếu nại: nhãn *Chưa dẫn ADR / ticket* cho khiếu nại cũ thiếu căn cứ; phân tích AI hiện **hai mốc** (commit được review và nhánh mặc định hiện tại) và các khiếu nại **cùng gốc**. Lỗi đã sửa sau review: từ chối khiếu nại, hướng tác giả dùng Yêu cầu đóng.
+  - Review chấm theo rubric cũ không tự đổi; muốn chấm lại theo chuẩn mới thì **Yêu cầu review** cho MR / commit đó (review cũ được đánh dấu thay thế, không xoá).
 - Trang một thành viên có thẻ **Khiếu nại**: mọi khiếu nại họ đã gửi (finding nào, lý do, chấp nhận / từ chối / đã rút, ai duyệt, khi nào), kèm số đếm từng trạng thái. Khiếu nại đã rút không tính vào tỷ lệ được chấp nhận trong báo cáo và hồ sơ bằng chứng.
 - Admin: **Admin › Người & Team** → bút ở dòng một người để xem, sửa hồ sơ: tên, email (email dùng để đăng nhập khi chưa gắn GitLab và để gắn commit), ảnh đại diện (PNG/JPEG/WebP ≤ 1 MB, mỗi người một ảnh).
 - Chạy lại review bị lỗi/bị bỏ qua từ trang review.
