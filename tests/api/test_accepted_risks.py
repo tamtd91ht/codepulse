@@ -78,3 +78,56 @@ def test_an_entry_for_the_whole_du_an_needs_its_category_keyword_and_reference(
     # An entry with a place may name its decision too, and need not.
     placed = client.post(url, json={**ENTRY, "reference": "OPS-12"}, headers=as_user(world.admin))
     assert placed.status_code == 201 and placed.json()["reference"] == "OPS-12"
+
+
+def test_a_du_an_names_its_documents_repo_and_declares_its_facts(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/37 §5, §6: the ADR repo is one of the dự án's own repos and is then opened
+    beside any finding's repo; the facts are what its analyses are told."""
+    from app.models import BusinessProject, Project
+    from app.review.open_source import siblings
+    from app.review.project_context import for_analysis
+
+    bp_id = world.project.business_project_id
+    docs = Project(
+        connection_id=world.project.connection_id,
+        external_id=2002,
+        path_with_namespace="demo/platform-docs",
+        business_project_id=bp_id,
+        tracked=True,
+        deep_review=False,
+    )
+    stranger = Project(
+        connection_id=world.project.connection_id,
+        external_id=2003,
+        path_with_namespace="other/docs",
+        tracked=True,
+    )
+    db_session.add_all([docs, stranger])
+    db_session.commit()
+    admin = as_user(world.admin)
+    url = f"/api/v1/business-projects/{bp_id}"
+    name = db_session.get(BusinessProject, bp_id).name  # type: ignore[union-attr]
+    outside = client.patch(url, headers=admin, json={"name": name, "docs_project_id": stranger.id})
+    assert outside.status_code == 422
+    facts = [{"key": "Access token TTL (tenant)", "value": "3600 giây", "source": "ADR-0012"}]
+    set_ = client.patch(
+        url, headers=admin, json={"name": name, "docs_project_id": docs.id, "review_facts": facts}
+    )
+    assert set_.status_code == 200, set_.text
+    assert set_.json()["docs_project_id"] == docs.id and set_.json()["review_facts"] == facts
+    db_session.expire_all()
+    # Opened whatever the argument names, and though its own deep review is off.
+    found = siblings(db_session, world.project, "không nhắc repo nào")
+    assert [(s.path, s.docs) for s in found] == [("demo/platform-docs", True)]
+    assert siblings(db_session, docs, "") == []  # the finding's own repo is not beside itself
+    told = for_analysis(db_session, world.project, datetime.now(UTC).date())
+    assert told is not None and "Access token TTL (tenant) = 3600 giây (nguồn: ADR-0012)" in told
+    # Omitted keeps both; null clears.
+    kept = client.patch(url, headers=admin, json={"name": name})
+    assert kept.json()["docs_project_id"] == docs.id and kept.json()["review_facts"] == facts
+    cleared = client.patch(
+        url, headers=admin, json={"name": name, "docs_project_id": None, "review_facts": []}
+    )
+    assert cleared.json()["docs_project_id"] is None and cleared.json()["review_facts"] is None

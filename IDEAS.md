@@ -44,3 +44,5 @@
 - Phân quyền bậc `own` cho sửa / xoá testcase, tài liệu, bản nháp DocStudio (spec 21 §18.3): cần chốt "của mình" là người tạo hay người sửa cuối.
 - Rà soát phân quyền (21 §19): cho admin đánh dấu "cố ý để vậy" một dòng (lead không nhận bộ Lead, người dùng bản sao của bộ có sẵn) để dòng đó thôi hiện; tải gộp membership / grant khi số người lớn (hiện mỗi người một lượt `load_principal`).
 - (2026-12-22, phản ánh #7) *Trang UI* đọc bằng trình duyệt chạy ngầm: chỉ làm khi QA xác nhận ảnh chụp không đủ; cần tài khoản test, mạng nội bộ và chặn mọi request ghi trên Production.
+- (2026-12-25, spec 37 §5) Lượt review chính mở repo tài liệu / ADR của dự án (hiện chỉ bước phân tích khiếu nại và kiểm đóng mở): thêm một lượt tải archive cho mỗi review; hoặc dựng mục lục ADR (mã, tiêu đề, trạng thái) có cache để đưa vào prompt review.
+- (2026-12-25, spec 37 §3) Finding "có từ trước" và finding trùng hiện là ghi chú trong review: một bảng "nợ kỹ thuật của repo" gom các ghi chú đó theo file để có người nhận xử lý.

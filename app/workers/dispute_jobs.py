@@ -41,6 +41,7 @@ from app.review.open_source import InRepo, opened, siblings
 from app.review.prepare import HUNK_HEADER, prepare, redact
 from app.review.project_context import for_analysis
 from app.review.providers import LLMProvider, build_provider
+from app.review.references import missing_reference
 from app.review.resolve import repo_path
 from app.workers.closure_jobs import TREE_LIMIT, _closeness, _committed, _matches, _named
 
@@ -500,6 +501,11 @@ def run_dispute_check(
         if dispute.kind == "not_a_bug"
         else []
     )
+    if missing_reference(reason):
+        said.append(
+            "Lý do khiếu nại nói đã có ADR / quyết định chấp nhận rủi ro nhưng KHÔNG dẫn mã "
+            "ADR, ticket, link hay file tài liệu nào."
+        )
     # Other repositories of the dự án that the dispute names: opened next to this one.
     others_named = siblings(session, project, reason)
     # What the dự án's leads declared (docs/specs/37 §4, §6): accepted risks, system facts.

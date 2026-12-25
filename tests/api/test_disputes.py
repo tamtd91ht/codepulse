@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AuditLog,
+    FindingDispute,
     FindingDisputeEvent,
     MetricsUserPeriod,
     ReviewFinding,
@@ -363,3 +364,27 @@ def test_the_request_form_is_told_what_a_review_cost_lately(
     db_session.commit()
     after = client.get(url, headers=an).json()
     assert after["sample"] == before.json()["sample"] + 1 and after["per_review_usd"] > 0
+
+
+def test_a_dispute_that_claims_an_adr_names_it(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """docs/specs/37 §5: "there is an ADR" can only be checked when it says which one."""
+    an, lead = as_user(world.an), as_user(world.lead)
+    url = f"/api/v1/findings/{world.an_finding.id}/dispute"
+    vague = client.post(url, headers=an, json={"reason": "Đã có ADR cho việc này rồi."})
+    assert vague.status_code == 422 and "ADR-0049" in vague.json()["detail"]
+    named = client.post(url, headers=an, json={"reason": "Đã có ADR-0049 cho việc này."})
+    assert named.status_code == 201, named.text
+    listed = client.get("/api/v1/disputes", headers=lead).json()
+    assert listed[0]["missing_reference"] is False
+    # An edit may not start making the claim without naming the decision either.
+    edit = f"/api/v1/disputes/{named.json()['id']}"
+    assert client.patch(edit, headers=an, json={"reason": "Đã có ADR, xem lại."}).status_code == 422
+    assert client.patch(edit, headers=an, json={"add": "Xem thêm SEC-12."}).status_code == 200
+    # One raised before the rule is only labelled, for the lead to ask.
+    row = db_session.get(FindingDispute, named.json()["id"])
+    assert row is not None
+    row.reason = "Rủi ro đã được chấp nhận."
+    db_session.commit()
+    assert client.get("/api/v1/disputes", headers=lead).json()[0]["missing_reference"] is True

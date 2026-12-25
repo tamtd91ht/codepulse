@@ -36,6 +36,8 @@ from app.models import (
 )
 from app.models.review import CLOSURE_OPEN
 from app.notifications import inbox
+from app.review.references import ASK as ASK_REFERENCE
+from app.review.references import missing_reference
 from app.review.status import (
     carry_decision,
     carry_severity,
@@ -157,6 +159,8 @@ class DisputeListItem(DisputeOut):
     ai_finished_at: datetime | None = None
     # The argument changed after the analysis: it looked at the earlier text.
     ai_stale: bool = False
+    # The argument says an ADR / accepted risk exists and names none (docs/specs/37 §5).
+    missing_reference: bool = False
     can_ai_check: bool = False
     # The raiser's own actions while it is pending (feedback #5).
     can_edit: bool = False
@@ -231,6 +235,8 @@ def raise_dispute(
     reason = body.reason.strip()
     if len(reason) < 5:
         raise HTTPException(422, "lý do khiếu nại cần ít nhất 5 ký tự (không tính khoảng trắng)")
+    if missing_reference(reason):
+        raise HTTPException(422, ASK_REFERENCE)  # docs/specs/37 §5
     proposed = body.proposed_severity if body.kind == "severity" else None
     if body.proposed_severity is not None and body.kind != "severity":
         raise HTTPException(422, "mức đề xuất chỉ dùng với khiếu nại sai mức độ")
@@ -503,6 +509,7 @@ def _ai_view(session: Session, principal: Principal, dispute: FindingDispute) ->
         "ai_evidence": dispute.ai_evidence,
         "ai_detail": None if stuck else dispute.ai_detail,
         "ai_finished_at": dispute.ai_finished_at,
+        "missing_reference": dispute.decision is None and missing_reference(dispute.reason),
         # Edited after the analysis was asked for: the job may have read the earlier text.
         "ai_stale": bool(
             dispute.ai_requested_at
@@ -910,6 +917,10 @@ def edit_dispute(
         kind, kept = "added", added
     if len(new) > REASON_TOTAL:
         raise HTTPException(422, f"phản biện dài quá {REASON_TOTAL} ký tự (kể cả phần bổ sung)")
+    if missing_reference(new) and not missing_reference(old):
+        # Only a text that newly makes the claim: one raised before this rule can still be
+        # edited, and adding the reference is exactly what the edit is for.
+        raise HTTPException(422, ASK_REFERENCE)
     dispute.reason = new
     dispute.reason_edited_at = now
     session.add(

@@ -209,3 +209,14 @@ def test_a_configuration_too_large_or_not_text_is_removed(tmp_path: Path) -> Non
     assert not (tmp_path / "big.yml").exists() and not (tmp_path / "bin.json").exists()
     assert "sk-live" not in (tmp_path / "ok.json").read_text(encoding="utf-8")
     assert (tmp_path / "code.py").read_text(encoding="utf-8") == "KEY = 1\n"
+
+
+def test_the_du_ans_documents_repo_is_pointed_out_in_the_guide() -> None:
+    """docs/specs/37 §5: the ADR repo is opened whoever names it, and the model is told where."""
+    client = Archives({1: {"a.py": b"x = 1\n"}, 2: {"adr/0049.md": b"# ADR 49\n"}})
+    docs = Sibling("platform-docs", "grp/platform-docs", 2, "main", docs=True)
+    with open_copy(FakeLLMProvider(), client, [docs]) as asker:
+        space = asker.space
+        assert space.docs == "platform-docs"
+        assert (space.root / OTHER_REPOS / "platform-docs/adr/0049.md").is_file()
+        assert f"Tài liệu và ADR của dự án nằm ở {OTHER_REPOS}/platform-docs/" in space.guide()

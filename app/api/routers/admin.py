@@ -431,6 +431,8 @@ def list_business_projects(
             claude_repo_include=bp.claude_repo_include,
             review_rules=bp.review_rules,
             severity_rules=bp.severity_rules,
+            review_facts=bp.review_facts,
+            docs_project_id=bp.docs_project_id,
             due_days_critical=bp.due_days_critical,
             due_days_high=bp.due_days_high,
         )
@@ -483,6 +485,22 @@ def update_business_project(
                 "severity_rules": new_rules,
             }
         bp.severity_rules = new_rules
+    # docs/specs/37 §5, §6: what the analyses of this dự án's findings are told and may open.
+    context_change: dict[str, Any] = {}
+    if "review_facts" in body.model_fields_set:
+        new_facts = [f.model_dump() for f in body.review_facts or []] or None
+        if new_facts != bp.review_facts:
+            context_change["review_facts"] = len(new_facts or [])
+        bp.review_facts = new_facts
+    if "docs_project_id" in body.model_fields_set and body.docs_project_id != bp.docs_project_id:
+        if body.docs_project_id is not None:
+            repo = session.get(Project, body.docs_project_id)
+            if repo is None or repo.business_project_id != bp.id:
+                raise HTTPException(422, "repo tài liệu phải là một repo của chính dự án này")
+            if repo.allow_external_llm is False:
+                raise HTTPException(422, "repo này không cho dùng LLM bên ngoài: AI không mở được")
+        context_change["docs_project_id"] = body.docs_project_id
+        bp.docs_project_id = body.docs_project_id
     if rules_changed:
         bp.review_rules = (body.review_rules or "").strip() or None
     try:
@@ -499,6 +517,7 @@ def update_business_project(
         name=bp.name,
         **({"review_rules": len(bp.review_rules or "")} if rules_changed else {}),
         **severity_change,
+        **context_change,
     )
     session.commit()
     return bp

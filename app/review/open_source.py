@@ -48,7 +48,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.collector.gitlab.client import ArchiveTooLarge, GitLabError
-from app.models import Project
+from app.models import BusinessProject, Project
 from app.review.checkout import CheckoutError, checkout
 from app.review.masking import is_config, mask_config
 from app.review.prepare import redact
@@ -101,6 +101,8 @@ class Sibling:
     path: str  # path_with_namespace
     external_id: int
     ref: str
+    # The dự án's documents / ADR repo (docs/specs/37 §5): opened whoever names it or not.
+    docs: bool = False
 
 
 @dataclass
@@ -111,6 +113,7 @@ class Workspace:
     read: set[str] = field(default_factory=set)  # files the model opened with Read, resolved
     took_s: float = 0.0  # how long the copy took to make
     missing: dict[str, str] = field(default_factory=dict)  # repo path -> why it is not there
+    docs: str | None = None  # the folder of the dự án's documents / ADR repo, when copied
 
     def has_lines(self, path: str | None, lines: str | None, *, own_only: bool = False) -> bool:
         """The evidence is a file of the copy and its lines exist there: what makes a verdict
@@ -171,6 +174,12 @@ class Workspace:
             )
         else:
             others = "Không có repo nào khác trong bản sao."
+        if self.docs:
+            others += (
+                f" Tài liệu và ADR của dự án nằm ở {OTHER_REPOS}/{self.docs}/: khi người viết "
+                "nói đã có ADR, quyết định hay tài liệu, tìm ở đó (Grep theo mã ADR, tên file, "
+                "từ khoá) trước khi kết luận."
+            )
         if self.missing:
             others += " Không lấy được: " + "; ".join(
                 f"{_plain(path)} ({why})" for path, why in self.missing.items()
@@ -194,6 +203,45 @@ def siblings(session: Session, project: Project, text: str) -> list[Sibling]:
     "core") is an ordinary word: such a repo is matched by its full path only."""
     if project.business_project_id is None:
         return []
+    docs = docs_repo(session, project)
+    return ([docs] if docs else []) + _named_siblings(session, project, text, docs)
+
+
+def _folder(row: Project) -> str:
+    last = row.path_with_namespace.lower().rsplit("/", 1)[-1]
+    return re.sub(r"[^a-z0-9._-]", "-", last) or f"repo-{row.id}"
+
+
+def docs_repo(session: Session, project: Project) -> Sibling | None:
+    """The dự án's documents / ADR repo (docs/specs/37 §5), unless it is the finding's own.
+    Chosen by the dự án's lead to be read, so its deep-review switch is not asked for; the
+    same connection (one client reads the copy), tracked, still of this dự án, and never a
+    repo closed to external LLMs."""
+    bp = session.get(BusinessProject, project.business_project_id)
+    if bp is None or bp.docs_project_id is None or bp.docs_project_id == project.id:
+        return None
+    row = session.get(Project, bp.docs_project_id)
+    if (
+        row is None
+        or row.business_project_id != bp.id
+        or row.connection_id != project.connection_id
+        or not row.tracked
+        or row.allow_external_llm is False
+        or not row.path_with_namespace
+    ):
+        return None
+    return Sibling(
+        _folder(row),
+        row.path_with_namespace,
+        row.external_id,
+        row.default_branch or "HEAD",
+        docs=True,
+    )
+
+
+def _named_siblings(
+    session: Session, project: Project, text: str, docs: Sibling | None
+) -> list[Sibling]:
     rows = session.scalars(
         select(Project).where(
             Project.business_project_id == project.business_project_id,
@@ -205,10 +253,12 @@ def siblings(session: Session, project: Project, text: str) -> list[Sibling]:
     ).all()
     low = text.lower()
     found: list[tuple[int, Sibling]] = []
-    used: set[str] = set()
+    used: set[str] = {docs.name} if docs else set()
     for row in rows:
         if row.allow_external_llm is False or not row.path_with_namespace:
             continue
+        if docs is not None and row.external_id == docs.external_id:
+            continue  # there already
         full = row.path_with_namespace.lower()
         last = full.rsplit("/", 1)[-1]
         at = low.find(full)
@@ -316,6 +366,8 @@ def workspace(
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(theirs), str(dest))
                 space.others[other.name] = f"{other.path} @ {other.ref}"
+                if other.docs:
+                    space.docs = other.name
             except (CheckoutError, ArchiveTooLarge, GitLabError, OSError) as exc:
                 log.info(
                     "open source: other repo not copied",
