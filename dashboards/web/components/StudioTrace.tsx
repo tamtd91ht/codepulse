@@ -3,7 +3,7 @@
 /** Which documents, cases, results and bugs stand behind each business item (docs/specs/38 §7). */
 
 import Link from "next/link";
-import { useDeferredValue, useMemo, useState } from "react";
+import { type CSSProperties, useDeferredValue, useMemo, useState } from "react";
 
 import { Icon } from "@/components/icons";
 import { Card, Drawer, EmptyState, Loading, Pill } from "@/components/ui";
@@ -228,8 +228,7 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
                 <thead>
                   <tr>
                     <th>Mục nghiệp vụ</th>
-                    <th>Quy tắc có ca</th>
-                    <th>AC có ca</th>
+                    <th>Quy tắc, AC có ca</th>
                     <th>BRD</th>
                     <th>SRS</th>
                     <th>Test case</th>
@@ -245,11 +244,13 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
                     const up = r.key.includes("/") ? names.get(r.key.slice(0, r.key.lastIndexOf("/"))) : undefined;
                     return (
                       <tr key={r.key}>
-                        <td style={whole ? { paddingLeft: 8 + depth(r.key) * 16 } : undefined}>
+                        <td style={whole ? ({ "--depth": depth(r.key) } as CSSProperties) : undefined}>
                           <span className="small muted">{KIND_LABEL[r.kind]}</span>{" "}
                           <button type="button" className="link-btn" onClick={() => setOpen(r.key)}>
-                            {r.code && <strong>{r.code} · </strong>}
-                            {r.title}
+                            <span>
+                              {r.code && <strong className="nowrap">{r.code} · </strong>}
+                              {r.title}
+                            </span>
                           </button>
                           {!whole && up && <div className="small muted">{up}</div>}
                         </td>
@@ -259,10 +260,16 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
                           ) : r.kind === "rule" ? (
                             <Pill tone={r.covered ? "good" : "warn"}>{r.covered ? "Đã có ca" : "Chưa có ca"}</Pill>
                           ) : (
-                            `${r.covered}/${r.rules}`
+                            <>
+                              {r.covered}/{r.rules}
+                              {r.ac > 0 && (
+                                <div className="small muted">
+                                  AC {r.ac_covered}/{r.ac}
+                                </div>
+                              )}
+                            </>
                           )}
                         </td>
-                        <td>{r.ac === 0 ? <span className="muted">—</span> : `${r.ac_covered}/${r.ac}`}</td>
                         {TRACE_COLUMNS.map((c) => (
                           <td key={c}>
                             <Cells row={r} column={c} project={project} onGo={onGo} onOpen={() => setOpen(r.key)} />

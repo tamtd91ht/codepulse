@@ -99,6 +99,11 @@ def matrix(
             if key in current:
                 for place in ancestors(key):
                     found[place] = found.get(place, False) or current[key]["hash"] != digest
+        # One that is gone is told where it was; with nothing left there, on all the document.
+        lost = [p for k in doc.get("refs") or {} if k not in current for p in ancestors(k)]
+        near = [p for p in lost if p in found] or list(found) or [p for p in lost if p in rows]
+        if lost:
+            found.update(dict.fromkeys(near, True))
         counts: dict[str, int] = {}
         for case in doc.get("cases") or []:
             refs = [r for r in case.get("refs") or [] if r in current]
@@ -137,7 +142,9 @@ def matrix(
             row["covered"] += key in tested
             row["ac"] += is_ac(item)
             row["ac_covered"] += is_ac(item) and key in tested
-    return list(rows.values())
+    return sorted(
+        rows.values(), key=lambda r: str(r["key"]).split("/")
+    )  # each place, then what is in it
 
 
 # What a row is shown for. The screen has the same list (dashboards/web/lib/docstudioTrace.ts).
@@ -145,8 +152,13 @@ def _untested(row: dict[str, Any]) -> bool:
     return row["kind"] == "rule" and not row["covered"]
 
 
+def _function(row: dict[str, Any]) -> bool:
+    """A function of its own: the shared rules of a module or of the dự án are in none."""
+    return row["kind"] == "function" and kb.in_tree(row)
+
+
 def _without(column: str) -> Callable[[dict[str, Any]], bool]:
-    return lambda row: row["kind"] == "function" and not row[column]
+    return lambda row: _function(row) and not row[column]
 
 
 SHOWS: dict[str, Callable[[dict[str, Any]], bool]] = {
@@ -190,5 +202,5 @@ def totals(rows: list[dict[str, Any]], module: str | None = None) -> dict[str, i
         "covered": sum(r["covered"] for r in rules),
         "ac": sum(r["ac"] for r in rules),
         "ac_covered": sum(r["ac_covered"] for r in rules),
-        "functions": len(select(rows, module=module, kind="function")),
+        "functions": sum(map(_function, select(rows, module=module))),
     }

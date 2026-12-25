@@ -58,7 +58,9 @@ export interface TraceFilter {
 export const NO_TRACE_FILTER: TraceFilter = { show: "all", module: "", kind: "", q: "" };
 
 const untested = (r: TraceRow) => r.kind === "rule" && !r.covered;
-const without = (column: TraceColumn) => (r: TraceRow) => r.kind === "function" && r[column].length === 0;
+/** The shared rules of a module or of the dự án are in no function (app/docstudio/kb.py in_tree). */
+const shared = (key: string) => key.split("/")[0] === "chung-toan-du-an" || key.split("/")[1] === "chung";
+const without = (column: TraceColumn) => (r: TraceRow) => r.kind === "function" && !shared(r.key) && r[column].length === 0;
 export const TRACE_SHOWS: Record<TraceShow, { text: string; fits: (r: TraceRow) => boolean }> = {
   all: { text: "Tất cả mục", fits: () => true },
   gaps: { text: "Quy tắc chưa có test case", fits: untested },
@@ -96,7 +98,7 @@ export const share = (part: number, all: number): number | null => (all ? Math.f
 export interface Waiting {
   kind: "doc" | "import" | "changeset" | "returned" | "question";
   id: number;
-  changeset: boolean;
+  what: "doc" | "import" | "changeset";
   project_id: number;
   project: string;
   title: string;

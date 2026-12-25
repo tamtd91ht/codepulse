@@ -128,11 +128,12 @@ Không có AI nào sửa chữ.
   Bấm một số ở Tổng quan mở đúng danh sách đã đếm (`docs?ids=` hoặc bộ lọc `SHOWS`, cùng tên ở máy chủ và màn hình).
 - **Cộng dồn**: mỗi hàng tính cả những gì gắn với mục con; một ca gắn nhiều quy tắc chỉ đếm một lần ở chức năng và module.
 - Quy tắc **có test case** khi một ca của bộ trong DocStudio, hoặc một ca đang dùng ở menu Testcase viết từ quy tắc đó, kiểm nó. AC là
-  quy tắc có mã bắt đầu bằng `AC`.
+  quy tắc có mã bắt đầu bằng `AC`. Phần "Chung" của module và của dự án không tính là một chức năng.
+- Tài liệu dựa vào một mục đã bị xoá: đánh dấu *cần sinh lại* ở nơi mục đó từng nằm.
 - Kết quả gần nhất và bug lấy bằng `links.evidence`, hàm mà ma trận của Testcase dùng (G5). Bug không rõ trạng thái thì tính là đang mở.
   Người không có `tests.view` không thấy hai cột này, và độ phủ của họ chỉ tính các bộ trong DocStudio.
 - `GET /docstudio/my-work`: việc chờ mình ở mọi dự án: tài liệu chờ duyệt (trừ bản giao cho người khác và bản mình đã viết), import,
-  bản thay đổi kho, thứ bị trả lại, câu hỏi còn trong tài liệu.
+  bản thay đổi kho, thứ bị trả lại (kể cả import), người được chọn mất quyền thì tài liệu chờ những người duyệt còn lại, câu hỏi còn trong tài liệu.
 - `GET /docstudio/{bp}/overview?module=&person=`: `person` chỉ lọc số của tài liệu và hoạt động; độ phủ không phụ thuộc ai viết.
 - `GET …/trace`, `…/trace/item?key=` (các ca của một hàng), `…/trace/export?format=xlsx|csv` cùng bộ lọc với màn hình.
 - Tổng quan là tab mặc định; liên kết có `tab`, `doc`, `import`, `item` vẫn mở như trước.

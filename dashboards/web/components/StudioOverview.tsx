@@ -6,7 +6,7 @@
 import { type ReactNode, useState } from "react";
 
 import { Icon, type IconName } from "@/components/icons";
-import { Card, EmptyState, Loading, Pill, Segmented } from "@/components/ui";
+import { Alert, Card, EmptyState, Loading, Pill, Segmented } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import type { StudioProject } from "@/lib/docstudio";
 import { type Goto, type Overview, type TraceShow, type Waiting, share } from "@/lib/docstudioTrace";
@@ -29,7 +29,7 @@ function MyWork({ project, onGo }: { project: StudioProject; onGo: (to: Goto) =>
   const elsewhere = (work.data?.length ?? 0) - here.length;
   const list = scope === "all" ? (work.data ?? []) : here;
   const go = (w: Waiting) =>
-    onGo({ to: w.kind === "import" ? "import" : w.kind === "changeset" || w.changeset ? "changeset" : "doc", id: w.id, project: w.project_id });
+    onGo({ to: w.what, id: w.id, project: w.project_id });
   return (
     <Card
       title="Việc của tôi"
@@ -67,8 +67,8 @@ function MyWork({ project, onGo }: { project: StudioProject; onGo: (to: Goto) =>
                   <Icon name={icon} size={16} /> {text} <span className="n">{found.length}</span>
                 </h3>
                 <ul>
-                  {(all ? found : found.slice(0, SHOWN)).map((w) => (
-                    <li key={`${w.kind}-${w.id}-${w.title}`}>
+                  {(all ? found : found.slice(0, SHOWN)).map((w, n) => (
+                    <li key={`${w.kind}-${w.id}-${n}`}>
                       <button type="button" className="studio-work-row" onClick={() => go(w)}>
                         <span className="grow">
                           <strong>{w.title}</strong>
@@ -123,8 +123,10 @@ export function StudioOverview({ project, onGo }: { project: StudioProject; onGo
   const said = useApi<Overview>(`/docstudio/${project.id}/overview?${query}`, { keepPreviousData: true });
   const d = said.data;
   const t = d?.totals;
-  const missing = (show: TraceShow) => () => onGo({ to: "trace", filter: { show, module } });
-  const docs = (ids: number[], label: string) => (ids.length ? () => onGo({ to: "docs", ids, label }) : undefined);
+  // While another module is asked for, the numbers are still those of the last one.
+  const old = said.isLoading || Boolean(said.error);
+  const missing = (show: TraceShow) => (t?.[show] && !old ? () => onGo({ to: "trace", filter: { show, module } }) : undefined);
+  const docs = (ids: number[], label: string) => (ids.length && !old ? () => onGo({ to: "docs", ids, label }) : undefined);
   const covered = t ? share(t.covered, t.rules) : null;
   const ac = t ? share(t.ac_covered, t.ac) : null;
   return (
@@ -163,9 +165,10 @@ export function StudioOverview({ project, onGo }: { project: StudioProject; onGo
           </EmptyState>
         ) : (
           <>
-            <div className="studio-tiles">
-              <Tile label="Quy tắc có test case" value={covered === null ? "—" : `${covered}%`} tone={t.gaps ? "warn" : undefined} hint={`${t.covered}/${t.rules} quy tắc${t.gaps ? `, còn ${t.gaps}` : ""}`} onClick={missing("gaps")} />
-              {t.ac > 0 && <Tile label="AC có test case" value={`${ac}%`} tone={t.gaps_ac ? "warn" : undefined} hint={`${t.ac_covered}/${t.ac} AC${t.gaps_ac ? `, còn ${t.gaps_ac}` : ""}`} onClick={missing("gaps_ac")} />}
+            {said.error && <Alert tone="error">Chưa tải được số liệu theo bộ lọc này: {said.error.message}. Đang hiện số cũ.</Alert>}
+            <div className={`studio-tiles${old ? " eval-dim" : ""}`} aria-busy={said.isLoading}>
+              <Tile label="Quy tắc có test case" value={covered === null ? "—" : `${covered}%`} tone={t.gaps ? "warn" : undefined} hint={`${t.covered}/${t.rules} quy tắc${t.gaps ? ` · xem ${t.gaps} chưa có` : ""}`} onClick={missing("gaps")} />
+              {t.ac > 0 && <Tile label="AC có test case" value={`${ac}%`} tone={t.gaps_ac ? "warn" : undefined} hint={`${t.ac_covered}/${t.ac} AC${t.gaps_ac ? ` · xem ${t.gaps_ac} chưa có` : ""}`} onClick={missing("gaps_ac")} />}
               <Tile label="Chức năng chưa có BRD" value={t.no_brd} hint={`trên ${t.functions} chức năng`} onClick={missing("no_brd")} />
               <Tile label="Chức năng chưa có SRS" value={t.no_srs} hint={`trên ${t.functions} chức năng`} onClick={missing("no_srs")} />
               <Tile label="Chức năng chưa có test case" value={t.no_testcases} hint={`trên ${t.functions} chức năng`} onClick={missing("no_testcases")} />

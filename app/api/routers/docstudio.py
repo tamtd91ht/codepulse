@@ -1109,7 +1109,8 @@ def _written_docs(
     session: Session, bp_id: int, kinds: tuple[str, ...], keys: list[str] | None = None
 ) -> list[dict[str, Any]]:
     """The documents with a content and what they rest on; of a test case set, its cases too
-    (never the files of a script). `keys`: every one resting on any of them, however old."""
+    (never the files of a script). All of them: a rule tested only by an old set
+    is tested. `keys`: those resting on any of them."""
     query = (
         select(
             BizDoc.id,
@@ -1128,9 +1129,7 @@ def _written_docs(
         )
         .order_by(BizDoc.id.desc())
     )
-    if keys is None:
-        query = query.limit(500)
-    else:
+    if keys is not None:
         query = query.where(BizDoc.refs.has_any(sql_cast(keys, ARRAY(Text))))
     docs = session.execute(query).all()
     sets = [d.id for d in docs if d.kind == "testcases"]
@@ -2784,7 +2783,7 @@ def edit_doc(
     given = body.model_fields_set
     items: list[dict[str, Any]] | None = None
     if "title" in given and body.title:
-        doc.title = " ".join(body.title.split())[:200]
+        doc.title = kb.clean_text(" ".join(body.title.split()), 200) or doc.title
     if "body" in given:
         if doc.kind not in TEXT_KINDS or not body.body:
             raise HTTPException(422, "cần nội dung văn bản (BRD / SRS / biên bản nghiệm thu)")

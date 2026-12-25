@@ -24705,8 +24705,12 @@ button.lib-add {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  justify-content: flex-start;
   height: auto;
   margin: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  box-shadow: none;
   text-align: left;
   white-space: normal;
 }
@@ -24767,8 +24771,22 @@ button.lib-add {
   border: 0;
   background: none;
 }
-.studio-matrix td:first-child {
+.card > .table-wrap table.studio-matrix tbody td:first-child {
   min-width: 220px;
+  padding-left: calc(8px + var(--depth, 0) * 16px);
+}
+@media (max-width: 700px) {
+  .card > .table-wrap table.studio-matrix tbody td:first-child {
+    min-width: 150px;
+    padding-left: calc(8px + var(--depth, 0) * 6px);
+  }
+}
+.studio-matrix .nowrap {
+  white-space: nowrap;
+}
+.studio-matrix .link-btn {
+  text-align: left;
+  white-space: normal;
 }
 @media (hover: hover) {
   .studio-work-row:hover,

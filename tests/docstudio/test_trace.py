@@ -50,6 +50,7 @@ def test_the_totals_are_the_rows_shown() -> None:
     assert (totals["functions"], totals["no_testcases"], totals["no_brd"]) == (2, 1, 2)
     assert [r["code"] for r in trace.select(rows, show="gaps")] == ["AC-1"]
     assert trace.totals(rows, "khac")["rules"] == 0
+    assert [r["title"] for r in rows] == ["Tài khoản", "Đăng nhập", "Mở", "Khoá", "Đăng xuất"]
 
 
 def test_cases_of_testcase_cover_and_bring_results() -> None:
@@ -75,6 +76,24 @@ def test_a_changed_rule_marks_its_places_too() -> None:
 
 
 def test_no_cell_of_a_table_runs() -> None:
-    said = exports.table(("Tên", "Số"), [["=1+1", 2]], "Bảng", "csv").decode("utf-8-sig")
+    said = exports.table(("Tên", "Số"), [["=1\u0007+1", 2]], "Bảng", "csv").decode("utf-8-sig")
     assert list(csv.reader(io.StringIO(said))) == [["Tên", "Số"], ["'=1+1", "2"]]
-    assert exports.table(("Tên",), [["=1+1"]], "Bảng", "xlsx").startswith(b"PK")
+    assert exports.table(("Tên",), [["=1\u0007+1"]], "Bảng", "xlsx").startswith(b"PK")
+
+
+def test_a_document_on_a_deleted_rule_is_marked_where_the_rule_was() -> None:
+    items = _items()
+    doc = _set(items, [f"{PLACE}/r-ac-1"]) | {"kind": "srs", "cases": []}
+    doc["refs"][f"{PLACE}/r-r1"] = "x"
+    rows = {r["key"]: r for r in trace.matrix([i for i in items if i["code"] != "R1"], [doc])}
+    assert rows[PLACE]["srs"][0]["stale"] and not rows[f"{PLACE}/r-ac-1"]["srs"][0]["stale"]
+    doc["refs"] = {f"{PLACE}/r-r1": "x"}  # nothing else: it is still found
+    rows = {r["key"]: r for r in trace.matrix([i for i in items if i["code"] != "R1"], [doc])}
+    assert rows[PLACE]["srs"][0]["stale"]
+
+
+def test_shared_rules_are_in_no_function() -> None:
+    shared = f"tai-khoan/{kb.SHARED}"
+    items = [*_items(), kb.make_item(kind="function", key=shared, title="Chung")]
+    totals = trace.totals(trace.matrix(items, []))
+    assert (totals["functions"], totals["no_brd"]) == (2, 2)

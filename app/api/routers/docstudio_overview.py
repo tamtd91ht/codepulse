@@ -7,12 +7,12 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session, undefer
+from sqlalchemy import ColumnElement, func, not_, or_, select
+from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
-from app.api.routers.docstudio import _names, _written_docs
+from app.api.routers.docstudio import SettingsDep, _names, _written_docs
 from app.api.security import CurrentPrincipal, Principal
 from app.docstudio import approval, exports, gate, kb, trace
 from app.docstudio import service as ds
@@ -22,6 +22,7 @@ from app.models import (
     BizDoc,
     BizImport,
     BizQuestion,
+    BizSettings,
     BusinessProject,
     TestStatus,
 )
@@ -34,6 +35,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 WAITING_MAX = 200  # of one kind
 ACTIVITY_DAYS = 7
 ACTIVITY_MAX = 50
+CELL_DOCS = 50  # named in one cell of a file: a spreadsheet cuts a longer one
 Show = Literal["all", "gaps", "gaps_ac", "no_brd", "no_srs", "no_testcases", "stale", "bugs"]
 Kind = Literal["module", "function", "rule"]
 Place = Annotated[str | None, Query(max_length=400)]
@@ -45,7 +47,7 @@ Place = Annotated[str | None, Query(max_length=400)]
 class Waiting(BaseModel):
     kind: Literal["doc", "import", "changeset", "returned", "question"]
     id: int  # of the document, import or change set to open
-    changeset: bool = False  # a "returned" one that is a change set, not a document
+    what: Literal["doc", "import", "changeset"] = "doc"  # that `id` names
     project_id: int
     project: str
     title: str
@@ -61,8 +63,20 @@ def _seen(session: Session, principal: Principal) -> dict[int, str]:
     return {bp.id: bp.name for bp in session.scalars(query) if ds.may_view(principal, bp.id)}
 
 
+def _own(user_id: int) -> ColumnElement[bool]:
+    """approval.own, asked of the database."""
+    return or_(
+        func.coalesce(BizDoc.requested_by, 0) == user_id,
+        func.coalesce(BizDoc.submitted_by, 0) == user_id,
+        func.coalesce(BizDoc.edited_by, 0) == user_id,
+        BizDoc.writers.contains([user_id]),
+    )
+
+
 @router.get("/docstudio/my-work", response_model=list[Waiting])
-def my_work(principal: CurrentPrincipal, session: SessionDep) -> list[Waiting]:
+def my_work(
+    principal: CurrentPrincipal, session: SessionDep, settings: SettingsDep
+) -> list[Waiting]:
     """In every dự án one sees: what one is to approve, what came back, what one was asked."""
     names = _seen(session, principal)
     me = principal.user_id
@@ -75,21 +89,38 @@ def my_work(principal: CurrentPrincipal, session: SessionDep) -> list[Waiting]:
         found.append((row | more, who))
 
     approves = [b for b in names if ds.may(principal, "docstudio.doc_approve", b)]
-    alone = {b: approval.settings_of(session, b)[0] for b in approves}
+    alone = set(
+        session.scalars(
+            select(BizSettings.business_project_id).where(
+                BizSettings.business_project_id.in_(approves), BizSettings.self_approve.is_(True)
+            )
+        )
+    )
+    others: dict[int, set[int]] = {}  # dự án -> who else may approve there
+    waiting = 0
     for doc in session.scalars(
         select(BizDoc)
         .where(
             BizDoc.business_project_id.in_(approves),
             BizDoc.status == "review",
             BizDoc.replaced_by.is_(None),
-            or_(BizDoc.approver_id.is_(None), BizDoc.approver_id == me),
+            or_(BizDoc.business_project_id.in_(alone), not_(_own(me))),
         )
         .order_by(BizDoc.submitted_at.nulls_last(), BizDoc.id)
-        .limit(WAITING_MAX)
     ):
         bp = doc.business_project_id
-        if alone[bp] or not approval.own(doc, me):
-            add("doc", doc.id, bp, doc.title, doc.submitted_by, at=doc.submitted_at)
+        if doc.approver_id not in (None, me):
+            if bp not in others:
+                found_there = approval.holders(session, settings, bp, "docstudio.doc_approve")
+                others[bp] = {u.id for u, _ in found_there}
+            if doc.approver_id in others[bp] and (
+                bp in alone or not approval.own(doc, doc.approver_id)
+            ):
+                continue  # it waits for them; without the right any more, for whoever has it
+        add("doc", doc.id, bp, doc.title, doc.submitted_by, at=doc.submitted_at)
+        waiting += 1
+        if waiting == WAITING_MAX:
+            break
 
     decides = [b for b in names if ds.may_approve(principal, b)]
     for id_, bp, who, at in session.execute(
@@ -103,7 +134,7 @@ def my_work(principal: CurrentPrincipal, session: SessionDep) -> list[Waiting]:
         .order_by(BizImport.id)
         .limit(WAITING_MAX)
     ):
-        add("import", id_, bp, f"Import #{id_}", who, at=at)
+        add("import", id_, bp, f"Import #{id_}", who, at=at, what="import")
     for row in session.scalars(
         select(BizChangeset)
         .where(BizChangeset.business_project_id.in_(decides), BizChangeset.status == "review")
@@ -112,7 +143,13 @@ def my_work(principal: CurrentPrincipal, session: SessionDep) -> list[Waiting]:
     ):
         title = f"Thay đổi kho #{row.id}: +{row.added} / ~{row.changed} / -{row.removed}"
         add(
-            "changeset", row.id, row.business_project_id, title, row.created_by, at=row.submitted_at
+            "changeset",
+            row.id,
+            row.business_project_id,
+            title,
+            row.created_by,
+            at=row.submitted_at,
+            what="changeset",
         )
 
     for doc in session.scalars(
@@ -149,13 +186,31 @@ def my_work(principal: CurrentPrincipal, session: SessionDep) -> list[Waiting]:
             row.decided_by,
             at=row.decided_at,
             note=row.decision_note,
-            changeset=True,
+            what="changeset",
+        )
+
+    for back in session.scalars(
+        select(BizImport).where(
+            BizImport.business_project_id.in_(names),
+            BizImport.status == "ready",
+            or_(BizImport.requested_by == me, BizImport.submitted_by == me),
+            BizImport.items.contains([{"stage": "returned"}]),
+        )
+    ):
+        add(
+            "returned",
+            back.id,
+            back.business_project_id,
+            f"Import #{back.id}",
+            back.decided_by,
+            at=back.decided_at,
+            note=back.decision_note,
+            what="import",
         )
 
     asked = session.execute(
-        select(BizQuestion, BizDoc)
+        select(BizQuestion, BizDoc.business_project_id, BizDoc.title)
         .join(BizDoc, BizDoc.id == BizQuestion.doc_id)
-        .options(undefer(BizDoc.body), undefer(BizDoc.result))
         .where(
             BizQuestion.assignee_id == me,
             BizQuestion.answered_at.is_(None),
@@ -165,20 +220,24 @@ def my_work(principal: CurrentPrincipal, session: SessionDep) -> list[Waiting]:
         .order_by(BizQuestion.id)
         .limit(WAITING_MAX)
     ).all()
-    still: dict[int, set[tuple[int | None, str]]] = {}
-    for question, doc in asked:
-        if doc.id not in still:  # one edited out of the text is no longer asked
-            cases = list((doc.result or {}).get("cases") or [])
-            still[doc.id] = set(gate.open_questions(doc.body, cases))
-        if (question.case_id, question.text) in still[doc.id]:
+    still = {  # one edited out of the text is no longer asked
+        id_: set(gate.open_questions(body, list(cases or [])))
+        for id_, body, cases in session.execute(
+            select(BizDoc.id, BizDoc.body, BizDoc.result["cases"]).where(
+                BizDoc.id.in_({q.doc_id for q, _, _ in asked})
+            )
+        )
+    }
+    for question, bp, title in asked:
+        if (question.case_id, question.text) in still.get(question.doc_id, set()):
             add(
                 "question",
-                doc.id,
-                doc.business_project_id,
+                question.doc_id,
+                bp,
                 question.text or "Cần bổ sung",
                 question.asked_by,
                 at=question.asked_at,
-                note=doc.title,
+                note=title,
             )
     people = _names(session, {who for _, who in found})
     return [Waiting(**row, who=people.get(who or 0)) for row, who in found]
@@ -229,8 +288,8 @@ DID = {
     "docstudio.import.return": "trả lại",
     "docstudio.import.discard": "huỷ",
     "docstudio.changeset.submit": "gửi duyệt",
-    "docstudio.changeset.approve": "duyệt",
-    "docstudio.changeset.return": "trả lại",
+    "docstudio.changeset.applied": "duyệt",
+    "docstudio.changeset.returned": "trả lại",
 }
 
 
@@ -254,38 +313,45 @@ def _activity(
     if person is not None:
         query = query.where(AuditLog.actor_user_id == person)
     if module:
-        query = query.where(AuditLog.target.startswith("biz_doc:"))
+        inside = [
+            f"biz_doc:{d.id}"
+            for d in session.execute(
+                select(BizDoc.id, BizDoc.refs, BizDoc.scope).where(
+                    BizDoc.business_project_id == bp_id
+                )
+            )
+            if trace.touches({"refs": d.refs, "scope": d.scope}, module)
+        ]
+        query = query.where(AuditLog.target.in_(inside))
     rows = []
-    for row in session.scalars(query.limit(ACTIVITY_MAX * (10 if module else 1))):
+    for row in session.scalars(query.limit(ACTIVITY_MAX)):
         what, _, digits = (row.target or "").partition(":")
         if digits.isdigit():
             rows.append((row, what, int(digits)))
     ids = {n for _, what, n in rows if what == "biz_doc"}
     docs = {
-        d.id: {"title": d.title, "refs": d.refs, "scope": d.scope}
-        for d in session.execute(
-            select(BizDoc.id, BizDoc.title, BizDoc.refs, BizDoc.scope).where(BizDoc.id.in_(ids))
-        )
+        id_: title
+        for id_, title in session.execute(select(BizDoc.id, BizDoc.title).where(BizDoc.id.in_(ids)))
     }
     names = _names(session, {row.actor_user_id for row, _, _ in rows})
     out = []
     for row, what, number in rows:
         doc = docs.get(number) if what == "biz_doc" else None
-        if module and (doc is None or not trace.touches(doc, module)):
-            continue
         titles = {"biz_import": f"Import #{number}", "biz_changeset": f"Thay đổi kho #{number}"}
         out.append(
             Activity(
                 at=row.at,
                 who=names.get(row.actor_user_id or 0),
-                action=DID[row.action],
-                title=doc["title"] if doc else titles.get(what, f"Tài liệu #{number}"),
-                doc_id=number if doc else None,
+                action="nhờ AI xem"
+                if str((row.details or {}).get("kind")).startswith("assist.")
+                else DID[row.action],
+                title=doc or titles.get(what, f"Tài liệu #{number}"),
+                doc_id=number if doc is not None else None,
                 import_id=number if what == "biz_import" else None,
                 changeset_id=number if what == "biz_changeset" else None,
             )
         )
-    return out[:ACTIVITY_MAX], {d for d in doers if d}
+    return out, {d for d in doers if d}
 
 
 def _linked(session: Session, principal: Principal, bp_id: int) -> list[dict[str, Any]] | None:
@@ -423,13 +489,13 @@ def trace_item(
 
 
 KIND_NAME = {"module": "Module", "function": "Chức năng", "rule": "Quy tắc"}
-RESULT_NAME = {
+RESULT_NAME = {  # as the Testcase screens write them
     "untested": "Chưa test",
-    "passed": "Đạt",
-    "failed": "Lỗi",
-    "blocked": "Bị chặn",
-    "retest": "Test lại",
-    "skipped": "Bỏ qua",
+    "passed": "Passed",
+    "failed": "Failed",
+    "blocked": "Blocked",
+    "retest": "Retest",
+    "skipped": "Skipped",
 }
 STATUS_NAME = {
     "draft": "nháp",
@@ -475,11 +541,14 @@ def export_trace(
     names = RESULT_NAME | _status_names(session, bp_id)
 
     def docs(cells: list[dict[str, Any]]) -> str:
-        return "\n".join(
+        said = [
             f"#{c['id']} {c['title']} ({STATUS_NAME.get(c['status'], c['status'])}"
             + (", cần sinh lại)" if c["stale"] else ")")
-            for c in cells
-        )
+            for c in cells[:CELL_DOCS]
+        ]
+        if len(cells) > CELL_DOCS:
+            said.append(f"và {len(cells) - CELL_DOCS} tài liệu khác")
+        return "\n".join(said)
 
     lines: list[list[str | int]] = [
         [

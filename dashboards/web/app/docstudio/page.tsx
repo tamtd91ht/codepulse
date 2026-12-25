@@ -63,6 +63,13 @@ import { dateTime } from "@/lib/format";
 
 type Tab = "overview" | "kb" | "imports" | "docs" | "trace" | "config";
 const TABS: string[] = ["overview", "kb", "imports", "docs", "trace", "config"];
+/** The tab an address opens on. */
+function tabOf(at: { get: (name: string) => string | null }): Tab {
+  if (at.get("doc")) return "docs";
+  if (at.get("source") || at.get("import")) return "imports";
+  const named = at.get("tab") ?? "";
+  return TABS.includes(named) ? (named as Tab) : at.get("item") ? "kb" : "overview";
+}
 /** The documents behind a number of the overview. */
 type DocPick = { ids: number[]; label: string };
 
@@ -90,37 +97,33 @@ export default function DocStudioPage() {
 function DocStudio() {
   const params = useSearchParams();
   const router = useRouter();
+  const query = params.toString();
+  // The address whose link was followed already: coming back to its tab does not open it again.
+  const [spent, setSpent] = useState<string | null>(null);
+  useEffect(() => setSpent((was) => (was === query ? was : null)), [query]);
+  const linked = spent === query ? new URLSearchParams() : params;
   const linkedProject = Number(params.get("project")) || null;
-  const linkedDoc = Number(params.get("doc")) || null;
-  const linkedItem = params.get("item");
-  const linkedSource = Number(params.get("source")) || null;
-  const linkedImport = Number(params.get("import")) || null;
-  const linkedChangeset = Number(params.get("changeset")) || null;
-  const linkedItems = params.get("tab") === "kb" && (params.get("view") === "items" || linkedItem !== null);
+  const linkedDoc = Number(linked.get("doc")) || null;
+  const linkedItem = linked.get("item");
+  const linkedSource = Number(linked.get("source")) || null;
+  const linkedImport = Number(linked.get("import")) || null;
+  const linkedChangeset = Number(linked.get("changeset")) || null;
+  const linkedItems = linked.get("tab") === "kb" && (linked.get("view") === "items" || linkedItem !== null);
   const projects = useApi<StudioProjects>("/docstudio/projects");
   const [projectId, setProjectId] = useState<number | null>(linkedProject);
-  const [tab, setTab] = useState<Tab>(() => {
-    if (linkedDoc) return "docs";
-    if (linkedSource) return "imports";
-    const named = params.get("tab") ?? "";
-    return TABS.includes(named) ? (named as Tab) : linkedItem ? "kb" : "overview";
-  });
+  const [tab, setTab] = useState<Tab>(() => tabOf(params));
   const list = projects.data?.projects ?? [];
   useEffect(() => {
     // The first dự án when none is chosen, or when the chosen one is no longer listed.
     if (list.length && !list.some((p) => p.id === projectId)) setProjectId(list[0].id);
   }, [projectId, list]);
-  // A notification opened while already here only changes the address.
+  // The browser's Back, or a notification opened while already here, only changes the address.
   useEffect(() => {
-    if (!linkedSource && !linkedImport) return;
-    if (linkedProject) setProjectId(linkedProject);
-    setTab("imports");
-  }, [linkedSource, linkedImport, linkedProject]);
-  useEffect(() => {
-    if (!linkedItems) return;
-    if (linkedProject) setProjectId(linkedProject);
-    setTab("kb");
-  }, [linkedItems, linkedItem, linkedChangeset, linkedProject]);
+    const now = new URLSearchParams(query);
+    const its = Number(now.get("project"));
+    if (its) setProjectId(its);
+    setTab(tabOf(now));
+  }, [query]);
   const project = list.find((p) => p.id === projectId) ?? null;
   // From the library of Kho nghiệp vụ: a document to open, or a format and a function to make.
   // Each is for the dự án it came from and is used once: coming back to the tab, or choosing
@@ -129,36 +132,42 @@ function DocStudio() {
   const [preset, setPreset] = useState<GeneratePreset | null>(null);
   const [picked, setPicked] = useState<DocPick | null>(null);
   const [traced, setTraced] = useState<Partial<TraceFilter> | null>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    // What was pressed is gone with its tab: the keyboard goes on from the new one.
+    if (moved.current) document.querySelector<HTMLElement>('.studio-tabs [aria-pressed="true"]')?.focus();
+    moved.current = false;
+  }, [tab]);
+  function show(next: Tab, of: number | null, how: "push" | "replace") {
+    setSpent(query);
+    setTab(next);
+    router[how](`/docstudio?${of ? `project=${of}&` : ""}tab=${next}`, { scroll: false });
+  }
   /** From the overview or the matrix to what a number or a line stands for. */
   function go(to: Goto) {
-    if (to.to === "docs") {
-      setPicked(to);
-      setTab("docs");
-    } else if (to.to === "trace") {
-      setTraced(to.filter);
-      setTab("trace");
-    } else if (to.to === "make") {
-      if (!project) return;
-      setPreset({ kind: to.kind, key: to.key, at: Date.now(), project: project.id });
-      setTab("docs");
-    } else {
+    if (to.to === "import" || to.to === "changeset") {
+      const where = to.to === "import" ? `tab=imports&import=${to.id}` : `tab=kb&view=items&changeset=${to.id}`;
+      setSpent(null);
       setProjectId(to.project);
-      if (to.to === "doc") {
-        setPicked(null);
-        setOpenDoc({ project: to.project, id: to.id });
-        setTab("docs");
-      } else {
-        const where = to.to === "import" ? `tab=imports&import=${to.id}` : `tab=kb&view=items&changeset=${to.id}`;
-        router.push(`/docstudio?project=${to.project}&${where}`, { scroll: false });
-        setTab(to.to === "import" ? "imports" : "kb");
-      }
+      setTab(to.to === "import" ? "imports" : "kb");
+      router.push(`/docstudio?project=${to.project}&${where}`, { scroll: false });
+      return;
     }
+    setPicked(to.to === "docs" ? to : null);
+    setTraced(to.to === "trace" ? to.filter : null);
+    if (to.to === "make" && project) setPreset({ kind: to.kind, key: to.key, at: Date.now(), project: project.id });
+    if (to.to === "doc") {
+      setProjectId(to.project);
+      setOpenDoc({ project: to.project, id: to.id });
+    } else moved.current = true;
+    show(to.to === "trace" ? "trace" : "docs", to.to === "doc" ? to.project : projectId, "push");
   }
-  /** Chosen by hand, a tab starts without what the overview asked of it. */
-  function choose(next: Tab) {
+  /** Chosen by hand, a tab or another dự án starts without what the overview asked of it. */
+  function choose(next: Tab, of = projectId) {
     setPicked(null);
     setTraced(null);
-    setTab(next);
+    setProjectId(of);
+    show(next, of, "replace");
   }
   const tabs: { value: Tab; label: string }[] = [
     { value: "overview", label: "Tổng quan" },
@@ -180,7 +189,7 @@ function DocStudio() {
           list.length > 0 ? (
             <label className="adm-field">
               <span className="small muted">Dự án</span>
-              <select value={projectId ?? ""} onChange={(e) => setProjectId(Number(e.target.value))}>
+              <select value={projectId ?? ""} onChange={(e) => choose(tab, Number(e.target.value))}>
                 {list.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -201,7 +210,7 @@ function DocStudio() {
       ) : (
         <>
           <div className="toolbar studio-tabs">
-            <Segmented label="Mục DocStudio" value={tab} onChange={choose} options={tabs} />
+            <Segmented label="Mục DocStudio" value={tab} onChange={(next) => choose(next)} options={tabs} />
             <span className="spacer" />
             <span className="small muted">
               {project.can_approve ? "Bạn duyệt được" : project.can_use ? "Bạn import / sinh được" : "Chỉ xem"}
@@ -226,12 +235,10 @@ function DocStudio() {
                 initialChangeset={project.id === linkedProject ? linkedChangeset : null}
                 items={project.id === linkedProject && linkedItems}
                 onOpen={(id) => {
-                  setOpenDoc({ project: project.id, id });
-                  setTab("docs");
+                  go({ to: "doc", id, project: project.id });
                 }}
                 onGenerate={(kind, key) => {
-                  setPreset({ kind, key, at: Date.now(), project: project.id });
-                  setTab("docs");
+                  go({ to: "make", kind, key });
                 }}
               />
             )}
@@ -256,6 +263,9 @@ function DocStudio() {
                 preset={preset?.project === project.id ? preset : null}
                 picked={picked}
                 onUnpick={() => setPicked(null)}
+                onDocClosed={() => {
+                  if (linkedDoc) show("docs", project.id, "replace");
+                }}
                 onTaken={(what) => (what === "doc" ? setOpenDoc(null) : setPreset(null))}
               />
             )}
@@ -967,6 +977,7 @@ function DocsTab({
   preset,
   picked,
   onUnpick,
+  onDocClosed,
   onTaken,
 }: {
   project: StudioProject;
@@ -974,6 +985,7 @@ function DocsTab({
   preset: GeneratePreset | null;
   picked: DocPick | null;
   onUnpick: () => void;
+  onDocClosed: () => void;
   /** The document to open, or the preset, has been used. */
   onTaken: (what: "doc" | "preset") => void;
 }) {
@@ -1092,7 +1104,10 @@ function DocsTab({
         )}
       </Card>
       {open !== null && (
-        <DocDrawer key={open} id={open} projectId={project.id} onClose={() => setOpen(null)} onChanged={() => void Promise.all([docs.mutate(), picked ? those.mutate() : null])} onOpen={setOpen} />
+        <DocDrawer key={open} id={open} projectId={project.id} onClose={() => {
+            setOpen(null);
+            onDocClosed();
+          }} onChanged={() => void Promise.all([docs.mutate(), picked ? those.mutate() : null])} onOpen={setOpen} />
       )}
     </>
   );

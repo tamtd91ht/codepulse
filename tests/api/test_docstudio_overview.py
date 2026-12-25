@@ -6,8 +6,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models import BizDoc, BizQuestion
-from tests.api.conftest import World
+from app.models import BizChangeset, BizDoc, BizImport, BizQuestion
+from tests.api.conftest import World, grant
+from tests.api.test_docstudio import give
 from tests.api.test_docstudio_review import API, OTHER, RULE, made, pytestmark
 
 __all__ = ["made", "pytestmark"]
@@ -86,3 +87,56 @@ def test_the_cases_of_a_row_and_the_file(
     for path in ("overview", "trace", "trace/export"):
         assert client.get(f"{API}/{bp}/{path}", headers=out).status_code == 404
     assert client.get(f"{API}/my-work", headers=out).json() == []
+
+
+def test_a_named_approver_and_one_who_lost_the_right(
+    client: TestClient, world: World, as_user: Any, db_session: Session, made: BizDoc
+) -> None:
+    bp = made.business_project_id
+    grant(db_session, world.lead, bp)
+    give(db_session, world.lead, {"docstudio.doc_approve": "all"})
+    made.status, made.submitted_by = "review", world.an.id
+    made.approver_id = world.lead.id
+    db_session.commit()
+
+    def waits(user: Any) -> bool:
+        found = client.get(f"{API}/my-work", headers=as_user(user)).json()
+        return any(w["kind"] == "doc" and w["id"] == made.id for w in found)
+
+    assert waits(world.lead) and not waits(world.binh)
+    made.approver_id = world.outsider.id  # may not approve here (any more)
+    db_session.commit()
+    assert waits(world.lead) and waits(world.binh)
+
+
+def test_what_came_back_and_what_was_done(
+    client: TestClient, world: World, as_user: Any, db_session: Session, made: BizDoc
+) -> None:
+    an, bp = as_user(world.an), made.business_project_id
+    now = datetime.now(UTC)
+    sent = BizImport(
+        business_project_id=bp,
+        status="ready",
+        input={"ai": False},
+        items=[{"id": 1, "key": RULE, "title": "Khoá", "stage": "returned"}],
+        requested_by=world.an.id,
+        requested_at=now,
+        decided_by=world.binh.id,
+        decision_note="Sai nơi gắn",
+    )
+    changed = BizChangeset(
+        business_project_id=bp, created_by=world.an.id, status="returned", steps=[]
+    )
+    db_session.add_all([sent, changed])
+    db_session.commit()
+    found = client.get(f"{API}/my-work", headers=an).json()
+    assert {(w["kind"], w["what"], w["id"]) for w in found} == {
+        ("returned", "import", sent.id),
+        ("returned", "changeset", changed.id),
+    }
+    assert client.post(f"{API}/docs/{made.id}/submit", json={}, headers=an).status_code == 200
+    for query in ("", "?module=tai-khoan", f"?person={world.an.id}"):
+        done = client.get(f"{API}/{bp}/overview{query}", headers=an).json()["activity"]
+        assert [(a["action"], a["doc_id"]) for a in done] == [("gửi duyệt", made.id)]
+    empty = client.get(f"{API}/{bp}/overview?module=khac", headers=an).json()
+    assert empty["activity"] == []

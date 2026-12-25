@@ -7,6 +7,7 @@ import io
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
@@ -197,7 +198,11 @@ def to_template(
 
 
 def table(columns: tuple[str, ...], lines: list[list[str | int]], title: str, form: str) -> bytes:
-    """Any table as "csv" or "xlsx", with no cell a spreadsheet would run."""
+    """Any table as "csv" or "xlsx", with no cell a spreadsheet would run or refuse."""
+    lines = [
+        [ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v for v in line]
+        for line in lines
+    ]
     if form == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer)
