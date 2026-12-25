@@ -3,6 +3,7 @@
 import io
 import json
 import zipfile
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -24,6 +25,7 @@ CASES = [{"id": 1, "title": "Vào được", "category": "functional", "steps": 
 def doc(db: Session, bp: int, **given: Any) -> BizDoc:
     row = BizDoc(
         business_project_id=bp,
+        requested_at=datetime.now(UTC),
         **{"kind": "brd", "title": "BRD", "status": "draft", "body": "# BRD", **given},
     )
     db.add(row)
@@ -98,7 +100,11 @@ class Host:
 
 
 def test_the_repo_check_says_what_is_wrong(
-    client: TestClient, world: World, as_user: Any, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.api.routers import docstudio
 
@@ -112,6 +118,8 @@ def test_the_repo_check_says_what_is_wrong(
         "command_source": "repo",
     }
     admin, at = as_user(world.admin), f"{API}/targets/check"
+    outsider = as_user(world.outsider)
+    db_session.commit()  # the check lets go of its transaction before it asks the host
 
     def said(**given: Any) -> list[tuple[bool, str]]:
         got = client.post(at, json={**body, **given}, headers=admin)
@@ -123,4 +131,4 @@ def test_the_repo_check_says_what_is_wrong(
     assert said(target_branch="nope")[-1] == (False, "Không có nhánh nope")
     monkeypatch.setattr(Host, "down", True)
     assert "token hết hạn" in said()[-1][1]
-    assert client.post(at, json=body, headers=as_user(world.outsider)).status_code in (403, 404)
+    assert client.post(at, json=body, headers=outsider).status_code in (403, 404)

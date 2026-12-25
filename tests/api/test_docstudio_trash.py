@@ -30,6 +30,7 @@ def test_items_come_back_through_a_change_set(
     ask = {"rev": 0, "op": "restore", "version": 1, "keys": [MODULE]}
     assert client.post(steps, json=ask, headers=as_user(world.binh)).status_code == 403
     assert client.post(steps, json={**ask, "version": 9}, headers=an).status_code == 422
+    db_session.rollback()  # as the end of a refused request does; here the session is shared
     draft = client.post(steps, json=ask, headers=an)
     assert draft.status_code == 200 and draft.json()["summary"] == "+3 / ~0 / -0"
     first = {"id": draft.json()["id"], "rev": 1, "op": "priority", "priority": "high"}
@@ -80,7 +81,7 @@ def test_documents_and_sources_come_back(
     assert client.post(url, json={"docs": [doc.id]}, headers=an).status_code == 403
     both = {"docs": [doc.id], "sources": [recent.id, old.id]}
     assert client.post(url, json=both, headers=admin).status_code == 409
-    give(db_session, world.an, {"docstudio.doc_delete": "all"})
+    give(db_session, world.an, {"docstudio.doc_delete": "all", "docstudio.draft": "all"})
     db_session.commit()
     assert client.post(url, json={"docs": [doc.id]}, headers=an).status_code == 204
     assert client.post(url, json={"sources": [recent.id]}, headers=admin).status_code == 204
