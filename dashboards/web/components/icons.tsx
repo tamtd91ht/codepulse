@@ -290,6 +290,7 @@ const PATHS = {
   pulse: <path d="M3 12h4l3-8 4 16 3-8h4" />,
   plus: <path d="M12 5v14M5 12h14" />,
   arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
+  arrowDown: <path d="M12 5v14M5 12l7 7 7-7" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   key: (
     <>

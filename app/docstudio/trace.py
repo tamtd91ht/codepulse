@@ -142,9 +142,8 @@ def matrix(
             row["covered"] += key in tested
             row["ac"] += is_ac(item)
             row["ac_covered"] += is_ac(item) and key in tested
-    return sorted(
-        rows.values(), key=lambda r: str(r["key"]).split("/")
-    )  # each place, then what is in it
+    at = kb.placing(items)
+    return sorted(rows.values(), key=lambda r: at(str(r["key"])))  # each place, then what is in it
 
 
 # What a row is shown for. The screen has the same list (dashboards/web/lib/docstudioTrace.ts).

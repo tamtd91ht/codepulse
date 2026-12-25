@@ -159,3 +159,16 @@ Không có AI nào sửa chữ.
 
 **Đề xuất**: giữ A. Nếu nhóm hay sửa ca ở Testcase thì làm thêm một bước nhỏ, *Lấy thay đổi từ Testcase* (ca sửa tay thành đề xuất trong bản sửa đổi của bộ),
 trước khi nghĩ tới B. Chưa làm gì ở phần này cho tới khi người dùng chọn.
+
+## 9. Thùng rác, thứ tự và mức ưu tiên (yêu cầu phần 4, 5.C)
+
+- **Thùng rác** (`GET /docstudio/{bp}/trash`): những gì đã xoá trong 30 ngày. Không có gì bị xoá hẳn: mục kho nằm trong các phiên bản cũ, tài
+  liệu và nguồn chỉ bị ẩn. Quá 30 ngày thì không hiện nữa, dữ liệu vẫn còn cho lịch sử và Audit log, nên không có nút "xoá vĩnh viễn".
+- Mục kho khôi phục qua bản thay đổi (`op: restore`, `version`, `keys`): kèm mục con và mục cha đã mất, phải gửi duyệt như mọi thay đổi khác.
+  Mục chỉ chuyển nơi (`biz_changesets.moved`) không tính là đã xoá.
+- `POST …/trash/restore` `{docs, sources}`: tất cả hoặc không gì. Tài liệu về **Nháp** dù trước đó đã duyệt; ca ở menu Testcase chỉ trả lại
+  khi chưa tài liệu nào khác nhận. Cần đúng quyền xoá của loại đó. Nguồn mà nơi gắn đã mất thì về *Chưa phân loại*.
+- **Mức ưu tiên** của quy tắc (`op: priority`, nhiều mục một lần) và **thứ tự** (`op: order`: danh sách đầy đủ các mục cùng cấp, bấm lên / xuống
+  hoặc kéo thả) là lời của nhóm, không phải của nguồn: không nằm trong mã băm nên không làm tài liệu "Cần sinh lại", và import sau giữ nguyên. Thứ tự lưu ở mục cha
+  (`order`), nên sắp cả nhóm chỉ là một thay đổi; thứ tự module lưu ở `pos`. Mức ưu tiên có trong phần quy tắc gửi AI.
+- Lọc thêm: tiêu chí (AC), *Chưa có test case* (cùng số với Truy vết), *Mới đổi ở phiên bản này*.

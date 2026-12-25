@@ -30,12 +30,17 @@ class StepIn(BaseModel):
 
     id: int | None = None  # the set the person was looking at, none when there was none
     rev: int = Field(ge=0)
-    op: Literal["add_rule", "add_place", "edit", "move", "remove", "drop"]
+    op: Literal[
+        "add_rule", "add_place", "edit", "move", "remove", "drop", "priority", "order", "restore"
+    ]
     keys: list[str] = Field(default_factory=list, max_length=changes.STEPS_MAX)
     parent: str | None = Field(default=None, max_length=400)
     code: str | None = Field(default=None, max_length=kb.CODE_MAX)
     title: str = Field(default="", max_length=kb.TITLE_MAX)
     body: str = Field(default="", max_length=kb.BODY_MAX)
+    # §9. Left out of an "edit", the rule keeps the one it has.
+    priority: Literal["high", "medium", "low"] | None = None
+    version: int | None = Field(default=None, ge=1)  # restore: the last one that had the items
 
 
 class StepOut(BaseModel):
@@ -225,7 +230,15 @@ def add_step(
         row = _own(session, principal, row.id, body.rev)
     before = list(row.steps)
     try:
-        steps, key = _step(kb.current_items(session, bp_id), before, body)
+        items = kb.current_items(session, bp_id)
+        if body.op == "restore":
+            then = kb.version(session, bp_id, body.version or 0)
+            if then is None or not body.keys:
+                raise HTTPException(422, "chọn mục trong thùng rác trước")
+            steps, _ = changes.restore(items, before, list(then.items or []), body.keys)
+            key = None
+        else:
+            steps, key = _step(items, before, body)
     except kb.Taken as exc:
         old = exc.args[0]
         named = f"{old['code']} · {old['title']}" if old.get("code") else old["title"]
@@ -261,7 +274,7 @@ def _step(
         raise HTTPException(422, "nhập tên")
     if code and kb.rule_code(code) is None:
         raise HTTPException(422, "mã quy tắc gồm chữ rồi số, ví dụ R1, AC-2, BR.10")
-    if body.op in ("edit", "move", "remove", "drop") and not body.keys:
+    if body.op not in ("add_rule", "add_place") and not body.keys:
         raise HTTPException(422, "chọn mục trước")
     if body.op == "add_rule":
         out, new = changes.add_rule(
@@ -271,14 +284,25 @@ def _step(
             code=code or None,
             title=title,
             body=body.body,
+            priority=body.priority,
         )
         return out, new["key"]
+    if body.op == "priority":
+        return changes.set_priority(items, steps, body.keys, body.priority), None
+    if body.op == "order":
+        return changes.reorder(items, steps, body.keys), None
     if body.op == "add_place":
         out, new = changes.add_place(items, steps, title=title, parent=body.parent)
         return out, new["key"]
     if body.op == "edit":
         out, new = changes.edit(
-            items, steps, body.keys[0], title=title, body=body.body, code=code or None
+            items,
+            steps,
+            body.keys[0],
+            title=title,
+            body=body.body,
+            code=code or None,
+            priority=body.priority if "priority" in body.model_fields_set else changes.KEEP,
         )
         return out, new["key"]
     if body.op == "move":

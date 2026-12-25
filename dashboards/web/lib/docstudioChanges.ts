@@ -31,10 +31,11 @@ export interface Changeset extends ChangesetBrief {
   key: string | null;
 }
 
-export type Mark = "added" | "changed" | "moved" | "removed";
+export type Mark = "added" | "changed" | "ordered" | "moved" | "removed";
 export const MARK: Record<Mark, { text: string; tone: "good" | "info" | "bad" }> = {
   added: { text: "Mới", tone: "good" },
   changed: { text: "Đã sửa", tone: "info" },
+  ordered: { text: "Đổi thứ tự", tone: "info" },
   moved: { text: "Đã chuyển", tone: "info" },
   removed: { text: "Sẽ xoá", tone: "bad" },
 };
@@ -42,7 +43,8 @@ export const MARK: Record<Mark, { text: string; tone: "good" | "info" | "bad" }>
 export function markOf({ before, after }: Step): Mark {
   if (!before) return "added";
   if (!after) return "removed";
-  return before.parent !== after.parent ? "moved" : "changed";
+  if (before.parent !== after.parent) return "moved";
+  return before.hash === after.hash && before.code === after.code && before.priority === after.priority ? "ordered" : "changed";
 }
 
 export interface Row {
@@ -79,16 +81,35 @@ export function rowsOf(items: KbItem[], steps: Step[]): Row[] {
   // A rule added where nothing was yet: its places are made when it is approved, shown already.
   for (const { item } of [...rows.values()])
     for (const key of parents(item.key)) if (!rows.has(key)) rows.set(key, { item: placeOf(key), mark: "added", stub: true });
-  return [...rows.values()].sort((a, b) => inTree(a.item.key, b.item.key));
+  const first = new Map<string, number>();
+  for (const { item } of rows.values()) {
+    if (item.pos !== undefined) first.set(item.key, item.pos);
+    item.order?.forEach((part, n) => first.set(`${item.key}/${part}`, n));
+  }
+  return [...rows.values()].sort((a, b) => inTree(a.item.key, b.item.key, first));
 }
 
-/** Each place followed by what is in it. */
-function inTree(a: string, b: string): number {
+/** Each place followed by what is in it, as the team ordered it. */
+function inTree(a: string, b: string, first: Map<string, number>): number {
   const x = a.split("/");
   const y = b.split("/");
   const n = x.findIndex((part, i) => part !== y[i]);
   if (n < 0) return x.length - y.length;
-  return n >= y.length ? 1 : x[n].localeCompare(y[n], "en", { numeric: true }); // R2 before R10
+  if (n >= y.length) return 1;
+  const [p, q] = [x, y].map((parts) => first.get(parts.slice(0, n + 1).join("/")) ?? Infinity);
+  return p !== q ? (p < q ? -1 : 1) : x[n].localeCompare(y[n], "en", { numeric: true }); // R2 before R10
+}
+
+/** What is directly in the place of `key`, with `key` put `by` places further or right where `at`
+ * is; null when that changes nothing. */
+export function reordered(rows: Row[], key: string, to: { by: number } | { at: string }): string[] | null {
+  const parent = rows.find((r) => r.item.key === key)?.item.parent ?? null;
+  const all = rows.filter((r) => (r.item.parent ?? null) === parent && r.mark !== "removed").map((r) => r.item.key);
+  const from = all.indexOf(key);
+  const goal = "by" in to ? from + to.by : all.indexOf(to.at);
+  if (from < 0 || goal < 0 || goal >= all.length || goal === from) return null;
+  all.splice(goal, 0, ...all.splice(from, 1));
+  return all;
 }
 
 /** What a row and everything inside it is called by. */
@@ -132,16 +153,17 @@ const plain = (s: string) =>
 
 export interface Filters {
   q: string;
-  kind: "" | KbItem["kind"];
+  kind: "" | KbItem["kind"] | "ac";
   source: string;
   changed: boolean;
 }
 /** What a search looks in, folded once a row. */
 export const searchText = ({ item }: Row) => plain(`${item.code ?? ""} ${item.title} ${item.body} ${item.key}`);
 
-export function filterRows(rows: Row[], texts: string[], f: Filters): Row[] {
+/** `only`: keys to stay among (rules without a test case, what the last version changed). */
+export function filterRows(rows: Row[], texts: string[], f: Filters, only: ReadonlySet<string> | null = null): Row[] {
   const q = plain(f.q.trim());
   return rows.filter(
-    ({ item, mark }, n) => (!f.kind || item.kind === f.kind) && (!f.source || item.source.name === f.source) && (!f.changed || mark) && (!q || texts[n].includes(q)),
+    ({ item, mark }, n) => (!f.kind || (f.kind === "ac" ? /^ac/i.test(item.code ?? "") : item.kind === f.kind)) && (!only || only.has(item.key)) && (!f.source || item.source.name === f.source) && (!f.changed || mark) && (!q || texts[n].includes(q)),
   );
 }

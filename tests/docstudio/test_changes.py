@@ -1,10 +1,11 @@
 """Changes of the knowledge gathered into one version (docs/specs/38 §4)."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from app.docstudio import changes, kb
+from app.docstudio import changes, kb, trash
 
 
 def _items() -> list[dict[str, Any]]:
@@ -157,3 +158,75 @@ def test_places_hold_only_what_they_can() -> None:
         changes.add_place(items, [], title="Hàm", parent=kb.COMMON_KEY)
     with pytest.raises(changes.NotAllowed):
         changes.move(items, [], ["tk/dn"], "tk")
+
+
+def test_priority_and_order_are_kept_and_no_document_goes_stale() -> None:
+    items = [*_items(), kb.make_item(kind="rule", key="tk/dn/r-r2", title="Mở", code="R2")]
+    steps = changes.set_priority(items, [], ["tk/dn", "tk/dn/r-r1"], "high")
+    assert [s["after"]["key"] for s in steps if s["after"]] == ["tk/dn/r-r1"]
+    steps = changes.reorder(items, steps, ["tk/dn/r-r2", "tk/dn/r-r1"])
+    steps = changes.reorder(items, steps, ["tk", "dh"])
+    done = changes.apply(items, steps).items
+    assert [i["key"] for i in done if i["kind"] != "function"] == [
+        "tk",
+        "dh",
+        "tk/dn/r-r2",
+        "tk/dn/r-r1",
+    ]
+    assert {i["key"]: i["hash"] for i in done} == {i["key"]: i["hash"] for i in items}
+    # An edit of the text, by hand or by an import, leaves both.
+    more, _ = changes.edit(done, [], "tk/dn/r-r1", title="Khoá", body="3 lần", code="R1")
+    assert more[0]["after"] and more[0]["after"]["priority"] == "high"
+    said = {**kb.make_item(kind="rule", key="tk/dn/r-r1", title="Khoá", body="2"), "label": "new"}
+    after, _ = kb.apply(done, [{**said, "decision": "approve"}])
+    assert kb.by_key(after)["tk/dn/r-r1"]["priority"] == "high"
+    with pytest.raises(changes.NotAllowed):
+        changes.reorder(items, [], ["tk/dn/r-r1"])
+    # Undone by hand, nothing is left to approve.
+    assert changes.set_priority(items, steps[:1], ["tk/dn/r-r1"], None) == []
+
+
+def test_ordering_and_editing_the_same_place_do_not_clash() -> None:
+    items = _items()
+    order = changes.reorder(items, [], ["tk/quen", "tk/dn"])
+    edited, _ = changes.edit(items, [], "tk", title="Người dùng", body="", code=None)
+    done = changes.apply(changes.apply(items, order).items, edited).items
+    assert kb.by_key(done)["tk"]["title"] == "Người dùng"
+    assert kb.by_key(done)["tk"]["order"] == ["quen", "dn"]
+    # Taking the order back leaves what was changed inside.
+    both, _ = changes.edit(items, order, "tk/dn", title="Vào", body="", code=None)
+    assert [s["after"]["key"] for s in changes.drop(items, both, ["tk"]) if s["after"]] == ["tk/dn"]
+
+
+def test_what_went_comes_back_with_its_place() -> None:
+    then = _items()
+    steps, _ = changes.remove(then, [], ["tk"])
+    now = changes.apply(then, steps).items
+    back, came = changes.restore(now, [], then, ["tk/dn/r-r1"])
+    assert [i["key"] for i in came] == ["tk", "tk/dn", "tk/dn/r-r1"]
+    assert _keys(changes.apply(now, back).items) == {"dh", "tk", "tk/dn", "tk/dn/r-r1"}
+    with pytest.raises(changes.NotAllowed):
+        changes.restore(now, back, then, ["tk/dn/r-r1"])
+
+
+def test_the_trash_is_what_went_not_what_moved() -> None:
+    def version(number: int, *keys: str) -> trash.Version:
+        kinds = ("module", "function", "rule")
+        return trash.Version(
+            number,
+            datetime(2026, 12, number, tzinfo=UTC),
+            number,
+            {k: {"kind": kinds[k.count("/")], "code": None, "title": k} for k in keys},
+        )
+
+    versions = [
+        version(1, "a", "a/x", "a/x/r1", "a/x/r2", "b"),
+        version(2, "a", "a/x", "a/x/r1", "b", "b/y"),
+        version(3, "b", "b/y"),
+        version(4, "b", "b/z"),
+    ]
+    found = trash.gone(versions, [("b/y", "b/z")])
+    assert [(g.key, g.version, g.inside, g.by) for g in found] == [
+        ("a", 2, 2, 3),
+        ("a/x/r2", 1, 0, 2),
+    ]

@@ -15,13 +15,14 @@ import { askItems, askRollback } from "@/components/StudioDelete";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
-import { COMMON_KEY, KIND_LABEL, confirmed, studioHolds, type Compare, type Kb, type KbItem, type KbVersion, type StudioProject } from "@/lib/docstudio";
+import { COMMON_KEY, KIND_LABEL, confirmed, studioHolds, RULE_PRIORITY, type Priority, type Compare, type Kb, type KbItem, type KbVersion, type StudioProject } from "@/lib/docstudio";
 import {
   MARK,
   filterRows,
   inside,
   isCommon,
   rangeOf,
+  reordered,
   rowsOf,
   markOf,
   searchText,
@@ -33,6 +34,7 @@ import {
   type Row,
   type Step,
 } from "@/lib/docstudioChanges";
+import type { TraceRow } from "@/lib/docstudioTrace";
 import { refreshSources } from "@/components/DocStudioSources";
 import { dateTime } from "@/lib/format";
 
@@ -44,11 +46,12 @@ const depthOf = (key: string) => key.split("/").length - 1;
 const nameOf = (i: Pick<KbItem, "code" | "title">) => (i.code ? `${i.code} · ${i.title}` : i.title);
 
 type StepBody =
-  | { op: "add_rule"; parent: string | null; code: string | null; title: string; body: string }
+  | { op: "add_rule"; parent: string | null; code: string | null; title: string; body: string; priority: Priority | null }
   | { op: "add_place"; parent: string | null; title: string }
-  | { op: "edit"; keys: string[]; code: string | null; title: string; body: string }
+  | { op: "edit"; keys: string[]; code: string | null; title: string; body: string; priority?: Priority | null }
   | { op: "move"; keys: string[]; parent: string }
-  | { op: "remove" | "drop"; keys: string[] };
+  | { op: "remove" | "drop" | "order"; keys: string[] }
+  | { op: "priority"; keys: string[]; priority: Priority | null };
 
 type Form = { mode: "rule" | "place" | "edit"; parent: string | null; from?: KbItem };
 
@@ -66,6 +69,9 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
   const last = useRef<string | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [moving, setMoving] = useState(false);
+  const [cover, setCover] = useState<"" | "untested" | "recent">("");
+  const [ordering, setOrdering] = useState(false);
+  const drag = useRef<string | null>(null);
   const [viewing, setViewing] = useState<number | null>(initialChangeset);
   const [history, setHistory] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -81,6 +87,14 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
   const editable = latest && mine.data !== undefined && !waiting && studioHolds(project, "docstudio.use");
 
   const sources = useMemo(() => [...new Set(rows.map((r) => r.item.source.name).filter(Boolean))].sort(), [rows]);
+  const trace = useApi<{ rows: TraceRow[] }>(latest && cover === "untested" ? `/docstudio/${project.id}/trace` : null);
+  const diff = useApi<Compare>(latest && cover === "recent" && current && current > 1 ? `/docstudio/${project.id}/kb/compare?a=${current - 1}&b=${current}` : null);
+  const answer = !latest ? undefined : cover === "untested" ? trace : cover === "recent" && current !== 1 ? diff : undefined;
+  const only = useMemo(() => {
+    if (cover === "untested" && trace.data) return new Set(trace.data.rows.filter((r) => r.kind === "rule" && !r.covered).map((r) => r.key));
+    if (cover === "recent" && diff.data) return new Set(diff.data.changes.map((c) => c.key));
+    return null;
+  }, [cover, trace.data, diff.data]);
   const texts = useMemo(() => rows.map(searchText), [rows]);
   const q = useDeferredValue(filters.q);
   const hasChanges = rows.some((r) => r.mark);
@@ -89,8 +103,8 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
     () => ({ q, kind: filters.kind, source: sources.includes(filters.source) ? filters.source : "", changed: filters.changed && hasChanges }),
     [q, filters, sources, hasChanges],
   );
-  const filtering = Boolean(active.q.trim() || active.kind || active.source || active.changed);
-  const found = useMemo(() => (filtering ? filterRows(rows, texts, active) : rows), [rows, texts, active, filtering]);
+  const filtering = Boolean(active.q.trim() || active.kind || active.source || active.changed || only);
+  const found = useMemo(() => (filtering ? filterRows(rows, texts, active, only) : rows), [rows, texts, active, only, filtering]);
   const shown = useMemo(
     () => (filtering ? found : found.filter((r) => ![...closed].some((c) => r.item.key.startsWith(`${c}/`)))),
     [found, closed, filtering],
@@ -108,7 +122,7 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
   // What went or moved is no longer chosen.
   const picks = useMemo(() => new Set(liveKeys.filter((k) => ticked.has(k))), [liveKeys, ticked]);
   const pickable = useMemo(() => found.filter((r) => r.mark !== "removed" && !r.stub).map((r) => r.item.key), [found]);
-  useEffect(() => setLimit(PAGE), [filters]);
+  useEffect(() => setLimit(PAGE), [filters, cover]);
 
   async function reload() {
     await Promise.all([mutateGlobal(kbKey), mine.mutate(), sent.mutate()]).catch(() => undefined);
@@ -185,6 +199,13 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
     if (!refused) clear();
   }
 
+  async function order(key: string, to: { by: number } | { at: string }) {
+    const keys = reordered(rows, key, to);
+    if (!keys) return;
+    const refused = await step({ op: "order", keys });
+    if (refused) setMessage(refused);
+  }
+
   // The buttons that acted go away: the keyboard goes on from the list.
   const list = useRef<HTMLDivElement>(null);
   const clear = () => {
@@ -231,6 +252,11 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
             {current !== null && (
               <button type="button" className="ghost sm" onClick={() => setHistory(true)}>
                 <Icon name="history" size={14} /> Lịch sử
+              </button>
+            )}
+            {editable && rows.length > 1 && (
+              <button type="button" className={ordering ? "sm" : "ghost sm"} aria-pressed={ordering} disabled={filtering && !ordering} title={filtering ? "Bỏ lọc để sắp thứ tự" : undefined} onClick={() => setOrdering(!ordering)}>
+                {ordering ? "Xong" : "Sắp thứ tự"}
               </button>
             )}
             {editable && (
@@ -328,6 +354,7 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
                 <option value="module">Module</option>
                 <option value="function">Chức năng</option>
                 <option value="rule">Quy tắc</option>
+                <option value="ac">Tiêu chí (AC)</option>
               </select>
               {sources.length > 0 && (
                 <select aria-label="Nguồn" value={filters.source} onChange={(e) => setFilters({ ...filters, source: e.target.value })}>
@@ -335,6 +362,13 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
                   {sources.map((s) => (
                     <option key={s}>{s}</option>
                   ))}
+                </select>
+              )}
+              {latest && (
+                <select aria-label="Tình trạng" value={cover} onChange={(e) => setCover(e.target.value as typeof cover)}>
+                  <option value="">Mọi tình trạng</option>
+                  <option value="untested">Chưa có test case</option>
+                  <option value="recent">Mới đổi ở phiên bản này</option>
                 </select>
               )}
               {hasChanges && (
@@ -353,6 +387,28 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
                       Chọn tất cả {pickable.length}
                     </button>
                   )}
+                  {[...picks].some((k) => rows.find((r) => r.item.key === k)?.item.kind === "rule") && (
+                    <select
+                      aria-label="Đặt mức ưu tiên cho quy tắc đã chọn"
+                      value=""
+                      disabled={busy}
+                      onChange={async (e) => {
+                        const refused = await step({ op: "priority", keys: [...picks], priority: e.target.value === "none" ? null : (e.target.value as Priority) });
+                        setMessage(refused ?? "Đã đặt mức ưu tiên trong bản thay đổi của bạn.");
+                        if (!refused) clear();
+                      }}
+                    >
+                      <option value="" disabled>
+                        Ưu tiên…
+                      </option>
+                      {Object.entries(RULE_PRIORITY).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                      <option value="none">Bỏ mức ưu tiên</option>
+                    </select>
+                  )}
                   <button type="button" className="sm" disabled={busy || !movable} title={movable ? undefined : "Module và phần quy tắc chung không chuyển được: bỏ chọn chúng trước"} onClick={() => setMoving(true)}>
                     Chuyển
                   </button>
@@ -364,10 +420,12 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
               )}
             </div>
             <div ref={list} tabIndex={-1} className="studio-list">
-            {found.length === 0 ? (
+            {answer && !answer.data ? (
+              <Loading error={answer.error} rows={4} />
+            ) : found.length === 0 ? (
               <p className="muted small">
                 Không có mục khớp.{" "}
-                <button type="button" className="ghost sm" onClick={() => setFilters(NO_FILTER)}>
+                <button type="button" className="ghost sm" onClick={() => { setFilters(NO_FILTER); setCover(""); }}>
                   Bỏ lọc
                 </button>
               </p>
@@ -384,6 +442,11 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
                     ticked={picks.has(row.item.key)}
                     editable={editable && !row.stub}
                     busy={busy}
+                    onOrder={ordering && editable && !filtering && !row.stub && row.mark !== "removed" ? (to) => void order(row.item.key, to) : undefined}
+                    onDrag={(key) => {
+                      drag.current = key;
+                    }}
+                    onDrop={() => drag.current && drag.current !== row.item.key && void order(drag.current, { at: row.item.key })}
                     onTick={tick}
                     onFold={() => setClosed(flip(closed, row.item.key))}
                     onOpen={() => setOpened(flip(opened, row.item.key))}
@@ -486,6 +549,9 @@ function KnowledgeRow({
   ticked,
   editable,
   busy,
+  onOrder,
+  onDrag,
+  onDrop,
   onTick,
   onFold,
   onOpen,
@@ -500,6 +566,10 @@ function KnowledgeRow({
   ticked: boolean;
   editable: boolean;
   busy: boolean;
+  /** Only while ordering. */
+  onOrder?: (to: { by: number }) => void;
+  onDrag: (key: string) => void;
+  onDrop: () => void;
   onTick: (key: string, on: boolean, range: boolean) => void;
   onFold: () => void;
   onOpen: () => void;
@@ -516,6 +586,14 @@ function KnowledgeRow({
     <li
       className={`studio-row kind-${item.kind}${ticked ? " picked" : ""}${gone ? " gone" : ""}`}
       style={{ paddingLeft: flat ? undefined : 8 + depthOf(item.key) * 20 }}
+      draggable={Boolean(onOrder) && !busy}
+      onDragStart={() => onDrag(item.key)}
+      onDragOver={(e) => onOrder && e.preventDefault()}
+      onDrop={(e) => {
+        if (!onOrder) return;
+        e.preventDefault();
+        onDrop();
+      }}
       onKeyDown={(e) => {
         if (e.key === "Delete" && can && !busy && !(e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) onDelete();
       }}
@@ -546,6 +624,7 @@ function KnowledgeRow({
           {name}
         </button>
         {mark && <Pill tone={MARK[mark].tone}>{MARK[mark].text}</Pill>}
+        {item.priority && <Pill tone={item.priority === "high" ? "warn" : undefined}>Ưu tiên {RULE_PRIORITY[item.priority].toLowerCase()}</Pill>}
         {place && <span className="small muted"> {rules} quy tắc</span>}
         {open ? (
           <div className="studio-row-open">
@@ -558,7 +637,13 @@ function KnowledgeRow({
           item.body && <p className="studio-row-body small muted">{item.body}</p>
         )}
       </div>
-      {can && (
+      {onOrder && (
+        <span className="studio-row-actions">
+          <IconButton icon="arrowUp" size={16} label={`Đưa ${name} lên`} disabled={busy} onClick={() => onOrder({ by: -1 })} />
+          <IconButton icon="arrowDown" size={16} label={`Đưa ${name} xuống`} disabled={busy} onClick={() => onOrder({ by: 1 })} />
+        </span>
+      )}
+      {can && !onOrder && (
         <span className="studio-row-actions">
           {place && item.key !== COMMON_KEY && (
             <IconButton icon="plus" size={16} label={`Thêm quy tắc vào ${name}`} disabled={busy} onClick={() => onForm({ mode: "rule", parent: item.key })} />
@@ -609,6 +694,7 @@ function ItemForm({ form, places, onClose, onSave }: { form: Form; places: KbIte
   const [code, setCode] = useState(editing ? (from?.code ?? "") : "");
   const [title, setTitle] = useState(from ? (editing ? from.title : `Bản sao: ${from.title}`) : "");
   const [body, setBody] = useState(from?.body ?? "");
+  const [priority, setPriority] = useState<Priority | "">(from?.priority ?? "");
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -628,9 +714,9 @@ function ItemForm({ form, places, onClose, onSave }: { form: Form; places: KbIte
     const said = { title: title.trim(), body: body.trim(), code: code.trim() || null };
     const refused = await onSave(
       editing
-        ? { op: "edit", keys: [from!.key], ...said, body: fixed ? from!.body : said.body }
+        ? { op: "edit", keys: [from!.key], ...said, body: fixed ? from!.body : said.body, ...(rule ? { priority: priority || null } : {}) }
         : mode === "rule"
-          ? { op: "add_rule", parent, ...said }
+          ? { op: "add_rule", parent, ...said, priority: priority || null }
           : { op: "add_place", parent: form.parent, title: said.title },
     );
     if (refused === null) return; // closed by the parent
@@ -676,6 +762,19 @@ function ItemForm({ form, places, onClose, onSave }: { form: Form; places: KbIte
           <input value={title} maxLength={300} disabled={busy} aria-invalid={tried && Boolean(wrong.title)} onChange={(e) => setTitle(e.target.value)} />
           {tried && wrong.title && <span className="small studio-wrong">{wrong.title}</span>}
         </label>
+        {rule && (
+          <label className="adm-field">
+            <span className="small muted">Mức ưu tiên</span>
+            <select value={priority} disabled={busy} onChange={(e) => setPriority(e.target.value as Priority | "")}>
+              <option value="">Chưa đặt</option>
+              {Object.entries(RULE_PRIORITY).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {fixed ? (
           <Alert tone="info">Nội dung là bản gốc của nguồn “{from?.source.name}”. Muốn đổi nội dung, thay bản mới cho nguồn đó ở tab Import.</Alert>
         ) : (
@@ -753,6 +852,11 @@ function StepList({ steps, onDrop }: { steps: Step[]; onDrop?: (key: string) => 
             {mark === "moved" && (
               <p className="small muted">
                 {s.before!.parent} → {s.after!.parent}
+              </p>
+            )}
+            {s.before && s.after && s.before.priority !== s.after.priority && (
+              <p className="small muted">
+                Ưu tiên: {s.before.priority ? RULE_PRIORITY[s.before.priority] : "chưa đặt"} → {s.after.priority ? RULE_PRIORITY[s.after.priority] : "chưa đặt"}
               </p>
             )}
             {s.before && s.after ? (

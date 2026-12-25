@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { filterRows, rangeOf, rowsOf, searchText, toggleRows, topmost } from "../lib/docstudioChanges.ts";
+import { filterRows, rangeOf, reordered, rowsOf, searchText, toggleRows, topmost } from "../lib/docstudioChanges.ts";
 
 const item = (key, body = "") => ({
   key, body, kind: ["module", "function", "rule"][key.split("/").length - 1], parent: key.includes("/") ? key.slice(0, key.lastIndexOf("/")) : null,
@@ -53,4 +53,21 @@ test("a rule for the whole dự án stands under its own place, not another modu
 test("codes are in the order people count", () => {
   const rows = rowsOf(["a/x/r-r10", "a/x/r-r2", "a/x", "a"].map((k) => item(k)), []);
   assert.deepEqual(rows.map((r) => r.item.key), ["a", "a/x", "a/x/r-r2", "a/x/r-r10"]);
+});
+
+test("the team's order wins over the code, and a row moves among its own", () => {
+  const rows = rowsOf([{ ...item("a"), order: ["y", "x"] }, item("a/x"), item("a/x/r-1"), item("a/y"), { ...item("b"), pos: 0 }], []);
+  assert.deepEqual(rows.map((r) => r.item.key), ["b", "a", "a/y", "a/x", "a/x/r-1"]);
+  assert.deepEqual(reordered(rows, "a/x", { by: -1 }), ["a/x", "a/y"]);
+  assert.deepEqual(reordered(rows, "a", { at: "b" }), ["a", "b"]);
+  assert.equal(reordered(rows, "a/x", { by: 1 }), null);
+  assert.equal(reordered(rows, "a/x", { at: "b" }), null);
+});
+
+test("only the rules asked for, and acceptance criteria by their code", () => {
+  const rows = rowsOf([item("a"), { ...item("a/x"), kind: "rule", code: "AC-1" }, { ...item("a/y"), kind: "rule", code: "R1" }], []);
+  const texts = rows.map(searchText);
+  const none = { q: "", kind: "", source: "", changed: false };
+  assert.deepEqual(filterRows(rows, texts, { ...none, kind: "ac" }).map((r) => r.item.key), ["a/x"]);
+  assert.deepEqual(filterRows(rows, texts, none, new Set(["a/y"])).map((r) => r.item.key), ["a/y"]);
 });

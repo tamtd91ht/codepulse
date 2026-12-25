@@ -279,6 +279,7 @@ DID = {
     "docstudio.doc.return": "trả lại",
     "docstudio.doc.checked": "xác nhận đã đối chiếu với kho",
     "docstudio.doc.discard": "xoá",
+    "docstudio.doc.restore": "khôi phục",
     "docstudio.doc.testcases": "đưa vào Testcase",
     "docstudio.doc.merge_request": "tạo MR cho",
     "docstudio.assist.decide": "áp dụng đề xuất của AI cho",

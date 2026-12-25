@@ -12,6 +12,7 @@ Item = dict[str, Any]
 Steps = list[dict[str, Item | None]]
 
 STEPS_MAX = 2_000  # items one change set may touch
+KEEP = "keep"  # a priority not spoken of
 SIZE_MAX = 3_000_000  # characters of them, before and after
 
 
@@ -34,6 +35,10 @@ def _same(a: Item, b: Item) -> bool:
     return all(a.get(k) == b.get(k) for k in ("key", "hash", "code"))
 
 
+def _identical(a: Item, b: Item) -> bool:
+    return _same(a, b) and all(a.get(k) == b.get(k) for k in kb.OWN)
+
+
 def overlay(items: list[Item], steps: Steps) -> list[Item]:
     """The knowledge as it would be, conflicts not looked at: what the editor sees."""
     gone = {s["before"]["key"] for s in steps if s["before"]}
@@ -53,7 +58,7 @@ def _put(steps: Steps, old: Item | None, new: Item | None) -> Steps:
             if after is None or after["key"] != old["key"]:
                 continue
             before = step["before"]
-            if (before is None and new is None) or (before and new and _same(before, new)):
+            if (before is None and new is None) or (before and new and _identical(before, new)):
                 del out[n]  # back to where it was
             else:
                 step["after"] = new
@@ -65,13 +70,22 @@ def _put(steps: Steps, old: Item | None, new: Item | None) -> Steps:
 
 
 def add_rule(
-    items: list[Item], steps: Steps, place: str, *, code: str | None, title: str, body: str
+    items: list[Item],
+    steps: Steps,
+    place: str,
+    *,
+    code: str | None,
+    title: str,
+    body: str,
+    priority: str | None = None,
 ) -> tuple[Steps, Item]:
     now = overlay(items, steps)
     there = kb.by_key(now).get(place)
     if place != kb.COMMON_KEY and (there is None or there["kind"] == "rule"):
         raise NotAllowed("nơi áp dụng không còn trong kho")
     _, new = kb.add_rule(now, place, code=code, title=title, body=body)
+    if priority:
+        new["priority"] = priority
     return _put(steps, None, new), new
 
 
@@ -100,24 +114,100 @@ def add_place(
 
 
 def edit(
-    items: list[Item], steps: Steps, key: str, *, title: str, body: str, code: str | None
+    items: list[Item],
+    steps: Steps,
+    key: str,
+    *,
+    title: str,
+    body: str,
+    code: str | None,
+    priority: str | None = KEEP,
 ) -> tuple[Steps, Item]:
-    """Another title, text or code. A rule given another code gets the key that code makes, so
-    a later import finds it. KeyError when there is none."""
+    """Another title, text, code or priority. A rule given another code gets the key that code
+    makes, so a later import finds it. KeyError when there is none."""
     now = overlay(items, steps)
     old = kb.by_key(now)[key]
     code = kb.rule_code(code) if old["kind"] == "rule" else None
     try:
         _, new = kb.edit_item(now, key, title=title, body=body)
     except kb.Unchanged:
-        if code == old.get("code"):
+        if code == old.get("code") and priority in (KEEP, old.get("priority")):
             raise
         new = dict(old)
+    if old["kind"] == "rule" and priority != KEEP:
+        new = _weighed(new, priority)
     if code != old.get("code"):
         new = {**new, "code": code}
         new = _rekeyed(new, f"{old['parent']}/{kb.rule_part(code or title)}")
         _free(now, new, but={key})
     return _put(steps, old, new), new
+
+
+def _weighed(item: Item, priority: str | None) -> Item:
+    out = {k: v for k, v in item.items() if k != "priority"}
+    return {**out, "priority": priority} if priority else out
+
+
+def set_priority(items: list[Item], steps: Steps, keys: list[str], priority: str | None) -> Steps:
+    """The rules among `keys`, all of them or none."""
+    known = kb.by_key(overlay(items, steps))
+    if not set(keys) <= known.keys():
+        raise NotAllowed("có mục không còn trong kho: tải lại rồi chọn lại")
+    rules = [known[k] for k in dict.fromkeys(keys) if known[k]["kind"] == "rule"]
+    changed = [r for r in rules if r.get("priority") != priority]
+    if not changed:
+        raise NotAllowed("các quy tắc đã chọn đang có mức ưu tiên này")
+    for rule in changed:
+        steps = _put(steps, rule, _weighed(rule, priority))
+    return steps
+
+
+def reorder(items: list[Item], steps: Steps, keys: list[str]) -> Steps:
+    """Everything directly inside one place, in this order. It is one change, of the place; for
+    the modules, one of each that moved."""
+    now = overlay(items, steps)
+    known = kb.by_key(now)
+    parent = keys[0].rsplit("/", 1)[0] if "/" in keys[0] else None
+    inside = {i["key"] for i in now if i.get("parent") == parent}
+    if len(set(keys)) != len(keys) or set(keys) != inside:
+        raise NotAllowed("danh sách vừa thay đổi: tải lại rồi sắp lại")
+    if parent is not None:
+        if parent not in known:
+            raise NotAllowed("nơi này chưa có trong kho: sắp thứ tự sau khi duyệt")
+        old = known[parent]
+        return _put(steps, old, {**old, "order": [k.rsplit("/", 1)[-1] for k in keys]})
+    for n, key in enumerate(keys):
+        if known[key].get("pos") != n:
+            steps = _put(steps, known[key], {**known[key], "pos": n})
+    return steps
+
+
+def restore(
+    items: list[Item], steps: Steps, then: list[Item], keys: list[str]
+) -> tuple[Steps, list[Item]]:
+    """What `then`, an older version, held under these keys comes back, with the places it was in
+    when those went too. All of it or none."""
+    known = kb.by_key(then)
+    if not set(keys) <= known.keys():
+        raise NotAllowed("có mục không còn trong thùng rác: tải lại rồi chọn lại")
+    now = overlay(items, steps)
+    have = {i["key"] for i in now}
+    wanted = {
+        i["key"] for i in then if any(i["key"] == k or i["key"].startswith(k + "/") for k in keys)
+    }
+    for key in keys:
+        parent = known[key].get("parent")
+        while parent and parent in known and parent not in have:
+            wanted.add(parent)
+            parent = known[parent].get("parent")
+    back = [i for i in kb.ordered(then) if i["key"] in wanted and i["key"] not in have]
+    if not back:
+        raise NotAllowed("các mục này đã có trong kho hoặc trong bản thay đổi của bạn")
+    for item in back:
+        _free(now, item, but=set())
+        steps = _put(steps, None, item)
+        now.append(item)
+    return steps, back
 
 
 def _rekeyed(item: Item, key: str) -> Item:
@@ -201,16 +291,17 @@ def drop(items: list[Item], steps: Steps, keys: list[str]) -> Steps:
     without them: what is inside a place added or moved, the removal of a place around one kept."""
     out = steps
     for key in keys:
-        roots = [
-            (s["before"] or {}).get("key") if s["before"] else None for s in out if key in _keys(s)
-        ] + [s["after"]["key"] for s in out if s["after"] and key in _keys(s)]
+        mine = [_keys(s) for s in out if key in _keys(s)]
+        roots = {k for ks in mine for k in ks}
+        # A place only said differently, or ordered, still holds what is inside it.
+        places = {k for ks in mine if len(ks) == 1 or ks[0] != ks[1] for k in ks}
         out = [
             s
             for s in out
             if not any(
-                k == r or k.startswith(r + "/") or (s["after"] is None and r.startswith(k + "/"))
-                for r in roots
-                if r
+                k in roots
+                or any(k.startswith(r + "/") for r in places)
+                or (s["after"] is None and any(r.startswith(k + "/") for r in roots))
                 for k in _keys(s)
             )
         ]
@@ -234,7 +325,7 @@ def _kept(before: Item | None, after: Item, known: dict[str, Item]) -> Item:
     if before is None or now is None:
         return after
     out = dict(after)
-    for part in ("source", "original"):
+    for part in ("source", "original", *kb.OWN):
         if after.get(part) == before.get(part) and now.get(part) != before.get(part):
             out.pop(part, None)
             if now.get(part) is not None:

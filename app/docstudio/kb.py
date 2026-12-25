@@ -4,7 +4,7 @@ keys stable across imports, comparing two versions, rolling back, applying an ap
 import hashlib
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -110,9 +110,42 @@ def make_item(
     }
 
 
+# What the team says of an item, not its source (docs/specs/38 §9): no part of the hash, so no
+# document goes stale over it, and kept when an import or an edit writes the item again.
+# `order` of a place: the last part of the keys inside it, as they are to be shown; `pos`: of a
+# module among the modules.
+OWN = ("priority", "order", "pos")
+PRIORITIES = ("high", "medium", "low")
+PRIORITY_NAME = {"high": "cao", "medium": "trung bình", "low": "thấp"}
+
+
+def with_own(new: dict[str, Any], old: dict[str, Any] | None) -> dict[str, Any]:
+    return {**{k: old[k] for k in OWN if k in old}, **new} if old else new
+
+
+def placing(items: Iterable[dict[str, Any]]) -> Callable[[str], tuple[tuple[int, str], ...]]:
+    """A key's place in the tree as the team ordered it, each place before what is in it."""
+    first: dict[str, int] = {}
+    for item in items:
+        if isinstance(item.get("pos"), int) and "/" not in item["key"]:
+            first[item["key"]] = item["pos"]
+        for n, part in enumerate(item.get("order") or []):
+            first[f"{item['key']}/{part}"] = n
+
+    def at(key: str) -> tuple[tuple[int, str], ...]:
+        parts = key.split("/")
+        return tuple(
+            (first.get("/".join(parts[: n + 1]), 1_000_000), part) for n, part in enumerate(parts)
+        )
+
+    return at
+
+
 def ordered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Parents before children, then by key: how a version is kept and shown."""
-    return sorted(items, key=lambda i: (i["key"].count("/"), i["key"]))
+    """Parents before children, then as the team ordered them, then by key: how a version is
+    kept and shown."""
+    at = placing(items)
+    return sorted(items, key=lambda i: (i["key"].count("/"), at(i["key"])))
 
 
 # -- versions ---------------------------------------------------------------------------------
@@ -330,6 +363,7 @@ def edit_item(
     )
     if new["hash"] == old["hash"]:
         raise Unchanged(key)
+    new = with_own(new, old)
     return [new if i["key"] == key else i for i in items], new
 
 
@@ -431,7 +465,9 @@ def as_markdown(items: list[dict[str, Any]], body_limit: int | None = None) -> s
         depth = item["key"].count("/")
         head = "#" * (depth + 2)
         code = f"{item['code']} · " if item.get("code") else ""
-        lines.append(f"{head} {code}{item['title']}  `{item['key']}`")
+        weight = PRIORITY_NAME.get(item.get("priority") or "")
+        said = f" (ưu tiên {weight})" if weight else ""
+        lines.append(f"{head} {code}{item['title']}{said}  `{item['key']}`")
         body = item.get("body") or ""
         if body_limit is not None and len(body) > body_limit:
             body = body[:body_limit] + "…"
@@ -602,7 +638,7 @@ def apply(
             if new.get("original"):  # the same words, now with the file they are from
                 keys[target] = {**keys[target], "original": new["original"]}
             continue
-        keys[target] = new
+        keys[target] = with_own(new, old)
         changed += 1
     left, went = without(list(keys.values()), out)
     return ordered(left), changed + len(went)

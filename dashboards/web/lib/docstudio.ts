@@ -24,6 +24,9 @@ export interface ItemSource {
   line?: number;
 }
 
+export type Priority = "high" | "medium" | "low";
+export const RULE_PRIORITY: Record<Priority, string> = { high: "Cao", medium: "Trung bình", low: "Thấp" };
+
 export interface KbItem {
   key: string;
   kind: ItemKind;
@@ -34,6 +37,10 @@ export interface KbItem {
   source: ItemSource;
   hash: string;
   original?: Original | null;
+  /** What the team says of it (docs/specs/38 §9). */
+  priority?: Priority;
+  order?: string[];
+  pos?: number;
 }
 
 export interface StudioProject {

@@ -25,6 +25,7 @@ import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStu
 import { Icon, IconButton } from "@/components/icons";
 import { Knowledge } from "@/components/StudioKnowledge";
 import { StudioOverview } from "@/components/StudioOverview";
+import { TrashDrawer } from "@/components/StudioTrash";
 import { StudioTrace } from "@/components/StudioTrace";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
@@ -131,6 +132,7 @@ function DocStudio() {
   const [openDoc, setOpenDoc] = useState<{ project: number; id: number } | null>(null);
   const [preset, setPreset] = useState<GeneratePreset | null>(null);
   const [picked, setPicked] = useState<DocPick | null>(null);
+  const [trash, setTrash] = useState(false);
   const [traced, setTraced] = useState<Partial<TraceFilter> | null>(null);
   const moved = useRef(false);
   useEffect(() => {
@@ -209,9 +211,13 @@ function DocStudio() {
         </EmptyState>
       ) : (
         <>
+          {trash && <TrashDrawer key={project.id} project={project} onClose={() => setTrash(false)} />}
           <div className="toolbar studio-tabs">
             <Segmented label="Mục DocStudio" value={tab} onChange={(next) => choose(next)} options={tabs} />
             <span className="spacer" />
+            <button type="button" className="ghost sm" onClick={() => setTrash(true)}>
+              <Icon name="remove" size={14} /> Thùng rác
+            </button>
             <span className="small muted">
               {project.can_approve ? "Bạn duyệt được" : project.can_use ? "Bạn import / sinh được" : "Chỉ xem"}
               {/* docs/specs/21 §19: a hidden button says why, one click away. */}
