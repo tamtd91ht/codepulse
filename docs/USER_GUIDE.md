@@ -256,17 +256,21 @@ Chức năng do AI tách ra thường không có nguồn riêng, vì tài liệu
 
 Mục chỉ vào kho khi được duyệt. Mục *Trùng* được duyệt chỉ cập nhật nguồn.
 
-**2. Kho nghiệp vụ** (tab *Kho nghiệp vụ*): cây module / chức năng / quy tắc, mỗi mục ghi nguồn (file, trang
-/ mục). Ở *Lịch sử phiên bản*: **Xem** một phiên bản cũ, **So với bản trước** để thấy mục thêm / đổi / bỏ,
-**Rollback** (người duyệt) để tạo phiên bản mới giống phiên bản cũ.
+**2. Kho nghiệp vụ** (tab *Kho nghiệp vụ* › *Mục nghiệp vụ & lịch sử*): cây module / chức năng / quy tắc. Tìm theo mã,
+tên, nội dung; lọc theo loại hoặc nguồn. Bấm tên một mục để xem đủ nội dung và nguồn (file, trang / mục).
 
-Bấm **Thêm quy tắc** để nhập tay một quy tắc đã rõ, không qua AI: chọn nơi áp dụng (module, chức năng hoặc *Chung
-toàn dự án*), nhập mã (nếu có), tên và nội dung. Quy tắc vào kho ngay, không chờ duyệt, nên mặc định chỉ người duyệt
-có nút này.
+**Sửa kho bằng tay** (cần quyền dùng DocStudio): các nút ở cuối mỗi dòng để thêm quy tắc, thêm chức năng, nhân bản,
+sửa, xoá. Tick nhiều mục (giữ Shift để chọn cả khoảng) rồi **Chuyển** hoặc xoá một lần. Mọi thay đổi gom vào **bản thay
+đổi đang soạn** của bạn, kho chưa đổi gì. Soạn xong bấm **Gửi duyệt**; người duyệt mở bản đó, xem trước / sau từng mục
+rồi **Duyệt** (cả bản thành một phiên bản) hoặc **Trả lại** kèm lý do. **Hoàn tác** lấy lại thao tác vừa làm. Nếu trong
+lúc đó người khác đã đổi cùng một mục, hệ thống nêu tên mục và cho bỏ riêng thay đổi ấy. Chuyển mục sang nơi khác không
+làm tài liệu và testcase mất liên kết.
 
-Mở một mục trong bản hiện hành để **Sửa** hoặc **Xoá**. Mỗi lần lưu là một phiên bản kho mới nên luôn quay lại
-được. Xoá module hoặc chức năng thì xoá cả các mục bên trong. Tài liệu và testcase dựa vào mục đó sẽ hiện cần sinh
-lại / cần rà soát.
+**Lịch sử**: xem một phiên bản cũ, so sánh hai phiên bản bất kỳ, hoặc **Quay về** (cần quyền rollback) để tạo phiên bản
+mới giống phiên bản cũ.
+
+**Khi xoá**, hộp xác nhận nêu số mục, tài liệu và test case bị ảnh hưởng. Enter và Esc không bao giờ xoá; việc lớn
+(module có mục bên trong, tài liệu đã duyệt, từ 10 mục, quay về phiên bản cũ) phải gõ `XOA`.
 
 **Quyền thêm, sửa, xoá** được cấp riêng cho từng loại: module / chức năng, nguồn, import, mục trong kho, tài liệu,
 góp ý (Admin › Phân quyền, nhóm *DocStudio*). Không có quyền thì nút tương ứng không hiện. Góp ý của mình thì mình

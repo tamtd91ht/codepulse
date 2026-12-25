@@ -6,13 +6,14 @@
  * approver as one import.
  */
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { ConfirmModal, type Question, ask } from "@/components/Confirm";
 import { Modal } from "@/components/CriteriaParts";
-import { askItems, forgetChoice } from "@/components/StudioDelete";
-import { EditItem, ItemTree } from "@/components/StudioItems";
+import { forgetChoice } from "@/components/StudioDelete";
+import { ItemTree } from "@/components/StudioItems";
 import { OriginalPicture, OriginalText } from "@/components/StudioOriginal";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
@@ -119,56 +120,6 @@ export function SourceLibrary({
   const kbKey = at.place === "common" ? COMMON_KEY : node?.in_kb ? node.key : null;
   const kb = useApi<Kb>(kbKey ? `/docstudio/${project.id}/kb` : null);
   const held = kbKey && kb.data ? itemsAt(kb.data.items, kbKey) : NO_ITEMS;
-  // docs/specs/35 §12.9: what the knowledge holds here is corrected and taken out here too.
-  const [editing, setEditing] = useState<KbItem | null>(null);
-  const [changing, setChanging] = useState(false);
-  const seen = kb.data?.version ?? null;
-  const afterKb = () => {
-    void kb.mutate();
-    void refreshSources(project.id);
-    void mutateGlobal("/docstudio/projects");
-  };
-  async function saveItem(item: KbItem, body: { title: string; body: string }): Promise<string | null> {
-    try {
-      const out = await api.patch<{ number: number }>(`/docstudio/${project.id}/kb/items`, { version: seen, key: item.key, ...body });
-      setMessage(`Đã lưu “${body.title}” ở phiên bản ${out.number}.`);
-      setEditing(null);
-      afterKb();
-      return null;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        void kb.mutate();
-        return "Kho vừa có phiên bản mới. Chép lại phần đã sửa, đóng và mở lại mục này.";
-      }
-      return errorText(e);
-    }
-  }
-  /** One item with all under it, or (no item) everything the knowledge holds here. */
-  async function removeItems(item: KbItem | null) {
-    const inside = item ? held.filter((i) => i.key.startsWith(`${item.key}/`)).length : 0;
-    const what = item ? (inside ? `“${item.title}” và ${inside} mục bên trong` : `“${item.title}”`) : `cả ${held.length} mục ở đây`;
-    const note = <p className="small muted">Một phiên bản kho mới được tạo; phiên bản cũ vẫn giữ các mục này và có thể quay về.</p>;
-    const keys = item ? [item.key] : held.map((i) => i.key);
-    try {
-      if (!(await askItems(project.id, keys, { title: `Xoá ${what} khỏi kho?`, body: note }))) return;
-    } catch (e) {
-      return setMessage(errorText(e));
-    }
-    setChanging(true);
-    try {
-      const out = item
-        ? await api.delete<{ number: number }>(confirmed(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`))
-        : await api.post<{ number: number }>(confirmed(`/docstudio/${project.id}/kb/items/delete`), { version: seen, keys: held.map((i) => i.key) });
-      setMessage(`Đã xoá ${what} khỏi kho ở phiên bản ${out.number}.`);
-    } catch (e) {
-      setMessage(e instanceof ApiError && e.status === 409 ? "Kho vừa có phiên bản mới: xem lại danh sách rồi thử lại." : errorText(e));
-    } finally {
-      afterKb();
-      setChanging(false);
-    }
-  }
-  const mayEdit = seen !== null && studioHolds(project, "docstudio.kb_edit");
-  const mayDelete = seen !== null && studioHolds(project, "docstudio.kb_delete");
   const above = node?.parent_id ? (nodes.find((n) => n.id === node.parent_id) ?? null) : null;
 
   const picked = standingPicks(nodes, ticked);
@@ -346,25 +297,19 @@ export function SourceLibrary({
             <section className="studio-held" aria-label="Đã có trong kho">
               <div className="row-actions">
                 <h3>Đã có trong kho ({held.length} mục)</h3>
-                {mayDelete && (
-                  <button type="button" className="ghost sm danger" disabled={changing} onClick={() => void removeItems(null)}>
-                    <Icon name="remove" size={14} /> {changing ? "Đang xoá…" : `Xoá cả ${held.length} mục khỏi kho`}
-                  </button>
+                {studioHolds(project, "docstudio.use") && (
+                  // docs/specs/38 §4: by hand the knowledge changes in one place, through approval.
+                  <Link className="small" href={`/docstudio?project=${project.id}&tab=kb&view=items&item=${encodeURIComponent(kbKey ?? "")}`}>
+                    Sửa hoặc xoá ở Kho nghiệp vụ
+                  </Link>
                 )}
               </div>
               <Stale error={kb.error} onRetry={() => void kb.mutate()} />
-              <ItemTree
-                items={held}
-                top={depth(kbKey ?? "") + 1}
-                busy={changing}
-                onEdit={mayEdit ? setEditing : undefined}
-                onDelete={mayDelete ? (item) => void removeItems(item) : undefined}
-              />
+              <ItemTree items={held} top={depth(kbKey ?? "") + 1} />
             </section>
           )}
         </Card>
       </div>
-      {editing && <EditItem key={editing.key} item={editing} onClose={() => setEditing(null)} onSave={(body) => saveItem(editing, body)} />}
       {adding && (
         <AddSource
           project={project}

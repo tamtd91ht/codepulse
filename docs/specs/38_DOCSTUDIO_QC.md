@@ -34,3 +34,22 @@ Không có AI nào sửa chữ.
 - `POST /docstudio/{bp}/kb/impact` `{keys}` hoặc `{version}`: số module, chức năng, quy tắc (gồm mục con), tài liệu và test case dựa vào
   chúng. `version` là cho rollback: mục sẽ mất hoặc đổi, số mục được khôi phục, tài liệu đang đúng sẽ thành cũ. `sources` /
   `imports` là các mục nguồn hoặc import đó đã đưa vào kho. Rollback gửi kèm `seen` (phiên bản đã xem ảnh hưởng); kho đã đổi thì 409.
+
+## 4. Bản thay đổi của kho (yêu cầu phần 4)
+
+- Sửa kho bằng tay là soạn một **bản thay đổi** (`biz_changesets`): thêm quy tắc, thêm module / chức năng, sửa, đổi mã, chuyển mục
+  cha, xoá. Mỗi người có một bản đang soạn ở mỗi dự án. Kho chưa đổi gì cho tới khi bản được duyệt; khi đó cả bản thành **một**
+  phiên bản với ghi chú tự động `+5 / ~2 / -1`.
+- Soạn và gửi duyệt cần `docstudio.use`; duyệt, trả lại (phải có lý do) cần `docstudio.approve`. Người duyệt tự duyệt bản của mình
+  được; xoá từ 10 mục trở lên thì phải ghi lý do.
+- `rev` tăng mỗi thao tác; thao tác gửi `rev` cũ thì 409, nên hai cửa sổ không ghi đè nhau. Hoàn tác một bước, bấm lần nữa là làm lại.
+- Mỗi bước giữ mục **trước** và **sau**. Kho đổi ở đúng mục đó, mã đã bị dùng, nơi đặt không còn, hoặc nơi bị xoá có mục mới: 409
+  nêu tên mục, không ghi đè. `op: drop` bỏ riêng thay đổi ở các mục đó, phần còn lại giữ nguyên.
+- Bản bị trả lại, khi người soạn sửa tiếp, thành `open`: người khác không thấy cho tới khi gửi lại.
+- Mã mục (`key`) chứa mục cha, nên chuyển mục là đổi `key`. Khi duyệt, tài liệu (`refs`, `scope`, từng ca), testcase và nguồn được trỏ
+  theo mục mới, không bị "Cần sinh lại" oan; rollback trỏ ngược lại. Nguồn của mục đang import dở thì chưa duyệt chuyển được (409).
+- Tab Import chỉ xem các mục đã có trong kho và dẫn sang Kho nghiệp vụ để sửa: bằng tay thì kho chỉ đổi qua bản thay đổi.
+- `kb/impact` nhận `draft: true` để tính theo bản thay đổi đang soạn của người gọi.
+- Endpoint: `GET /docstudio/{bp}/changeset` (của mình), `GET …/changesets`, `POST …/changeset/steps`,
+  `POST /docstudio/changesets/{id}/undo | submit | approve | return | discard`. Các endpoint `kb/items` cũ còn
+  cho công cụ gọi trực tiếp, màn hình không dùng nữa. Báo cho người duyệt khi có bản mới làm ở 14.4 (chọn người duyệt).

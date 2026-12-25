@@ -71,9 +71,6 @@ export function studioHolds(p: StudioProject, key: string): boolean {
 /** The right that writes a document of this kind. */
 export const generateRight = (kind: DocKind): string => (kind === "brd" || kind === "srs" || kind === "acceptance" ? "docstudio.generate" : "docstudio.generate_tests");
 
-/** What deleting an item takes with it: everything under it. */
-export const itemsUnder = (items: KbItem[], key: string): number => items.filter((i) => i.key.startsWith(`${key}/`)).length;
-
 /** Where the shared rules live in the knowledge (app/docstudio/kb.py COMMON_KEY). */
 export const COMMON_KEY = "chung-toan-du-an";
 

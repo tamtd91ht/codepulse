@@ -381,3 +381,44 @@ class BizImportImage(Base):
     position: Mapped[int] = mapped_column(server_default="0", default=0)
     data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BizChangeset(TimestampMixin, Base):
+    """Changes of the knowledge by hand, gathered and approved once (docs/specs/38 §4). One
+    unfinished set a person and dự án."""
+
+    __tablename__ = "biz_changesets"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('open','review','returned','applied','discarded')", name="status"
+        ),
+        Index(
+            "uq_biz_changesets_unfinished",
+            "business_project_id",
+            "created_by",
+            unique=True,
+            postgresql_where=text("status IN ('open','review','returned')"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE"), index=True
+    )
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(server_default="open", default="open")
+    steps: Mapped[list[dict[str, Any]]] = deferred(
+        mapped_column(JSONB, server_default="[]", default=list)
+    )
+    added: Mapped[int] = mapped_column(server_default="0", default=0)
+    changed: Mapped[int] = mapped_column(server_default="0", default=0)
+    removed: Mapped[int] = mapped_column(server_default="0", default=0)
+    undo: Mapped[list[dict[str, Any]] | None] = deferred(mapped_column(JSONB))  # the steps before
+    rev: Mapped[int] = mapped_column(server_default="0", default=0)  # a change says which it saw
+    note: Mapped[str | None]
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None]
+    applied_version: Mapped[int | None]
+    moved: Mapped[dict[str, str] | None] = mapped_column(JSONB)  # {old key: new key}, once applied

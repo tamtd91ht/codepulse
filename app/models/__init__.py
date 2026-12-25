@@ -15,6 +15,7 @@ from app.models.criteria import (
 )
 from app.models.docstudio import (
     BizAutomationTarget,
+    BizChangeset,
     BizDoc,
     BizDocComment,
     BizImport,
@@ -154,6 +155,7 @@ __all__ = [
     "AuditLog",
     "Base",
     "BizAutomationTarget",
+    "BizChangeset",
     "BizDoc",
     "BizDocComment",
     "BizImport",

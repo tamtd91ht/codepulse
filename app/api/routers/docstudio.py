@@ -44,12 +44,14 @@ from app.docstudio import (
     acceptance,
     ai,
     automation,
+    changes,
     exports,
     impact,
     jobs,
     kb,
     library,
     live,
+    moves,
     originals,
     plain,
     reading,
@@ -60,6 +62,7 @@ from app.docstudio import service as ds
 from app.docstudio.docx import to_docx
 from app.models import (
     BizAutomationTarget,
+    BizChangeset,
     BizDoc,
     BizDocComment,
     BizImport,
@@ -258,6 +261,7 @@ class ImpactIn(BaseModel):
     version: int | None = Field(default=None, ge=1)
     sources: list[int] = Field(default_factory=list, max_length=1000)
     imports: list[int] = Field(default_factory=list, max_length=1000)
+    draft: bool = False  # the keys are those of the person's own change set (38 §4)
 
 
 class ImportOut(ImportBrief):
@@ -1011,6 +1015,17 @@ def _written_docs(
     ]
 
 
+def _own_steps(session: Session, principal: Principal, bp_id: int) -> changes.Steps:
+    found = session.scalar(
+        select(BizChangeset.steps).where(
+            BizChangeset.business_project_id == bp_id,
+            BizChangeset.created_by == principal.user_id,
+            BizChangeset.status.in_(("open", "review", "returned")),
+        )
+    )
+    return list(found or [])
+
+
 @router.post("/docstudio/{bp_id}/kb/impact", response_model=impact.Impact)
 def kb_impact(
     bp_id: int, body: ImpactIn, principal: CurrentPrincipal, session: SessionDep
@@ -1026,7 +1041,9 @@ def kb_impact(
         keys = [c.key for c in kb.compare(items, then).changes]
         out = impact.rolled_back(items, then, _written_docs(session, bp_id, DOC_KINDS, keys))
     else:
-        hit = impact.under(items, body.keys)
+        steps = _own_steps(session, principal, bp_id) if body.draft else []
+        known = {s["after"]["key"]: s["before"]["key"] for s in steps if s["before"] and s["after"]}
+        hit = impact.under(changes.overlay(items, steps), body.keys)
         if body.sources or body.imports:
             sources = session.scalars(
                 select(BizSource).where(
@@ -1041,8 +1058,8 @@ def kb_impact(
             theirs = library.items_from(session, items, list(sources))
             theirs += [k for row in imports for k in _added(row)]
             hit += kb.without(items, theirs)[1]
-        keys = [i["key"] for i in hit]
-        out = impact.of(hit, _written_docs(session, bp_id, DOC_KINDS, keys))
+        keys = [known.get(i["key"], i["key"]) for i in hit]
+        out = impact.of(hit, _written_docs(session, bp_id, DOC_KINDS, keys), known)
     out.version = head.number if head else None
     return out
 
@@ -1068,14 +1085,23 @@ def rollback(
     if body.seen is not None and (head is None or head.number != body.seen):
         raise HTTPException(409, "kho vừa có phiên bản mới: xem lại rồi quay về")
     note = (body.note or "").strip() or f"Quay về phiên bản {old.number}"
+    now, then = list(head.items or []) if head else [], list(old.items or [])
+    moved = moves.undone(session, bp_id, old.number, now, then)
+    if moved:
+        try:
+            moves.settled(session, bp_id, moved)
+        except library.Refused as exc:
+            raise HTTPException(409, str(exc)) from None
     row = kb.save_version(
         session,
         bp_id,
-        list(old.items or []),
+        then,
         user_id=principal.user_id,
         note=note,
         rollback_of=old.number,
     )
+    if moved:  # items that had moved go back to where they were, with what names them
+        moves.follow(session, bp_id, moved, now, list(row.items))
     audit(
         session,
         principal.user_id,

@@ -23676,7 +23676,6 @@ button.doc-label-x:hover:not(:disabled) {
   padding: 0;
 }
 /* A long URL or file name breaks rather than widening the page. */
-.studio-kb,
 .studio-tree,
 .studio-change,
 .studio-body,
@@ -23889,6 +23888,104 @@ li.studio-pick:has(> input[type="checkbox"]:checked) {
   max-width: 240px;
   height: 6px;
   margin-top: 4px;
+}
+/* Items of the knowledge (docs/specs/38 §4): a row an item, its actions always in sight. */
+.studio-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.studio-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.studio-row:hover,
+.studio-row.picked {
+  background: var(--surface-hover);
+}
+.studio-row > input[type="checkbox"] {
+  margin-top: 6px;
+  flex: none;
+}
+.studio-row-gap {
+  width: 28px;
+  flex: none;
+}
+.studio-row-main {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-row-name {
+  display: inline;
+  height: auto;
+  min-height: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+.studio-row.kind-module .studio-row-name,
+.studio-row.kind-function .studio-row-name {
+  font-weight: 600;
+}
+.studio-row.gone .studio-row-name {
+  text-decoration: line-through;
+}
+.studio-row-body {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.studio-row-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.studio-list:focus {
+  outline: none; /* focused by the screen itself, never by Tab */
+}
+.studio-note {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.studio-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.studio-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.studio-wrong {
+  color: var(--danger-strong);
+}
+@media (max-width: 640px) {
+  .studio-row {
+    flex-wrap: wrap;
+  }
+  .studio-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 .studio-picked-bar {
   display: inline-flex;

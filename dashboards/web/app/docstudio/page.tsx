@@ -12,16 +12,15 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { ConfirmHost, ask } from "@/components/Confirm";
-import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
-import { askItems, askRollback, forgetChoice } from "@/components/StudioDelete";
+import { forgetChoice } from "@/components/StudioDelete";
 import { StudioDocEditor } from "@/components/StudioDocEditor";
 import { ItemBody } from "@/components/StudioOriginal";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
 import { ApprovedLibrary } from "@/components/DocStudioLibrary";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
-import { EditItem, ItemTree } from "@/components/StudioItems";
+import { Knowledge } from "@/components/StudioKnowledge";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -38,16 +37,12 @@ import {
   RESOLUTION,
   depth,
   treeOrder,
-  type Compare,
   type DocBrief,
   type DocComment,
   type DocDetail,
   type DocKind,
   type ImportBrief,
   type ImportDetail,
-  type Kb,
-  type KbItem,
-  type KbVersion,
   type Label,
   type Proposal,
   type Repo,
@@ -61,9 +56,9 @@ import {
   type TraceCell,
   confirmed,
   generateRight,
-  itemsUnder,
   studioHolds,
 } from "@/lib/docstudio";
+import type { ChangesetBrief } from "@/lib/docstudioChanges";
 import { type SourceTree, placeName } from "@/lib/docstudioSources";
 import { unfinished } from "@/lib/docstudioWork";
 import { dateTime } from "@/lib/format";
@@ -98,6 +93,8 @@ function DocStudio() {
   const linkedDoc = Number(params.get("doc")) || null;
   const linkedItem = params.get("item");
   const linkedSource = Number(params.get("source")) || null;
+  const linkedChangeset = Number(params.get("changeset")) || null;
+  const linkedItems = params.get("tab") === "kb" && (params.get("view") === "items" || linkedItem !== null);
   const projects = useApi<StudioProjects>("/docstudio/projects");
   const [projectId, setProjectId] = useState<number | null>(linkedProject);
   const [tab, setTab] = useState<Tab>(linkedDoc ? "docs" : linkedSource || params.get("tab") === "imports" ? "imports" : "kb");
@@ -112,6 +109,11 @@ function DocStudio() {
     if (linkedProject) setProjectId(linkedProject);
     setTab("imports");
   }, [linkedSource, linkedProject]);
+  useEffect(() => {
+    if (!linkedItems) return;
+    if (linkedProject) setProjectId(linkedProject);
+    setTab("kb");
+  }, [linkedItems, linkedItem, linkedChangeset, linkedProject]);
   const project = list.find((p) => p.id === projectId) ?? null;
   // From the library of Kho nghiệp vụ: a document to open, or a format and a function to make.
   // Each is for the dự án it came from and is used once: coming back to the tab, or choosing
@@ -175,8 +177,12 @@ function DocStudio() {
           <div key={project.id}>
             {tab === "kb" && (
               <KbArea
+                // Another link opened while here starts from what it points at.
+                key={`${linkedItems}-${linkedItem}-${linkedChangeset}`}
                 project={project}
                 initialItem={project.id === linkedProject ? linkedItem : null}
+                initialChangeset={project.id === linkedProject ? linkedChangeset : null}
+                items={project.id === linkedProject && linkedItems}
                 onOpen={(id) => {
                   setOpenDoc({ project: project.id, id });
                   setTab("docs");
@@ -213,127 +219,27 @@ function DocStudio() {
   );
 }
 
-/* ---------------- Kho nghiệp vụ ---------------- */
-
-/** One item of the knowledge corrected by hand; saving makes a new version (§3.1). */
-/** A rule typed straight into the knowledge: no AI, no approval, a new version (§3.1). */
-function AddRule({
-  projectId,
-  onClose,
-  onAdded,
-  onConflict,
-}: {
-  projectId: number;
-  onClose: () => void;
-  onAdded: (text: string) => void;
-  /** Somebody else changed the knowledge or the tree: look again. */
-  onConflict: () => void;
-}) {
-  const tree = useApi<SourceTree>(`/docstudio/${projectId}/tree`);
-  const [place, setPlace] = useState("");
-  const [code, setCode] = useState("");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const nodes = tree.data?.nodes ?? [];
-  // A place deleted meanwhile is no longer chosen.
-  const chosen = place === "common" || nodes.some((n) => String(n.id) === place) ? place : "";
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const out = await api.post<KbVersion>(`/docstudio/${projectId}/kb/items`, {
-        node_id: chosen === "common" ? null : Number(chosen),
-        code: code.trim() || null,
-        title: title.trim(),
-        body: body.trim(),
-      });
-      onAdded(`Đã thêm “${title.trim()}” ở phiên bản ${out.number}.`);
-    } catch (err) {
-      setError(errorText(err));
-      setBusy(false);
-      if (err instanceof ApiError && err.status === 409) onConflict();
-    }
-  }
-
-  return (
-    <Modal
-      title="Thêm quy tắc"
-      onClose={onClose}
-      busy={busy}
-      footer={
-        <>
-          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
-            Đóng
-          </button>
-          <button type="submit" form="studio-add-rule" className="primary" disabled={busy || !chosen || !title.trim()}>
-            {busy ? "Đang thêm…" : "Thêm vào kho"}
-          </button>
-        </>
-      }
-    >
-      {!tree.data ? (
-        <Loading error={tree.error} rows={4} />
-      ) : (
-        <form id="studio-add-rule" className="stack" onSubmit={save}>
-          {error && <Alert tone="error">{error}</Alert>}
-          <label className="adm-field">
-            <span className="small muted">Áp dụng cho *</span>
-            <select value={chosen} disabled={busy} onChange={(e) => setPlace(e.target.value)}>
-              <option value="">Chọn module hoặc chức năng</option>
-              <option value="common">Chung toàn dự án</option>
-              {nodes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  {placeName("node", n.id, nodes)}
-                  {n.kind === "module" ? " (mọi chức năng)" : ""}
-                </option>
-              ))}
-            </select>
-            <span className="small muted">Chưa có module hoặc chức năng cần dùng? Thêm ở cây trong tab Import.</span>
-          </label>
-          <label className="adm-field">
-            <span className="small muted">Mã (không bắt buộc)</span>
-            <input value={code} maxLength={20} placeholder="R1, AC-2" disabled={busy} onChange={(e) => setCode(e.target.value)} />
-          </label>
-          <label className="adm-field">
-            <span className="small muted">Tên *</span>
-            <input value={title} maxLength={300} placeholder="Khoá tài khoản" disabled={busy} onChange={(e) => setTitle(e.target.value)} />
-          </label>
-          <label className="adm-field">
-            <span className="small muted">Nội dung</span>
-            <textarea
-              rows={6}
-              value={body}
-              maxLength={8000}
-              placeholder="Sai mật khẩu 5 lần liên tiếp thì khoá 15 phút."
-              disabled={busy}
-              onChange={(e) => setBody(e.target.value)}
-            />
-          </label>
-          <p className="small muted">Quy tắc vào kho ngay ở một phiên bản mới, không qua AI và không chờ duyệt.</p>
-        </form>
-      )}
-    </Modal>
-  );
-}
-
 /** The approved documents by function (the mockup's Kho nghiệp vụ), and beside them what the
  * app keeps of the knowledge itself: its items, edits by hand, versions and rollback. */
 function KbArea({
   project,
   initialItem,
+  initialChangeset,
+  items,
   onOpen,
   onGenerate,
 }: {
   project: StudioProject;
   initialItem: string | null;
+  initialChangeset: number | null;
+  /** Opens on the items instead of the approved documents. */
+  items: boolean;
   onOpen: (id: number) => void;
   onGenerate: (kind: DocKind, key: string) => void;
 }) {
-  const [view, setView] = useState<"docs" | "items">(initialItem ? "items" : "docs");
+  const [view, setView] = useState<"docs" | "items">(items || initialItem ? "items" : "docs");
+  const sent = useApi<ChangesetBrief[]>(`/docstudio/${project.id}/changesets`);
+  const waiting = (sent.data ?? []).filter((c) => c.can_decide && !c.mine).length;
   return (
     <>
       <div className="toolbar">
@@ -343,244 +249,16 @@ function KbArea({
           onChange={setView}
           options={[
             { value: "docs", label: "Tài liệu đã duyệt" },
-            { value: "items", label: "Mục nghiệp vụ & lịch sử" },
+            { value: "items", label: waiting ? `Mục nghiệp vụ (${waiting} chờ duyệt)` : "Mục nghiệp vụ & lịch sử" },
           ]}
         />
       </div>
       {view === "docs" ? (
         <ApprovedLibrary project={project} onOpen={onOpen} onGenerate={onGenerate} onHistory={() => setView("items")} />
       ) : (
-        <KbTab project={project} initialItem={initialItem} />
+        <Knowledge project={project} initialItem={initialItem} initialChangeset={initialChangeset} />
       )}
     </>
-  );
-}
-
-function KbTab({ project, initialItem }: { project: StudioProject; initialItem: string | null }) {
-  const [picked, setPicked] = useState<number | null>(null);
-  const kb = useApi<Kb>(`/docstudio/${project.id}/kb${picked ? `?version=${picked}` : ""}`, { keepPreviousData: true });
-  const versions = useApi<KbVersion[]>(`/docstudio/${project.id}/kb/versions`);
-  const [q, setQ] = useState(initialItem ?? "");
-  const [cmp, setCmp] = useState<{ a: number; b: number } | null>(null);
-  const compared = useApi<Compare>(cmp ? `/docstudio/${project.id}/kb/compare?a=${cmp.a}&b=${cmp.b}` : null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const items = (kb.data?.items ?? []).filter(
-    (i) => !q.trim() || `${i.code ?? ""} ${i.title} ${i.body} ${i.key}`.toLowerCase().includes(q.trim().toLowerCase()),
-  );
-
-  // With the version it was opened from: one saved meanwhile must not be overwritten.
-  const [editing, setEditing] = useState<{ item: KbItem; version: number } | null>(null);
-  const [adding, setAdding] = useState(false);
-  const seen = kb.data?.version ?? 0;
-  const latest = kb.data?.version != null && kb.data.version === kb.data.current;
-
-  /** After a change by hand, or a refusal because somebody else made one. */
-  async function reload() {
-    setPicked(null);
-    await Promise.all([mutateGlobal(`/docstudio/${project.id}/kb`), versions.mutate(), refreshProjects(), refreshSources(project.id)]).catch(
-      () => undefined,
-    );
-  }
-
-  async function saveItem(item: KbItem, version: number, body: { title: string; body: string }): Promise<string | null> {
-    try {
-      const out = await api.patch<KbVersion>(`/docstudio/${project.id}/kb/items`, { version, key: item.key, ...body });
-      setMessage(`Đã lưu “${body.title}” ở phiên bản ${out.number}.`);
-      setEditing(null);
-      void reload();
-      return null;
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        void reload();
-        return "Kho vừa có phiên bản mới. Chép lại phần đã sửa, đóng và mở lại mục này.";
-      }
-      return errorText(e);
-    }
-  }
-
-  async function removeItem(item: KbItem) {
-    const inside = itemsUnder(kb.data?.items ?? [], item.key);
-    const what = inside ? `“${item.title}” và ${inside} mục bên trong` : `“${item.title}”`;
-    const note = <p className="small muted">Một phiên bản mới được tạo; phiên bản cũ vẫn giữ các mục này.</p>;
-    try {
-      if (!(await askItems(project.id, [item.key], { title: `Xoá “${item.title}” khỏi kho?`, body: note }))) return;
-    } catch (e) {
-      return setMessage(errorText(e));
-    }
-    setBusy(true);
-    try {
-      const out = await api.delete<KbVersion>(confirmed(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`));
-      setMessage(`Đã xoá ${what} ở phiên bản ${out.number}.`);
-    } catch (e) {
-      setMessage(errorText(e));
-    } finally {
-      await reload();
-      setBusy(false);
-    }
-  }
-
-  async function rollback(version: number) {
-    let sure: Awaited<ReturnType<typeof askRollback>>;
-    try {
-      sure = await askRollback(project.id, version);
-    } catch (e) {
-      return setMessage(errorText(e));
-    }
-    if (!sure) return;
-    setBusy(true);
-    try {
-      const out = await api.post<KbVersion>(confirmed(`/docstudio/${project.id}/kb/rollback`), { version, seen: sure.seen });
-      setMessage(`Đã tạo phiên bản ${out.number} từ phiên bản ${version}.`);
-      setPicked(null);
-      await Promise.all([mutateGlobal(`/docstudio/${project.id}/kb`), versions.mutate(), refreshProjects()]);
-    } catch (e) {
-      setMessage(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="grid two studio-kb">
-      <Card
-        title={kb.data?.version ? `Phiên bản ${kb.data.version}${kb.data.version === kb.data.current ? " (hiện hành)" : ""}` : "Kho nghiệp vụ"}
-        subtitle={kb.data?.note ?? undefined}
-        actions={
-          <>
-            <input type="search" placeholder="Tìm mục" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Tìm mục nghiệp vụ" />
-            {kb.data && kb.data.version === kb.data.current && studioHolds(project, "docstudio.kb_add") && (
-              <button type="button" className="primary sm" onClick={() => setAdding(true)}>
-                <Icon name="plus" size={14} /> Thêm quy tắc
-              </button>
-            )}
-          </>
-        }
-        collapsible={false}
-      >
-        <Message text={message} onClose={() => setMessage(null)} />
-        {adding && (
-          <AddRule
-            projectId={project.id}
-            onClose={() => setAdding(false)}
-            onConflict={() => void reload()}
-            onAdded={(text) => {
-              setAdding(false);
-              setMessage(text);
-              void reload();
-            }}
-          />
-        )}
-        {editing && (
-          <EditItem item={editing.item} onClose={() => setEditing(null)} onSave={(body) => saveItem(editing.item, editing.version, body)} />
-        )}
-        {kb.error || !kb.data ? (
-          <Loading error={kb.error} rows={6} />
-        ) : kb.data.items.length === 0 ? (
-          <EmptyState icon="book" title="Kho nghiệp vụ trống">
-            Vào mục Import, đưa tài liệu nghiệp vụ (BRD, đặc tả, biên bản) để AI tách mục; mục chỉ vào kho khi được duyệt.{studioHolds(project, "docstudio.kb_add") ? " Hoặc bấm Thêm quy tắc để nhập tay." : ""}
-          </EmptyState>
-        ) : (
-          <ItemTree
-            items={items}
-            searching={!!q.trim()}
-            busy={busy}
-            onEdit={latest && studioHolds(project, "docstudio.kb_edit") ? (item) => setEditing({ item, version: seen }) : undefined}
-            onDelete={latest && studioHolds(project, "docstudio.kb_delete") ? (item) => void removeItem(item) : undefined}
-          />
-        )}
-      </Card>
-      <Card title="Lịch sử phiên bản" collapsible={false}>
-        {versions.error || !versions.data ? (
-          <Loading error={versions.error} />
-        ) : versions.data.length === 0 ? (
-          <p className="muted small">Chưa có phiên bản nào.</p>
-        ) : (
-          <div className="table-wrap studio-versions">
-            <table>
-              <thead>
-                <tr>
-                  <th>Bản</th>
-                  <th>Ghi chú</th>
-                  <th>Người tạo</th>
-                  <th aria-label="Thao tác" />
-                </tr>
-              </thead>
-              <tbody>
-                {versions.data.map((v, i) => (
-                  <tr key={v.number}>
-                    <td>
-                      v{v.number} <span className="small muted">({v.item_count} mục)</span>
-                    </td>
-                    <td className="small">
-                      {v.rollback_of ? `Quay về v${v.rollback_of}. ` : ""}
-                      {v.note}
-                    </td>
-                    <td className="small">
-                      {v.created_by ?? "—"}
-                      <div className="muted">{dateTime(v.created_at)}</div>
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button type="button" className="ghost sm" onClick={() => setPicked(i === 0 ? null : v.number)}>
-                          Xem
-                        </button>
-                        {i + 1 < versions.data!.length && (
-                          <button type="button" className="ghost sm" onClick={() => setCmp({ a: versions.data![i + 1].number, b: v.number })}>
-                            So với bản trước
-                          </button>
-                        )}
-                        {i > 0 && studioHolds(project, "docstudio.rollback") && (
-                          <button type="button" className="ghost sm" disabled={busy} onClick={() => rollback(v.number)}>
-                            Rollback
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {cmp && (
-          <div className="stack" style={{ marginTop: 16 }}>
-            <div className="toolbar">
-              <strong>
-                So sánh v{cmp.a} → v{cmp.b}
-              </strong>
-              <span className="spacer" />
-              <IconButton icon="close" label="Đóng so sánh" onClick={() => setCmp(null)} />
-            </div>
-            {compared.error || !compared.data ? (
-              <Loading error={compared.error} />
-            ) : compared.data.changes.length === 0 ? (
-              <p className="muted small">Hai phiên bản giống nhau.</p>
-            ) : (
-              <>
-                <p className="small">
-                  +{compared.data.added} mục mới · {compared.data.changed} mục đổi · −{compared.data.removed} mục bỏ
-                </p>
-                {compared.data.changes.map((c) => (
-                  <div key={c.key} className="studio-change">
-                    <Pill tone={c.change === "added" ? "good" : c.change === "removed" ? "bad" : "info"}>
-                      {c.change === "added" ? "Thêm" : c.change === "removed" ? "Bỏ" : "Đổi"}
-                    </Pill>{" "}
-                    <strong>{(c.after ?? c.before)?.title}</strong> <span className="mono small muted">{c.key}</span>
-                    {c.change === "changed" && (
-                      <div className="grid two">
-                        <div>{c.before && <ItemBody item={c.before} muted later />}</div>
-                        <div>{c.after && <ItemBody item={c.after} later />}</div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        )}
-      </Card>
-    </div>
   );
 }
 

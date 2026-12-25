@@ -198,8 +198,10 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 ## Phase 14 – DocStudio cho Lead QC (38) – người dùng yêu cầu 2026-12-25
 
 - [x] 14.1 Mọi thao tác xoá, huỷ import và rollback qua hộp xác nhận nêu ảnh hưởng; API cần cờ xác nhận (38 §3)
-- [ ] 14.2 Bản thay đổi kho: gom thêm / sửa / xoá / chuyển, gửi duyệt một lần, một phiên bản; hoàn tác, thùng rác
-- [ ] 14.3 CRUD ngay trên cây kho: chọn nhiều, chuyển mục cha, loại Rx / AC; tìm, lọc, so sánh phiên bản
+- [x] 14.2 Bản thay đổi kho: gom thêm / sửa / xoá / chuyển, gửi duyệt một lần, một phiên bản; hoàn tác
+- [ ] 14.2b Thùng rác 30 ngày cho mục, tài liệu và nguồn đã xoá
+- [x] 14.3 CRUD ngay trên cây kho: chọn nhiều, chuyển mục cha, mã Rx / AC; tìm, lọc, so sánh phiên bản
+- [ ] 14.3b Kho: mức ưu tiên của quy tắc, sắp thứ tự, lọc "chưa có test case" và "mới đổi"
 - [ ] 14.4 Soạn test case tại chỗ, câu hỏi mở, rà soát theo ca; quy trình duyệt có chặn
 - [ ] 14.5 Import: xem trước, tách theo cấu trúc, cảnh báo sai nơi gắn
 - [ ] 14.6 Tab Tổng quan; truy vết bấm được, đếm đúng, xuất Excel

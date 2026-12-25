@@ -48,8 +48,11 @@ def named(item: dict[str, Any]) -> str:
     return f"{item['code']} · {item['title']}" if item.get("code") else str(item["title"])
 
 
-def of(items: list[dict[str, Any]], docs: list[dict[str, Any]]) -> Impact:
-    """`docs`: {id, kind, title, status, refs, cases}, the written documents of the dự án."""
+def of(
+    items: list[dict[str, Any]], docs: list[dict[str, Any]], known: dict[str, str] | None = None
+) -> Impact:
+    """`docs`: {id, kind, title, status, refs, cases}, the written documents of the dự án.
+    `known`: {key in a change set: key the documents know the item by}."""
     out = Impact(names=[named(i) for i in kb.ordered(items)[:NAMES_MAX]])
     for item in items:
         if item["kind"] == "module":
@@ -58,7 +61,7 @@ def of(items: list[dict[str, Any]], docs: list[dict[str, Any]]) -> Impact:
             out.functions += 1
         else:
             out.rules += 1
-    keys = {i["key"] for i in items}
+    keys = {(known or {}).get(i["key"], i["key"]) for i in items}
     for doc in docs:
         if not keys & set(doc.get("refs") or {}):
             continue

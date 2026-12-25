@@ -347,6 +347,19 @@ def run_doc(
             values.update(result={"cases": cases}, refs=trace.case_refs(cases, scope_refs))
     except (ValueError, TypeError) as exc:
         return fail(f"AI trả về kết quả không dùng được ({exc}); thử lại.", **values)
+    # Items may have changed place while the model wrote (38 §4); none does until this commits.
+    from app.docstudio import moves
+
+    session.execute(
+        select(BusinessProject.id)
+        .where(BusinessProject.id == bp_id)
+        .with_for_update(key_share=True)
+    )
+    moved = moves.since(session, bp_id, head.number if head else 0, list(scope_refs))
+    if moved:
+        values["refs"], result = moves.renamed(moved, values["refs"], values.get("result"))
+        if result is not None:
+            values["result"] = result
     move(
         session,
         BizDoc,

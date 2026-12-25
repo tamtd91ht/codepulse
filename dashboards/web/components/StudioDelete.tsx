@@ -41,13 +41,14 @@ export function ImpactNote({ impact, names = true }: { impact: Impact; names?: b
   );
 }
 
-const effect = (projectId: number, of: { keys?: string[]; version?: number; sources?: number[]; imports?: number[] }) =>
+const effect = (projectId: number, of: { keys?: string[]; version?: number; sources?: number[]; imports?: number[]; draft?: boolean }) =>
   api.post<Impact>(`/docstudio/${projectId}/kb/impact`, of);
 
-/** Asks with the effect worked out by the server; throws when that cannot be read. */
+/** Of items as the person's change set has them. Asks with the effect worked out by the server;
+ * throws when that cannot be read. */
 export async function askItems(projectId: number, keys: string[], q: Pick<Question, "title"> & Partial<Question>): Promise<Answer | null> {
   const from = standing();
-  const impact = await effect(projectId, { keys });
+  const impact = await effect(projectId, { keys, draft: true });
   if (standing() !== from) return null;
   return ask({
     action: `Xoá ${impact.modules + impact.functions + impact.rules} mục`,

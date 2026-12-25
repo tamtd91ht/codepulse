@@ -68,7 +68,7 @@ def test_every_deletion_asks_to_be_confirmed() -> None:
             url = path.replace("{kind}", "brd")
             for name in ("bp_id", "doc_id", "comment_id", "import_id", "image_id"):
                 url = url.replace("{" + name + "}", "1")
-            for name in ("node_id", "source_id", "target_id"):
+            for name in ("node_id", "source_id", "target_id", "changeset_id"):
                 url = url.replace("{" + name + "}", "1")
             assert "{" not in url, path
             assert client.request(method.upper(), url).status_code == 400, path
