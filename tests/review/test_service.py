@@ -1556,13 +1556,8 @@ def test_a_finding_another_change_already_holds_open_is_not_charged_again(
     earlier = Review(
         target_type="mr", mr_id=other.id, reviewed_sha="e" * 40, rubric_version="v5", status="done"
     )
-    same_mr = Review(
-        target_type="mr",
-        mr_id=merge_request.id,
-        reviewed_sha="d" * 40,
-        rubric_version="v5",
-        status="superseded",
-    )
+    # An earlier head of this same MR, reviewed (as in test_reviews_scores_and_stores_findings).
+    same_mr = Review(target_type="mr", mr_id=merge_request.id, reviewed_sha="a" * 40, status="done")
     db_session.add_all([earlier, same_mr])
     db_session.flush()
     held = [

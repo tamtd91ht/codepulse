@@ -31,6 +31,10 @@ def test_a_commits_review_sees_what_an_mr_holds_open_and_the_reverse(
     )
     db_session.add(theirs)
     db_session.flush()
+    # The fixture's commit review failed: a review that did not finish holds nothing.
+    assert open_elsewhere(db_session, world.an_review, world.project, paths) == []
+    world.binh_review.status = "done"
+    db_session.flush()
     back = open_elsewhere(db_session, world.an_review, world.project, paths)
     assert [o.id for o in back] == [theirs.id]
     # An MR closed without merging holds nothing open: its code went nowhere.
