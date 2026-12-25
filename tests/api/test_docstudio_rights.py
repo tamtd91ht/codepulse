@@ -60,11 +60,11 @@ def test_an_item_is_changed_and_deleted_each_with_its_right(
     assert node == "Tài khoản người dùng"
 
     gone: dict[str, str | int] = {"key": MODULE, "version": 3}
-    assert client.delete(url, params=gone | SURE, headers=an).status_code == 403
+    assert client.delete(url, params={**gone, **SURE}, headers=an).status_code == 403
     assert (
         client.delete(url, params={**gone, **SURE, "version": 1}, headers=binh).status_code == 409
     )
-    done = client.delete(url, params=gone | SURE, headers=binh)
+    done = client.delete(url, params={**gone, **SURE}, headers=binh)
     assert done.status_code == 200 and done.json()["number"] == 4, done.text
     assert "2 mục bên trong" in done.json()["note"]
     left = client.get(f"{API}/{bp}/kb", headers=an).json()["items"]
@@ -250,10 +250,10 @@ def test_the_effect_is_told_before_anything_goes(
 
     # A deletion that does not say it was confirmed changes nothing.
     items = f"{API}/{bp}/kb/items"
-    gone = {"key": RULE, "version": 1}
+    gone: dict[str, str | int] = {"key": RULE, "version": 1}
     assert client.delete(items, params=gone, headers=admin).status_code == 400
     assert client.get(f"{API}/{bp}/kb", headers=admin).json()["version"] == 1
-    assert client.delete(items, params=gone | SURE, headers=admin).status_code == 200
+    assert client.delete(items, params={**gone, **SURE}, headers=admin).status_code == 200
     back = client.post(url, json={"version": 1}, headers=admin).json()
     assert back["restored"] == 1 and back["docs"] == [] and back["rules"] == 0
     stale = {"version": 1, "seen": 1}
