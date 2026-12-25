@@ -60,7 +60,8 @@ tính vào điểm và mọi chỉ số liên quan được tính lại ngay.
     - **Rút khiếu nại**: có hộp xác nhận; khiếu nại rời hàng chờ và không tính vào số khiếu nại hay tỷ lệ được chấp nhận của bạn.
     - Mỗi khiếu nại sửa hoặc thêm tối đa **20 lần**, tổng phản biện tối đa 6000 ký tự. Người duyệt được báo khi bạn sửa, thêm hoặc rút (nhiều lần sửa liền nhau chỉ báo một lần trong 10 phút).
     - Nếu người duyệt vừa quyết định đúng lúc bạn sửa, thao tác của bạn bị từ chối và trang tự hiện kết quả mới.
-  - **Đã duyệt hoặc đã rút thì không sửa được nữa**. Bị từ chối mà bạn có thêm bằng chứng thì gửi **khiếu nại mới** cho finding đó; khiếu nại mới hiện kèm kết quả và lý do của các lần trước để người duyệt có ngữ cảnh.
+  - **Đã duyệt hoặc đã rút thì không sửa được nữa**. Bị từ chối mà có thêm bằng chứng thì bấm **Bổ sung dẫn chứng**: khiếu nại quay lại hàng chờ, người duyệt được báo. Mỗi finding bị từ chối tối đa **3 lần**; sau đó trao đổi trực tiếp với lead.
+  - Bạn đọc được lý do ở mọi trạng thái: phản hồi của người duyệt, điều **cần bổ sung** nếu bị từ chối, và kết luận của AI (nếu đã phân tích) kèm độ tin cậy cao / vừa / thấp. AI chỉ tham khảo; người duyệt quyết định.
   - **Lịch sử**: mỗi khiếu nại có mục *Lịch sử* (bấm để mở): gửi, sửa (kèm bản cũ), thêm, duyệt hoặc rút; ai làm và khi nào.
   - **Thông báo**: có kết quả là bạn nhận thông báo kèm phản hồi. Trang thành viên (thẻ *Khiếu nại*) lưu lại mọi khiếu nại bạn đã gửi.
   - **Chọn đúng kênh** (khiếu nại không phải kênh cho mọi trường hợp):
@@ -233,6 +234,9 @@ lịch sử.
    sang *Lỗi* sau vài phút; mở ra rồi bấm **Chạy lại**.
    Bảng *Các lần import* cũng tick được để huỷ nhiều lần import, lọc được theo trạng thái
    và người gửi; lần đã huỷ xem ở *Đã huỷ*.
+   **Có sẵn BRD, SRS hay tài liệu khác?** Ở form **Thêm nguồn** chọn *Loại tài liệu* (hoặc bấm **Thêm vào kho tài liệu** ở
+   nguồn đã có): file vào thẳng luồng duyệt tài liệu, duyệt xong thì nằm trong **Kho nghiệp vụ** đúng module / chức năng,
+   xem và tải về đúng file gốc. Chưa gán nơi thì nằm ở *Chưa phân loại*; gán lại được bất cứ lúc nào.
 2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
    - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
    - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).

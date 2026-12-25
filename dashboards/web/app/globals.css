@@ -22581,6 +22581,9 @@ input.fb-cell-edit {
 .fbk-form-foot > .muted {
   margin-right: auto;
 }
+.fbk-section-head .eyebrow {
+  white-space: nowrap;
+}
 .fbk-section-head {
   display: flex;
   align-items: center;
@@ -23133,6 +23136,7 @@ input.fb-cell-edit {
   text-align: left;
 }
 button.fbk-file-name.link {
+  display: block; /* a long name is cut at its end, not at both */
   padding: 0;
   border: 0;
   background: none;
