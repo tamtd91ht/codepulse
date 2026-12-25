@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import ColumnElement, String, and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -26,6 +27,7 @@ from app.models import (
     ProjectDocumentVersion,
     RepoComponentMap,
     TestCase,
+    TestCaseSource,
     TestResult,
     TestRun,
     TestRunTest,
@@ -337,8 +339,7 @@ def traceability(
                 if key in keep:
                     by_key.setdefault(key, []).append(row)
     linked = {c.id for found in by_key.values() for c in found}
-    latest = _latest_tests(session, bp_id, linked, milestone_id)
-    defects = _defects(session, [t[0] for t in latest.values()])
+    latest, defects = evidence(session, bp_id, linked, milestone_id)
     rows: list[TraceRow] = []
     for issue in issues:
         found = by_key.get(issue.key or "", [])
@@ -383,6 +384,62 @@ def traceability(
         limit=limit,
         offset=offset,
     )
+
+
+def evidence(
+    session: Session, bp_id: int, case_ids: set[int], milestone_id: int | None = None
+) -> tuple[dict[int, tuple[int, int, str, str]], dict[int, list[str]]]:
+    """(case -> its latest test, test -> its bugs): what both matrices show of a case, this one
+    and that of DocStudio (docs/specs/38 §7), so they never disagree."""
+    latest = _latest_tests(session, bp_id, case_ids, milestone_id)
+    return latest, _defects(session, [t[0] for t in latest.values()])
+
+
+def business_cases(session: Session, bp_id: int) -> list[dict[str, Any]]:
+    """The live cases of the dự án written from items of its knowledge, each once, with its
+    latest result."""
+    cases: dict[int, dict[str, Any]] = {}
+    for key, case_id, title, status, suite_id, suite in session.execute(
+        select(
+            TestCaseSource.item_key,
+            TestCase.id,
+            TestCase.title,
+            TestCase.status,
+            TestSuite.id,
+            TestSuite.name,
+        )
+        .join(TestCase, TestCase.id == TestCaseSource.case_id)
+        .join(TestSuite, TestSuite.id == TestCase.suite_id)
+        .where(
+            TestCaseSource.kind == "kb",
+            TestCaseSource.business_project_id == bp_id,
+            TestCaseSource.item_key.is_not(None),
+            *_live_cases(bp_id),
+        )
+        .order_by(TestCase.id, TestCaseSource.id)
+    ):
+        found = cases.setdefault(
+            case_id,
+            {
+                "id": case_id,
+                "key": content.key("case", case_id),
+                "title": title,
+                "case_status": status,
+                "suite_id": suite_id,
+                "suite": suite or "",
+                "refs": [],
+            },
+        )
+        if key not in found["refs"]:
+            found["refs"].append(key)
+    latest, defects = evidence(session, bp_id, set(cases))
+    for case_id, found in cases.items():
+        test = latest.get(case_id)
+        found["status"] = test[2] if test else "untested"
+        found["run_id"] = test[1] if test else None
+        found["run"] = test[3] if test else None
+        found["defects"] = defects.get(test[0], []) if test else []
+    return list(cases.values())
 
 
 def _latest_tests(

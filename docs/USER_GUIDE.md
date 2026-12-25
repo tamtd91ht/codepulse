@@ -332,9 +332,13 @@ quy tắc được kiểm. Nội dung tự lưu sau khi ngừng gõ. Có thêm c
 **Rà soát từng ca**: người duyệt chọn *Đạt*, *Cần sửa* hoặc *Nên bỏ* và ghi nhận xét cho cả ca hoặc một bước. Người soạn
 lọc *Cần xử lý*, sửa ca rồi bấm **Đánh dấu đã xử lý**.
 
-**4. Truy vết** (tab *Truy vết*): mỗi mục nghiệp vụ có những BRD, SRS, test case, script nào dựa vào. Khi một
-mục đổi hoặc bị bỏ khỏi kho, mọi tài liệu dựa vào nó hiện **Cần sinh lại**. Tick *Chỉ quy tắc chưa có test
-case* để thấy chỗ còn thiếu test.
+**4. Truy vết** (tab *Truy vết*): mỗi mục nghiệp vụ có những BRD, SRS, test case, script nào dựa vào, kết quả chạy gần
+nhất và bug đang mở. Số ở chức năng và module gồm cả các mục bên trong. Bấm một ô để xem từng tài liệu và ca; ô trống có nút
+**Sinh**. Lọc theo module, loại mục hoặc tình trạng (chưa có test case, cần sinh lại…), rồi **Tải Excel** đúng những dòng đang xem.
+Khi một mục đổi hoặc bị bỏ khỏi kho, mọi tài liệu dựa vào nó hiện **Cần sinh lại**.
+
+**5. Tổng quan** (tab mở đầu tiên): việc đang chờ bạn, độ phủ test case, chỗ còn thiếu và hoạt động 7 ngày qua. Bấm vào một
+số để mở đúng danh sách đó.
 
 Giới hạn: mỗi người 20 lần chạy AI mỗi ngày (import và sinh tài liệu), 3 việc cùng lúc, tối đa 300 mục một
 lần import. Chi phí tính vào ngân sách LLM chung của tháng.

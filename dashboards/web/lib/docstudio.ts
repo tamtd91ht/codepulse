@@ -300,32 +300,6 @@ export interface DocDetail extends DocBrief {
   cost_usd: number | null;
 }
 
-export interface TraceCell {
-  id: number;
-  title: string;
-  status: string;
-  stale: boolean;
-  cases: number | null;
-}
-
-export interface TraceRow {
-  key: string;
-  kind: ItemKind;
-  code: string | null;
-  title: string;
-  brd: TraceCell[];
-  srs: TraceCell[];
-  testcases: TraceCell[];
-  automation: TraceCell[];
-}
-
-export interface Trace {
-  rows: TraceRow[];
-  rules: number;
-  covered: number;
-  stale_docs: number;
-}
-
 export interface Template {
   kind: "brd" | "srs";
   body: string;

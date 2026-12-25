@@ -24,6 +24,8 @@ import { ApprovedLibrary } from "@/components/DocStudioLibrary";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
 import { Icon, IconButton } from "@/components/icons";
 import { Knowledge } from "@/components/StudioKnowledge";
+import { StudioOverview } from "@/components/StudioOverview";
+import { StudioTrace } from "@/components/StudioTrace";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Alert, Card, Drawer, EmptyState, Loading, Message, PageHeader, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -35,8 +37,6 @@ import {
   IMPORT_STATUS,
   KIND_LABEL,
   LABEL,
-  depth,
-  treeOrder,
   type DocBrief,
   type DocComment,
   type DocDetail,
@@ -51,18 +51,20 @@ import {
   type StudioProjects,
   type Target,
   type Template,
-  type Trace,
-  type TraceCell,
   confirmed,
   generateRight,
   studioHolds,
 } from "@/lib/docstudio";
 import type { ChangesetBrief } from "@/lib/docstudioChanges";
 import { type SourceTree, placeName } from "@/lib/docstudioSources";
+import type { Goto, TraceFilter } from "@/lib/docstudioTrace";
 import { unfinished } from "@/lib/docstudioWork";
 import { dateTime } from "@/lib/format";
 
-type Tab = "kb" | "imports" | "docs" | "trace" | "config";
+type Tab = "overview" | "kb" | "imports" | "docs" | "trace" | "config";
+const TABS: string[] = ["overview", "kb", "imports", "docs", "trace", "config"];
+/** The documents behind a number of the overview. */
+type DocPick = { ids: number[]; label: string };
 
 const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
 /** Poll while something runs; module-level so SWR does not restart its timer on each render. */
@@ -97,7 +99,12 @@ function DocStudio() {
   const linkedItems = params.get("tab") === "kb" && (params.get("view") === "items" || linkedItem !== null);
   const projects = useApi<StudioProjects>("/docstudio/projects");
   const [projectId, setProjectId] = useState<number | null>(linkedProject);
-  const [tab, setTab] = useState<Tab>(linkedDoc ? "docs" : linkedSource || params.get("tab") === "imports" ? "imports" : "kb");
+  const [tab, setTab] = useState<Tab>(() => {
+    if (linkedDoc) return "docs";
+    if (linkedSource) return "imports";
+    const named = params.get("tab") ?? "";
+    return TABS.includes(named) ? (named as Tab) : linkedItem ? "kb" : "overview";
+  });
   const list = projects.data?.projects ?? [];
   useEffect(() => {
     // The first dự án when none is chosen, or when the chosen one is no longer listed.
@@ -120,7 +127,41 @@ function DocStudio() {
   // another dự án, starts from what the person did last, not from the library's last press.
   const [openDoc, setOpenDoc] = useState<{ project: number; id: number } | null>(null);
   const [preset, setPreset] = useState<GeneratePreset | null>(null);
+  const [picked, setPicked] = useState<DocPick | null>(null);
+  const [traced, setTraced] = useState<Partial<TraceFilter> | null>(null);
+  /** From the overview or the matrix to what a number or a line stands for. */
+  function go(to: Goto) {
+    if (to.to === "docs") {
+      setPicked(to);
+      setTab("docs");
+    } else if (to.to === "trace") {
+      setTraced(to.filter);
+      setTab("trace");
+    } else if (to.to === "make") {
+      if (!project) return;
+      setPreset({ kind: to.kind, key: to.key, at: Date.now(), project: project.id });
+      setTab("docs");
+    } else {
+      setProjectId(to.project);
+      if (to.to === "doc") {
+        setPicked(null);
+        setOpenDoc({ project: to.project, id: to.id });
+        setTab("docs");
+      } else {
+        const where = to.to === "import" ? `tab=imports&import=${to.id}` : `tab=kb&view=items&changeset=${to.id}`;
+        router.push(`/docstudio?project=${to.project}&${where}`, { scroll: false });
+        setTab(to.to === "import" ? "imports" : "kb");
+      }
+    }
+  }
+  /** Chosen by hand, a tab starts without what the overview asked of it. */
+  function choose(next: Tab) {
+    setPicked(null);
+    setTraced(null);
+    setTab(next);
+  }
   const tabs: { value: Tab; label: string }[] = [
+    { value: "overview", label: "Tổng quan" },
     { value: "kb", label: "Kho nghiệp vụ" },
     { value: "imports", label: "Import" },
     { value: "docs", label: "Sinh tài liệu" },
@@ -160,7 +201,7 @@ function DocStudio() {
       ) : (
         <>
           <div className="toolbar studio-tabs">
-            <Segmented label="Mục DocStudio" value={tab} onChange={setTab} options={tabs} />
+            <Segmented label="Mục DocStudio" value={tab} onChange={choose} options={tabs} />
             <span className="spacer" />
             <span className="small muted">
               {project.can_approve ? "Bạn duyệt được" : project.can_use ? "Bạn import / sinh được" : "Chỉ xem"}
@@ -175,6 +216,7 @@ function DocStudio() {
           </div>
           {/* Keyed by dự án: drawers, picks and forms never carry over to another one. */}
           <div key={project.id}>
+            {tab === "overview" && <StudioOverview project={project} onGo={go} />}
             {tab === "kb" && (
               <KbArea
                 // Another link opened while here starts from what it points at.
@@ -212,10 +254,12 @@ function DocStudio() {
                 project={project}
                 initialDoc={openDoc?.project === project.id ? openDoc.id : project.id === linkedProject ? linkedDoc : null}
                 preset={preset?.project === project.id ? preset : null}
+                picked={picked}
+                onUnpick={() => setPicked(null)}
                 onTaken={(what) => (what === "doc" ? setOpenDoc(null) : setPreset(null))}
               />
             )}
-            {tab === "trace" && <TraceTab project={project} />}
+            {tab === "trace" && <StudioTrace project={project} initial={traced} onGo={go} />}
             {tab === "config" && <ConfigTab project={project} />}
           </div>
         </>
@@ -921,11 +965,15 @@ function DocsTab({
   project,
   initialDoc,
   preset,
+  picked,
+  onUnpick,
   onTaken,
 }: {
   project: StudioProject;
   initialDoc: number | null;
   preset: GeneratePreset | null;
+  picked: DocPick | null;
+  onUnpick: () => void;
   /** The document to open, or the preset, has been used. */
   onTaken: (what: "doc" | "preset") => void;
 }) {
@@ -936,7 +984,10 @@ function DocsTab({
   const docs = useApi<DocBrief[]>(`/docstudio/${project.id}/docs`, { refreshInterval: pollDocs });
   const workOf = useStudioWork(project.id, Boolean(docs.data?.some((d) => unfinished(d.status))));
   const [open, setOpen] = useState<number | null>(initialDoc);
-  const shownDocs = (docs.data ?? []).filter((d) => inFilter(d, filter));
+  // However old they are: the list above holds the newest only.
+  const those = useApi<DocBrief[]>(picked ? `/docstudio/${project.id}/docs?ids=${picked.ids.join(",")}` : null, { refreshInterval: pollDocs });
+  const listed = picked ? those : docs;
+  const shownDocs = (listed.data ?? []).filter((d) => inFilter(d, filter));
   return (
     <>
       {(studioHolds(project, "docstudio.generate") || studioHolds(project, "docstudio.generate_tests")) && (
@@ -961,15 +1012,23 @@ function DocsTab({
           <div className="filter-chips">
             {DOC_FILTERS.map((f) => (
               <button key={f.value} type="button" className={`fchip${filter === f.value ? " active" : ""}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
-                {f.label} <span className="n">{(docs.data ?? []).filter((d) => inFilter(d, f.value)).length}</span>
+                {f.label} <span className="n">{(listed.data ?? []).filter((d) => inFilter(d, f.value)).length}</span>
               </button>
             ))}
           </div>
         }
       >
-        {docs.error || !docs.data ? (
-          <Loading error={docs.error} />
-        ) : docs.data.length === 0 ? (
+        {picked && (
+          <div className="toolbar">
+            <button type="button" className="fchip active" onClick={onUnpick} aria-label={`Bỏ lọc ${picked.label}`}>
+              {picked.label} <span className="n">{picked.ids.length}</span> <Icon name="close" size={12} />
+            </button>
+            <span className="small muted">từ tab Tổng quan</span>
+          </div>
+        )}
+        {listed.error || !listed.data ? (
+          <Loading error={listed.error} />
+        ) : listed.data.length === 0 ? (
           <EmptyState icon="file" title="Chưa có tài liệu nào">
             {project.can_use ? "Chọn định dạng và chức năng ở trên để sinh." : "Tài liệu sinh từ kho sẽ hiện ở đây."}
           </EmptyState>
@@ -1033,7 +1092,7 @@ function DocsTab({
         )}
       </Card>
       {open !== null && (
-        <DocDrawer key={open} id={open} projectId={project.id} onClose={() => setOpen(null)} onChanged={() => docs.mutate()} onOpen={setOpen} />
+        <DocDrawer key={open} id={open} projectId={project.id} onClose={() => setOpen(null)} onChanged={() => void Promise.all([docs.mutate(), picked ? those.mutate() : null])} onOpen={setOpen} />
       )}
     </>
   );
@@ -1614,93 +1673,6 @@ function DocDrawer({
         </div>
       )}
     </Drawer>
-  );
-}
-
-/* ---------------- Truy vết ---------------- */
-
-function Cells({ cells }: { cells: TraceCell[] }) {
-  if (!cells.length) return <span className="muted">—</span>;
-  return (
-    <>
-      {cells.map((c) => (
-        <div key={c.id} className="small">
-          <Pill tone={c.stale ? "warn" : c.status === "approved" ? "good" : undefined} icon={c.stale ? "alert" : undefined} title={c.stale ? "Cần sinh lại" : DOC_STATUS[c.status]?.text}>
-            #{c.id}
-            {c.cases ? ` · ${c.cases} ca` : ""}
-          </Pill>
-        </div>
-      ))}
-    </>
-  );
-}
-
-function TraceTab({ project }: { project: StudioProject }) {
-  const trace = useApi<Trace>(`/docstudio/${project.id}/trace`);
-  const [onlyGaps, setOnlyGaps] = useState(false);
-  const rows = useMemo(
-    () => treeOrder(trace.data?.rows ?? []).filter((r) => !onlyGaps || (r.kind === "rule" && r.testcases.length === 0)),
-    [trace.data, onlyGaps],
-  );
-  return (
-    <Card
-      title="Ma trận truy vết"
-      subtitle={
-        trace.data
-          ? `${trace.data.covered}/${trace.data.rules} quy tắc có test case · ${trace.data.stale_docs} tài liệu cần sinh lại`
-          : undefined
-      }
-      actions={
-        <label className="small">
-          <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} /> Chỉ quy tắc chưa có test case
-        </label>
-      }
-      collapsible={false}
-    >
-      {trace.error || !trace.data ? (
-        <Loading error={trace.error} rows={6} />
-      ) : trace.data.rows.length === 0 ? (
-        <EmptyState icon="link" title="Chưa có gì để truy vết">
-          Kho nghiệp vụ trống.
-        </EmptyState>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Mục nghiệp vụ</th>
-                <th>BRD</th>
-                <th>SRS</th>
-                <th>Test case</th>
-                <th>Automation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.key}>
-                  <td style={{ paddingLeft: 8 + depth(r.key) * 16 }}>
-                    <span className="small muted">{KIND_LABEL[r.kind]}</span> {r.code && <strong>{r.code} · </strong>}
-                    {r.title}
-                  </td>
-                  <td>
-                    <Cells cells={r.brd} />
-                  </td>
-                  <td>
-                    <Cells cells={r.srs} />
-                  </td>
-                  <td>
-                    <Cells cells={r.testcases} />
-                  </td>
-                  <td>
-                    <Cells cells={r.automation} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
   );
 }
 

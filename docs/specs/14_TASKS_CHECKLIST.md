@@ -205,7 +205,7 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [x] 14.4 Soạn test case tại chỗ, câu hỏi mở, rà soát theo ca; quy trình duyệt có chặn
 - [x] 14.4b AI gợi ý ca (đề xuất), sinh lại không ghi đè, giao câu hỏi mở và tạo task Jira
 - [x] 14.5 Import: xem trước và sửa, tách theo cấu trúc, chặn mục cả file / quá dài, cảnh báo sai nơi gắn, so bản mới, lịch sử đủ (38 §6)
-- [ ] 14.6 Tab Tổng quan; truy vết bấm được, đếm đúng, xuất Excel
+- [x] 14.6 Tab Tổng quan; truy vết bấm được, đếm đúng, xuất Excel (38 §7)
 - [ ] 14.7 Nối với Testcase, Jira, biên bản nghiệm thu
 - [ ] 14.8 Wizard, mẫu test case, URL, trạng thái trống
 

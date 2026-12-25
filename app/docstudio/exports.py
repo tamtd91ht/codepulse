@@ -8,6 +8,7 @@ from typing import Any
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
+from openpyxl.utils import get_column_letter
 
 from app.docstudio.ai import CATEGORIES
 
@@ -193,3 +194,35 @@ def to_template(
     buffer = io.BytesIO()
     book.save(buffer)
     return buffer.getvalue()
+
+
+def table(columns: tuple[str, ...], lines: list[list[str | int]], title: str, form: str) -> bytes:
+    """Any table as "csv" or "xlsx", with no cell a spreadsheet would run."""
+    if form == "csv":
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(columns)
+        writer.writerows([_safe(v) if isinstance(v, str) else v for v in line] for line in lines)
+        return ("\ufeff" + buffer.getvalue()).encode("utf-8")
+    book = Workbook()
+    sheet = book.active
+    if sheet is None:
+        raise RuntimeError("workbook without a sheet")
+    sheet.title = title
+    sheet.append(list(columns))
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+    for line in lines:
+        sheet.append(line)
+    for made in sheet.iter_rows(min_row=2):
+        for cell in made:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+            if isinstance(cell.value, str) and cell.value.startswith(FORMULA_START):
+                cell.data_type = "s"
+                cell.quotePrefix = True
+    for n, name in enumerate(columns, start=1):
+        sheet.column_dimensions[get_column_letter(n)].width = max(14, min(len(name) + 6, 40))
+    sheet.freeze_panes = "A2"
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()

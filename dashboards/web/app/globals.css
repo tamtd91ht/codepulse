@@ -24693,3 +24693,86 @@ button.lib-add {
   gap: 6px;
   color: var(--bad-text);
 }
+
+/* DocStudio: overview and traceability (docs/specs/38 §7) */
+.studio-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+.studio-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  height: auto;
+  margin: 0;
+  text-align: left;
+  white-space: normal;
+}
+.studio-tile .value.warn {
+  color: var(--warn);
+}
+.studio-work-list {
+  display: grid;
+  gap: 16px;
+}
+.studio-work-list h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+.studio-work-list ul,
+.studio-activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.studio-work-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  width: 100%;
+  height: auto;
+  padding: 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  white-space: normal;
+}
+.studio-work-row .grow {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-activity li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 0;
+}
+.studio-activity li > span:last-child {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  height: auto;
+  padding: 2px;
+  border: 0;
+  background: none;
+}
+.studio-matrix td:first-child {
+  min-width: 220px;
+}
+@media (hover: hover) {
+  .studio-work-row:hover,
+  .studio-cell:hover {
+    background: var(--surface-hover);
+  }
+}

@@ -1111,7 +1111,15 @@ def _written_docs(
     """The documents with a content and what they rest on; of a test case set, its cases too
     (never the files of a script). `keys`: every one resting on any of them, however old."""
     query = (
-        select(BizDoc.id, BizDoc.kind, BizDoc.title, BizDoc.status, BizDoc.refs)
+        select(
+            BizDoc.id,
+            BizDoc.kind,
+            BizDoc.title,
+            BizDoc.status,
+            BizDoc.refs,
+            BizDoc.scope,
+            BizDoc.requested_by,
+        )
         .where(
             BizDoc.business_project_id == bp_id,
             BizDoc.status.in_(DOC_WRITTEN),
@@ -1139,6 +1147,8 @@ def _written_docs(
             "title": d.title,
             "status": d.status,
             "refs": dict(d.refs or {}),
+            "scope": list(d.scope or []),
+            "requested_by": d.requested_by,
             "cases": cases.get(d.id, []),
         }
         for d in docs
@@ -2250,14 +2260,19 @@ def list_docs(
     status: Annotated[
         Literal["draft", "review", "returned", "approved", "failed"] | None, Query()
     ] = None,
+    ids: Annotated[str | None, Query(pattern=r"^\d{1,18}(,\d{1,18})*$", max_length=6000)] = None,
 ) -> list[DocBrief]:
+    """`ids`: these ones, those behind a number of the overview (38 §7)."""
     ds.project_for(session, principal, bp_id)
     query = (
         select(BizDoc)
         .where(BizDoc.business_project_id == bp_id, BizDoc.status != "discarded")
         .order_by(BizDoc.id.desc())
-        .limit(LIST_LIMIT)
     )
+    if ids:
+        query = query.where(BizDoc.id.in_([int(i) for i in ids.split(",")]))
+    else:
+        query = query.limit(LIST_LIMIT)
     if kind:
         query = query.where(BizDoc.kind == kind)
     if status:
@@ -3719,20 +3734,6 @@ def merge_request(
 
 
 # -- traceability (§6) ----------------------------------------------------------------------------
-
-
-@router.get("/docstudio/{bp_id}/trace")
-def trace_matrix(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> dict[str, Any]:
-    ds.project_for(session, principal, bp_id)
-    items = kb.current_items(session, bp_id)
-    # A report is about the others, not a column.
-    docs = _written_docs(session, bp_id, trace.COLUMNS)
-    rows = trace.matrix(items, docs)
-    covered = sum(1 for r in rows if r["kind"] == "rule" and r["testcases"])
-    rules = sum(1 for r in rows if r["kind"] == "rule")
-    current = kb.by_key(items)
-    stale = sum(1 for d in docs if trace.staleness(d["refs"], current).stale)
-    return {"rows": rows, "rules": rules, "covered": covered, "stale_docs": stale}
 
 
 # -- configuration: templates and automation repos ------------------------------------------------
