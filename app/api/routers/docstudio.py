@@ -56,6 +56,7 @@ from app.docstudio import (
     moves,
     originals,
     plain,
+    questions,
     reading,
     templates,
     trace,
@@ -64,6 +65,7 @@ from app.docstudio import service as ds
 from app.docstudio.docx import to_docx
 from app.models import (
     BizAutomationTarget,
+    BizCaseRun,
     BizChangeset,
     BizDoc,
     BizDocComment,
@@ -377,6 +379,7 @@ class DocOut(DocBrief):
     scope_rules: list[str]
     next_case_id: int
     cases_max: int
+    can_generate_tests: bool
     submitted_by: str | None
     submitted_at: datetime | None
     returned_by: str | None
@@ -527,7 +530,11 @@ def _budget(session: Session, settings: Settings) -> None:
 
 
 def _enqueue(
-    session: Session, queue: Queue, row: BizImport | BizDoc, func_name: str, prefix: str
+    session: Session,
+    queue: Queue,
+    row: BizImport | BizDoc | BizCaseRun,
+    func_name: str,
+    prefix: str,
 ) -> None:
     try:
         review_queue(queue, asked=True, bp_id=row.business_project_id).enqueue(
@@ -950,6 +957,7 @@ def _doc_out(
         and doc.replaced_by is None
         and not doc.mr_url
         and ds.may(principal, "docstudio.mr", bp),
+        can_generate_tests=ds.may(principal, "docstudio.generate_tests", bp),
         can_regenerate=doc.status in (*DOC_WRITTEN, "failed")
         and ds.may(principal, _generate_right(doc.kind), bp),
         can_discard=ds.may(principal, "docstudio.doc_delete", bp)
@@ -2777,6 +2785,7 @@ def edit_doc(
     doc.status = "draft"  # one sent back, once changed, is to be sent again
     doc.edited_by = principal.user_id
     approval.wrote(doc, principal.user_id)
+    questions.settle(session, doc, principal.user_id)
     if not sitting:
         audit(
             session,

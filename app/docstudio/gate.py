@@ -27,6 +27,36 @@ def questions(body: str | None, cases: list[Case]) -> int:
     return sum(len(OPEN.findall(t)) for t in [body or "", *(t for c in cases for t in _texts(c))])
 
 
+def asked(text: str) -> list[str]:
+    """What is still to be answered in a text, in its order."""
+    return [" ".join(q.split()) for q in OPEN.findall(text)]
+
+
+def open_questions(body: str | None, cases: list[Case]) -> list[tuple[int | None, str]]:
+    """(case or None for the text, question), each once."""
+    found: list[tuple[int | None, str]] = [(None, q) for q in asked(body or "")]
+    found += [(int(c["id"]), q) for c in cases for t in _texts(c) for q in asked(t)]
+    return list(dict.fromkeys(found))
+
+
+def answered(text: str, question: str, answer: str) -> str:
+    """The text with that question replaced by its answer, wherever it is asked."""
+    return OPEN.sub(
+        lambda m: answer if " ".join(m.group(1).split()) == question else m.group(0), text
+    )
+
+
+def answered_case(case: Case, question: str, answer: str) -> Case:
+    out = dict(case)
+    for field in ("title", "preconditions", "test_data"):
+        out[field] = answered(str(case.get(field) or ""), question, answer)
+    out["steps"] = [
+        {k: answered(str(v or ""), question, answer) for k, v in s.items()}
+        for s in case.get("steps") or []
+    ]
+    return out
+
+
 def incomplete(case: Case) -> bool:
     """Without a step, or with one that does not say what is expected."""
     steps = case.get("steps") or []

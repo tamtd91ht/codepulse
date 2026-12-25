@@ -55,6 +55,30 @@ export const questionsOf = (c: StudioCase): OpenQuestion[] =>
     [...(text ?? "").matchAll(OPEN)].map((m, nth) => ({ field, where, nth, text: m[1].trim() || "chưa ghi rõ" })),
   );
 
+export interface Difference {
+  where: string;
+  was: string;
+  now: string;
+}
+/** What a proposal changes, field by field; everything it holds for a new case. */
+export function differences(old: StudioCase | null, made: StudioCase, name: (rule: string) => string): Difference[] {
+  const lines = (c: StudioCase | null) =>
+    new Map(
+      !c
+        ? []
+        : [
+            ...fieldsOf(c).map((f) => [f.where, f.text ?? ""] as const),
+            ["Loại", c.category] as const,
+            ["Ưu tiên", c.priority] as const,
+            ["Quy tắc", c.refs.map(name).join(", ")] as const,
+          ],
+    );
+  const [was, now] = [lines(old), lines(made)];
+  return [...new Set([...now.keys(), ...was.keys()])]
+    .map((where) => ({ where, was: was.get(where) ?? "", now: now.get(where) ?? "" }))
+    .filter((l) => l.was !== l.now);
+}
+
 /** The answer in the place of what was asked. */
 export function answered(c: StudioCase, q: OpenQuestion, answer: string): StudioCase {
   let n = -1;

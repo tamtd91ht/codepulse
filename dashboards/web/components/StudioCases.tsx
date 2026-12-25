@@ -54,6 +54,7 @@ function useCases(doc: DocDetail, onSaved: (doc: DocDetail) => void) {
   const saved = useRef(onSaved);
   saved.current = onSaved;
   const fresh = useRef(doc);
+  const own = useRef(false);
   const [save, setSave] = useState<SaveState>("saved");
   const [error, setError] = useState<string | null>(null);
   const [queue] = useState(
@@ -82,11 +83,14 @@ function useCases(doc: DocDetail, onSaved: (doc: DocDetail) => void) {
   // Saved by somebody else, or brought back by the approver: shown when nothing here is unsaved.
   useEffect(() => {
     fresh.current = doc;
+    const before = queue.cases;
     if (!queue.accept(keptOf(doc))) return;
+    const mine = own.current;
+    own.current = false;
     setCases(queue.cases);
     setSave("saved");
     setError(null);
-    setPast([]);
+    setPast((p) => (mine ? [...p, before].slice(-HISTORY) : []));
     setFuture([]);
   }, [doc, queue]);
 
@@ -137,6 +141,11 @@ function useCases(doc: DocDetail, onSaved: (doc: DocDetail) => void) {
     queue,
     /** The latest the server said of the set. */
     fresh,
+    alone: async <T,>(call: () => Promise<T>) => {
+      const out = await queue.alone(call);
+      own.current = true;
+      return out;
+    },
     change,
     undo: doc.can_edit && past.length ? () => travel(past, setPast, setFuture) : undefined,
     redo: doc.can_edit && future.length ? () => travel(future, setFuture, setPast) : undefined,
@@ -151,6 +160,8 @@ export interface CaseEditor {
   remark: () => boolean;
   /** The content the server has, by its hash. */
   base: () => string;
+  /** A change made on the server: no save runs meanwhile, and it can be undone here. */
+  alone: <T>(call: () => Promise<T>) => Promise<T>;
   discard: () => void;
 }
 
@@ -175,7 +186,7 @@ export function StudioCases({
   editor: RefObject<CaseEditor | null>;
   onSaved: (doc: DocDetail) => void;
 }) {
-  const { cases, save, error, queue, fresh, change: put, undo, redo } = useCases(doc, onSaved);
+  const { cases, save, error, queue, fresh, alone, change: put, undo, redo } = useCases(doc, onSaved);
   const latest = () => queue.cases;
   const [filter, setFilter] = useState<CaseFilter>(NO_FILTER);
   const [order, setOrder] = useState<CaseOrder>("own");
@@ -219,11 +230,13 @@ export function StudioCases({
       flush: () => queue.flush(),
       remark: () => [...remarks.current.values()].some((t) => t.trim()),
       base: () => queue.base,
+      alone,
       discard: () => queue.discard(),
     };
     return () => {
       editor.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `alone` only reaches refs
   }, [editor, queue]);
   useEffect(() => {
     const at = focus.current;

@@ -15,6 +15,7 @@ import { ConfirmHost, ask } from "@/components/Confirm";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { forgetChoice } from "@/components/StudioDelete";
 import { ApprovalConfig, ApproverPick } from "@/components/StudioApproval";
+import { CaseAssist, OpenQuestions } from "@/components/StudioAssist";
 import { type CaseEditor, StudioCases } from "@/components/StudioCases";
 import { StudioDocEditor } from "@/components/StudioDocEditor";
 import { ItemBody } from "@/components/StudioOriginal";
@@ -1151,6 +1152,26 @@ function DocDrawer({
     return false;
   };
 
+  /** For the panels that change the document beside the editor. */
+  const shared = (d: DocDetail) => ({
+    doc: d,
+    settled,
+    change: async (call: (hash: string) => Promise<DocDetail>) => {
+      if (sending) return false;
+      setSending(true);
+      try {
+        if (!(await settled())) return false;
+        const editor = cases.current;
+        const made = () => call(editor?.base() ?? d.content_hash);
+        await doc.mutate(await (editor ? editor.alone(made) : made()), { revalidate: false });
+        return true;
+      } finally {
+        setSending(false);
+      }
+    },
+    reload: () => void doc.mutate(),
+  });
+
   /** Out of this document: saved first, and asked when something cannot be. */
   const leave = async (then: () => void) => {
     const editor = cases.current;
@@ -1400,7 +1421,7 @@ function DocDrawer({
         )
       }
     >
-      {doc.error || !d ? (
+      {!d ? (
         <Loading error={doc.error} rows={8} />
       ) : (
         <div className="stack">
@@ -1478,6 +1499,7 @@ function DocDrawer({
               )}
             </Alert>
           )}
+          {["draft", "review", "returned"].includes(d.status) && d.kind !== "automation" && <OpenQuestions {...shared(d)} />}
           {d.warnings.length > 0 && (
             <Alert tone="warning">
               {d.warnings.map((w) => (
@@ -1507,16 +1529,19 @@ function DocDrawer({
           {d.body !== null && <DocMarkdown text={d.body} />}
 
           {d.kind === "testcases" && d.result?.cases && (
-            <div inert={sending}>
-            <StudioCases
-              doc={d}
-              editor={cases}
-              onSaved={(out) => {
-                void doc.mutate(out, { revalidate: false });
-                if (out.status !== d.status) onChanged();
-              }}
-            />
-            </div>
+            <>
+              {d.can_edit && <CaseAssist {...shared(d)} />}
+              <div inert={sending}>
+              <StudioCases
+                doc={d}
+                editor={cases}
+                onSaved={(out) => {
+                  void doc.mutate(out, { revalidate: false });
+                  if (out.status !== d.status) onChanged();
+                }}
+              />
+              </div>
+            </>
           )}
 
           {d.kind === "automation" && (

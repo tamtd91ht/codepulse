@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.docstudio import jobs, reading
-from app.models import BizDoc, BizImport, BizSource, BizSourceVersion
+from app.models import BizCaseRun, BizDoc, BizImport, BizSource, BizSourceVersion
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +149,12 @@ def sweep(
         .order_by(BizDoc.id)
         .limit(BATCH)
     ).all()
+    helps = session.execute(
+        select(BizCaseRun.id, BizCaseRun.requested_at)
+        .where(BizCaseRun.status.in_(jobs.DOC_ACTIVE), BizCaseRun.requested_at < cutoff)
+        .order_by(BizCaseRun.id)
+        .limit(BATCH)
+    ).all()
     reads = list(
         session.scalars(
             select(BizSourceVersion.id)
@@ -171,6 +177,7 @@ def sweep(
     wanted = [
         *(jobs.job_id("biz-import", i, at) for i, at, _ in imports),
         *(jobs.job_id("biz-doc", i, at) for i, at in docs),
+        *(jobs.job_id("biz-assist", i, at) for i, at in helps),
         *(reading.job_id(v) for v in [*reads, *(v for _, ids in asked for v in ids)]),
     ]
     if not wanted:
@@ -210,6 +217,18 @@ def sweep(
                 "failed",
                 jobs.DOC_ACTIVE,
                 error=f"{STOPPED}. Bấm Sinh lại.",
+                finished_at=now,
+            )
+    for run_id, at in helps:
+        if lost(jobs.job_id("biz-assist", run_id, at)):
+            done["docs"] += jobs.move(
+                session,
+                BizCaseRun,
+                run_id,
+                at,
+                "failed",
+                jobs.DOC_ACTIVE,
+                error=f"{STOPPED}. Hãy nhờ AI lại.",
                 finished_at=now,
             )
     for version_id in reads:

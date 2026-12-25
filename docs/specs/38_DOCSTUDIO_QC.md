@@ -78,5 +78,17 @@ Không có AI nào sửa chữ.
 - **Rà soát theo ca** (`case_review`, `POST …/docs/{id}/cases/{case}/review`): Đạt / Cần sửa / Nên bỏ cần `docstudio.doc_approve`; nhận xét
   trên ca hoặc bước cần quyền góp ý. Đánh giá gửi kèm `digest` của ca đã đọc.
   Ca được sửa sau khi đánh giá thì hiện "cần xem lại". Không đổi `content_hash`.
-- Phần sau (14.4b): AI gợi ý ca thiếu, rà trùng, viết lại bước; sinh lại chỉ các ca bị ảnh hưởng, có màn so sánh; giao câu hỏi mở cho
-  người khác và tạo task Jira.
+
+### 5.1 AI đề xuất và câu hỏi mở (yêu cầu E6, E8, E9)
+
+- `POST …/docs/{id}/assist` `{kind, rules, cases}` chạy nền trên bản nháp của bộ test case, mỗi bộ một lượt một lúc; cần
+  `docstudio.draft` và `docstudio.generate_tests`, tính vào hạn mức và ngân sách LLM. `kind`: `missing` (quy tắc chưa có ca, hoặc quy
+  tắc được chọn), `review` (trùng, mơ hồ), `rewrite` (viết lại bước), `regen` (chỉ ca dựa trên quy tắc đã đổi).
+- **AI không sửa bộ ca.** Kết quả là đề xuất (`biz_case_runs.proposals`: thêm, sửa, bỏ, cần xem lại), màn hình so trước / sau;
+  `POST …/assist/{run}/decide` áp dụng mọi mục được chấp nhận trong một lần, hoặc không áp dụng gì nếu một ca trong đó đã đổi sau khi
+  AI đọc.
+- `regen` không gửi ca đã sửa tay (khác `result.origin`) cho AI: ca được giữ và thành mục "cần xem lại". Quyết định hết các mục thì
+  bộ hết "cần sinh lại". Bộ không rõ bản AI viết thì mọi ca được coi là sửa tay.
+- **Câu hỏi mở** (`biz_questions`): mỗi `<cần bổ sung: …>` trong tài liệu, giao được cho người của dự án (có thông báo), tạo được task ở
+  CodePulse hoặc Jira tuỳ nơi dự án quản lý task. Trả lời thì điền thẳng vào chỗ đó. Người được hỏi trả lời được dù không có quyền
+  soạn, và việc trả lời không tính là người soạn (vẫn duyệt được tài liệu).

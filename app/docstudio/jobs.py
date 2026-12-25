@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session, undefer
 
 from app.config import Settings
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, Shot, WebFetch, fetch_all
-from app.docstudio import ai, gate, kb, library, originals, templates, trace
-from app.models import BizDoc, BizImport, BizImportImage, BusinessProject
+from app.docstudio import ai, assist, gate, kb, library, originals, templates, trace
+from app.models import BizCaseRun, BizDoc, BizImport, BizImportImage, BusinessProject
 from app.review.providers.base import LLMProvider, ReviewPrompt
 
 log = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ LLM_RETRIES = 1
 JOB_TIMEOUT_S = 1_320
 
 
-def timeout_of(row: BizImport | BizDoc) -> int:
+def timeout_of(row: BizImport | BizDoc | BizCaseRun) -> int:
     """A push of many sources makes several model calls (§10), some at once: its job may live
     as long, and one round more (a retry keeps the count of when it was asked)."""
     calls = (row.input or {}).get("batches") if isinstance(row, BizImport) else None
@@ -58,7 +58,7 @@ def running(status: str, requested_at: datetime, started_at: datetime | None) ->
 
 def move(
     session: Session,
-    table: type[BizImport] | type[BizDoc],
+    table: type[BizImport] | type[BizDoc] | type[BizCaseRun],
     row_id: int,
     token: datetime,
     status: str,
@@ -375,6 +375,154 @@ def run_doc(
         **values,
     )
     return "draft"
+
+
+def run_assist(
+    session: Session,
+    run_id: int,
+    token: datetime,
+    *,
+    provider: Callable[[], LLMProvider],
+    over_budget: Callable[[], bool],
+    audit_cost: Callable[[float, str], None],
+) -> str:
+    """Proposals on a set of test cases (38 §5.1); the set itself is not touched."""
+    row = session.get(BizCaseRun, run_id)
+    if row is None or row.requested_at != token or row.status not in DOC_ACTIVE:
+        return "superseded"
+
+    def end(status: str, **values: Any) -> str:
+        done = move(
+            session,
+            BizCaseRun,
+            run_id,
+            token,
+            status,
+            DOC_ACTIVE,
+            finished_at=datetime.now(UTC),
+            **values,
+        )
+        return status if done else "superseded"
+
+    doc = session.get(BizDoc, row.doc_id)
+    bp = session.get(BusinessProject, row.business_project_id)
+    head = kb.current(session, row.business_project_id)
+    items = list(head.items or []) if head else []
+    result = dict(doc.result or {}) if doc is not None else {}
+    cases = list(result.get("cases") or [])
+    if doc is None or not items or not cases:
+        return end("failed", error="Bộ test case hoặc kho nghiệp vụ trống.")
+    kind, asked, chosen = row.kind, list(row.rules or []), set(row.cases or [])
+    project = bp.name if bp else ""
+    number = head.number if head else None
+    about = [c for c in cases if c["id"] in chosen] if chosen else cases
+    by_hand: list[dict[str, Any]] = []
+    if kind == "regen":
+        about, by_hand = assist.affected(cases, set(asked), result.get("origin"))
+        if not about:
+            kept = assist.to_look_at(by_hand, 0, assist.BY_HAND)
+            return end("ready", proposals=kept, base_version=number)
+    # The rules asked about; else those the cases rest on. With the changed ones first.
+    linked = [r for c in about for r in c.get("refs") or []]
+    wanted = asked if kind == "missing" else [*asked, *linked]
+    known = kb.by_key(items)
+    rules = [known[k] for k in dict.fromkeys(wanted) if k in known]
+    rules, notes = originals.expand(session, rules, ai.SCOPE_CHARS)
+    sent_rules = assist.fitting(rules, ai.SCOPE_CHARS)
+    unread_rules = {i["key"] for i in rules} - {i["key"] for i in sent_rules}
+    # Whole cases only, and none whose rule the model does not see.
+    seen = [c for c in about if kind == "missing" or not unread_rules & set(c.get("refs") or [])]
+    seen = assist.fitting(seen, ai.SCOPE_CHARS)
+    unread = [c for c in about if c not in seen]
+    if unread_rules:
+        notes.append(f"{len(unread_rules)} quy tắc chưa được AI đọc vì quá dài.")
+    if unread:
+        notes.append(
+            f"{len(unread)} ca chưa được AI đọc vì bộ quá dài; chọn ít ca hơn để nhờ tiếp."
+        )
+    if not seen and kind != "missing":
+        return end("failed", error="Nội dung quá dài để gửi cho AI; chọn một ca cụ thể.")
+    prompt = assist.prompt(
+        kind,
+        project=project,
+        items=sent_rules,
+        cases=seen,
+        changed=asked if kind == "regen" else None,
+    )
+    if not move(
+        session,
+        BizCaseRun,
+        run_id,
+        token,
+        "writing",
+        DOC_ACTIVE,
+        started_at=datetime.now(UTC),
+        base_version=number,
+    ):
+        return "superseded"
+    if over_budget():
+        return end("failed", error="Đã dùng hết ngân sách LLM của tháng.")
+    session.rollback()
+    try:
+        answer = provider().review(prompt)
+    except Exception as exc:
+        log.warning("docstudio LLM call failed", extra={"error": exc.__class__.__name__})
+        return end("failed", error="AI không trả lời được (lỗi LLM); thử lại sau.")
+    cost = float(answer.cost_usd or 0.0)
+    if cost:
+        audit_cost(cost, answer.model)
+        session.commit()
+    said: dict[str, Any] = {"model": answer.model, "cost_usd": cost}
+    try:
+        found = assist.read(answer.output, kind, seen, {i["key"] for i in sent_rules})
+    except (ValueError, TypeError) as exc:
+        return end("failed", error=f"AI trả về kết quả không dùng được ({exc}).", **said)
+    if kind == "regen":  # nothing affected goes without a person looking at it
+        told = {p["case_id"] for p in found}
+        left = [c for c in seen if c["id"] not in told]
+        for group, why in (
+            (left, assist.LEFT),
+            (unread, assist.UNREAD),
+            (by_hand, assist.BY_HAND),
+        ):
+            found += assist.to_look_at(group, len(found), why)
+    return end("ready", proposals=found, note=" ".join(notes)[:1000] or None, **said)
+
+
+def assist_job(run_id: int, requested_at: str) -> str:
+    from app.config import get_settings
+    from app.review.providers import build_provider
+
+    tuned, session = worker()
+    token = datetime.fromisoformat(requested_at)
+    with session:
+        session.commit()
+        user_id = session.scalar(select(BizCaseRun.requested_by).where(BizCaseRun.id == run_id))
+        try:
+            return run_assist(
+                session,
+                run_id,
+                token,
+                provider=lambda: build_provider(
+                    tuned, timeout_s=LLM_TIMEOUT_S, max_retries=LLM_RETRIES
+                ),
+                over_budget=over(session, get_settings()),
+                audit_cost=paid(session, user_id, f"biz_case_run:{run_id}"),
+            )
+        except Exception:
+            log.exception("docstudio proposals failed", extra={"run_id": run_id})
+            session.rollback()
+            move(
+                session,
+                BizCaseRun,
+                run_id,
+                token,
+                "failed",
+                DOC_ACTIVE,
+                error="Lỗi khi nhờ AI; thử lại sau.",
+                finished_at=datetime.now(UTC),
+            )
+            raise
 
 
 def worker() -> tuple[Settings, Any]:

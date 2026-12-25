@@ -32,6 +32,7 @@ from app.api.routers import (
     disputes,
     doc_drafts,
     docstudio,
+    docstudio_assist,
     docstudio_changes,
     docstudio_review,
     docstudio_sources,
@@ -182,6 +183,7 @@ for api_router in (
     docstudio.router,
     docstudio_sources.router,
     docstudio_changes.router,
+    docstudio_assist.router,
     docstudio_review.router,
     test_ai.router,
     # Before testcases: /testcases/runs, /testcases/people... are not a case id.

@@ -302,6 +302,13 @@ làm việc thì được nhắc lại. Người tạo, sửa hoặc gửi tài 
 › *Duyệt tài liệu*). Khung **Cần xử lý trước khi duyệt** nêu việc còn thiếu: cần sinh lại, chỗ "cần bổ sung", ca thiếu
 bước hoặc kết quả, quy tắc chưa có ca, nhận xét chưa xử lý. Người duyệt vẫn duyệt được nếu ghi lý do; lý do vào nhật ký.
 
+**Nhờ AI** trên bản nháp của bộ test case: chọn *Gợi ý ca còn thiếu*, *Rà ca trùng hoặc mơ hồ* hoặc *Viết lại bước cho rõ*. AI chỉ
+đưa đề xuất; bạn xem trước / sau rồi tick và bấm **Chấp nhận** hoặc **Bỏ qua**. Khi quy tắc trong kho đổi, nút **Viết lại ca bị ảnh
+hưởng** chỉ làm lại các ca dựa trên quy tắc đó; ca bạn đã sửa tay được giữ và hiện *Cần xem lại*.
+
+**Câu hỏi mở** liệt kê mọi chỗ *cần bổ sung*. Giao cho người trong dự án (người đó nhận thông báo), tạo task nếu cần; câu trả lời được
+điền thẳng vào tài liệu.
+
 Tài liệu có nhãn *Cần sinh lại* mà nội dung vẫn đúng, hoặc bạn đã sửa cho đúng, thì bấm **Đã đối chiếu với kho** để gỡ nhãn.
 
 Muốn sửa tài liệu đã duyệt thì bấm **Mở bản sửa đổi**. Bản đã duyệt vẫn được dùng cho tới khi bản sửa đổi được duyệt.

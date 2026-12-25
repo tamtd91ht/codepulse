@@ -273,6 +273,7 @@ export interface DocDetail extends DocBrief {
   scope_rules: string[];
   next_case_id: number;
   cases_max: number;
+  can_generate_tests: boolean;
   submitted_by: string | null;
   submitted_at: string | null;
   returned_by: string | null;

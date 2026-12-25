@@ -23979,6 +23979,42 @@ li.studio-pick:has(> input[type="checkbox"]:checked) {
 .studio-case.dragged {
   opacity: 0.5;
 }
+.studio-assist {
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.studio-assist select {
+  max-width: 100%;
+}
+.studio-diff {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.studio-diff dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.studio-diff del,
+.studio-diff ins {
+  display: block;
+}
+.studio-diff del {
+  color: var(--muted);
+}
+.studio-diff ins {
+  text-decoration: none;
+}
+.studio-question {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+}
+.studio-questions summary {
+  cursor: pointer;
+}
 .studio-grip {
   cursor: grab;
   display: inline-flex;

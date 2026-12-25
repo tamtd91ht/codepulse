@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.security import Principal
 from app.docstudio import jobs
-from app.models import AuditLog, BizDoc, BizImport, BusinessProject, Project
+from app.models import AuditLog, BizCaseRun, BizDoc, BizImport, BusinessProject, Project
 from app.permissions.catalog import BY_KEY
 
 
@@ -202,7 +202,17 @@ def check_quota(session: Session, user_id: int | None) -> None:
             BizDoc.requested_at >= datetime.now(UTC) - jobs.QUEUED_STALE,
         )
     )
-    if int(active_imports or 0) + int(active_docs or 0) >= jobs.ACTIVE_PER_USER:
+    active_helps = session.scalar(
+        select(func.count())
+        .select_from(BizCaseRun)
+        .where(
+            BizCaseRun.requested_by == user_id,
+            BizCaseRun.status.in_(jobs.DOC_ACTIVE),
+            BizCaseRun.requested_at >= datetime.now(UTC) - jobs.QUEUED_STALE,
+        )
+    )
+    active = int(active_imports or 0) + int(active_docs or 0) + int(active_helps or 0)
+    if active >= jobs.ACTIVE_PER_USER:
         raise HTTPException(
             429, f"đang có {jobs.ACTIVE_PER_USER} việc AI chạy; đợi một việc xong rồi thử lại"
         )

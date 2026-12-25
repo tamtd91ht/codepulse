@@ -315,6 +315,60 @@ class BizSettings(TimestampMixin, Base):
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
+class BizCaseRun(Base):
+    """AI help on a set of test cases (docs/specs/38 §5.1): what it proposes, decided one by one."""
+
+    __tablename__ = "biz_case_runs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('missing','review','rewrite','regen')", name="kind"),
+        CheckConstraint("status IN ('queued','writing','ready','failed','closed')", name="status"),
+        Index("ix_biz_case_runs_doc_id", "doc_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    business_project_id: Mapped[int] = mapped_column(
+        ForeignKey("business_projects.id", ondelete="CASCADE")
+    )
+    doc_id: Mapped[int] = mapped_column(ForeignKey("biz_docs.id", ondelete="CASCADE"))
+    kind: Mapped[str]
+    status: Mapped[str] = mapped_column(server_default="queued", default="queued")
+    rules: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
+    cases: Mapped[list[int]] = mapped_column(JSONB, server_default="[]", default=list)
+    # [{id, op, case_id, base, case, reason, state}]
+    proposals: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, server_default="[]", default=list
+    )
+    base_version: Mapped[int | None]
+    error: Mapped[str | None]
+    note: Mapped[str | None]  # what the model did not get to read
+    model: Mapped[str | None]
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BizQuestion(Base):
+    """A `<cần bổ sung: …>` of a document given to somebody (docs/specs/38 §5.1)."""
+
+    __tablename__ = "biz_questions"
+    __table_args__ = (Index("ix_biz_questions_doc_id", "doc_id", "id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("biz_docs.id", ondelete="CASCADE"))
+    case_id: Mapped[int | None]  # None: in the text of a BRD / SRS
+    text: Mapped[str]
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    asked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    asked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    task_key: Mapped[str | None]
+    task_url: Mapped[str | None]
+    answer: Mapped[str | None]
+    answered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class BizDocComment(Base):
     __tablename__ = "biz_doc_comments"
 

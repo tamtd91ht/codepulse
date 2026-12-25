@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NO_FILTER, answered, blank, inserted, moved, ordered, questionsOf, shownCases, statsOf, toFix, unfit } from "../lib/docstudioCases.ts";
+import { NO_FILTER, answered, blank, differences, inserted, moved, ordered, questionsOf, shownCases, statsOf, toFix, unfit } from "../lib/docstudioCases.ts";
 
 const made = (id, over = {}) => ({ ...blank(id, ["a/r-1"]), title: `Ca ${id}`, steps: [{ action: "Mở", expected: "Thấy" }], ...over });
 const info = (over = {}) => ({ added: false, edited: false, verdict: null, again: false, notes: [], ...over });
@@ -47,4 +47,20 @@ test("cases are placed and moved without losing one", () => {
 
 test("a case without a title or a rule waits", () => {
   assert.deepEqual([unfit(blank(1, ["a"])), unfit(made(1, { refs: [] })), unfit(made(1))], ["chưa có tiêu đề", "chưa gắn quy tắc", null]);
+});
+
+test("a proposal is shown by what it changes", () => {
+  const old = { ...blank(1, ["a"]), title: "Cũ", steps: [{ action: "Mở", expected: "Thấy" }] };
+  const made = { ...old, title: "Mới", steps: [], refs: ["a", "b"] };
+  const said = differences(old, made, (k) => k.toUpperCase());
+  assert.deepEqual(
+    said.map((l) => [l.where, l.was, l.now]),
+    [
+      ["Tiêu đề", "Cũ", "Mới"],
+      ["Quy tắc", "A", "A, B"],
+      ["Bước 1", "Mở", ""],
+      ["Kết quả bước 1", "Thấy", ""],
+    ],
+  );
+  assert.ok(differences(null, made, String).every((l) => l.was === "" && l.now !== ""));
 });
