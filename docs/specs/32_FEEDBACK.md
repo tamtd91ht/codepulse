@@ -269,10 +269,19 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
   `.csv` `.pdf` `.txt` và ảnh `.png` `.jpg` `.jpeg` `.gif` `.webp` `.bmp`. Mọi loại khác bị từ chối
   (415), kể cả `.svg`, `.html`, file nén, file chạy, và Office có macro (`.docm`, `.xlsm`).
 - **Kiểm cả nội dung, không chỉ tên** (`app/feedback/files.py`): chữ ký đầu file phải đúng với đuôi
-  (PDF `%PDF-`, ảnh theo từng định dạng, `.doc`/`.xls` là OLE, `.docx`/`.xlsx` là gói Office đúng
-  loại và **không** chứa `vbaProject.bin`, `.txt`/`.csv` là văn bản). File chạy đổi đuôi → từ chối.
+  (PDF `%PDF-`, ảnh theo từng định dạng, `.txt`/`.csv` là văn bản). File chạy đổi đuôi → từ chối.
   Kiểu nội dung lưu lại lấy từ đuôi file, không tin header trình duyệt gửi.
-- **Giới hạn**: ≤ 10 MB / file, ≤ 5 file / phản ánh.
+  - `.doc`/`.xls`: file OLE có đúng luồng `WordDocument` / `Workbook` (file OLE khác như `.msi`
+    đổi đuôi bị từ chối) và **không** có dự án VBA (`_VBA_PROJECT`).
+  - `.docx`/`.xlsx`: có đúng phần chính (`word/document.xml` / `xl/workbook.xml`), mọi mục trong
+    gói phải thuộc `word/`, `xl/`, `docProps/`, `_rels/`, `customXml/` (không dùng tài liệu làm
+    vỏ bọc file khác); từ chối dự án macro (theo tên **và** theo kiểu khai trong
+    `[Content_Types].xml`), đối tượng nhúng, ActiveX, và liên kết ra ngoài không phải hyperlink
+    (mẫu / ảnh tải từ xa).
+  - **Rủi ro còn lại, chấp nhận**: PDF có JavaScript, CSV có công thức (`=…`) và macro Excel 4.0
+    trong `.xls` không bị phát hiện; file luôn được tải về chứ không mở trong CodePulse, người mở
+    nên giữ chế độ Protected View của Office / trình đọc PDF.
+- **Giới hạn**: ≤ 10 MB / file, ≤ 5 file / phản ánh, ≤ 30 lần đính kèm / người / ngày (429).
 - **Ai làm gì**: tác giả đính kèm / gỡ khi phản ánh còn `new` (như sửa nội dung); người có
   `feedback.delete` gỡ được bất kỳ lúc nào. Ai xem được phản ánh (tác giả, `feedback.manage`) thì
   tải được file; người khác nhận 404.

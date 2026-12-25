@@ -830,10 +830,26 @@ async def attach_file(
             raise HTTPException(403, "chỉ tác giả đính kèm được file vào phản ánh")
         if item.status != "new":
             raise HTTPException(409, "phản ánh đã được xử lý; không đính kèm được nữa")
+        blob = bytes(data)
         try:
-            name, content_type = fb_files.check(filename, bytes(data))
+            name, content_type = fb_files.check(filename, blob)
         except fb_files.Refused as refused:
             raise HTTPException(415, str(refused)) from None
+        # Attach-and-remove in a loop would still write every file: capped a day.
+        since = datetime.now(UTC) - timedelta(days=1)
+        today = session.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.actor_user_id == principal.user_id,
+                AuditLog.action == "feedback.attachment",
+                AuditLog.at >= since,
+            )
+        )
+        if (today or 0) >= fb_files.UPLOADS_PER_DAY:
+            raise HTTPException(
+                429, f"tối đa {fb_files.UPLOADS_PER_DAY} file đính kèm mỗi ngày; mai gửi tiếp nhé"
+            )
         have = session.scalar(
             select(func.count())
             .select_from(FeedbackAttachment)
@@ -845,8 +861,8 @@ async def attach_file(
             item_id=item.id,
             name=name,
             content_type=content_type,
-            size=len(data),
-            data=bytes(data),
+            size=len(blob),
+            data=blob,
             uploaded_by=principal.user_id,
         )
         session.add(row)
@@ -857,7 +873,7 @@ async def attach_file(
             "feedback.attachment",
             f"feedback:{item.id}",
             name=name,
-            size=len(data),
+            size=len(blob),
         )
         session.commit()
         return _file(row, can_delete=True)

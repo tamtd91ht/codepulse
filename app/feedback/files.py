@@ -6,11 +6,13 @@ content type stored is the one of the extension, never the one the browser sent.
 """
 
 import io
+import re
 import zipfile
 from pathlib import PurePosixPath
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_FILES = 5
+UPLOADS_PER_DAY = 30  # a person, across their reports (re-uploads count)
 
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ZIP = b"PK\x03\x04"
@@ -51,16 +53,64 @@ def clean_name(filename: str) -> str:
     return name[:255]
 
 
-def _office(data: bytes, part: str) -> bool:
-    """An Office Open XML file of the kind named, carrying no macro project."""
+def _wide(name: str) -> bytes:
+    return name.encode("utf-16-le")
+
+
+# Names of the streams in an OLE file's directory (kept as UTF-16).
+_OLE_STREAMS = {".doc": (_wide("WordDocument"),), ".xls": (_wide("Workbook"), _wide("Book"))}
+_OLE_MACROS = _wide("_VBA_PROJECT")  # the macro project of Word and of Excel
+
+
+def _legacy(ext: str, data: bytes) -> bool:
+    """A Word / Excel 97-2003 file of the kind named (not another OLE file such as an
+    installer), carrying no VBA project."""
+    if not data.startswith(_OLE):
+        return False
+    return any(name in data for name in _OLE_STREAMS[ext]) and _OLE_MACROS not in data
+
+
+_PARTS = ("word/", "xl/", "docProps/", "_rels/", "customXml/")
+_UNSAFE_PARTS = ("vbaproject", "/embeddings/", "/activex/")
+_UNSAFE_TYPES = (b"macroenabled", b"vbaproject", b"activex", b"oleobject")
+_MAX_ENTRIES = 3_000
+_MAX_XML = 2 * 1024 * 1024
+_RELATION = re.compile(rb"<Relationship\b[^>]*>", re.I)
+
+
+def _office(data: bytes, main: str) -> bool:
+    """An Office Open XML file of the kind named and nothing else: its main part is there,
+    every entry is a part of such a document, and it has no macro project, embedded object,
+    ActiveX control or link to an outside template."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            names = archive.namelist()
-    except (zipfile.BadZipFile, ValueError, OSError):
+            entries = archive.infolist()
+            names = [e.filename for e in entries]
+            if len(names) > _MAX_ENTRIES or main not in names:
+                return False
+            if "[Content_Types].xml" not in names:
+                return False
+            for entry in entries:
+                name = entry.filename
+                if name != "[Content_Types].xml" and not name.startswith(_PARTS):
+                    return False
+                if any(mark in f"/{name.lower()}" for mark in _UNSAFE_PARTS):
+                    return False
+                listing = name == "[Content_Types].xml"
+                if not listing and not name.lower().endswith(".rels"):
+                    continue
+                if entry.file_size > _MAX_XML:
+                    return False
+                text = archive.read(entry)
+                if listing and any(mark in text.lower() for mark in _UNSAFE_TYPES):
+                    return False
+                for tag in _RELATION.findall(text):
+                    low = tag.lower()
+                    if b"external" in low and b"/hyperlink" not in low:
+                        return False
+    except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, NotImplementedError):
         return False
-    if "[Content_Types].xml" not in names or not any(n.startswith(part) for n in names):
-        return False
-    return not any(n.lower().endswith("vbaproject.bin") for n in names)
+    return True
 
 
 def _text(data: bytes) -> bool:
@@ -78,11 +128,11 @@ def _matches(ext: str, data: bytes) -> bool:
     if ext == ".pdf":
         return head.startswith(b"%PDF-")
     if ext in (".doc", ".xls"):
-        return head.startswith(_OLE)
+        return _legacy(ext, data)
     if ext == ".docx":
-        return head.startswith(_ZIP) and _office(data, "word/")
+        return head.startswith(_ZIP) and _office(data, "word/document.xml")
     if ext == ".xlsx":
-        return head.startswith(_ZIP) and _office(data, "xl/")
+        return head.startswith(_ZIP) and _office(data, "xl/workbook.xml")
     if ext == ".png":
         return head.startswith(b"\x89PNG\r\n\x1a\n")
     if ext in (".jpg", ".jpeg"):
