@@ -354,7 +354,9 @@ def run(
             "ai_area": got.area,
             "feature": got.feature,
             "priority": got.priority,
-            "ai_title": got.title,
+            # A report sent without a title stays "Không có tiêu đề" (user 2026-12-26); a
+            # manager may still name it in triage.
+            "ai_title": got.title if title.strip() else None,
         }
     )
     _move(

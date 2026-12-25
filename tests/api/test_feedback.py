@@ -551,7 +551,15 @@ def test_a_report_needs_no_title(
     assert client.get("/api/v1/feedback/mine", headers=an).json()[0]["title"] == "Không có tiêu đề"
     md = client.get(f"/api/v1/feedback/{item['id']}/markdown", headers=an).text
     assert "Không có tiêu đề" in md
-    # The analysis names it, as it does every report.
+    # The analysis does not name it: it stays untitled, on the board too.
     assert _run(db_session, item["id"], _answer()) == "ready"
     seen = client.get(f"/api/v1/feedback/{item['id']}", headers=an).json()
-    assert seen["title"] == "Lọc board theo sprint" and seen["raw_title"] == ""
+    assert seen["title"] == "Không có tiêu đề" and seen["raw_title"] == ""
+    assert seen["feature"] == "Board" and seen["summary"]  # the rest of the reading is kept
+    # A manager may name it in triage.
+    named = client.patch(
+        f"/api/v1/feedback/{item['id']}",
+        json={"ai_title": "Lọc board theo sprint"},
+        headers=as_user(world.admin),
+    ).json()
+    assert named["title"] == "Lọc board theo sprint"
