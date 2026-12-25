@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from app.models import BizChangeset, BizDoc, BizImport, BizQuestion
+from app.models import BizChangeset, BizDoc, BizImport, BizQuestion, ProjectGrant
 from tests.api.conftest import World, grant
 from tests.api.test_docstudio import give
 from tests.api.test_docstudio_review import API, OTHER, RULE, made, pytestmark
@@ -70,7 +71,7 @@ def test_the_overview_counts_what_the_lists_show(
 
 
 def test_the_cases_of_a_row_and_the_file(
-    client: TestClient, world: World, as_user: Any, made: BizDoc
+    client: TestClient, world: World, as_user: Any, db_session: Session, made: BizDoc
 ) -> None:
     an, bp = as_user(world.an), made.business_project_id
     row = client.get(f"{API}/{bp}/trace/item", params={"key": "tai-khoan"}, headers=an).json()
@@ -83,8 +84,10 @@ def test_the_cases_of_a_row_and_the_file(
     lines = file.content.decode("utf-8-sig").strip().splitlines()
     assert file.status_code == 200 and len(lines) == 2 and "R2" in lines[1]
     assert client.get(f"{API}/{bp}/trace/export", headers=an).content.startswith(b"PK")
+    db_session.execute(delete(ProjectGrant).where(ProjectGrant.user_id == world.outsider.id))
+    db_session.commit()
     out = as_user(world.outsider)
-    for path in ("overview", "trace", "trace/export"):
+    for path in ("overview", "trace", "trace/export", "trace/item?key=tai-khoan"):
         assert client.get(f"{API}/{bp}/{path}", headers=out).status_code == 404
     assert client.get(f"{API}/my-work", headers=out).json() == []
 
