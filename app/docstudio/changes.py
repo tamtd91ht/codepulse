@@ -3,6 +3,7 @@ hand, gathered and sent once, becoming one version. Pure: each step is {before, 
 items, `before` as the knowledge had it, `after` as it will be (None: not there)."""
 
 import json
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -183,17 +184,25 @@ def reorder(items: list[Item], steps: Steps, keys: list[str]) -> Steps:
 
 
 def restore(
-    items: list[Item], steps: Steps, then: list[Item], keys: list[str]
+    items: list[Item],
+    steps: Steps,
+    then: list[Item],
+    keys: list[str],
+    elsewhere: Collection[str] = (),
 ) -> tuple[Steps, list[Item]]:
     """What `then`, an older version, held under these keys comes back, with the places it was in
-    when those went too. All of it or none."""
+    when those went too. All of it or none. `elsewhere`: keys of then whose items are in the
+    knowledge under another one: they did not go."""
     known = kb.by_key(then)
     if not set(keys) <= known.keys():
         raise NotAllowed("có mục không còn trong thùng rác: tải lại rồi chọn lại")
     now = overlay(items, steps)
     have = {i["key"] for i in now}
     wanted = {
-        i["key"] for i in then if any(i["key"] == k or i["key"].startswith(k + "/") for k in keys)
+        i["key"]
+        for i in then
+        if i["key"] not in elsewhere
+        and any(i["key"] == k or i["key"].startswith(k + "/") for k in keys)
     }
     for key in keys:
         parent = known[key].get("parent")
@@ -333,6 +342,14 @@ def _kept(before: Item | None, after: Item, known: dict[str, Item]) -> Item:
     return out
 
 
+def _reweighed(before: Item, after: Item | None, there: Item) -> bool:
+    """Its priority or order was set to one thing here and to another since."""
+    return after is not None and any(
+        after.get(p) != before.get(p) and there.get(p) not in (before.get(p), after.get(p))
+        for p in kb.OWN
+    )
+
+
 def _placed(item: Item, there: dict[str, Item]) -> bool:
     """Its place is there. The shared part of a module and that of the whole dự án are made
     when something is put in them."""
@@ -353,7 +370,7 @@ def apply(items: list[Item], steps: Steps) -> Applied:
         if before is None:
             continue
         there = known.get(before["key"])
-        if there is None or not _same(there, before):
+        if there is None or not _same(there, before) or _reweighed(before, step["after"], there):
             names[before["key"]] = before["title"]
     leaving = {s["before"]["key"] for s in steps if s["before"]}
     left = {k: i for k, i in known.items() if k not in leaving}

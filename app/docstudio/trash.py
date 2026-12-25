@@ -1,10 +1,8 @@
 """What was deleted in the last 30 days and can come back (docs/specs/38 §9). Nothing is ever
 erased: the versions of the knowledge hold its items, documents and sources are only hidden."""
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from itertools import pairwise
 from typing import Any
 
 DAYS = 30
@@ -24,25 +22,40 @@ class Gone:
 
 @dataclass
 class Version:
+    """A version by what it changed: the texts and the rest of the items are not needed."""
+
     number: int
     at: datetime
     by: int | None
-    items: dict[str, dict[str, Any]]  # key -> {kind, code, title}
+    lost: dict[str, dict[str, Any]]  # key -> {kind, code, title}, in the one before, not here
+    came: set[str]  # keys here that the one before did not have
 
 
-def gone(versions: list[Version], moved: Iterable[tuple[str, str]]) -> list[Gone]:
-    """Newest first. `versions`: one after the other, the last one the knowledge now. An item that
-    only has another key by now (`moved`) did not go."""
-    if not versions:
-        return []
-    now = versions[-1].items
-    elsewhere = {a for a, b in moved if b in now} | {b for a, b in moved if a in now}
-    went: dict[str, Gone] = {}
-    for old, new in pairwise(versions):
-        for key in old.items.keys() - new.items.keys():
-            i = old.items[key]
-            went[key] = Gone(key, i["kind"], i["code"], i["title"], old.number, new.at, new.by)
-    left = {k: g for k, g in went.items() if k not in now and k not in elsewhere}
+Moves = list[tuple[int, dict[str, str]]]  # (the version a change set made, {old key: new key})
+
+
+def _only_moved(key: str, version: Version, moves: Moves) -> bool:
+    """It went from this key and is found at another one in the same version: moved by the change
+    set that made it, or put back by a rollback."""
+    if any(n == version.number and key in moved for n, moved in moves):
+        return True
+    at = key
+    for n, moved in sorted(moves, key=lambda m: -m[0]):
+        if n < version.number:
+            at = next((a for a, b in moved.items() if b == at), at)
+            if at != key and at in version.came:
+                return True
+    return False
+
+
+def gone(versions: list[Version], now: set[str], moves: Moves) -> list[Gone]:
+    """Newest first. `versions`: one after the other; `now`: the keys of the knowledge."""
+    left: dict[str, Gone] = {}
+    for v in versions:
+        for key, i in v.lost.items():
+            left.pop(key, None)  # what counts is the last time it went
+            if key not in now and not _only_moved(key, v, moves):
+                left[key] = Gone(key, i["kind"], i["code"], i["title"], v.number - 1, v.at, v.by)
     out = []
     for key, one in left.items():
         parent = key.rsplit("/", 1)[0] if "/" in key else ""

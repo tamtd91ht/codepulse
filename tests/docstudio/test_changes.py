@@ -1,6 +1,7 @@
 """Changes of the knowledge gathered into one version (docs/specs/38 §4)."""
 
 from datetime import UTC, datetime
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -209,24 +210,58 @@ def test_what_went_comes_back_with_its_place() -> None:
         changes.restore(now, back, then, ["tk/dn/r-r1"])
 
 
-def test_the_trash_is_what_went_not_what_moved() -> None:
-    def version(number: int, *keys: str) -> trash.Version:
-        kinds = ("module", "function", "rule")
-        return trash.Version(
-            number,
-            datetime(2026, 12, number, tzinfo=UTC),
-            number,
-            {k: {"kind": kinds[k.count("/")], "code": None, "title": k} for k in keys},
-        )
+def _versions(*all_keys: tuple[str, ...]) -> tuple[list[trash.Version], set[str]]:
+    kinds = ("module", "function", "rule")
+    out = []
+    for n, (old, new) in enumerate(pairwise(all_keys), start=2):
+        lost = {
+            k: {"kind": kinds[k.count("/")], "code": None, "title": k} for k in set(old) - set(new)
+        }
+        came = set(new) - set(old)
+        out.append(trash.Version(n, datetime(2026, 12, n, tzinfo=UTC), n, lost, came))
+    return out, set(all_keys[-1])
 
-    versions = [
-        version(1, "a", "a/x", "a/x/r1", "a/x/r2", "b"),
-        version(2, "a", "a/x", "a/x/r1", "b", "b/y"),
-        version(3, "b", "b/y"),
-        version(4, "b", "b/z"),
-    ]
-    found = trash.gone(versions, [("b/y", "b/z")])
+
+def test_the_trash_is_what_went_not_what_moved() -> None:
+    versions, now = _versions(
+        ("a", "a/x", "a/x/r1", "a/x/r2", "b"),
+        ("a", "a/x", "a/x/r1", "b", "b/y"),
+        ("b", "b/y"),
+        ("b", "b/z"),
+    )
+    found = trash.gone(versions, now, [(4, {"b/y": "b/z"})])
     assert [(g.key, g.version, g.inside, g.by) for g in found] == [
         ("a", 2, 2, 3),
         ("a/x/r2", 1, 0, 2),
     ]
+
+
+def test_moves_are_followed_in_their_order() -> None:
+    def left(moves: trash.Moves, *keys: tuple[str, ...]) -> list[tuple[str, int]]:
+        versions, now = _versions(*keys)
+        return [(g.key, g.version) for g in trash.gone(versions, now, moves)]
+
+    twice: trash.Moves = [(2, {"a": "b"}), (3, {"b": "c"})]
+    assert left(twice, ("a",), ("b",), ("c",)) == []
+    assert left(twice, ("a",), ("b",), ("c",), ("a",)) == []  # a rollback put it back
+    assert left(twice, ("a",), ("b",), ("c",), ()) == [("c", 3)]  # once, where it was last
+    # The key was given to another item, which is the one deleted.
+    assert left([(2, {"a": "b"})], ("a",), ("b",), ("a", "b"), ("b",)) == [("a", 3)]
+
+
+def test_what_moved_out_of_a_place_does_not_come_back_with_it() -> None:
+    then = _items()
+    moved, _ = changes.move(then, [], ["tk/dn/r-r1"], "dh")
+    now = changes.apply(then, changes.remove(then, moved, ["tk/dn"])[0]).items
+    _, came = changes.restore(now, [], then, ["tk/dn"], {"tk/dn/r-r1"})
+    assert "tk/dn/r-r1" not in [i["key"] for i in came] and came
+
+
+def test_two_people_weighing_the_same_rule_is_a_conflict() -> None:
+    items = _items()
+    high = changes.set_priority(items, [], ["tk/dn/r-r1"], "high")
+    low = changes.set_priority(items, [], ["tk/dn/r-r1"], "low")
+    now = changes.apply(items, high).items
+    assert changes.apply(now, high).items  # the same said twice
+    with pytest.raises(changes.Conflict):
+        changes.apply(now, low)

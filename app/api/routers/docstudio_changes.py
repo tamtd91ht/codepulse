@@ -235,7 +235,9 @@ def add_step(
             then = kb.version(session, bp_id, body.version or 0)
             if then is None or not body.keys:
                 raise HTTPException(422, "chọn mục trong thùng rác trước")
-            steps, _ = changes.restore(items, before, list(then.items or []), body.keys)
+            held = list(then.items or [])
+            elsewhere = moves.since(session, bp_id, then.number, [i["key"] for i in held])
+            steps, _ = changes.restore(items, before, held, body.keys, elsewhere)
             key = None
         else:
             steps, key = _step(items, before, body)

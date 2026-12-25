@@ -6,16 +6,17 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from app.api.audit import audit
 from app.api.deps import get_session
 from app.api.routers.docstudio import _names
 from app.api.security import CurrentPrincipal
+from app.docstudio import kb, library, trash
 from app.docstudio import service as ds
-from app.docstudio import trash
 from app.models import AuditLog, BizChangeset, BizDoc, BizSource, BizVersion
+from app.models.docstudio import DOC_OPEN
 
 router = APIRouter(tags=["docstudio"])
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -44,6 +45,7 @@ class TrashRow(BaseModel):
 
 class TrashOut(BaseModel):
     days: int
+    more: bool  # not all of it is shown: older deletions were left out
     items: list[TrashItem]
     docs: list[TrashRow]
     sources: list[TrashRow]
@@ -61,34 +63,48 @@ def _since() -> datetime:
     return datetime.now(UTC) - timedelta(days=trash.DAYS)
 
 
-def _versions(session: Session, bp_id: int) -> list[trash.Version]:
-    """Those of the last days and the one before them, without the texts of their items."""
-    heads = {
-        v.number: v
-        for v in session.execute(
+CHANGED = text(
+    "WITH k AS (SELECT v.number, i.item ->> 'key' AS key, i.item ->> 'kind' AS kind, "
+    "i.item ->> 'code' AS code, i.item ->> 'title' AS title "
+    "FROM biz_versions v, jsonb_array_elements(v.items) AS i(item) "
+    "WHERE v.business_project_id = :bp AND v.number BETWEEN :first AND :last) "
+    "SELECT a.number + 1 AS number, 'lost' AS what, a.key, a.kind, a.code, a.title FROM k a "
+    "LEFT JOIN k b ON b.number = a.number + 1 AND b.key = a.key "
+    "WHERE b.key IS NULL AND a.number < :last "
+    "UNION ALL "
+    "SELECT b.number, 'came', b.key, b.kind, b.code, b.title FROM k b "
+    "LEFT JOIN k a ON a.number = b.number - 1 AND a.key = b.key "
+    "WHERE a.key IS NULL AND b.number > :first"
+)
+
+
+def _versions(session: Session, bp_id: int) -> tuple[list[trash.Version], bool]:
+    """Those of the last days by what each changed, compared by the database; and whether there
+    were more than are looked through."""
+    heads = list(
+        session.execute(
             select(BizVersion.number, BizVersion.created_at, BizVersion.created_by)
-            .where(BizVersion.business_project_id == bp_id)
+            .where(BizVersion.business_project_id == bp_id, BizVersion.created_at >= _since())
             .order_by(BizVersion.number.desc())
-            .limit(VERSIONS_MAX)
+            .limit(VERSIONS_MAX + 1)
         )
-    }
-    since = _since()
-    recent = [n for n, v in heads.items() if v.created_at >= since]
-    if not recent:
-        return []
-    wanted = sorted(n for n in heads if n >= min(recent) - 1)
-    out = {n: trash.Version(n, heads[n].created_at, heads[n].created_by, {}) for n in wanted}
-    for row in session.execute(
-        text(
-            "SELECT v.number, i.item ->> 'key' AS key, i.item ->> 'kind' AS kind, "
-            "i.item ->> 'code' AS code, i.item ->> 'title' AS title "
-            "FROM biz_versions v, jsonb_array_elements(v.items) AS i(item) "
-            "WHERE v.business_project_id = :bp AND v.number >= :first"
-        ),
-        {"bp": bp_id, "first": wanted[0]},
-    ):
-        out[row.number].items[row.key] = {"kind": row.kind, "code": row.code, "title": row.title}
-    return [out[n] for n in wanted]
+    )
+    more = len(heads) > VERSIONS_MAX
+    heads = heads[:VERSIONS_MAX][::-1]
+    if not heads:
+        return [], False
+    out = {h.number: trash.Version(h.number, h.created_at, h.created_by, {}, set()) for h in heads}
+    bounds = {"bp": bp_id, "first": heads[0].number - 1, "last": heads[-1].number}
+    for row in session.execute(CHANGED, bounds):
+        if row.what == "came":
+            out[row.number].came.add(row.key)
+        else:
+            out[row.number].lost[row.key] = {
+                "kind": row.kind,
+                "code": row.code,
+                "title": row.title,
+            }
+    return list(out.values()), more
 
 
 def _deleted_docs(session: Session, bp_id: int) -> dict[int, tuple[datetime, int | None]]:
@@ -112,17 +128,21 @@ def _deleted_docs(session: Session, bp_id: int) -> dict[int, tuple[datetime, int
 @router.get("/docstudio/{bp_id}/trash", response_model=TrashOut)
 def get_trash(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> TrashOut:
     ds.project_for(session, principal, bp_id)
-    versions = _versions(session, bp_id)
-    moved = [
-        pair
-        for row in session.scalars(
-            select(BizChangeset.moved).where(
-                BizChangeset.business_project_id == bp_id, BizChangeset.moved.is_not(None)
+    versions, more = _versions(session, bp_id)
+    moves: trash.Moves = [
+        (row.applied_version, row.moved)
+        for row in session.execute(
+            select(BizChangeset.applied_version, BizChangeset.moved).where(
+                BizChangeset.business_project_id == bp_id,
+                BizChangeset.moved.is_not(None),
+                BizChangeset.applied_version.is_not(None),
             )
         )
-        for pair in (row or {}).items()
+        if row.moved
     ]
-    items = trash.gone(versions, moved)[:SHOWN_MAX]
+    now = {i["key"] for i in kb.current_items(session, bp_id)} if versions else set()
+    found = trash.gone(versions, now, moves)
+    items = found[:SHOWN_MAX]
     when = _deleted_docs(session, bp_id)
     docs = list(
         session.execute(
@@ -158,6 +178,7 @@ def get_trash(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> T
     )
     return TrashOut(
         days=trash.DAYS,
+        more=more or max(len(found), len(docs), len(sources)) >= SHOWN_MAX,
         items=[
             TrashItem(
                 key=g.key,
@@ -199,20 +220,52 @@ def get_trash(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> T
 
 
 def _bring_back(session: Session, doc: BizDoc) -> None:
-    """A draft again whatever it was: what was approved then is approved anew. The cases it had
-    in Testcase are its own only when no other document took them over."""
+    """A draft again whatever it was: what was approved then is approved anew. Refused while a
+    revision of the same document is open: two would write the same cases in Testcase."""
+    same = [BizDoc.revision_of == doc.id]
+    if doc.revision_of is not None:
+        same.append(BizDoc.revision_of == doc.revision_of)
+    if doc.suite_id is not None:
+        same.append(BizDoc.suite_id == doc.suite_id)
+    rival = session.execute(
+        select(BizDoc.id, BizDoc.title)
+        .where(BizDoc.id != doc.id, BizDoc.status.in_(DOC_OPEN), or_(*same))
+        .limit(1)
+    ).first()
+    if rival is not None:
+        raise HTTPException(
+            409,
+            f"“{doc.title[:80]}” đang có một bản khác chưa duyệt (#{rival.id}): duyệt hoặc xoá bản "
+            "đó trước rồi khôi phục",
+        )
+    base = session.get(BizDoc, doc.revision_of) if doc.revision_of is not None else None
+    if base is None or base.status != "approved" or base.replaced_by is not None:
+        doc.revision_of = None  # on its own: what it was to replace holds no more
+    # The cases it had in Testcase are its own unless an approved document holds them now.
+    if doc.suite_id is not None and doc.revision_of is None:
+        held = select(BizDoc.id).where(
+            BizDoc.suite_id == doc.suite_id, BizDoc.id != doc.id, BizDoc.status == "approved"
+        )
+        if session.scalar(held.limit(1)) is not None:
+            doc.suite_id, doc.case_ids = None, []
     doc.status = "draft" if doc.body or doc.result else "failed"
     if doc.status == "failed" and not doc.error:
         doc.error = "Tài liệu bị xoá trước khi có nội dung; hãy sinh lại."
     doc.replaced_by = None
     doc.approved_by = doc.approved_at = doc.override_note = None
     doc.submitted_by = doc.submitted_at = doc.approver_id = doc.reminded_at = None
-    if doc.suite_id is not None and session.scalar(
-        select(func.count())
-        .select_from(BizDoc)
-        .where(BizDoc.suite_id == doc.suite_id, BizDoc.id != doc.id, BizDoc.status != "discarded")
-    ):
-        doc.suite_id, doc.case_ids = None, []
+
+
+def _waits_again(session: Session, bp_id: int, sources: list[BizSource]) -> None:
+    """A source whose items went with it, or that lost its place, is to be put in again."""
+    session.flush()
+    items = kb.current_items(session, bp_id)
+    for entry in library.entries_of(session, BizSource.id.in_([s.id for s in sources])):
+        lost = entry.source.place == "inbox" or not library.items_from(
+            session, items, [entry.source]
+        )
+        if entry.version.kb_version is not None and lost:
+            entry.version.import_id = entry.version.kb_version = None
 
 
 @router.post("/docstudio/{bp_id}/trash/restore", status_code=204)
@@ -275,4 +328,6 @@ def restore(bp_id: int, body: RestoreIn, principal: CurrentPrincipal, session: S
             f"biz_source:{source.id}",
             business_project_id=bp_id,
         )
+    if sources:
+        _waits_again(session, bp_id, sources)
     session.commit()

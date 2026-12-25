@@ -31,6 +31,7 @@ interface TrashRow {
 }
 interface Trash {
   days: number;
+  more: boolean;
   items: TrashItem[];
   docs: TrashRow[];
   sources: TrashRow[];
@@ -63,7 +64,7 @@ export function TrashDrawer({ project, onClose }: { project: StudioProject; onCl
         {
           title: "Mục nghiệp vụ",
           can: d.can_items && mine.data !== undefined && mine.data?.status !== "review",
-          why: d.can_items ? "Bản thay đổi của bạn đang chờ duyệt: đợi duyệt xong rồi khôi phục." : "Bạn chưa có quyền soạn thay đổi kho.",
+          why: mine.error ? `Không đọc được bản thay đổi của bạn: ${mine.error.message}` : d.can_items && mine.data === undefined ? "Đang tải bản thay đổi của bạn…" : d.can_items ? "Bản thay đổi của bạn đang chờ duyệt: đợi duyệt xong rồi khôi phục." : "Bạn chưa có quyền soạn thay đổi kho.",
           lines: d.items.map((i) => ({
             id: `item:${i.version}:${i.key}`,
             what: KIND_LABEL[i.kind],
@@ -156,7 +157,7 @@ export function TrashDrawer({ project, onClose }: { project: StudioProject; onCl
           </EmptyState>
         ) : (
           <>
-            <p className="small muted">Những gì đã xoá trong {d.days} ngày qua. Tài liệu khôi phục về trạng thái Nháp, kể cả khi trước đó đã duyệt.</p>
+            <p className="small muted">Những gì đã xoá trong {d.days} ngày qua. Tài liệu khôi phục về trạng thái Nháp, kể cả khi trước đó đã duyệt.{d.more ? " Danh sách quá dài nên có những mục xoá đã lâu không hiện ở đây." : ""}</p>
             {groups
               .filter((g) => g.lines.length > 0)
               .map((g) => {

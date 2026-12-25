@@ -8,7 +8,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { type MouseEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
 import { ConfirmHost, ask } from "@/components/Confirm";
@@ -75,6 +75,8 @@ function tabOf(at: { get: (name: string) => string | null }): Tab {
   return TABS.includes(named) ? (named as Tab) : at.get("item") ? "kb" : "overview";
 }
 /** The documents behind a number of the overview. */
+/** Goes on only when nothing typed is lost, or the person agrees; false when they stay. */
+type Leave = (then: () => void) => Promise<boolean>;
 type DocPick = { ids: number[]; label: string };
 
 const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
@@ -99,9 +101,24 @@ export default function DocStudioPage() {
 }
 
 function DocStudio() {
-  const params = useSearchParams();
+  const address = useSearchParams().toString();
   const router = useRouter();
-  const query = params.toString();
+  // The address this page shows. It follows the real one once the open document agrees: Back
+  // does not take away what was typed and not saved.
+  const [query, setQuery] = useState(address);
+  const params = useMemo(() => new URLSearchParams(query), [query]);
+  const guard = useRef<Leave | null>(null);
+  const latest = useRef(address);
+  useEffect(() => {
+    latest.current = address;
+    if (address === query) return;
+    if (!guard.current) return setQuery(address);
+    void guard.current(() => setQuery(latest.current)).then((left) => {
+      if (!left) router.push(`/docstudio?${query}`, { scroll: false });
+    });
+    // Only when the address moves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
   // The address whose link was followed already: coming back to its tab does not open it again.
   const [spent, setSpent] = useState<string | null>(null);
   useEffect(() => setSpent((was) => (was === query ? was : null)), [query]);
@@ -133,10 +150,15 @@ function DocStudio() {
   // came from and is used once: coming back to the tab, or choosing
   // another dự án, starts from what the person did last, not from the library's last press.
   const [preset, setPreset] = useState<GeneratePreset | null>(null);
-  const [picked, setPicked] = useState<DocPick | null>(null);
+  const [picked, setPicked] = useState<(DocPick & { project: number }) | null>(null);
   const [trash, setTrash] = useState(false);
   const [traced, setTraced] = useState<Partial<TraceFilter> | null>(null);
   const moved = useRef(false);
+  /** The document was opened from the list: its address has the list's behind it. */
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!linkedDoc) opened.current = false;
+  }, [linkedDoc]);
   useEffect(() => {
     // What was pressed is gone with its tab: the keyboard goes on from the new one.
     if (moved.current) document.querySelector<HTMLElement>('.studio-tabs [aria-pressed="true"]')?.focus();
@@ -148,11 +170,11 @@ function DocStudio() {
     router[how](`/docstudio?${of ? `project=${of}&` : ""}tab=${next}`, { scroll: false });
   }
   /** The address holds the open document: it can be sent to somebody, and Back closes it. */
-  function openDoc(id: number, of: number) {
+  function openDoc(id: number, of: number, how: "push" | "replace" = "push") {
     setSpent(null);
     setProjectId(of);
     setTab("docs");
-    router.push(`/docstudio?project=${of}&tab=docs&doc=${id}`, { scroll: false });
+    router[how](`/docstudio?project=${of}&tab=docs&doc=${id}`, { scroll: false });
   }
   /** From the overview or the matrix to what a number or a line stands for. */
   function go(to: Goto) {
@@ -168,7 +190,7 @@ function DocStudio() {
       setPicked(null);
       return openDoc(to.id, to.project);
     }
-    setPicked(to.to === "docs" ? to : null);
+    setPicked(to.to === "docs" && projectId ? { ...to, project: projectId } : null);
     setTraced(to.to === "trace" ? to.filter : null);
     if (to.to === "make" && project) setPreset({ kind: to.kind, key: to.key, at: Date.now(), project: project.id });
     moved.current = true;
@@ -192,7 +214,7 @@ function DocStudio() {
 
   return (
     <>
-      <ConfirmHost scope={`${projectId}-${tab}`} />
+      <ConfirmHost scope={`${projectId}-${tab}-${linkedDoc}`} />
       <PageHeader
         title="DocStudio"
         eyebrow="Nghiệp vụ & tài liệu"
@@ -277,11 +299,21 @@ function DocStudio() {
                 project={project}
                 canConfig={Boolean(projects.data.can_config)}
                 open={project.id === linkedProject ? linkedDoc : null}
-                onOpen={(id) => openDoc(id, project.id)}
+                guard={guard}
+                onOpen={(id, how) => {
+                  if (how !== "replace") opened.current = true;
+                  openDoc(id, project.id, how);
+                }}
                 preset={preset?.project === project.id ? preset : null}
-                picked={picked}
+                picked={picked?.project === project.id ? picked : null}
                 onUnpick={() => setPicked(null)}
-                onDocClosed={() => show("docs", project.id, "replace")}
+                onDocClosed={() => {
+                  // Opened from this list: back to it, so that Back is not pressed twice for it.
+                  if (!opened.current) return show("docs", project.id, "replace");
+                  opened.current = false;
+                  setSpent(query);
+                  router.back();
+                }}
                 onTaken={() => setPreset(null)}
               />
             )}
@@ -985,6 +1017,7 @@ function DocsTab({
   project,
   canConfig,
   open,
+  guard,
   onOpen,
   preset,
   picked,
@@ -995,7 +1028,9 @@ function DocsTab({
   project: StudioProject;
   canConfig: boolean;
   open: number | null;
-  onOpen: (id: number) => void;
+  guard: RefObject<Leave | null>;
+  /** `replace`: instead of the one that is open. */
+  onOpen: (id: number, how?: "replace") => void;
   preset: GeneratePreset | null;
   picked: DocPick | null;
   onUnpick: () => void;
@@ -1030,7 +1065,7 @@ function DocsTab({
           }}
         />
       )}
-      <div ref={listAt}>
+      <div ref={listAt} className="studio-doclist">
         <Message text={note} onClose={() => setNote(null)} />
         <StudioDocList
           project={project}
@@ -1043,7 +1078,7 @@ function DocsTab({
           onChanged={reload}
         />
       </div>
-      {open !== null && <DocDrawer key={open} id={open} projectId={project.id} onClose={onDocClosed} onChanged={() => void reload()} onOpen={onOpen} />}
+      {open !== null && <DocDrawer key={open} id={open} projectId={project.id} onClose={onDocClosed} onChanged={() => void reload()} guard={guard} onOpen={(id) => onOpen(id, "replace")} />}
     </>
   );
 }
@@ -1131,10 +1166,13 @@ function DocDrawer({
   projectId,
   onClose,
   onChanged,
+  guard,
   onOpen,
 }: {
   id: number;
   projectId: number;
+  /** Asked before the page leaves this document by its address. */
+  guard: RefObject<Leave | null>;
   onClose: () => void;
   onChanged: () => void;
   onOpen: (id: number) => void;
@@ -1205,21 +1243,34 @@ function DocDrawer({
   });
 
   /** Out of this document: saved first, and asked when something cannot be. */
-  const leave = async (then: () => void) => {
+  const free = useRef(false);
+  const leave: Leave = async (then) => {
+    if (free.current) {
+      then();
+      return true;
+    }
     const editor = cases.current;
     const unsaved = editor && !(await editor.flush());
     const body = (
       <p>
-        {unsaved ? "Bộ test case còn thay đổi chưa lưu được, ví dụ test case chưa có tiêu đề hoặc chưa gắn quy tắc." : "Còn nhận xét đã gõ nhưng chưa gửi."} Rời đi thì mất phần đó.
+        {unsaved ? "Bộ test case còn thay đổi chưa lưu được, ví dụ test case chưa có tiêu đề hoặc chưa gắn quy tắc." : "Còn nhận xét hoặc góp ý đã gõ nhưng chưa gửi."} Rời đi thì mất phần đó.
       </p>
     );
-    if (editor && (unsaved || editor.remark())) {
-      if (!(await ask({ title: "Rời đi khi chưa lưu hết?", action: "Rời đi và bỏ", body }))) return;
-      editor.discard();
+    if (unsaved || editor?.remark() || comment.trim()) {
+      if (!(await ask({ title: "Rời đi khi chưa lưu hết?", action: "Rời đi và bỏ", body }))) return false;
+      editor?.discard();
     }
+    free.current = true; // the address follows, and is not asked about again
     onChanged();
     then();
+    return true;
   };
+  useEffect(() => {
+    guard.current = leave;
+    return () => {
+      guard.current = null;
+    };
+  });
   const go = (to: number) => void leave(() => onOpen(to));
 
   const post = (path: string, body?: unknown, done?: string) =>

@@ -296,6 +296,9 @@ def repoint(
             session.add(fresh)
         elif fresh.kind == "kb" and now.open(have):
             have.digest, have.version, have.title = fresh.digest, fresh.version, fresh.title
+        elif fresh.kind == "biz_doc" and have.digest is not None:
+            # Checked while the set was in the trash: it is back, and is the source again.
+            have.digest, have.version = None, fresh.version
     for gone in old.values():
         session.delete(gone)
 

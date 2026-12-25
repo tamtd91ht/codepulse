@@ -63,8 +63,13 @@ interface Kept {
   types: CaseType[] | null;
   perRule: number;
   language: CaseOptions["language"];
+  /** How the last run ended, when nobody was on this tab to see it. */
+  rest?: Record<string, unknown>[] | null;
+  message?: string | null;
 }
 const kept = new Map<number, Kept>();
+/** The dự án whose documents are being asked for now, also after its tab was left. */
+const running = new Set<number>();
 const flip = <T,>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
 
 interface Node {
@@ -186,7 +191,7 @@ export function GenerateDocs({
   const targets = useApi<Target[]>(scripts ? `/docstudio/targets?business_project_id=${project.id}` : null);
   const approvedSets = useApi<DocBrief[]>(scripts ? `/docstudio/${project.id}/docs?kind=testcases&status=approved` : null);
   /** What a run stopped by an error left unsent: sent by "Tạo tiếp", never the finished ones again. */
-  const [rest, setRest] = useState<Record<string, unknown>[] | null>(null);
+  const [rest, setRest] = useState<Record<string, unknown>[] | null>(was?.rest ?? null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(was?.picked ?? new Set());
   const [open, setOpen] = useState<ReadonlySet<string> | null>(was?.open ?? null);
   const [query, setQuery] = useState("");
@@ -204,8 +209,30 @@ export function GenerateDocs({
   useEffect(() => {
     kept.set(project.id, { formats, picked, open, split, useAi, caseForm, instruction, context, parent, target, techniques, types, perRule, language });
   }, [project.id, formats, picked, open, split, useAi, caseForm, instruction, context, parent, target, techniques, types, perRule, language]);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(() => running.has(project.id));
+  const [message, setMessage] = useState<string | null>(was?.message ?? null);
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    // Asked for before this tab was left, and still going: its end is taken over from `kept`.
+    const timer = running.has(project.id)
+      ? setInterval(() => {
+          if (running.has(project.id)) return;
+          clearInterval(timer);
+          const end = kept.get(project.id);
+          setBusy(false);
+          if (!end) return;
+          setPicked(end.picked);
+          setInstruction(end.instruction);
+          setRest(end.rest ?? null);
+          setMessage(end.message ?? null);
+        }, 500)
+      : undefined;
+    return () => {
+      here.current = false;
+      clearInterval(timer);
+    };
+  }, [project.id]);
 
   const items = kb.data?.items;
   const roots = useMemo(() => build(items ?? []), [items]);
@@ -265,7 +292,12 @@ export function GenerateDocs({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetAt, byKey.size > 0]);
   // Another choice is another plan: what was left of the last one is no longer offered.
-  useEffect(() => setRest(null), [picked, formats, split, useAi]);
+  const planned = useRef({ picked, formats, split, useAi });
+  useEffect(() => {
+    const p = planned.current;
+    if (p.picked !== picked || p.formats !== formats || p.split !== split || p.useAi !== useAi) setRest(null);
+    planned.current = { picked, formats, split, useAi };
+  }, [picked, formats, split, useAi]);
 
   const auto = formats.has("automation");
   const kinds = FORMATS.filter((f) => f.kind !== "automation" && formats.has(f.kind)).map((f) => f.kind as Format);
@@ -364,6 +396,7 @@ export function GenerateDocs({
   const contextDoc = wantsContext ? contexts.find((d) => d.id === context) : undefined;
 
   async function make(todo?: Record<string, unknown>[]) {
+    running.add(project.id);
     setBusy(true);
     setMessage(null);
     const made: number[] = [];
@@ -381,7 +414,7 @@ export function GenerateDocs({
           const fits = contextDoc && (kind === "testcases" || (kind === "srs" && contextDoc.kind === "brd"));
           // The acceptance report is always written from what the system holds (§12.8).
           const ai = useAi && kind !== "acceptance";
-          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: ai ? instruction.trim() || null : null, ai, ...(kind === "testcases" ? { case_form: caseForm, ...(ai ? { case_options: { techniques, types: askedTypes, per_rule: perRule, language } } : {}) } : {}) });
+          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: ai ? instruction.trim() || null : null, ai, ...(kind === "testcases" ? { case_form: caseForm, ...(ai ? { case_options: { techniques, types: types ? askedTypes : [], per_rule: perRule, language } } : {}) } : {}) });
         }
       }
     }
@@ -394,9 +427,20 @@ export function GenerateDocs({
         break; // a limit reached stops the rest too
       }
     }
+    const said = failed ? `${made.length ? `Đã tạo ${made.length} / ${plan.length} tài liệu. ` : ""}${failed}` : null;
+    if (!here.current) {
+      // Nobody is on this form: it opens as the run left it, and the page stays where it is.
+      const was = kept.get(project.id);
+      if (was) {
+        kept.set(project.id, failed ? { ...was, rest: plan.slice(made.length), message: said } : { ...was, picked: new Set(), instruction: "", rest: null, message: `Đã tạo ${made.length} tài liệu, xem ở bảng bên dưới.` });
+      }
+      running.delete(project.id);
+      return;
+    }
+    running.delete(project.id);
     setBusy(false);
     if (failed) {
-      setMessage(`${made.length ? `Đã tạo ${made.length} / ${plan.length} tài liệu. ` : ""}${failed}`);
+      setMessage(said);
       setRest(plan.slice(made.length));
     } else {
       setPicked(new Set()); // which also ends what was left
@@ -409,7 +453,7 @@ export function GenerateDocs({
   const empty = Boolean(kb.data && !kb.data.items.length);
   const cap = useAi ? AI_AT_ONCE : MAX_AT_ONCE;
   const tooWide = split === "merge" && chosen.length > SCOPE_MAX;
-  const ready = auto ? Boolean(parent && target) : chosen.length > 0 && kinds.length > 0 && count <= cap && !tooWide;
+  const ready = auto ? sets.some((d) => d.id === parent) && Boolean(targets.data?.some((t) => t.id === target && t.usable)) : chosen.length > 0 && kinds.length > 0 && count <= cap && !tooWide;
   const verb = auto || useAi ? "Sinh" : "Tạo khung";
   return (
     <Card
@@ -585,6 +629,7 @@ export function GenerateDocs({
                   {wantsCases && (
                     <fieldset className="gen-cases" disabled={busy}>
                       <legend className="small">Tuỳ chọn test case</legend>
+                      {template.error && <p className="small gen-warn">Không tải được mẫu test case: {template.error.message}. Loại ngoài mẫu sẽ được bỏ qua.</p>}
                       <div className="adm-field">
                         <span className="small muted">Kỹ thuật thiết kế (không chọn: AI tự quyết)</span>
                         <div className="filter-chips">

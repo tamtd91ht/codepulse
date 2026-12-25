@@ -24822,7 +24822,12 @@ button.lib-add {
   justify-items: center;
   gap: 12px;
 }
-.studio-doc-name {
+.studio-doclist {
+  margin-top: 16px;
+}
+button.studio-doc-name {
+  height: auto;
+  padding-inline: 0;
   white-space: normal;
   text-align: left;
 }

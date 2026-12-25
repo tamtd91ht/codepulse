@@ -114,3 +114,10 @@ def test_the_report_follows_the_template() -> None:
         with pytest.raises(ValueError):
             templates.checked("acceptance", bad)
     assert templates.checked("acceptance", templates.ACCEPTANCE)
+
+
+def test_a_kind_the_template_no_longer_has_is_not_asked_for() -> None:
+    rules = {**templates.CASE_DEFAULT, "categories": ["functional", "negative"]}
+    for types in (["security", "negative"], []):
+        said = ai.cases_prompt(project="P", items=RULES, options={"types": types}, rules=rules).user
+        assert "security" not in said.split("Yêu cầu cho bộ này")[1]

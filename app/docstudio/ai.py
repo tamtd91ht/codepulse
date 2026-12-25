@@ -751,7 +751,9 @@ def _asked(options: dict[str, Any] | None, rules: dict[str, Any] | None) -> list
     """What the person chose for this set, within the dự án's template (38 §10)."""
     options, rules = options or {}, rules or {}
     said = []
-    kinds = options.get("types") or rules.get("categories") or []
+    allowed = rules.get("categories") or list(CATEGORIES)
+    # What was chosen before the template changed is not asked for any more.
+    kinds = [k for k in options.get("types") or [] if k in allowed] or allowed
     if kinds and set(kinds) != set(CATEGORIES):
         said.append(f"Chỉ viết các loại: {', '.join(kinds)}.")
     levels = rules.get("priorities") or []

@@ -104,7 +104,7 @@ function inTree(a: string, b: string, first: Map<string, number>): number {
  * is; null when that changes nothing. */
 export function reordered(rows: Row[], key: string, to: { by: number } | { at: string }): string[] | null {
   const parent = rows.find((r) => r.item.key === key)?.item.parent ?? null;
-  const all = rows.filter((r) => (r.item.parent ?? null) === parent && r.mark !== "removed").map((r) => r.item.key);
+  const all = rows.filter((r) => (r.item.parent ?? null) === parent && r.mark !== "removed" && !r.stub).map((r) => r.item.key);
   const from = all.indexOf(key);
   const goal = "by" in to ? from + to.by : all.indexOf(to.at);
   if (from < 0 || goal < 0 || goal >= all.length || goal === from) return null;

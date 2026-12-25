@@ -71,3 +71,8 @@ test("only the rules asked for, and acceptance criteria by their code", () => {
   assert.deepEqual(filterRows(rows, texts, { ...none, kind: "ac" }).map((r) => r.item.key), ["a/x"]);
   assert.deepEqual(filterRows(rows, texts, none, new Set(["a/y"])).map((r) => r.item.key), ["a/y"]);
 });
+
+test("a place only the screen shows is not put in an order", () => {
+  const row = (key, stub) => ({ item: { key, parent: null, kind: "module" }, mark: "", stub });
+  assert.deepEqual(reordered([row("a"), row("chung-toan-du-an", true), row("b")], "a", { by: 1 }), ["b", "a"]);
+});

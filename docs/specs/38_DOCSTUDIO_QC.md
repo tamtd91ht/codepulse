@@ -167,7 +167,7 @@ trước khi nghĩ tới B. Chưa làm gì ở phần này cho tới khi ngườ
 - Mục kho khôi phục qua bản thay đổi (`op: restore`, `version`, `keys`): kèm mục con và mục cha đã mất, phải gửi duyệt như mọi thay đổi khác.
   Mục chỉ chuyển nơi (`biz_changesets.moved`) không tính là đã xoá.
 - `POST …/trash/restore` `{docs, sources}`: tất cả hoặc không gì. Tài liệu về **Nháp** dù trước đó đã duyệt; ca ở menu Testcase chỉ trả lại
-  khi chưa tài liệu nào khác nhận. Cần đúng quyền xoá của loại đó. Nguồn mà nơi gắn đã mất thì về *Chưa phân loại*.
+  khi chưa tài liệu đã duyệt nào khác nhận. Đang có bản sửa đổi khác mở thì phải duyệt hoặc xoá bản đó trước. Cần đúng quyền xoá của loại đó. Nguồn mà nơi gắn đã mất thì về *Chưa phân loại*.
 - **Mức ưu tiên** của quy tắc (`op: priority`, nhiều mục một lần) và **thứ tự** (`op: order`: danh sách đầy đủ các mục cùng cấp, bấm lên / xuống
   hoặc kéo thả) là lời của nhóm, không phải của nguồn: không nằm trong mã băm nên không làm tài liệu "Cần sinh lại", và import sau giữ nguyên. Thứ tự lưu ở mục cha
   (`order`), nên sắp cả nhóm chỉ là một thay đổi; thứ tự module lưu ở `pos`. Mức ưu tiên có trong phần quy tắc gửi AI.
