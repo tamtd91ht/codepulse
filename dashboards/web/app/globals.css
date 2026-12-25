@@ -24794,3 +24794,57 @@ button.lib-add {
     background: var(--surface-hover);
   }
 }
+
+/* ---------- DocStudio: choices of a test case set, the list of documents (docs/specs/38 §10) ---------- */
+.gen-cases {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.gen-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+}
+.gen-covers {
+  margin-top: 12px;
+}
+.gen-warn {
+  margin: 4px 0;
+  color: var(--warn);
+}
+.studio-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+.studio-doc-name {
+  white-space: normal;
+  text-align: left;
+}
+.studio-doc-more {
+  display: block;
+}
+.studio-columns {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.studio-columns > li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.studio-columns > li > span {
+  flex: 1;
+  min-width: 0;
+}

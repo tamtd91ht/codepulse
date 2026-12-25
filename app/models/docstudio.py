@@ -257,6 +257,8 @@ class BizDoc(TimestampMixin, Base):
     # §12.7: a test case set as "text" (one text of steps, one of what is expected) or "steps"
     # (a row a step); empty = steps. It is the template its cases have in the Testcase module.
     case_form: Mapped[str | None]
+    # docs/specs/38 §10: what a test case set written by a model was asked for.
+    options: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     target_id: Mapped[int | None] = mapped_column(
         ForeignKey("biz_automation_targets.id", ondelete="SET NULL")
     )
@@ -381,11 +383,12 @@ class BizDocComment(Base):
 
 
 class BizTemplate(TimestampMixin, Base):
-    """An admin's BRD / SRS template: the shared one (no dự án) or one dự án's (§5)."""
+    """An admin's template of a kind of document: the shared one (no dự án) or one dự án's (§5).
+    That of test cases is JSON (docs/specs/38 §10); the others are Markdown."""
 
     __tablename__ = "biz_templates"
     __table_args__ = (
-        CheckConstraint("kind IN ('brd','srs')", name="kind"),
+        CheckConstraint("kind IN ('brd','srs','testcases','acceptance')", name="kind"),
         # One shared template per kind, one per kind and dự án.
         Index(
             "uq_biz_templates_shared",

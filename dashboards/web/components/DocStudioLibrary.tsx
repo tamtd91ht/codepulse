@@ -7,8 +7,9 @@
 import { useMemo, useState } from "react";
 
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon, type IconName } from "@/components/icons";
-import { Alert, Card, EmptyState, Loading, Pill } from "@/components/ui";
+import { Alert, Card, Loading, Pill } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { DOC_KIND, type DocBrief, type DocDetail, type DocKind, type Kb, type KbItem, type StudioProject, generateRight, studioHolds, treeOrder } from "@/lib/docstudio";
 import { dateTime } from "@/lib/format";
@@ -115,7 +116,7 @@ export function ApprovedLibrary({
               {d.approved_by ? ` · duyệt bởi ${d.approved_by}` : ""}
               {d.approved_at ? ` · ${dateTime(d.approved_at)}` : ""}
               {many > 1 ? ` · gộp ${many} mục` : ""}
-              {d.cases !== null ? ` · ${d.cases} ca${d.suite_id ? " · đã vào Testcase" : " · chưa vào Testcase"}` : ""}
+              {d.cases !== null ? ` · ${d.cases} test case${d.suite_id ? " · đã vào Testcase" : " · chưa vào Testcase"}` : ""}
               {d.files !== null ? ` · ${d.files} file${d.mr_url ? " · đã có MR" : ""}` : ""}
             </span>
           </span>
@@ -282,9 +283,7 @@ export function ApprovedLibrary({
             <span>Đã có (bấm ＋ để sinh)</span>
           </div>
           {tree.functions.length === 0 && tree.modules.length === 0 && !approved.length ? (
-            <EmptyState icon="book" title="Kho nghiệp vụ trống">
-              Thêm nguồn ở tab Import và duyệt vào kho; tài liệu đã duyệt sẽ hiện theo từng chức năng ở đây.
-            </EmptyState>
+            <EmptyKnowledge project={project}>Thêm nguồn và duyệt vào kho; tài liệu đã duyệt sẽ hiện theo từng chức năng ở đây.</EmptyKnowledge>
           ) : rows.length ? (
             <ul className="lib-tree">{rows}</ul>
           ) : (

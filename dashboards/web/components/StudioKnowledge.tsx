@@ -12,8 +12,9 @@ import { ask } from "@/components/Confirm";
 import { Modal } from "@/components/CriteriaParts";
 import { ItemBody } from "@/components/StudioOriginal";
 import { askItems, askRollback } from "@/components/StudioDelete";
+import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon, IconButton } from "@/components/icons";
-import { Alert, Card, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
+import { Alert, Card, Drawer, Loading, Message, Pill } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
 import { COMMON_KEY, KIND_LABEL, confirmed, studioHolds, RULE_PRIORITY, type Priority, type Compare, type Kb, type KbItem, type KbVersion, type StudioProject } from "@/lib/docstudio";
 import {
@@ -342,9 +343,7 @@ export function Knowledge({ project, initialItem, initialChangeset }: { project:
         {kb.error || !kb.data ? (
           <Loading error={kb.error} rows={6} />
         ) : rows.length === 0 ? (
-          <EmptyState icon="book" title="Kho nghiệp vụ trống">
-            Đưa tài liệu nghiệp vụ vào ở tab Import{editable ? ", hoặc bấm Thêm module để soạn tay" : ""}.
-          </EmptyState>
+          <EmptyKnowledge project={project}>Đưa tài liệu nghiệp vụ vào ở tab Import{editable ? ", hoặc bấm Thêm module để soạn tay" : ""}.</EmptyKnowledge>
         ) : (
           <>
             <div className="toolbar studio-filters">

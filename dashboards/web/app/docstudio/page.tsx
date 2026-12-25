@@ -17,7 +17,9 @@ import { forgetChoice } from "@/components/StudioDelete";
 import { ApprovalConfig, ApproverPick } from "@/components/StudioApproval";
 import { CaseAssist, OpenQuestions } from "@/components/StudioAssist";
 import { type CaseEditor, StudioCases } from "@/components/StudioCases";
+import { CaseTemplateForm } from "@/components/StudioCaseTemplate";
 import { StudioDocEditor } from "@/components/StudioDocEditor";
+import { StudioDocList } from "@/components/StudioDocList";
 import { type Choice, ImportImpact, MoveMany, ProposalRow, usePlaces } from "@/components/StudioPreview";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
 import { ApprovedLibrary } from "@/components/DocStudioLibrary";
@@ -58,6 +60,7 @@ import {
 } from "@/lib/docstudio";
 import type { ChangesetBrief } from "@/lib/docstudioChanges";
 import { type SourceTree, placeName } from "@/lib/docstudioSources";
+import { readCaseTemplate } from "@/lib/docstudioMake";
 import type { Goto, TraceFilter } from "@/lib/docstudioTrace";
 import { unfinished } from "@/lib/docstudioWork";
 import { dateTime } from "@/lib/format";
@@ -126,10 +129,9 @@ function DocStudio() {
     setTab(tabOf(now));
   }, [query]);
   const project = list.find((p) => p.id === projectId) ?? null;
-  // From the library of Kho nghiệp vụ: a document to open, or a format and a function to make.
-  // Each is for the dự án it came from and is used once: coming back to the tab, or choosing
+  // From the library of Kho nghiệp vụ: a format and a function to make. It is for the dự án it
+  // came from and is used once: coming back to the tab, or choosing
   // another dự án, starts from what the person did last, not from the library's last press.
-  const [openDoc, setOpenDoc] = useState<{ project: number; id: number } | null>(null);
   const [preset, setPreset] = useState<GeneratePreset | null>(null);
   const [picked, setPicked] = useState<DocPick | null>(null);
   const [trash, setTrash] = useState(false);
@@ -145,6 +147,13 @@ function DocStudio() {
     setTab(next);
     router[how](`/docstudio?${of ? `project=${of}&` : ""}tab=${next}`, { scroll: false });
   }
+  /** The address holds the open document: it can be sent to somebody, and Back closes it. */
+  function openDoc(id: number, of: number) {
+    setSpent(null);
+    setProjectId(of);
+    setTab("docs");
+    router.push(`/docstudio?project=${of}&tab=docs&doc=${id}`, { scroll: false });
+  }
   /** From the overview or the matrix to what a number or a line stands for. */
   function go(to: Goto) {
     if (to.to === "import" || to.to === "changeset") {
@@ -155,14 +164,15 @@ function DocStudio() {
       router.push(`/docstudio?project=${to.project}&${where}`, { scroll: false });
       return;
     }
+    if (to.to === "doc") {
+      setPicked(null);
+      return openDoc(to.id, to.project);
+    }
     setPicked(to.to === "docs" ? to : null);
     setTraced(to.to === "trace" ? to.filter : null);
     if (to.to === "make" && project) setPreset({ kind: to.kind, key: to.key, at: Date.now(), project: project.id });
-    if (to.to === "doc") {
-      setProjectId(to.project);
-      setOpenDoc({ project: to.project, id: to.id });
-    } else moved.current = true;
-    show(to.to === "trace" ? "trace" : "docs", to.to === "doc" ? to.project : projectId, "push");
+    moved.current = true;
+    show(to.to === "trace" ? "trace" : "docs", projectId, "push");
   }
   /** Chosen by hand, a tab or another dự án starts without what the overview asked of it. */
   function choose(next: Tab, of = projectId) {
@@ -265,14 +275,14 @@ function DocStudio() {
             {tab === "docs" && (
               <DocsTab
                 project={project}
-                initialDoc={openDoc?.project === project.id ? openDoc.id : project.id === linkedProject ? linkedDoc : null}
+                canConfig={Boolean(projects.data.can_config)}
+                open={project.id === linkedProject ? linkedDoc : null}
+                onOpen={(id) => openDoc(id, project.id)}
                 preset={preset?.project === project.id ? preset : null}
                 picked={picked}
                 onUnpick={() => setPicked(null)}
-                onDocClosed={() => {
-                  if (linkedDoc) show("docs", project.id, "replace");
-                }}
-                onTaken={(what) => (what === "doc" ? setOpenDoc(null) : setPreset(null))}
+                onDocClosed={() => show("docs", project.id, "replace")}
+                onTaken={() => setPreset(null)}
               />
             )}
             {tab === "trace" && <StudioTrace project={project} initial={traced} onGo={go} />}
@@ -968,18 +978,14 @@ function ImportDrawer({
 
 /* ---------------- Tài liệu ---------------- */
 
-const DOC_FILTERS: { value: string; label: string }[] = [
-  { value: "all", label: "Tất cả" },
-  { value: "draft", label: "Nháp" },
-  { value: "review", label: "Chờ duyệt" },
-  { value: "approved", label: "Đã duyệt" },
-];
-/** "Nháp" also holds what the approver sent back: it is the drafter's to change again. */
-const inFilter = ({ status, replaced_by: replaced }: DocBrief, filter: string) => filter === "all" || (status === filter && !replaced) || (filter === "draft" && status === "returned");
+/** The newest documents the list is asked for (app/api/routers/docstudio.py LIST_MAX). */
+const DOCS_MAX = 500;
 
 function DocsTab({
   project,
-  initialDoc,
+  canConfig,
+  open,
+  onOpen,
   preset,
   picked,
   onUnpick,
@@ -987,134 +993,57 @@ function DocsTab({
   onTaken,
 }: {
   project: StudioProject;
-  initialDoc: number | null;
+  canConfig: boolean;
+  open: number | null;
+  onOpen: (id: number) => void;
   preset: GeneratePreset | null;
   picked: DocPick | null;
   onUnpick: () => void;
   onDocClosed: () => void;
-  /** The document to open, or the preset, has been used. */
-  onTaken: (what: "doc" | "preset") => void;
+  /** The preset has been used. */
+  onTaken: () => void;
 }) {
-  const [filter, setFilter] = useState("all");
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => onTaken("doc"), []);
   const [note, setNote] = useState<string | null>(null);
-  const docs = useApi<DocBrief[]>(`/docstudio/${project.id}/docs`, { refreshInterval: pollDocs });
+  const listAt = useRef<HTMLDivElement>(null);
+  const docs = useApi<DocBrief[]>(`/docstudio/${project.id}/docs?limit=${DOCS_MAX}`, { refreshInterval: pollDocs });
   const workOf = useStudioWork(project.id, Boolean(docs.data?.some((d) => unfinished(d.status))));
-  const [open, setOpen] = useState<number | null>(initialDoc);
   // However old they are: the list above holds the newest only.
   const those = useApi<DocBrief[]>(picked ? `/docstudio/${project.id}/docs?ids=${picked.ids.join(",")}` : null, { refreshInterval: pollDocs });
   const listed = picked ? those : docs;
-  const shownDocs = (listed.data ?? []).filter((d) => inFilter(d, filter));
+  const reload = () => Promise.all([docs.mutate(), picked ? those.mutate() : null]);
   return (
     <>
       {(studioHolds(project, "docstudio.generate") || studioHolds(project, "docstudio.generate_tests")) && (
         <GenerateDocs
           project={project}
+          canConfig={canConfig}
           docs={docs.data ?? []}
+          docsMax={DOCS_MAX}
           preset={preset}
-          onPresetTaken={() => onTaken("preset")}
+          onPresetTaken={onTaken}
           onMade={(ids) => {
             docs.mutate();
             // One document opens at once; several are found in the list below.
-            if (ids.length === 1) setOpen(ids[0]);
-            else setNote(`Đã tạo ${ids.length} tài liệu; mở từng tài liệu ở bảng bên dưới.`);
+            if (ids.length === 1) return onOpen(ids[0]);
+            setNote(`Đã tạo ${ids.length} tài liệu; mở từng tài liệu ở bảng bên dưới.`);
+            listAt.current?.scrollIntoView({ block: "start" });
           }}
         />
       )}
-      <Message text={note} onClose={() => setNote(null)} />
-      <Card
-        title="Tài liệu đã sinh"
-        collapsible={false}
-        actions={
-          <div className="filter-chips">
-            {DOC_FILTERS.map((f) => (
-              <button key={f.value} type="button" className={`fchip${filter === f.value ? " active" : ""}`} aria-pressed={filter === f.value} onClick={() => setFilter(f.value)}>
-                {f.label} <span className="n">{(listed.data ?? []).filter((d) => inFilter(d, f.value)).length}</span>
-              </button>
-            ))}
-          </div>
-        }
-      >
-        {picked && (
-          <div className="toolbar">
-            <button type="button" className="fchip active" onClick={onUnpick} aria-label={`Bỏ lọc ${picked.label}`}>
-              {picked.label} <span className="n">{picked.ids.length}</span> <Icon name="close" size={12} />
-            </button>
-            <span className="small muted">từ tab Tổng quan</span>
-          </div>
-        )}
-        {listed.error || !listed.data ? (
-          <Loading error={listed.error} />
-        ) : listed.data.length === 0 ? (
-          <EmptyState icon="file" title="Chưa có tài liệu nào">
-            {project.can_use ? "Chọn định dạng và chức năng ở trên để sinh." : "Tài liệu sinh từ kho sẽ hiện ở đây."}
-          </EmptyState>
-        ) : shownDocs.length === 0 ? (
-          <p className="muted small">Không có tài liệu.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Tài liệu</th>
-                  <th>Trạng thái</th>
-                  <th>Kho</th>
-                  <th>Người tạo</th>
-                  <th aria-label="Mở" />
-                </tr>
-              </thead>
-              <tbody>
-                {shownDocs.map((d) => (
-                  <tr key={d.id} className="clickable" onClick={() => setOpen(d.id)}>
-                    <td>
-                      <Pill>{DOC_KIND[d.kind]}</Pill>{" "}
-                      <button type="button" className="ghost sm" onClick={() => setOpen(d.id)}>
-                        {d.title}
-                      </button>
-                      <div className="small muted">
-                        {d.by_ai ? "" : "Khung không dùng AI · "}
-                        {d.cases !== null ? `${d.cases} ca` : ""}
-                        {d.files !== null ? `${d.files} file` : ""}
-                        {d.mr_url ? " · đã có MR" : ""}
-                        {d.suite_id ? " · đã vào Testcase" : ""}
-                      </div>
-                    </td>
-                    <td>
-                      <Pill tone={DOC_STATUS[d.status]?.tone}>{DOC_STATUS[d.status]?.text ?? d.status}</Pill>
-                      {d.replaced_by && <Pill>Đã có bản mới</Pill>}
-                      {d.revision_of && d.status !== "approved" && <Pill>Bản sửa đổi</Pill>}
-                      {d.stale && (
-                        <Pill tone="warn" icon="alert" title={`Mục đã đổi: ${d.stale_keys.join(", ")}`}>
-                          Cần sinh lại
-                        </Pill>
-                      )}
-                      {d.error && <div className="small muted">{d.error}</div>}
-                      {unfinished(d.status) && <WorkLine found={workOf("doc", d.id)} compact />}
-                    </td>
-                    <td className="small">{d.base_version ? `v${d.base_version}` : "—"}</td>
-                    <td className="small">
-                      {d.requested_by ?? "—"}
-                      <div className="muted">{dateTime(d.requested_at)}</div>
-                    </td>
-                    <td>
-                      <button type="button" className="ghost sm" onClick={() => setOpen(d.id)}>
-                        Mở
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-      {open !== null && (
-        <DocDrawer key={open} id={open} projectId={project.id} onClose={() => {
-            setOpen(null);
-            onDocClosed();
-          }} onChanged={() => void Promise.all([docs.mutate(), picked ? those.mutate() : null])} onOpen={setOpen} />
-      )}
+      <div ref={listAt}>
+        <Message text={note} onClose={() => setNote(null)} />
+        <StudioDocList
+          project={project}
+          docs={listed.data}
+          error={listed.error}
+          cap={picked ? null : DOCS_MAX}
+          pick={picked && { label: picked.label, count: picked.ids.length, onClear: onUnpick }}
+          workOf={workOf}
+          onOpen={onOpen}
+          onChanged={reload}
+        />
+      </div>
+      {open !== null && <DocDrawer key={open} id={open} projectId={project.id} onClose={onDocClosed} onChanged={() => void reload()} onOpen={onOpen} />}
     </>
   );
 }
@@ -1251,7 +1180,7 @@ function DocDrawer({
   /** Cases still being typed are saved first: what is sent is what is seen. */
   const settled = async () => {
     if (!cases.current || (await cases.current.flush())) return true;
-    setMessage("Lỗi: còn thay đổi chưa lưu được trong bộ test case. Sửa ca được nêu rồi thử lại.");
+    setMessage("Lỗi: còn thay đổi chưa lưu được trong bộ test case. Sửa test case được nêu rồi thử lại.");
     return false;
   };
 
@@ -1281,7 +1210,7 @@ function DocDrawer({
     const unsaved = editor && !(await editor.flush());
     const body = (
       <p>
-        {unsaved ? "Bộ test case còn thay đổi chưa lưu được, ví dụ ca chưa có tiêu đề hoặc chưa gắn quy tắc." : "Còn nhận xét đã gõ nhưng chưa gửi."} Rời đi thì mất phần đó.
+        {unsaved ? "Bộ test case còn thay đổi chưa lưu được, ví dụ test case chưa có tiêu đề hoặc chưa gắn quy tắc." : "Còn nhận xét đã gõ nhưng chưa gửi."} Rời đi thì mất phần đó.
       </p>
     );
     if (editor && (unsaved || editor.remark())) {
@@ -1309,14 +1238,14 @@ function DocDrawer({
     });
     if (!out) return;
     const said = [`Đã đồng bộ: cập nhật ${out.updated}, thêm ${out.added}, không đổi ${out.same}.`];
-    if (out.missing.length) said.push(`${out.missing.length} ca không còn trong bộ vẫn được giữ trong Testcase.`);
-    if (out.conflicts.length) said.push(`${out.conflicts.length} ca đã bị sửa tay trong Testcase nên được giữ nguyên: ${out.conflicts.slice(0, 5).join("; ")}${out.conflicts.length > 5 ? "…" : ""}`);
+    if (out.missing.length) said.push(`${out.missing.length} test case không còn trong bộ vẫn được giữ trong Testcase.`);
+    if (out.conflicts.length) said.push(`${out.conflicts.length} test case đã bị sửa tay trong Testcase nên được giữ nguyên: ${out.conflicts.slice(0, 5).join("; ")}${out.conflicts.length > 5 ? "…" : ""}`);
     setMessage(said.join(" "));
     if (!out.conflicts.length) return;
     const over = await ask({
-      title: `Ghi đè ${out.conflicts.length} ca đã sửa tay?`,
-      action: `Ghi đè ${out.conflicts.length} ca`,
-      body: <p>Các ca này đã bị sửa tay trong Testcase nên đang được giữ nguyên. Ghi đè bằng nội dung của bộ đã duyệt? Bản cũ vẫn còn trong lịch sử của từng ca.</p>,
+      title: `Ghi đè ${out.conflicts.length} test case đã sửa tay?`,
+      action: `Ghi đè ${out.conflicts.length} test case`,
+      body: <p>Các test case này đã bị sửa tay trong Testcase nên đang được giữ nguyên. Ghi đè bằng nội dung của bộ đã duyệt? Bản cũ vẫn còn trong lịch sử của từng ca.</p>,
     });
     if (over) await sync(true);
   }
@@ -1453,7 +1382,7 @@ function DocDrawer({
                   key={t}
                   className="button sm"
                   onClick={download}
-                  title={t === "text" ? "Mỗi ca một dòng: bước gộp trong cột Steps, kết quả trong cột Expected Result" : "Mỗi bước một dòng ở Steps (Step) / Steps (Expected Result)"}
+                  title={t === "text" ? "Mỗi test case một dòng: bước gộp trong cột Steps, kết quả trong cột Expected Result" : "Mỗi bước một dòng ở Steps (Step) / Steps (Expected Result)"}
                   href={`/api/v1/docstudio/docs/${id}/export?format=xlsx&template=${t}`}
                 >
                   <Icon name="download" size={14} /> Mẫu {t === "text" ? "Text" : "Steps"}
@@ -1461,7 +1390,7 @@ function DocDrawer({
                 </a>
               ))}
             {d.can_sync && (
-              <button type="button" className="sm" disabled={busy} title="Đưa bộ đã duyệt hiện tại đè lên các ca nó đã tạo trong Testcase; ca bị sửa tay được giữ nguyên" onClick={() => void sync(false)}>
+              <button type="button" className="sm" disabled={busy} title="Đưa bộ đã duyệt hiện tại đè lên các test case nó đã tạo trong Testcase; test case bị sửa tay được giữ nguyên" onClick={() => void sync(false)}>
                 Đồng bộ lại sang Testcase
               </button>
             )}
@@ -1505,7 +1434,7 @@ function DocDrawer({
                     body: (
                       <p>
                         “{d.title}”{d.result?.cases ? ` với ${d.result.cases.length} test case` : ""} sẽ không còn trong danh sách.
-                        {d.suite_id ? " Các ca đã đưa sang Testcase vẫn giữ nguyên." : ""}
+                        {d.suite_id ? " Các test case đã đưa sang Testcase vẫn giữ nguyên." : ""}
                       </p>
                     ),
                   });
@@ -1628,7 +1557,7 @@ function DocDrawer({
           )}
           {d.suite_id && (
             <Alert tone="success">
-              Đã đưa {d.case_ids.length} ca vào Testcase: <a href={`/testcases?suite=${d.suite_id}`}>mở bộ testcase</a>.
+              Đã đưa {d.case_ids.length} test case vào Testcase: <a href={`/testcases?suite=${d.suite_id}`}>mở bộ testcase</a>.
             </Alert>
           )}
 
@@ -1702,7 +1631,16 @@ function DocDrawer({
 
 /* ---------------- Cấu hình ---------------- */
 
-function TemplateEditor({ project, kind }: { project: StudioProject; kind: "brd" | "srs" }) {
+const PLACES: { place: string; text: string }[] = [
+  { place: "{{tieu_de}}", text: "tên biên bản" },
+  { place: "{{du_an}}", text: "tên dự án" },
+  { place: "{{ngay}}", text: "ngày lập" },
+  { place: "{{thong_tin_chung}}", text: "bảng thông tin chung" },
+  { place: "{{pham_vi}}", text: "bảng chức năng nghiệm thu (bắt buộc)" },
+  { place: "{{ket_qua_kiem_thu}}", text: "bảng kết quả chạy test (bắt buộc)" },
+];
+
+function TemplateEditor({ project, kind }: { project: StudioProject; kind: Template["kind"] }) {
   const [where, setWhere] = useState<"shared" | "project">("shared");
   const path = `/docstudio/templates/${kind}${where === "project" ? `?business_project_id=${project.id}` : ""}`;
   const tpl = useApi<Template>(path);
@@ -1730,9 +1668,10 @@ function TemplateEditor({ project, kind }: { project: StudioProject; kind: "brd"
     }
   }
 
+  const cases = kind === "testcases" && tpl.data ? readCaseTemplate(text ?? tpl.data.body) : null;
   const sourceText = { project: "mẫu riêng của dự án", shared: "mẫu chung", default: "mẫu mặc định" };
   return (
-    <Card title={`Mẫu ${kind.toUpperCase()}`} id={`studio-template-${kind}`}>
+    <Card title={`Mẫu ${DOC_KIND[kind]}`} id={`studio-template-${kind}`}>
       <div className="stack studio-options">
         <Message text={message} onClose={() => setMessage(null)} />
         <Segmented
@@ -1748,8 +1687,27 @@ function TemplateEditor({ project, kind }: { project: StudioProject; kind: "brd"
           <Loading error={tpl.error} />
         ) : (
           <>
-            <span className="small muted">Đang dùng: {sourceText[tpl.data.source]}. Các tiêu đề `##` là khung bắt buộc của bản sinh.</span>
-            <textarea rows={16} className="mono" value={text ?? tpl.data.body} onChange={(e) => setText(e.target.value)} aria-label={`Mẫu ${kind}`} />
+            <span className="small muted">
+              Đang dùng: {sourceText[tpl.data.source]}.
+              {(kind === "brd" || kind === "srs") && " Các tiêu đề `##` là khung bắt buộc của bản sinh."}
+            </span>
+            {cases ? (
+              <CaseTemplateForm value={cases} onChange={(next) => setText(JSON.stringify(next))} />
+            ) : (
+              <textarea rows={16} className="mono" value={text ?? tpl.data.body} onChange={(e) => setText(e.target.value)} aria-label={`Mẫu ${DOC_KIND[kind]}`} />
+            )}
+            {kind === "acceptance" && (
+              <details>
+                <summary className="small">Chỗ hệ thống tự điền</summary>
+                <ul className="small">
+                  {PLACES.map((p) => (
+                    <li key={p.place}>
+                      <code>{p.place}</code> {p.text}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             <div className="toolbar">
               <button type="button" className="sm" disabled={busy || text === null} onClick={() => save(false)}>
                 Lưu mẫu
@@ -1777,6 +1735,20 @@ function Targets({ project }: { project: StudioProject }) {
   const [form, setForm] = useState(blank);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** What was looked at, and what was found. */
+  const [checked, setChecked] = useState<{ name: string; said: { ok: boolean; text: string }[] } | null>(null);
+  async function check(name: string, of: Pick<Target, "project_id" | "target_branch" | "command"> & { command_source: string }) {
+    setBusy(true);
+    setChecked(null);
+    try {
+      const { project_id, target_branch, command, command_source } = of;
+      setChecked({ name, said: await api.post("/docstudio/targets/check", { business_project_id: project.id, project_id, target_branch, command, command_source }) });
+    } catch (e) {
+      setMessage(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const set = (k: keyof typeof blank, v: string | number) => setForm({ ...form, [k]: v });
 
   async function add() {
@@ -1841,6 +1813,9 @@ function Targets({ project }: { project: StudioProject }) {
                       {t.target_branch} · {t.folder}
                     </td>
                     <td>
+                      <button type="button" className="ghost sm" disabled={busy} onClick={() => void check(t.name, t)}>
+                        Kiểm tra
+                      </button>
                       <IconButton icon="remove" label={`Xoá ${t.name}`} tone="danger" onClick={() => remove(t)} />
                     </td>
                   </tr>
@@ -1899,10 +1874,33 @@ function Targets({ project }: { project: StudioProject }) {
           </label>
           <label className="adm-field">
             <span className="small muted">Thư mục script</span>
-            <input value={form.folder} onChange={(e) => set("folder", e.target.value)} placeholder="src/test/java" />
+            <input value={form.folder} onChange={(e) => set("folder", e.target.value)} placeholder={FRAMEWORKS.find((f) => f.value === form.framework)?.folder} />
           </label>
         </div>
-        <div>
+        <div role="status">
+          {busy && !checked && <span className="small muted">Đang xử lý…</span>}
+          {checked && (
+            <Alert tone={checked.said.every((c) => c.ok) ? "success" : "warning"}>
+              <strong>{checked.name}: {checked.said.every((c) => c.ok) ? "dùng được" : "chưa dùng được"}</strong>
+              <ul>
+                {checked.said.map((c) => (
+                  <li key={c.text}>
+                    {c.ok ? "✓" : "✗"} {c.text}
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+          )}
+        </div>
+        <div className="toolbar">
+          <button
+            type="button"
+            className="ghost sm"
+            disabled={busy || !form.project_id || !form.command.trim() || !form.target_branch.trim()}
+            onClick={() => void check(form.name.trim() || "Repo mới", form)}
+          >
+            Kiểm tra kết nối repo
+          </button>
           <button
             type="button"
             className="sm"
@@ -1925,6 +1923,8 @@ function ConfigTab({ project }: { project: StudioProject }) {
       <div className="grid two">
         <TemplateEditor project={project} kind="brd" />
         <TemplateEditor project={project} kind="srs" />
+        <TemplateEditor project={project} kind="testcases" />
+        <TemplateEditor project={project} kind="acceptance" />
       </div>
     </>
   );

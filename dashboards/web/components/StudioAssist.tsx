@@ -32,10 +32,10 @@ interface Run {
 }
 
 const KIND: Record<Kind, string> = {
-  missing: "Gợi ý ca còn thiếu",
-  review: "Rà ca trùng hoặc mơ hồ",
+  missing: "Gợi ý test case còn thiếu",
+  review: "Rà test case trùng hoặc mơ hồ",
   rewrite: "Viết lại bước cho rõ",
-  regen: "Viết lại ca bị ảnh hưởng",
+  regen: "Viết lại test case bị ảnh hưởng",
 };
 const OP: Record<Proposal["op"], { text: string; tone: "good" | "info" | "bad" | "warn" }> = {
   add: { text: "Thêm", tone: "good" },
@@ -111,13 +111,13 @@ export function CaseAssist({ doc, settled, change, reload }: Shared) {
           <ul>
             {hit.map((h) => (
               <li key={h.key}>
-                {nameOf(h.key)}: {h.on.length ? h.on.map((c) => `TC-${c.id}`).join(", ") : "không có ca"}
+                {nameOf(h.key)}: {h.on.length ? h.on.map((c) => `TC-${c.id}`).join(", ") : "không có test case"}
               </li>
             ))}
           </ul>
         )}
         <p>
-          {what === "regen" ? "Ca bạn đã sửa tay được giữ và chỉ đánh dấu cần xem lại. " : ""}Tốn ngân sách LLM. AI chỉ đưa đề xuất; bộ test case chưa đổi cho tới khi bạn chấp nhận từng mục.
+          {what === "regen" ? "Test case bạn đã sửa tay được giữ và chỉ đánh dấu cần xem lại. " : ""}Tốn ngân sách LLM. AI chỉ đưa đề xuất; bộ test case chưa đổi cho tới khi bạn chấp nhận từng mục.
           {open.length ? ` ${open.length} đề xuất chưa quyết định của lần trước sẽ bị bỏ.` : ""}
         </p>
         </>
@@ -131,7 +131,7 @@ export function CaseAssist({ doc, settled, change, reload }: Shared) {
   async function decide(accept: number[], refuse: number[]) {
     if (!r) return;
     const gone = open.filter((p) => p.op === "drop" && accept.includes(p.id));
-    if (gone.length && !(await ask({ title: `Bỏ ${gone.length} ca khỏi bộ?`, action: "Chấp nhận", body: <p>{gone.map((p) => `TC-${p.case_id}`).join(", ")} sẽ không còn trong bộ. Hoàn tác được khi còn mở tài liệu.</p> }))) return;
+    if (gone.length && !(await ask({ title: `Bỏ ${gone.length} test case khỏi bộ?`, action: "Chấp nhận", body: <p>{gone.map((p) => `TC-${p.case_id}`).join(", ")} sẽ không còn trong bộ. Hoàn tác được khi còn mở tài liệu.</p> }))) return;
     await act(async () => {
       if (!(await change((hash) => api.post<DocDetail>(`${path}/${r.id}/decide`, { accept, refuse, content_hash: hash })))) return;
       setPicked(new Set());
@@ -160,7 +160,7 @@ export function CaseAssist({ doc, settled, change, reload }: Shared) {
         </select>
         {kind !== "review" && (
           <select aria-label="Phạm vi nhờ AI" value={target} disabled={running || busy} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">{kind === "missing" ? "Mọi quy tắc chưa có ca" : "Mọi ca"}</option>
+            <option value="">{kind === "missing" ? "Mọi quy tắc chưa có test case" : "Mọi test case"}</option>
             {kind === "missing"
               ? doc.rules
                   .filter((x) => doc.scope_rules.includes(x.key))
@@ -180,8 +180,8 @@ export function CaseAssist({ doc, settled, change, reload }: Shared) {
           Nhờ AI
         </button>
         {doc.stale && (
-          <button type="button" className="sm" disabled={running || busy} title="Chỉ các ca dựa trên quy tắc vừa đổi; ca đã sửa tay được giữ" onClick={() => void start("regen")}>
-            Viết lại ca bị ảnh hưởng
+          <button type="button" className="sm" disabled={running || busy} title="Chỉ các test case dựa trên quy tắc vừa đổi; test case đã sửa tay được giữ" onClick={() => void start("regen")}>
+            Viết lại test case bị ảnh hưởng
           </button>
         )}
       </div>
@@ -239,7 +239,7 @@ function ProposalText({ p, old, name }: { p: Proposal; old?: StudioCase; name: (
         <strong>{p.op === "add" ? p.case?.title : `TC-${p.case_id} ${old?.title ?? "(không còn trong bộ)"}`}</strong>
       </div>
       {p.reason && <p className="small muted">{p.reason}</p>}
-      {p.changed && <p className="small">Ca đã được sửa sau khi AI đọc nên không áp dụng được. Bỏ qua, hoặc nhờ AI lại.</p>}
+      {p.changed && <p className="small">Test case đã được sửa sau khi AI đọc nên không áp dụng được. Bỏ qua, hoặc nhờ AI lại.</p>}
       {lines.length > 0 && (
         <dl className="studio-diff">
           {lines.map((l) => (

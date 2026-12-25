@@ -29,7 +29,9 @@ def test_the_report_is_filled_from_what_there_is() -> None:
     assert "| Quên mật khẩu | | | | | |" in text  # nothing in Testcase: left for a person
     assert "| **Tổng** | 5 | 2 | 1 | 1 | 1 |" in text
     assert acceptance.CONCLUSION in text
-    assert any("Quên mật khẩu" in w for w in warnings) and any("1 ca Fail" in w for w in warnings)
+    assert any("Quên mật khẩu" in w for w in warnings) and any(
+        "1 test case Fail" in w for w in warnings
+    )
 
 
 def test_nothing_to_rest_on_is_said() -> None:

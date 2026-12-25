@@ -5,6 +5,7 @@
 
 import { type ReactNode, useState } from "react";
 
+import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon, type IconName } from "@/components/icons";
 import { Alert, Card, EmptyState, Loading, Pill, Segmented } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -160,9 +161,7 @@ export function StudioOverview({ project, onGo }: { project: StudioProject; onGo
         {!d || !t ? (
           <Loading error={said.error} rows={4} />
         ) : t.rules + t.functions === 0 && !module ? (
-          <EmptyState icon="folder" title="Kho nghiệp vụ trống">
-            Đưa tài liệu vào kho ở tab Import, số liệu sẽ hiện ở đây.
-          </EmptyState>
+          <EmptyKnowledge project={project}>Đưa tài liệu vào kho, số liệu sẽ hiện ở đây.</EmptyKnowledge>
         ) : (
           <>
             {said.error && <Alert tone="error">Chưa tải được số liệu theo bộ lọc này: {said.error.message}. Đang hiện số cũ.</Alert>}
@@ -174,7 +173,7 @@ export function StudioOverview({ project, onGo }: { project: StudioProject; onGo
               <Tile label="Chức năng chưa có test case" value={t.no_testcases} hint={`trên ${t.functions} chức năng`} onClick={missing("no_testcases")} />
               <Tile label="Tài liệu cần sinh lại" value={d.stale.length} tone={d.stale.length ? "warn" : undefined} hint="kho đã đổi sau khi viết" onClick={docs(d.stale, "Cần sinh lại")} />
               <Tile label="Câu hỏi mở" value={d.questions} tone={d.questions ? "warn" : undefined} hint={`trong ${d.question_docs.length} tài liệu`} onClick={docs(d.question_docs, "Còn câu hỏi mở")} />
-              <Tile label="Ca thiếu bước hoặc kết quả" value={d.incomplete} tone={d.incomplete ? "warn" : undefined} hint={`trong ${d.incomplete_docs.length} bộ`} onClick={docs(d.incomplete_docs, "Có ca chưa đủ")} />
+              <Tile label="Test case thiếu bước hoặc kết quả" value={d.incomplete} tone={d.incomplete ? "warn" : undefined} hint={`trong ${d.incomplete_docs.length} bộ`} onClick={docs(d.incomplete_docs, "Có test case chưa đủ")} />
             </div>
             {person && <p className="small muted">Lọc theo người chỉ áp dụng cho ba số cuối và hoạt động; độ phủ tính trên cả nhóm.</p>}
           </>

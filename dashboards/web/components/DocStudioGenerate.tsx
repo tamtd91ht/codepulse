@@ -4,8 +4,10 @@
  * formats, one or several; step 2 the modules / functions / rules they are made from; then one
  * document a format, or one a chosen item. A model writes only when ticked (§12.1). */
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon, type IconName } from "@/components/icons";
 import { Alert, Card, Loading, Message, Pill } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
@@ -20,10 +22,12 @@ import {
   type KbItem,
   type StudioProject,
   type Target,
+  type Template,
   generateRight,
   studioHolds,
   treeOrder,
 } from "@/lib/docstudio";
+import { CASES_MAX, CASE_TYPES, type CaseOptions, type CaseType, TECHNIQUES, type Technique, estimate, readCaseTemplate } from "@/lib/docstudioMake";
 
 const errorText = (e: unknown) => `Lỗi: ${e instanceof ApiError ? e.message : String(e)}`;
 
@@ -31,7 +35,7 @@ type Format = Exclude<DocKind, "automation">;
 const FORMATS: { kind: DocKind; label: string; icon: IconName; hint: string }[] = [
   { kind: "brd", label: "BRD", icon: "file", hint: "Tài liệu yêu cầu nghiệp vụ theo Mẫu BRD dự án · .docx" },
   { kind: "srs", label: "SRS", icon: "code", hint: "Đặc tả yêu cầu phần mềm theo Mẫu SRS · .docx" },
-  { kind: "testcases", label: "Test case manual", icon: "check", hint: "Mỗi ca bám một quy tắc Rx / AC · CSV, Excel" },
+  { kind: "testcases", label: "Test case manual", icon: "check", hint: "Mỗi test case bám một quy tắc Rx / AC · CSV, Excel" },
   { kind: "acceptance", label: "Biên bản nghiệm thu", icon: "file", hint: "Phạm vi, kết quả test run gần nhất và kết luận nghiệm thu · .docx; không dùng AI" },
   { kind: "automation", label: "Script automation", icon: "terminal", hint: "Từ một bộ test case đã duyệt, chạy command .claude trên repo automation" },
 ];
@@ -41,7 +45,27 @@ const SHORT: Record<Format, string> = { brd: "BRD", srs: "SRS", testcases: "TC",
 const MAX_AT_ONCE = 20;
 const AI_AT_ONCE = 3;
 const SCOPE_MAX = 200; // DocIn.scope
-const LIST_CAP = 100; // GET /docs
+
+/** What was chosen, by dự án: another tab and back, it is all still there (docs/specs/38 §10). */
+interface Kept {
+  formats: ReadonlySet<DocKind>;
+  picked: ReadonlySet<string>;
+  open: ReadonlySet<string> | null;
+  split: "merge" | "split";
+  useAi: boolean;
+  caseForm: "text" | "steps";
+  instruction: string;
+  context: number | null;
+  parent: number | null;
+  target: number | null;
+  techniques: Technique[];
+  /** null: every kind the template allows. */
+  types: CaseType[] | null;
+  perRule: number;
+  language: CaseOptions["language"];
+}
+const kept = new Map<number, Kept>();
+const flip = <T,>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
 
 interface Node {
   item: KbItem;
@@ -135,13 +159,18 @@ export interface GeneratePreset {
 
 export function GenerateDocs({
   project,
+  canConfig,
   docs,
+  docsMax,
   preset,
   onPresetTaken,
   onMade,
 }: {
   project: StudioProject;
+  canConfig: boolean;
   docs: DocBrief[];
+  /** How many of them were asked for at most. */
+  docsMax: number;
   /** From the "＋" of the library: this format and this function, already chosen. */
   preset?: GeneratePreset | null;
   /** The preset was applied: it is not applied again when this form is shown another time. */
@@ -150,21 +179,31 @@ export function GenerateDocs({
 }) {
   const kb = useApi<Kb>(`/docstudio/${project.id}/kb`);
   const allowed = FORMATS.filter((f) => studioHolds(project, generateRight(f.kind)));
-  const [formats, setFormats] = useState<ReadonlySet<DocKind>>(new Set(allowed[0] ? [allowed[0].kind] : []));
-  // The repos are for a script only: asked for when that format is chosen.
-  const targets = useApi<Target[]>(formats.has("automation") ? `/docstudio/targets?business_project_id=${project.id}` : null);
+  const [was] = useState(() => kept.get(project.id));
+  const [formats, setFormats] = useState<ReadonlySet<DocKind>>(was?.formats ?? new Set(allowed[0] ? [allowed[0].kind] : []));
+  // Whether a script can be made at all is said on its card.
+  const scripts = allowed.some((f) => f.kind === "automation");
+  const targets = useApi<Target[]>(scripts ? `/docstudio/targets?business_project_id=${project.id}` : null);
+  const approvedSets = useApi<DocBrief[]>(scripts ? `/docstudio/${project.id}/docs?kind=testcases&status=approved` : null);
   /** What a run stopped by an error left unsent: sent by "Tạo tiếp", never the finished ones again. */
   const [rest, setRest] = useState<Record<string, unknown>[] | null>(null);
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(was?.picked ?? new Set());
+  const [open, setOpen] = useState<ReadonlySet<string> | null>(was?.open ?? null);
   const [query, setQuery] = useState("");
-  const [split, setSplit] = useState<"merge" | "split">("merge");
-  const [useAi, setUseAi] = useState(false);
-  const [caseForm, setCaseForm] = useState<"text" | "steps">("steps");
-  const [instruction, setInstruction] = useState("");
-  const [context, setContext] = useState<number | null>(null);
-  const [parent, setParent] = useState<number | null>(null);
-  const [target, setTarget] = useState<number | null>(null);
+  const [split, setSplit] = useState<"merge" | "split">(was?.split ?? "merge");
+  const [useAi, setUseAi] = useState(was?.useAi ?? false);
+  const [caseForm, setCaseForm] = useState<"text" | "steps">(was?.caseForm ?? "steps");
+  const [instruction, setInstruction] = useState(was?.instruction ?? "");
+  const [context, setContext] = useState<number | null>(was?.context ?? null);
+  const [parent, setParent] = useState<number | null>(was?.parent ?? null);
+  const [target, setTarget] = useState<number | null>(was?.target ?? null);
+  const [techniques, setTechniques] = useState<Technique[]>(was?.techniques ?? []);
+  const [types, setTypes] = useState<CaseType[] | null>(was?.types ?? null);
+  const [perRule, setPerRule] = useState(was?.perRule ?? 1);
+  const [language, setLanguage] = useState<CaseOptions["language"]>(was?.language ?? "vi");
+  useEffect(() => {
+    kept.set(project.id, { formats, picked, open, split, useAi, caseForm, instruction, context, parent, target, techniques, types, perRule, language });
+  }, [project.id, formats, picked, open, split, useAi, caseForm, instruction, context, parent, target, techniques, types, perRule, language]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -197,6 +236,16 @@ export function GenerateDocs({
     }
     return out;
   }, [docs, byKey]);
+
+  const wantsCases = useAi && formats.has("testcases");
+  const template = useApi<Template>(wantsCases ? `/docstudio/templates/testcases?business_project_id=${project.id}` : null);
+  /** The kinds the dự án's template allows, and those asked for. */
+  const allowedTypes = (template.data && readCaseTemplate(template.data.body)?.categories) ?? CASE_TYPES.map((t) => t.value);
+  const askedTypes = allowedTypes.filter((t) => !types || types.includes(t));
+  const covers = useMemo(() => {
+    const keys = chosen.map((n) => n.item.key);
+    return estimate(items ?? [], split === "merge" ? [keys] : keys.map((k) => [k]));
+  }, [items, chosen, split]);
 
   const presetAt = preset?.at;
   useEffect(() => {
@@ -301,7 +350,16 @@ export function GenerateDocs({
   }
 
   const contexts = docs.filter((d) => ["brd", "srs"].includes(d.kind) && DOC_WRITTEN.includes(d.status));
-  const sets = docs.filter((d) => d.kind === "testcases" && d.status === "approved");
+  const sets = approvedSets.data ?? [];
+  /** Why no script can be made now, and where that is changed. */
+  const config = canConfig ? <Link href={`/docstudio?project=${project.id}&tab=config`}>Thêm ở tab Cấu hình</Link> : "Nhờ người cấu hình DocStudio thêm.";
+  const noScript = !scripts ? null : targets.data && !targets.data.some((t) => t.usable) ? (
+    <>
+      {targets.data.length ? "chưa có repo automation nào dùng được" : "chưa có repo automation"}. {config}
+    </>
+  ) : approvedSets.data && !sets.length ? (
+    <>chưa có bộ test case nào được duyệt. Sinh Test case rồi gửi duyệt trước.</>
+  ) : null;
   const wantsContext = useAi && (kinds.includes("srs") || kinds.includes("testcases")) && contexts.length > 0;
   const contextDoc = wantsContext ? contexts.find((d) => d.id === context) : undefined;
 
@@ -323,7 +381,7 @@ export function GenerateDocs({
           const fits = contextDoc && (kind === "testcases" || (kind === "srs" && contextDoc.kind === "brd"));
           // The acceptance report is always written from what the system holds (§12.8).
           const ai = useAi && kind !== "acceptance";
-          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: ai ? instruction.trim() || null : null, ai, ...(kind === "testcases" ? { case_form: caseForm } : {}) });
+          plan.push({ kind, scope, parent_id: fits ? contextDoc.id : null, instruction: ai ? instruction.trim() || null : null, ai, ...(kind === "testcases" ? { case_form: caseForm, ...(ai ? { case_options: { techniques, types: askedTypes, per_rule: perRule, language } } : {}) } : {}) });
         }
       }
     }
@@ -369,13 +427,13 @@ export function GenerateDocs({
           </div>
         )}
         {kb.error && <Alert tone="error">Không tải được kho nghiệp vụ: {kb.error.message}</Alert>}
-        {docs.length >= LIST_CAP && <p className="small muted">Nhãn “Đã có tài liệu” và các danh sách chọn chỉ xét {LIST_CAP} tài liệu mới nhất của dự án.</p>}
+        {docs.length >= docsMax && <p className="small muted">Nhãn “Đã có tài liệu” và các danh sách chọn chỉ xét {docsMax} tài liệu mới nhất của dự án.</p>}
         <h3 className="gen-step">
-          <span className="gen-step-n">1</span>Chọn định dạng tài liệu <span className="muted">— chọn một hoặc nhiều</span>
+          <span className="gen-step-n">1</span>Chọn định dạng tài liệu <span className="muted">— chọn một hoặc nhiều{scripts ? "; Script automation chọn riêng" : ""}</span>
         </h3>
         <div className="gen-formats">
           {allowed.map((f) => (
-            <button key={f.kind} type="button" className={`gen-format${formats.has(f.kind) ? " active" : ""}`} aria-pressed={formats.has(f.kind)} disabled={busy} onClick={() => toggleFormat(f.kind)}>
+            <button key={f.kind} type="button" className={`gen-format${formats.has(f.kind) ? " active" : ""}`} aria-pressed={formats.has(f.kind)} disabled={busy || (f.kind === "automation" && noScript !== null && !auto)} onClick={() => toggleFormat(f.kind)}>
               <span className="gen-format-name">
                 <Icon name={f.icon} size={16} /> {f.label}
               </span>
@@ -383,6 +441,7 @@ export function GenerateDocs({
             </button>
           ))}
         </div>
+        {noScript && <p className="small muted">Script automation chưa chọn được: {noScript}</p>}
 
         {auto ? (
           <>
@@ -390,6 +449,7 @@ export function GenerateDocs({
               <span className="gen-step-n">2</span>Chọn bộ test case và repo automation
             </h3>
             {targets.error && <Alert tone="error">Không tải được repo automation: {targets.error.message}</Alert>}
+            {approvedSets.error && <Alert tone="error">Không tải được bộ test case đã duyệt: {approvedSets.error.message}</Alert>}
             <div className="grid two">
               <label className="adm-field">
                 <span className="small muted">Bộ test case đã duyệt</span>
@@ -401,7 +461,7 @@ export function GenerateDocs({
                     </option>
                   ))}
                 </select>
-                {sets.length === 0 && <span className="small muted">Chưa có bộ test case nào được duyệt.</span>}
+                {approvedSets.data && sets.length === 0 && <span className="small muted">Chưa có bộ test case nào được duyệt.</span>}
               </label>
               <label className="adm-field">
                 <span className="small muted">Repo automation</span>
@@ -438,7 +498,7 @@ export function GenerateDocs({
             ) : kinds.length === 0 ? (
               <p className="gen-hint muted">Chọn ít nhất một định dạng tài liệu ở bước 1 để hiển thị cây chức năng.</p>
             ) : empty ? (
-              <p className="gen-hint muted">Kho nghiệp vụ trống: thêm nguồn ở tab Import và duyệt vào kho trước.</p>
+              <EmptyKnowledge project={project}>Đưa tài liệu vào kho và duyệt trước khi sinh.</EmptyKnowledge>
             ) : (
               <div className="gen-area">
                 <div className="gen-box">
@@ -504,7 +564,7 @@ export function GenerateDocs({
                         <label className="gen-radio">
                           <input type="radio" name="gen-form" checked={caseForm === "text"} disabled={busy} onChange={() => setCaseForm("text")} />
                           <span>
-                            Text<span className="small muted">Mỗi ca một dòng: các bước gộp một ô, kết quả một ô</span>
+                            Text<span className="small muted">Mỗi test case một dòng: các bước gộp một ô, kết quả một ô</span>
                           </span>
                         </label>
                       </div>
@@ -518,10 +578,57 @@ export function GenerateDocs({
                       <span className="small muted">
                         {useAi
                           ? "Tốn ngân sách LLM; mỗi tài liệu vài phút mới xong"
-                          : "Không tick: khung mẫu với bảng quy tắc điền sẵn từ kho; test case là mỗi quy tắc một ca rỗng đã gắn Rx"}
+                          : "Không tick: khung mẫu với bảng quy tắc điền sẵn từ kho; mỗi quy tắc một test case rỗng đã gắn Rx"}
                       </span>
                     </span>
                   </label>
+                  {wantsCases && (
+                    <fieldset className="gen-cases" disabled={busy}>
+                      <legend className="small">Tuỳ chọn test case</legend>
+                      <div className="adm-field">
+                        <span className="small muted">Kỹ thuật thiết kế (không chọn: AI tự quyết)</span>
+                        <div className="filter-chips">
+                          {TECHNIQUES.map((t) => (
+                            <button key={t.value} type="button" className={`fchip${techniques.includes(t.value) ? " active" : ""}`} aria-pressed={techniques.includes(t.value)} onClick={() => setTechniques(flip(techniques, t.value))}>
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="adm-field">
+                        <span className="small muted">Loại test case cần có</span>
+                        <div className="filter-chips">
+                          {CASE_TYPES.filter((t) => allowedTypes.includes(t.value)).map((t) => {
+                            const on = askedTypes.includes(t.value);
+                            return (
+                              <button key={t.value} type="button" className={`fchip${on ? " active" : ""}`} aria-pressed={on} disabled={on && askedTypes.length === 1} onClick={() => setTypes(flip(askedTypes, t.value))}>
+                                {t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="gen-pair">
+                        <label className="adm-field">
+                          <span className="small muted">Tối thiểu mỗi quy tắc</span>
+                          <select value={perRule} onChange={(e) => setPerRule(Number(e.target.value))}>
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <option key={n} value={n}>
+                                {n} test case
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="adm-field">
+                          <span className="small muted">Ngôn ngữ</span>
+                          <select value={language} onChange={(e) => setLanguage(e.target.value as CaseOptions["language"])}>
+                            <option value="vi">Tiếng Việt</option>
+                            <option value="en">Tiếng Anh</option>
+                          </select>
+                        </label>
+                      </div>
+                    </fieldset>
+                  )}
                   {wantsContext && (
                     <label className="adm-field">
                       <span className="small muted">Kèm BRD / SRS làm ngữ cảnh (tuỳ chọn)</span>
@@ -538,8 +645,34 @@ export function GenerateDocs({
                   {useAi && (
                     <label className="adm-field">
                       <span className="small muted">Yêu cầu thêm (tuỳ chọn)</span>
-                      <input value={instruction} maxLength={1000} placeholder="Vd. ưu tiên ca Negative, viết ngắn gọn" onChange={(e) => setInstruction(e.target.value)} />
+                      <input value={instruction} maxLength={1000} placeholder="Vd. ưu tiên test case Negative, viết ngắn gọn" onChange={(e) => setInstruction(e.target.value)} />
                     </label>
+                  )}
+                  {chosen.length > 0 && (
+                    <div className="small gen-covers">
+                      Phủ <strong>{covers.rules}</strong> quy tắc, <strong>{covers.criteria}</strong> tiêu chí (AC).
+                      {kinds.includes("testcases") && covers.widest * (useAi ? perRule : 1) > CASES_MAX && (
+                        <p className="gen-warn">
+                          Một bộ chứa tối đa {CASES_MAX} test case nhưng cần ít nhất {covers.widest * (useAi ? perRule : 1)}: chọn phạm vi hẹp hơn hoặc Tách theo chức năng.
+                        </p>
+                      )}
+                      {covers.thin.length > 0 && (
+                        <details>
+                          <summary>{covers.thin.length} quy tắc chưa đủ nội dung để sinh</summary>
+                          <ul>
+                            {covers.thin.slice(0, 20).map((i) => (
+                              <li key={i.key}>
+                                <Link href={`/docstudio?project=${project.id}&item=${encodeURIComponent(i.key)}`}>
+                                  {i.code ? `${i.code} · ` : ""}
+                                  {i.title}
+                                </Link>
+                              </li>
+                            ))}
+                            {covers.thin.length > 20 && <li>và {covers.thin.length - 20} quy tắc khác</li>}
+                          </ul>
+                        </details>
+                      )}
+                    </div>
                   )}
                   <p className="gen-plan small">
                     {chosen.length === 0 ? (

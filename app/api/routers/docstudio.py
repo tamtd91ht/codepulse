@@ -8,6 +8,7 @@ Who (§2): reading needs the dự án in one's view and `docs.view` or a DocStud
 """
 
 import hashlib
+import io
 import json
 import logging
 import zipfile
@@ -103,6 +104,9 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
+LIST_MAX = 500
+ZIP_MAX = 30
+TemplateKind = Literal["brd", "srs", "testcases", "acceptance"]
 MANY_GONE = 10  # items an import takes out of the knowledge: from here the approver says why
 COMMAND_QUEUE = "commands"  # as get_command_queue
 AUTOMATION_CHARS = 1_000_000  # of the knowledge given to a command as a file
@@ -312,6 +316,19 @@ class ApproveDocIn(BaseModel):
     reason: str | None = Field(default=None, min_length=3, max_length=1000)
 
 
+class CaseOptions(BaseModel):
+    """docs/specs/38 §10: what a set written by a model is asked for."""
+
+    techniques: list[Literal["equivalence", "boundary", "decision", "state"]] = Field(
+        default_factory=list, max_length=4
+    )
+    types: list[
+        Literal["functional", "negative", "boundary", "uiux", "security", "performance"]
+    ] = Field(default_factory=list, max_length=6)
+    per_rule: int = Field(default=1, ge=1, le=10)
+    language: Literal["vi", "en"] = "vi"
+
+
 class DocIn(BaseModel):
     kind: Literal["brd", "srs", "testcases", "automation", "acceptance"]
     scope: list[str] = Field(default_factory=list, max_length=200)
@@ -322,6 +339,7 @@ class DocIn(BaseModel):
     # §12: without it a BRD / SRS / test case set is the template filled from the knowledge.
     ai: bool = False
     case_form: Literal["text", "steps"] | None = None  # §12.7, of a test case set
+    case_options: CaseOptions | None = None  # 38 §10, of a set written by a model
 
 
 class DocBrief(BaseModel):
@@ -2260,6 +2278,7 @@ def list_docs(
         Literal["draft", "review", "returned", "approved", "failed"] | None, Query()
     ] = None,
     ids: Annotated[str | None, Query(pattern=r"^\d{1,18}(,\d{1,18})*$", max_length=6000)] = None,
+    limit: Annotated[int, Query(ge=1, le=LIST_MAX)] = LIST_LIMIT,
 ) -> list[DocBrief]:
     """`ids`: these ones, those behind a number of the overview (38 §7)."""
     ds.project_for(session, principal, bp_id)
@@ -2271,7 +2290,7 @@ def list_docs(
     if ids:
         query = query.where(BizDoc.id.in_([int(i) for i in ids.split(",")]))
     else:
-        query = query.limit(LIST_LIMIT)
+        query = query.limit(limit)
     if kind:
         query = query.where(BizDoc.kind == kind)
     if status:
@@ -2524,6 +2543,7 @@ def _acceptance_doc(
         basis=basis,
         tallies=tallies,
         today=now.astimezone(ZoneInfo(tz)).strftime("%d/%m/%Y"),
+        template=templates.template_for(session, "acceptance", bp_id)[0],
     )
     doc = BizDoc(
         business_project_id=bp_id,
@@ -2605,7 +2625,7 @@ def _plain_doc(
     else:
         made, doc.warnings = plain.cases(scoped)
         if not made:
-            raise HTTPException(422, "phạm vi đã chọn không có quy tắc nào để lập ca kiểm thử")
+            raise HTTPException(422, "phạm vi đã chọn không có quy tắc nào để lập test case")
         doc.result = {"cases": made}
         doc.refs = trace.case_refs(made, scope_refs)
     session.add(doc)
@@ -2708,6 +2728,9 @@ def create_doc(
         title=title[:200],
         status="queued",
         case_form=form,
+        options=body.case_options.model_dump()
+        if body.case_options and body.kind == "testcases"
+        else None,
         scope=scope,
         parent_id=parent.id if parent else None,
         instruction=(body.instruction or "").strip() or None,
@@ -2754,10 +2777,10 @@ def _check_steps(raw: Any, n: int) -> None:
         return
     steps = [s for s in raw.get("steps") or [] if isinstance(s, dict)]
     if len(steps) > 40 or len(raw.get("refs") or []) > 20:
-        raise HTTPException(422, f"ca {n}: tối đa 40 bước và 20 quy tắc")
+        raise HTTPException(422, f"test case {n}: tối đa 40 bước và 20 quy tắc")
     for i, step in enumerate(steps, start=1):
         if str(step.get("expected") or "").strip() and not str(step.get("action") or "").strip():
-            raise HTTPException(422, f"ca {n}: bước {i} có kết quả mà chưa có thao tác")
+            raise HTTPException(422, f"test case {n}: bước {i} có kết quả mà chưa có thao tác")
 
 
 @router.patch("/docstudio/docs/{doc_id}", response_model=DocOut)
@@ -2790,7 +2813,7 @@ def edit_doc(
         doc.body = body.body
     if "cases" in given and body.cases is not None:
         if doc.kind != "testcases":
-            raise HTTPException(422, "chỉ bộ test case có danh sách ca")
+            raise HTTPException(422, "tài liệu này không có danh sách test case")
         items = kb.current_items(session, doc.business_project_id)
         current = kb.by_key(items)
         # Also the rules of a case dropped since: taking that back is accepted.
@@ -2813,15 +2836,19 @@ def edit_doc(
             _check_steps(raw, n)
             case = ai.clean_case(raw, valid, n)
             if case is None:
-                raise HTTPException(422, f"ca {n}: cần tiêu đề và ít nhất một Rx/AC hợp lệ")
+                raise HTTPException(422, f"test case {n}: cần tiêu đề và ít nhất một Rx/AC hợp lệ")
             if any(r in wide for r in case["refs"]):
-                raise HTTPException(422, f"ca {n}: gắn với quy tắc cụ thể, không gắn cả chức năng")
+                raise HTTPException(
+                    422, f"test case {n}: gắn với quy tắc cụ thể, không gắn cả chức năng"
+                )
             if case["id"] in taken:
-                raise HTTPException(422, f"ca {n}: số {case['id']} đã dùng cho một ca khác")
+                raise HTTPException(
+                    422, f"test case {n}: số {case['id']} đã dùng cho một test case khác"
+                )
             taken.add(case["id"])
             cases.append(case)
         if not cases:
-            raise HTTPException(422, "bộ test case cần ít nhất một ca")
+            raise HTTPException(422, "bộ cần ít nhất một test case")
         refs = {}
         for key in {r for c in cases for r in c["refs"]}:
             # A ref kept keeps the content it was written from (staleness stays visible).
@@ -3109,6 +3136,7 @@ def clone_doc(
         status="draft",
         by_ai=old.by_ai,
         case_form=old.case_form,
+        options=old.options,
         # §12.10: approved in its turn, it goes over the cases the old one made.
         suite_id=old.suite_id,
         case_ids=list(old.case_ids or []),
@@ -3169,6 +3197,7 @@ def regenerate_doc(
         target_id=old.target_id,
         title=old.title,
         case_form=old.case_form if old.case_form in ("text", "steps") else None,
+        case_options=CaseOptions(**old.options) if old.options else None,
         ai=old.by_ai,  # as it was made: a filled template is not handed to a model unasked
     )
     revises = old.id if old.status == "approved" else old.revision_of
@@ -3215,7 +3244,9 @@ def checked_doc(
         bare = [f"TC-{c['id']}" for c in cases if not c["refs"]]
         if bare:
             said = ", ".join(bare[:8])
-            raise HTTPException(409, f"quy tắc của {said} không còn trong kho: gắn lại hoặc bỏ ca")
+            raise HTTPException(
+                409, f"quy tắc của {said} không còn trong kho: gắn lại hoặc bỏ test case"
+            )
         result["cases"] = cases
     if result:
         doc.result = {**result, "past_refs": {}}
@@ -3317,6 +3348,50 @@ def _codes(session: Session, bp_id: int, refs: dict[str, str]) -> dict[str, str]
     return {k: (current[k].get("code") or current[k]["title"]) if k in current else k for k in refs}
 
 
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _doc_file(
+    session: Session, doc: BizDoc, format: str, template: str | None = None
+) -> tuple[bytes, str, str]:
+    """(content, its type, a file name without the extension)."""
+    name = kb.slug(doc.title) or f"tai-lieu-{doc.id}"
+    if doc.kind in TEXT_KINDS:
+        if format == "md":
+            return (doc.body or "").encode(), "text/markdown; charset=utf-8", name
+        if format == "docx":
+            return to_docx(doc.body or "", doc.title), DOCX, name
+        raise HTTPException(422, "tài liệu này tải được dạng docx hoặc md")
+    if doc.kind != "testcases":
+        raise HTTPException(422, "script automation xem trên màn hình hoặc qua MR")
+    cases = list((doc.result or {}).get("cases") or [])
+    codes = _codes(session, doc.business_project_id, dict(doc.refs or {}))
+    rules = templates.cases_for(session, doc.business_project_id)  # 38 §10
+    if template and format != "xlsx":
+        raise HTTPException(422, "mẫu Text / Steps chỉ tải được dạng xlsx")
+    if template:
+        # §12.4: the sheet a test management tool imports; its section is what the set is for.
+        names = _names(session, {doc.requested_by})
+        data = exports.to_template(
+            cases,
+            codes,
+            template,
+            doc.title,
+            section=doc.title,
+            by=names.get(doc.requested_by or 0) or "",
+            on=doc.requested_at.strftime("%d/%m/%Y %H:%M"),
+            prefix=rules["prefix"],
+        )
+        return data, XLSX, f"{name}-{template}"
+    columns, prefix = rules["columns"], rules["prefix"]
+    if format == "csv":
+        return exports.to_csv(cases, codes, columns, prefix), "text/csv; charset=utf-8", name
+    if format == "xlsx":
+        return exports.to_xlsx(cases, codes, doc.title, columns, prefix), XLSX, name
+    raise HTTPException(422, "test case tải được dạng csv hoặc xlsx")
+
+
 @router.get("/docstudio/docs/{doc_id}/export")
 def export_doc(
     doc_id: int,
@@ -3328,43 +3403,7 @@ def export_doc(
     doc = _doc_for(session, principal, doc_id)
     if doc.status not in DOC_WRITTEN:
         raise HTTPException(409, "tài liệu chưa có nội dung")
-    name = kb.slug(doc.title) or f"tai-lieu-{doc.id}"
-    if doc.kind in TEXT_KINDS:
-        if format == "md":
-            data, mime = (doc.body or "").encode(), "text/markdown; charset=utf-8"
-        elif format == "docx":
-            data = to_docx(doc.body or "", doc.title)
-            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        else:
-            raise HTTPException(422, "tài liệu này tải được dạng docx hoặc md")
-    elif doc.kind == "testcases":
-        cases = list((doc.result or {}).get("cases") or [])
-        codes = _codes(session, doc.business_project_id, dict(doc.refs or {}))
-        if template and format != "xlsx":
-            raise HTTPException(422, "mẫu Text / Steps chỉ tải được dạng xlsx")
-        if template:
-            # §12.4: the sheet a test management tool imports; its section is what the set is for.
-            names = _names(session, {doc.requested_by})
-            data = exports.to_template(
-                cases,
-                codes,
-                template,
-                doc.title,
-                section=doc.title,
-                by=names.get(doc.requested_by or 0) or "",
-                on=doc.requested_at.strftime("%d/%m/%Y %H:%M"),
-            )
-            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            name = f"{name}-{template}"
-        elif format == "csv":
-            data, mime = exports.to_csv(cases, codes), "text/csv; charset=utf-8"
-        elif format == "xlsx":
-            data = exports.to_xlsx(cases, codes, doc.title)
-            mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        else:
-            raise HTTPException(422, "test case tải được dạng csv hoặc xlsx")
-    else:
-        raise HTTPException(422, "script automation xem trên màn hình hoặc qua MR")
+    data, mime, name = _doc_file(session, doc, format, template)
     audit(
         session,
         principal.user_id,
@@ -3378,6 +3417,54 @@ def export_doc(
         content=data,
         media_type=mime,
         headers={"Content-Disposition": f'attachment; filename="{name}.{format}"'},
+    )
+
+
+@router.get("/docstudio/{bp_id}/docs/export")
+def export_docs(
+    bp_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    ids: Annotated[str, Query(pattern=r"^\d{1,18}(,\d{1,18})*$", max_length=600)],
+) -> Response:
+    """38 §10: several documents in one zip, the texts as Word and the test cases as Excel."""
+    ds.project_for(session, principal, bp_id)
+    wanted = list(dict.fromkeys(int(i) for i in ids.split(",")))
+    if len(wanted) > ZIP_MAX:
+        raise HTTPException(422, f"tải tối đa {ZIP_MAX} tài liệu một lần")
+    found = {
+        d.id: d
+        for d in session.scalars(
+            select(BizDoc).where(
+                BizDoc.id.in_(wanted),
+                BizDoc.business_project_id == bp_id,
+                BizDoc.status.in_(DOC_WRITTEN),
+                BizDoc.kind != "automation",
+            )
+        )
+    }
+    if len(found) != len(wanted):
+        raise HTTPException(409, "có tài liệu đã xoá, chưa có nội dung hoặc không tải được")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as pack:
+        for doc_id in wanted:
+            doc = found[doc_id]
+            form = "docx" if doc.kind in TEXT_KINDS else "xlsx"
+            data, _mime, name = _doc_file(session, doc, form)
+            pack.writestr(f"{doc_id}-{name}.{form}", data)  # the number keeps two titles apart
+            audit(
+                session,
+                principal.user_id,
+                "docstudio.doc.export",
+                f"biz_doc:{doc_id}",
+                business_project_id=bp_id,
+                format=f"zip:{form}",
+            )
+    session.commit()
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="docstudio.zip"'},
     )
 
 
@@ -3406,8 +3493,8 @@ def _case_fields(doc: BizDoc, case: dict[str, Any], codes: dict[str, str]) -> di
             # Testcase would cut the text without a word: the last steps would be lost.
             raise HTTPException(
                 422,
-                f"ca “{case['title'][:80]}”: các bước dài quá {tc.TEXT_MAX} ký tự ở dạng Text; "
-                "rút gọn ca hoặc tạo bộ ở dạng Steps",
+                f"test case “{case['title'][:80]}”: bước dài quá {tc.TEXT_MAX} ký tự ở dạng Text; "
+                "rút gọn hoặc tạo bộ ở dạng Steps",
             )
     else:
         out["template"] = "steps"
@@ -3451,7 +3538,7 @@ def sync_testcases(
     by_hand = _hand_changed(session, rows)
     wanted = [f"TC-{c.get('id')}" for c in (doc.result or {}).get("cases") or []]
     if len(set(wanted)) != len(wanted):
-        raise HTTPException(422, "bộ test case có hai ca trùng số: sửa bộ rồi duyệt lại")
+        raise HTTPException(422, "bộ có hai test case trùng số: sửa bộ rồi duyệt lại")
     status = "approved" if tc_approval.may_approve(principal, bp) else "review"
     codes = _codes(session, bp, dict(doc.refs or {}))
     names = kb.by_key(kb.current_items(session, bp))
@@ -3474,7 +3561,7 @@ def sync_testcases(
             if row is None:
                 if tc.code_taken(session, suite.id, code, None):
                     raise HTTPException(
-                        409, f"bộ Testcase đã có một ca mã {code} không do tài liệu này tạo"
+                        409, f"bộ Testcase đã có một test case mã {code} không do tài liệu này tạo"
                     )
                 made: TestCase = tc.create(
                     session,
@@ -3743,7 +3830,7 @@ def merge_request(
 
 @router.get("/docstudio/templates/{kind}", response_model=TemplateOut)
 def get_template(
-    kind: Literal["brd", "srs"],
+    kind: TemplateKind,
     principal: CurrentPrincipal,
     session: SessionDep,
     business_project_id: int | None = None,
@@ -3758,15 +3845,17 @@ def get_template(
 
 @router.put("/docstudio/templates/{kind}", response_model=TemplateOut)
 def put_template(
-    kind: Literal["brd", "srs"], body: TemplateIn, principal: CurrentPrincipal, session: SessionDep
+    kind: TemplateKind, body: TemplateIn, principal: CurrentPrincipal, session: SessionDep
 ) -> TemplateOut:
     if not ds.may_config(principal):
         raise HTTPException(403, "cần quyền cấu hình DocStudio")
     bp_id = body.business_project_id
     if bp_id is not None:
         ds.project_for(session, principal, bp_id)
-    if not templates.headings(body.body):
-        raise HTTPException(422, "mẫu cần ít nhất một tiêu đề `## …`")
+    try:
+        text = templates.checked(kind, body.body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
     row = session.scalar(
         select(BizTemplate).where(
             BizTemplate.kind == kind,
@@ -3776,14 +3865,14 @@ def put_template(
         )
     )
     if row is None:
-        row = BizTemplate(kind=kind, business_project_id=bp_id, body=body.body)
+        row = BizTemplate(kind=kind, business_project_id=bp_id, body=text)
         session.add(row)
         try:
             session.flush()
         except IntegrityError:
             session.rollback()
             raise HTTPException(409, "mẫu vừa được người khác lưu; tải lại rồi lưu") from None
-    row.body = body.body
+    row.body = text
     row.updated_by = principal.user_id
     audit(
         session,
@@ -3799,7 +3888,7 @@ def put_template(
 
 @router.delete("/docstudio/templates/{kind}", response_model=TemplateOut, dependencies=ds.CONFIRMED)
 def reset_template(
-    kind: Literal["brd", "srs"],
+    kind: TemplateKind,
     principal: CurrentPrincipal,
     session: SessionDep,
     business_project_id: int | None = None,
@@ -3913,6 +4002,104 @@ def create_target(body: TargetIn, principal: CurrentPrincipal, session: SessionD
     )
     session.commit()
     return _target_out(session, row)
+
+
+class TargetCheckIn(BaseModel):
+    business_project_id: int
+    project_id: int
+    target_branch: str = Field(min_length=1, max_length=255)
+    command: str = Field(min_length=1, max_length=200)
+    command_source: Literal["repo", "shared"] = "shared"
+
+
+@router.post("/docstudio/targets/check")
+def check_target(
+    body: TargetCheckIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+    box: BoxDep,
+) -> list[dict[str, Any]]:
+    """38 §10 "Kiểm tra kết nối repo": the repo answers, the branch and the command are there.
+    Nothing is kept, and nothing is written to the repo."""
+    if not ds.may_config(principal):
+        raise HTTPException(403, "cần quyền cấu hình DocStudio")
+    ds.project_for(session, principal, body.business_project_id)
+    branch = body.target_branch.strip()
+    _check_target(session, body.business_project_id, body.project_id, branch, "x", body.command)
+    out: list[dict[str, Any]] = []
+
+    def say(ok: bool, text: str) -> bool:
+        out.append({"ok": ok, "text": text})
+        return ok
+
+    say(
+        settings.llm_provider == "claude_code",
+        "Máy chủ chạy được command .claude"
+        if settings.llm_provider == "claude_code"
+        else "Máy chủ chưa bật Claude Code (LLM_PROVIDER=claude_code) nên chưa chạy được command",
+    )
+    project = session.get(Project, body.project_id)
+    bp = session.get(BusinessProject, body.business_project_id)
+    own = session.get(Connection, project.connection_id) if project else None
+    if project is None or own is None:
+        say(False, "Repo chưa có kết nối tới máy chủ git")
+        return out
+    shared = body.command_source == "shared"
+    at, where = own, project.external_id
+    ref: str | None = branch
+    if shared:
+        if not (bp and bp.claude_repo_external_id and bp.claude_repo_path):
+            say(False, "Dự án chưa có repo .claude dùng chung")
+            return out
+        other = (
+            session.get(Connection, bp.claude_repo_connection_id)
+            if bp.claude_repo_connection_id
+            else None
+        )
+        if other is None:
+            say(False, "Repo .claude dùng chung chưa có kết nối")
+            return out
+        at, where, ref = other, bp.claude_repo_external_id, bp.claude_repo_ref
+    repo, external_id, command = project.path_with_namespace, project.external_id, body.command
+    hosts = [(c.kind, c.base_url, box.decrypt(c.token_encrypted)) for c in (own, at)]
+    session.rollback()  # no transaction held while the source host answers
+
+    def reach(host: tuple[str, str, str]) -> Any:
+        return make_client(*host, timeout=REQUEST_TIMEOUT_S, max_retries=0)
+
+    try:
+        with reach(hosts[0]) as client:
+            client.project(external_id)
+            say(True, f"Kết nối được {repo}")
+            there = client.branch_exists(external_id, branch)
+            say(there, f"Có nhánh {branch}" if there else f"Không có nhánh {branch}")
+            if not there and not shared:
+                return out  # nowhere to look for the command
+    except GitLabError as exc:
+        code = exc.status_code
+        log.warning("docstudio target check failed", extra={"status": code})
+        why = {401: "token hết hạn hoặc sai", 403: "token thiếu quyền", 404: "không thấy repo"}
+        said = why.get(code or 0, f"HTTP {code}" if code else "máy chủ git không trả lời")
+        say(False, f"Không kết nối được {repo}: {said}")
+        return out
+    try:
+        with reach(hosts[1]) as client:
+            ref = ref or str(client.project(where)["default_branch"])
+            read = command_catalog.shared_commands if shared else command_catalog.repo_commands
+            found, problem = command_catalog.safe_listing(
+                client, where, ref, read, settings.sensitive_paths
+            )
+    except (GitLabError, KeyError):
+        found, problem = [], "x"
+    place = ".claude dùng chung" if shared else "repo"
+    if problem:
+        say(False, f"Không đọc được command của {place}")
+    elif command.strip() in {c.name for c in found}:
+        say(True, f"Có command /{command.strip()} trong {place}")
+    else:
+        say(False, f"Không có command /{command.strip()} trong {place}")
+    return out
 
 
 def _target_for(session: Session, principal: Principal, target_id: int) -> BizAutomationTarget:

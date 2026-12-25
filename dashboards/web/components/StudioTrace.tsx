@@ -5,6 +5,7 @@
 import Link from "next/link";
 import { type CSSProperties, useDeferredValue, useMemo, useState } from "react";
 
+import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon } from "@/components/icons";
 import { Card, Drawer, EmptyState, Loading, Pill } from "@/components/ui";
 import { useApi } from "@/lib/api";
@@ -40,7 +41,7 @@ function Cells({ row, column, project, onGo, onOpen }: { row: TraceRow; column: 
         {cells.slice(0, 3).map((c) => (
           <Pill key={c.id} tone={tone(c)} icon={c.stale ? "alert" : undefined} title={`${c.title} · ${c.stale ? "Cần sinh lại" : (DOC_STATUS[c.status]?.text ?? c.status)}`}>
             #{c.id}
-            {c.cases ? ` · ${c.cases} ca` : ""}
+            {c.cases ? ` · ${c.cases} test case` : ""}
           </Pill>
         ))}
         {cells.length > 3 && <span className="small muted">+{cells.length - 3}</span>}
@@ -92,7 +93,7 @@ function ItemDrawer({ row, project, statuses, onGo, onClose }: { row: TraceRow; 
           <>
             <section>
               <h3>Test case trong DocStudio ({found.data.cases.length})</h3>
-              {found.data.cases.length === 0 && <p className="muted small">Chưa có ca nào kiểm mục này.</p>}
+              {found.data.cases.length === 0 && <p className="muted small">Chưa có test case nào kiểm mục này.</p>}
               <ul className="studio-activity">
                 {found.data.cases.map((c) => (
                   <li key={`${c.doc_id}-${c.id}`}>
@@ -109,7 +110,7 @@ function ItemDrawer({ row, project, statuses, onGo, onClose }: { row: TraceRow; 
             {found.data.linked && (
               <section>
                 <h3>Ở menu Testcase ({found.data.linked.length})</h3>
-                {found.data.linked.length === 0 && <p className="muted small">Chưa có ca nào được đưa sang Testcase.</p>}
+                {found.data.linked.length === 0 && <p className="muted small">Chưa có test case nào được đưa sang Testcase.</p>}
                 <ul className="studio-activity">
                   {found.data.linked.map((c) => (
                     <li key={c.id}>
@@ -182,9 +183,9 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
       {!trace.data ? (
         <Loading error={trace.error} rows={6} />
       ) : trace.data.rows.length === 0 ? (
-        <EmptyState icon="link" title="Chưa có gì để truy vết">
-          Kho nghiệp vụ trống: đưa tài liệu vào kho ở tab Import trước.
-        </EmptyState>
+        <EmptyKnowledge project={project} title="Chưa có gì để truy vết">
+          Kho nghiệp vụ trống: đưa tài liệu vào kho trước.
+        </EmptyKnowledge>
       ) : (
         <>
           <div className="toolbar studio-options">
@@ -223,12 +224,12 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
               </button>
             </EmptyState>
           ) : (
-            <div className="table-wrap">
+            <div className="table-wrap scroll-y">
               <table className="studio-matrix">
                 <thead>
                   <tr>
                     <th>Mục nghiệp vụ</th>
-                    <th>Quy tắc, AC có ca</th>
+                    <th>Quy tắc, AC có test case</th>
                     <th>BRD</th>
                     <th>SRS</th>
                     <th>Test case</th>
@@ -258,7 +259,7 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
                           {r.rules === 0 ? (
                             <span className="muted">—</span>
                           ) : r.kind === "rule" ? (
-                            <Pill tone={r.covered ? "good" : "warn"}>{r.covered ? "Đã có ca" : "Chưa có ca"}</Pill>
+                            <Pill tone={r.covered ? "good" : "warn"}>{r.covered ? "Đã có test case" : "Chưa có test case"}</Pill>
                           ) : (
                             <>
                               {r.covered}/{r.rules}
@@ -279,7 +280,7 @@ export function StudioTrace({ project, initial, onGo }: { project: StudioProject
                         {tests && (
                           <td>
                             {r.linked ? (
-                              <button type="button" className="studio-cell" aria-label={`Kết quả của ${r.title}: xem ${r.linked} ca`} onClick={() => setOpen(r.key)}>
+                              <button type="button" className="studio-cell" aria-label={`Kết quả của ${r.title}: xem ${r.linked} test case`} onClick={() => setOpen(r.key)}>
                                 {Object.entries(r.results).map(([k, n]) => (
                                   <Pill key={k} tone={resultTone(k)}>
                                     {resultName(k, statuses)} {n}

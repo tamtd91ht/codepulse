@@ -123,7 +123,7 @@ def review_case(
     bp = doc.business_project_id
     case = next((c for c in (doc.result or {}).get("cases") or [] if c.get("id") == case_id), None)
     if doc.kind != "testcases" or case is None:
-        raise HTTPException(404, "ca không còn trong bộ")
+        raise HTTPException(404, "test case không còn trong bộ")
     if doc.status not in ("draft", "review", "returned"):
         raise HTTPException(409, "bộ test case không ở trạng thái rà soát")
     if not (ds.may_comment(principal, bp) or ds.may(principal, "docstudio.doc_approve", bp)):
@@ -132,7 +132,7 @@ def review_case(
     if body.verdict is None and not note and body.note_id is None:
         raise HTTPException(422, "cần một đánh giá hoặc nhận xét")
     if body.step is not None and body.step > len(case.get("steps") or []):
-        raise HTTPException(422, "ca không có bước này")
+        raise HTTPException(422, "test case không có bước này")
     now = datetime.now(UTC).isoformat()
     kept = dict(doc.case_review or {})
     entry = dict(kept.get(str(case_id)) or {})
@@ -141,13 +141,13 @@ def review_case(
         if not ds.may(principal, "docstudio.doc_approve", bp):
             raise ds.denied("docstudio.doc_approve")
         if body.verdict and body.digest != gate.digest(case):
-            raise HTTPException(409, "ca vừa được sửa: xem lại rồi đánh giá")
+            raise HTTPException(409, "test case vừa được sửa: xem lại rồi đánh giá")
         entry["verdict"] = body.verdict or None
         entry["digest"] = gate.digest(case)
         entry["by"], entry["at"] = principal.user_id, now
     if note:
         if len(notes) >= NOTES_MAX:
-            raise HTTPException(409, f"ca này đã có {NOTES_MAX} nhận xét")
+            raise HTTPException(409, f"test case này đã có {NOTES_MAX} nhận xét")
         number = max((n["id"] for n in notes), default=0) + 1
         said = {"id": number, "step": body.step, "text": note}
         notes.append({**said, "by": principal.user_id, "at": now, "done": False})

@@ -308,7 +308,7 @@ export interface DocDetail extends DocBrief {
 }
 
 export interface Template {
-  kind: "brd" | "srs";
+  kind: "brd" | "srs" | "testcases" | "acceptance";
   body: string;
   source: "project" | "shared" | "default";
   can_edit: boolean;
@@ -388,10 +388,11 @@ export const CATEGORY: Record<string, string> = {
 
 export const PRIORITY: Record<string, string> = { critical: "Rất cao", high: "Cao", medium: "Trung bình", low: "Thấp" };
 
-export const FRAMEWORKS: { value: string; label: string }[] = [
-  { value: "selenium_testng", label: "Java Selenium / TestNG" },
-  { value: "playwright_ts", label: "Playwright TypeScript" },
-  { value: "appium_wdio", label: "Appium WebdriverIO" },
+/** `folder`: where such scripts usually are. */
+export const FRAMEWORKS: { value: string; label: string; folder: string }[] = [
+  { value: "selenium_testng", label: "Java Selenium / TestNG", folder: "src/test/java" },
+  { value: "playwright_ts", label: "Playwright TypeScript", folder: "tests/e2e" },
+  { value: "appium_wdio", label: "Appium WebdriverIO", folder: "test/specs" },
 ];
 
 /** Depth of an item in the tree: module 0, function 1, rule 2. */

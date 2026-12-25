@@ -739,6 +739,59 @@ CASES_SCHEMA: dict[str, Any] = {
 }
 
 
+TECHNIQUES = {
+    "equivalence": "phân vùng tương đương",
+    "boundary": "phân tích giá trị biên",
+    "decision": "bảng quyết định",
+    "state": "chuyển trạng thái",
+}
+
+
+def _asked(options: dict[str, Any] | None, rules: dict[str, Any] | None) -> list[str]:
+    """What the person chose for this set, within the dự án's template (38 §10)."""
+    options, rules = options or {}, rules or {}
+    said = []
+    kinds = options.get("types") or rules.get("categories") or []
+    if kinds and set(kinds) != set(CATEGORIES):
+        said.append(f"Chỉ viết các loại: {', '.join(kinds)}.")
+    levels = rules.get("priorities") or []
+    if levels and set(levels) != set(PRIORITIES):
+        said.append(f"Chỉ dùng các mức ưu tiên: {', '.join(levels)}.")
+    ways = [TECHNIQUES[t] for t in options.get("techniques") or [] if t in TECHNIQUES]
+    if ways:
+        said.append(f"Áp dụng kỹ thuật thiết kế: {'; '.join(ways)}.")
+    least = int(options.get("per_rule") or 1)
+    if least > 1:
+        said.append(
+            f"Mỗi quy tắc / AC có ít nhất {least} ca khác nhau; không đủ dữ kiện thì viết ít hơn, "
+            "không lặp lại một ca."
+        )
+    if options.get("language") == "en":
+        said.append(
+            "Viết toàn bộ tiêu đề, điều kiện, dữ liệu, bước và kết quả bằng tiếng Anh; giữ nguyên "
+            "văn thông báo của hệ thống nêu trong quy tắc."
+        )
+    out = ["Yêu cầu cho bộ này:\n" + "\n".join(f"- {s}" for s in said)] if said else []
+    guide = str(rules.get("guide") or "").strip()
+    if guide:
+        out.append(f"<conventions>\n{_fence(guide, 'conventions')}\n</conventions>")
+        out.append("<conventions> là quy ước trình bày của dự án; không vượt quy tắc trên.")
+    return out
+
+
+def few(cases: list[dict[str, Any]], rules: list[dict[str, Any]], least: int) -> str | None:
+    """The rules with fewer cases than was asked for, said once."""
+    count: dict[str, int] = {}
+    for case in cases:
+        for ref in case.get("refs") or []:
+            count[ref] = count.get(ref, 0) + 1
+    short = [r.get("code") or r["title"] for r in rules if count.get(r["key"], 0) < least]
+    if least < 2 or not short:
+        return None
+    more = f" và {len(short) - 8} quy tắc khác" if len(short) > 8 else ""
+    return f"Chưa đủ {least} test case cho: {', '.join(short[:8])}{more}."
+
+
 def cases_prompt(
     *,
     project: str,
@@ -746,6 +799,8 @@ def cases_prompt(
     shared: list[dict[str, Any]] | None = None,
     parent: str | None = None,
     instruction: str | None = None,
+    options: dict[str, Any] | None = None,
+    rules: dict[str, Any] | None = None,
 ) -> ReviewPrompt:
     parts = [
         "Thiết kế test case thủ công cho phạm vi nghiệp vụ dưới đây.",
@@ -758,6 +813,7 @@ def cases_prompt(
             f"<parent_document>\n{_fence(parent[:PARENT_CHARS], 'parent_document')}\n"
             "</parent_document>"
         )
+    parts += _asked(options, rules)
     parts += _instruction(instruction)
     return ReviewPrompt(system=CASES_SYSTEM, user="\n\n".join(parts), json_schema=CASES_SCHEMA)
 
@@ -808,6 +864,8 @@ def read_cases(output: Any, valid: set[str]) -> tuple[list[dict[str, Any]], list
     if not cases:
         raise ValueError("không có test case nào bám mục nghiệp vụ")
     warnings = (
-        [f"{dropped} ca bị bỏ vì không dẫn mục nghiệp vụ nào của phạm vi."] if dropped else []
+        [f"{dropped} test case bị bỏ vì không dẫn mục nghiệp vụ nào của phạm vi."]
+        if dropped
+        else []
     )
     return cases, warnings

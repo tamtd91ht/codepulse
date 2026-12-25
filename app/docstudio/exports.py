@@ -4,6 +4,7 @@ one row a step."""
 
 import csv
 import io
+from collections.abc import Sequence
 from typing import Any
 
 from openpyxl import Workbook
@@ -12,6 +13,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 from app.docstudio.ai import CATEGORIES
+from app.docstudio.templates import CASE_COLUMNS
 
 COLUMNS = (
     "Mã",
@@ -33,50 +35,69 @@ def _safe(value: str) -> str:
     return "'" + value if value.startswith(FORMULA_START) else value
 
 
-def rows(cases: list[dict[str, Any]], codes: dict[str, str]) -> list[list[str]]:
-    """`codes`: item key -> its rule code or title, for the Rx / AC column."""
+def _picked(columns: Sequence[str] | None) -> list[int]:
+    return [CASE_COLUMNS.index(c) for c in columns or CASE_COLUMNS]
+
+
+def rows(
+    cases: list[dict[str, Any]],
+    codes: dict[str, str],
+    columns: Sequence[str] | None = None,
+    prefix: str = "TC",
+) -> list[list[str]]:
+    """`codes`: item key -> its rule code or title, for the Rx / AC column. `columns` and
+    `prefix`: of the dự án's template (38 §10)."""
+    picked = _picked(columns)
     out = []
     for case in cases:
         steps = case.get("steps") or []
-        out.append(
-            [
-                f"TC-{case.get('id')}",
-                case.get("title") or "",
-                CATEGORIES.get(case.get("category") or "", ("",))[0],
-                PRIORITY.get(case.get("priority") or "", ""),
-                case.get("preconditions") or "",
-                case.get("test_data") or "",
-                "\n".join(f"{i}. {s.get('action', '')}" for i, s in enumerate(steps, 1)),
-                "\n".join(
-                    f"{i}. {s.get('expected', '')}"
-                    for i, s in enumerate(steps, 1)
-                    if s.get("expected")
-                ),
-                ", ".join(codes.get(r, r) for r in case.get("refs") or []),
-            ]
-        )
+        line = [
+            f"{prefix}-{case.get('id')}",
+            case.get("title") or "",
+            CATEGORIES.get(case.get("category") or "", ("",))[0],
+            PRIORITY.get(case.get("priority") or "", ""),
+            case.get("preconditions") or "",
+            case.get("test_data") or "",
+            "\n".join(f"{i}. {s.get('action', '')}" for i, s in enumerate(steps, 1)),
+            "\n".join(
+                f"{i}. {s.get('expected', '')}" for i, s in enumerate(steps, 1) if s.get("expected")
+            ),
+            ", ".join(codes.get(r, r) for r in case.get("refs") or []),
+        ]
+        out.append([line[i] for i in picked])
     return out
 
 
-def to_csv(cases: list[dict[str, Any]], codes: dict[str, str]) -> bytes:
+def to_csv(
+    cases: list[dict[str, Any]],
+    codes: dict[str, str],
+    columns: Sequence[str] | None = None,
+    prefix: str = "TC",
+) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(COLUMNS)
-    for row in rows(cases, codes):
+    writer.writerow([COLUMNS[i] for i in _picked(columns)])
+    for row in rows(cases, codes, columns, prefix):
         writer.writerow([_safe(c) for c in row])
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")  # BOM: Excel reads UTF-8
 
 
-def to_xlsx(cases: list[dict[str, Any]], codes: dict[str, str], title: str) -> bytes:
+def to_xlsx(
+    cases: list[dict[str, Any]],
+    codes: dict[str, str],
+    title: str,
+    columns: Sequence[str] | None = None,
+    prefix: str = "TC",
+) -> bytes:
     book = Workbook()
     sheet = book.active
     if sheet is None:
         raise RuntimeError("workbook without a sheet")
     sheet.title = "Test case"
-    sheet.append(list(COLUMNS))
+    sheet.append([COLUMNS[i] for i in _picked(columns)])
     for cell in sheet[1]:
         cell.font = Font(bold=True)
-    for row in rows(cases, codes):
+    for row in rows(cases, codes, columns, prefix):
         sheet.append(row)
     for line in sheet.iter_rows(min_row=2):
         for cell in line:
@@ -84,8 +105,8 @@ def to_xlsx(cases: list[dict[str, Any]], codes: dict[str, str], title: str) -> b
                 cell.data_type = "s"  # text, never a formula
                 cell.quotePrefix = True
     widths = (10, 45, 14, 12, 35, 25, 60, 60, 25)
-    for i, width in enumerate(widths):
-        sheet.column_dimensions[chr(ord("A") + i)].width = width
+    for n, i in enumerate(_picked(columns)):
+        sheet.column_dimensions[chr(ord("A") + n)].width = widths[i]
     for line in sheet.iter_rows(min_row=2):
         for cell in line:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
@@ -130,6 +151,7 @@ def template_rows(
     section: str = "",
     by: str = "",
     on: str = "",
+    prefix: str = "TC",
 ) -> list[list[str]]:
     """`form` "text": a case is one row, its steps numbered in Steps and what is expected in
     Expected Result. "steps": a step is one row in Steps (Step) / Steps (Expected Result), and
@@ -138,7 +160,7 @@ def template_rows(
     for case in cases:
         steps = case.get("steps") or []
         head = [""] * len(TEMPLATE_COLUMNS)
-        head[0] = f"TC-{case.get('id')}"
+        head[0] = f"{prefix}-{case.get('id')}"
         head[1] = section
         head[2] = ", ".join(codes.get(r, r) for r in case.get("refs") or [])
         head[4] = case.get("title") or ""
@@ -171,6 +193,7 @@ def to_template(
     section: str = "",
     by: str = "",
     on: str = "",
+    prefix: str = "TC",
 ) -> bytes:
     book = Workbook()
     sheet = book.active
@@ -180,7 +203,8 @@ def to_template(
     sheet.append(list(TEMPLATE_COLUMNS))
     for cell in sheet[1]:
         cell.font = Font(bold=True)
-    for row in template_rows(cases, codes, form, section=section, by=by, on=on):
+    lines = template_rows(cases, codes, form, section=section, by=by, on=on, prefix=prefix)
+    for row in lines:
         sheet.append(row)
     for line in sheet.iter_rows(min_row=2):
         for cell in line:

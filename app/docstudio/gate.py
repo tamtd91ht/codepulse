@@ -119,7 +119,7 @@ def unsettled(state: dict[str, Any]) -> bool:
 
 def _codes(cases: list[Case]) -> str:
     said = ", ".join(f"TC-{c['id']}" for c in cases[:8])
-    return said + (f" và {len(cases) - 8} ca khác" if len(cases) > 8 else "")
+    return said + (f" và {len(cases) - 8} test case khác" if len(cases) > 8 else "")
 
 
 def blockers(
@@ -142,7 +142,9 @@ def blockers(
     if kind == "testcases":
         thin = [c for c in cases if incomplete(c)]
         if thin:
-            out.append(("incomplete", f"ca thiếu bước hoặc kết quả mong đợi: {_codes(thin)}"))
+            out.append(
+                ("incomplete", f"test case thiếu bước hoặc kết quả mong đợi: {_codes(thin)}")
+            )
         left = uncovered(items, scope, cases)
         if left:
             names = ", ".join(str(i.get("code") or i["title"]) for i in left[:8])
@@ -150,5 +152,5 @@ def blockers(
             out.append(("uncovered", f"quy tắc chưa có ca: {names}{more}"))
         asked = [c for c in cases if unsettled(states[c["id"]])]
         if asked:
-            out.append(("review", f"ca chưa xử lý xong nhận xét: {_codes(asked)}"))
+            out.append(("review", f"test case chưa xử lý xong nhận xét: {_codes(asked)}"))
     return [{"code": c, "text": t} for c, t in out]

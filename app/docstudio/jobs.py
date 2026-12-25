@@ -288,7 +288,7 @@ def run_doc(
     if doc.parent_id is not None:
         parent = session.get(BizDoc, doc.parent_id)
         parent_body = parent.body if parent is not None else None
-    instruction = doc.instruction
+    instruction, options = doc.instruction, dict(doc.options or {})
     if not move(
         session,
         BizDoc,
@@ -321,6 +321,8 @@ def run_doc(
             shared=shared,
             parent=parent_body,
             instruction=instruction,
+            options=options,
+            rules=templates.cases_for(session, bp_id),
         )
     session.rollback()
     try:
@@ -344,6 +346,9 @@ def run_doc(
             values.update(title=written.title, body=written.body, refs=scope_refs)
         else:
             cases, warnings = ai.read_cases(answer.output, set(scope_refs))
+            asked = [i for i in scoped if i["kind"] == "rule"]
+            short = ai.few(cases, asked, int(options.get("per_rule") or 1))
+            warnings = [*warnings, *([short] if short else [])]
             values.update(
                 result={"cases": cases, "origin": gate.origin(cases)},
                 refs=trace.case_refs(cases, scope_refs),
@@ -438,10 +443,10 @@ def run_assist(
         notes.append(f"{len(unread_rules)} quy tắc chưa được AI đọc vì quá dài.")
     if unread:
         notes.append(
-            f"{len(unread)} ca chưa được AI đọc vì bộ quá dài; chọn ít ca hơn để nhờ tiếp."
+            f"{len(unread)} test case chưa được AI đọc vì bộ quá dài; chọn ít hơn để nhờ tiếp."
         )
     if not seen and kind != "missing":
-        return end("failed", error="Nội dung quá dài để gửi cho AI; chọn một ca cụ thể.")
+        return end("failed", error="Nội dung quá dài để gửi cho AI; chọn một test case cụ thể.")
     prompt = assist.prompt(
         kind,
         project=project,

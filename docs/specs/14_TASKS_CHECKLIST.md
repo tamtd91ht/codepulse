@@ -207,6 +207,6 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [x] 14.5 Import: xem trước và sửa, tách theo cấu trúc, chặn mục cả file / quá dài, cảnh báo sai nơi gắn, so bản mới, lịch sử đủ (38 §6)
 - [x] 14.6 Tab Tổng quan; truy vết bấm được, đếm đúng, xuất Excel (38 §7)
 - [x] 14.7 Nối với Testcase: nguồn theo bộ khi đồng bộ, "Cần test lại" theo nguồn đã đổi, biên bản nghiệm thu; đề xuất H5 chờ chọn (38 §8)
-- [ ] 14.8 Wizard, mẫu test case, URL, trạng thái trống
+- [x] 14.8 Wizard, mẫu test case, URL, trạng thái trống
 
 **Demo:** luồng nghiệm thu 1–7 ở phần 6 của file yêu cầu.

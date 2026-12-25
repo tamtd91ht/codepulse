@@ -275,8 +275,8 @@ export function StudioCases({
     if (ids.length >= now.length) return setSaid("Bộ test case cần giữ lại ít nhất một ca. Muốn bỏ cả bộ thì xoá tài liệu.");
     const names = now.filter((c) => ids.includes(c.id));
     const sure = await ask({
-      title: ids.length === 1 ? `Bỏ TC-${ids[0]}?` : `Bỏ ${ids.length} ca?`,
-      action: ids.length === 1 ? "Bỏ ca" : `Bỏ ${ids.length} ca`,
+      title: ids.length === 1 ? `Bỏ TC-${ids[0]}?` : `Bỏ ${ids.length} test case?`,
+      action: ids.length === 1 ? "Bỏ test case" : `Bỏ ${ids.length} test case`,
       strong: ids.length >= 10,
       body: (
         <>
@@ -287,7 +287,7 @@ export function StudioCases({
               </li>
             ))}
           </ul>
-          {names.length > 5 && <p className="small muted">và {names.length - 5} ca khác.</p>}
+          {names.length > 5 && <p className="small muted">và {names.length - 5} test case khác.</p>}
           <p className="small muted">Bấm Hoàn tác hoặc Ctrl+Z để lấy lại khi còn mở tài liệu này.</p>
         </>
       ),
@@ -403,7 +403,7 @@ export function StudioCases({
     <div className="stack" onKeyDown={onKey}>
       <div className="studio-case-stats">
         <div>
-          <strong>{cases.length} ca</strong>
+          <strong>{cases.length} test case</strong>
           <span className="small muted">{says(CATEGORY, stats.category)}</span>
         </div>
         <div>
@@ -413,7 +413,7 @@ export function StudioCases({
         {doc.scope_rules.length > 0 && (
           <div>
             <strong>
-              {Math.round((stats.covered / doc.scope_rules.length) * 100)}% quy tắc có ca
+              {Math.round((stats.covered / doc.scope_rules.length) * 100)}% quy tắc có test case
             </strong>
             <span className="small muted">
               {stats.covered} / {doc.scope_rules.length} quy tắc
@@ -423,7 +423,7 @@ export function StudioCases({
       </div>
       {stats.left.length > 0 && (
         <details>
-          <summary className="small">{stats.left.length} quy tắc chưa có ca</summary>
+          <summary className="small">{stats.left.length} quy tắc chưa có test case</summary>
           <ul className="studio-rows">
             {stats.left.map((k) => (
               <li key={k} className="studio-row">
@@ -432,7 +432,7 @@ export function StudioCases({
                 </span>
                 {edit && (
                   <button type="button" className="ghost sm" onClick={() => addBlank([k])}>
-                    Thêm ca
+                    Thêm test case
                   </button>
                 )}
               </li>
@@ -441,7 +441,7 @@ export function StudioCases({
         </details>
       )}
       <div className="toolbar">
-        <input type="search" value={filter.text} placeholder="Tìm trong ca" aria-label="Tìm trong ca" onChange={(e) => setFilter({ ...filter, text: e.target.value })} />
+        <input type="search" value={filter.text} placeholder="Tìm trong test case" aria-label="Tìm trong test case" onChange={(e) => setFilter({ ...filter, text: e.target.value })} />
         <select aria-label="Lọc theo loại" value={filter.category} onChange={(e) => setFilter({ ...filter, category: e.target.value })}>
           <option value="">Mọi loại</option>
           {Object.entries(CATEGORY).map(([v, t]) => (
@@ -485,8 +485,8 @@ export function StudioCases({
       </div>
       {edit && (
         <div className="toolbar studio-case-bar">
-          <button type="button" className="sm" disabled={full} title={full ? `Một bộ chứa tối đa ${doc.cases_max} ca` : undefined} onClick={() => addBlank(filter.rule ? [filter.rule] : (cases.find((c) => c.id === open)?.refs.slice(0, 1) ?? stats.left.slice(0, 1)))}>
-            <Icon name="plus" size={14} /> Thêm ca
+          <button type="button" className="sm" disabled={full} title={full ? `Một bộ chứa tối đa ${doc.cases_max} test case` : undefined} onClick={() => addBlank(filter.rule ? [filter.rule] : (cases.find((c) => c.id === open)?.refs.slice(0, 1) ?? stats.left.slice(0, 1)))}>
+            <Icon name="plus" size={14} /> Thêm test case
           </button>
           <button type="button" className="ghost sm" disabled={!undo} title="Ctrl+Z" onClick={undo}>
             Hoàn tác
@@ -505,7 +505,7 @@ export function StudioCases({
               ).map(([field, label, names]) => (
                 <select
                   key={field}
-                  aria-label={`${label} của các ca đã chọn`}
+                  aria-label={`${label} của các test case đã chọn`}
                   value=""
                   onChange={(e) => {
                     const ids = new Set(chosen.map((c) => c.id));
@@ -523,7 +523,7 @@ export function StudioCases({
                   ))}
                 </select>
               ))}
-              <IconButton icon="remove" tone="danger" label={`Bỏ ${chosen.length} ca đã chọn`} onClick={() => void drop(chosen.map((c) => c.id))} />
+              <IconButton icon="remove" tone="danger" label={`Bỏ ${chosen.length} test case đã chọn`} onClick={() => void drop(chosen.map((c) => c.id))} />
               <button type="button" className="ghost sm" onClick={() => setPicked(new Set())}>
                 Bỏ chọn
               </button>
@@ -570,7 +570,7 @@ export function StudioCases({
         </Alert>
       )}
       {shown.length === 0 ? (
-        <EmptyState icon="search" title="Không có ca nào khớp bộ lọc">
+        <EmptyState icon="search" title="Không có test case nào khớp bộ lọc">
           Bấm Bỏ lọc để xem cả bộ.
         </EmptyState>
       ) : (
@@ -873,7 +873,7 @@ function RulePicker({ refs, rules, known, onChange }: { refs: string[]; rules: C
         id={id}
         value={text}
         readOnly={full}
-        placeholder={full ? `Tối đa ${REFS_MAX} quy tắc một ca` : "Tìm theo mã hoặc tên để gắn thêm"}
+        placeholder={full ? `Tối đa ${REFS_MAX} quy tắc một test case` : "Tìm theo mã hoặc tên để gắn thêm"}
         autoComplete="off"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -937,7 +937,7 @@ function CaseReview({
     <section className="stack studio-case-review" aria-label={`Rà soát TC-${c.id}`}>
       {judge && (
         <div className="toolbar">
-          <span className="small">Rà soát ca này</span>
+          <span className="small">Rà soát test case này</span>
           {(Object.keys(VERDICT) as (keyof typeof VERDICT)[]).map((v) => {
             const on = info?.verdict === v && !info.again;
             return (
@@ -982,14 +982,14 @@ function CaseReview({
           }}
         >
           <select aria-label="Nhận xét về" value={step} onChange={(e) => setStep(e.target.value)}>
-            <option value="">Cả ca</option>
+            <option value="">Cả test case</option>
             {stepsOf(c).map((_, i) => (
               <option key={i} value={i + 1}>
                 Bước {i + 1}
               </option>
             ))}
           </select>
-          <input value={note} readOnly={busy} maxLength={2000} placeholder="Nhận xét về ca này" aria-label="Nhận xét về ca này" onChange={(e) => write(e.target.value)} />
+          <input value={note} readOnly={busy} maxLength={2000} placeholder="Nhận xét về test case này" aria-label="Nhận xét về test case này" onChange={(e) => write(e.target.value)} />
           <button type="submit" className="sm" disabled={busy || !note.trim()}>
             Gửi
           </button>

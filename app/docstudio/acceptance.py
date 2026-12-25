@@ -5,7 +5,7 @@ it; the conclusion and the signatures are a person's."""
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.docstudio import kb
+from app.docstudio import kb, templates
 
 BLANK = "<...>"
 CONCLUSION = "<Đồng ý nghiệm thu / Nghiệm thu có điều kiện / Không nghiệm thu>"
@@ -58,13 +58,15 @@ def body(
     basis: Basis,
     tallies: dict[str, Tally],
     today: str,
+    template: str = templates.ACCEPTANCE,
 ) -> tuple[str, list[str]]:
-    """`items`: the knowledge in scope. `tallies`: function key -> how its cases last ran; a
-    function without one has no case in Testcase yet."""
+    """`template`: the dự án's (38 §10), with a place for each part. `items`: the knowledge in
+    scope. `tallies`: function key -> how its cases last ran; a function without one has no case
+    in Testcase yet."""
     keys = kb.by_key(items)
     functions = functions_of(items)
     warnings: list[str] = []
-    out = [f"# {title}", "", "## 1. Thông tin chung", "", "| Hạng mục | Nội dung |", "|---|---|"]
+    out = ["| Hạng mục | Nội dung |", "|---|---|"]
     out.append(f"| Dự án | {_cell(project)} |")
     out.append(f"| Ngày lập | {today} |")
     out.append(f"| Kho nghiệp vụ | {f'v{version}' if version else '—'} |")
@@ -72,8 +74,8 @@ def body(
     out.append(f"| Căn cứ | {_cell(based) if based else BLANK} |")
     if not basis.docs:
         warnings.append("Chưa có BRD / SRS / test case nào được duyệt cho phạm vi này.")
-    out += ["", "## 2. Phạm vi nghiệm thu", "", "| STT | Module | Chức năng | Số quy tắc |"]
-    out.append("|---|---|---|---|")
+    parts = {"tieu_de": title, "du_an": project, "ngay": today, "thong_tin_chung": "\n".join(out)}
+    out = ["| STT | Module | Chức năng | Số quy tắc |", "|---|---|---|---|"]
     rules: dict[str, int] = {}
     for item in items:
         if item["kind"] == "rule" and item.get("parent"):
@@ -83,9 +85,11 @@ def body(
         out.append(f"| {n} | {_cell(module)} | {_cell(f['title'])} | {rules.get(f['key'], 0)} |")
     if not functions:
         out.append(f"| 1 | {BLANK} | {BLANK} | |")
-    out += ["", "## 3. Kết quả kiểm thử", ""]
-    out.append("| Chức năng | Số ca | Pass | Fail | Khác | Chưa chạy |")
-    out.append("|---|---|---|---|---|---|")
+    parts["pham_vi"] = "\n".join(out)
+    out = [
+        "| Chức năng | Số test case | Pass | Fail | Khác | Chưa chạy |",
+        "|---|---|---|---|---|---|",
+    ]
     total = Tally()
     for f in functions:
         t = tallies.get(f["key"])
@@ -104,17 +108,19 @@ def body(
     )
     out += [
         "",
-        "Số ca / Pass / Fail lấy từ lần chạy gần nhất của các ca đã đồng bộ sang Testcase; "
+        "Số test case / Pass / Fail lấy từ lần chạy gần nhất của các test case đã đồng bộ sang "
+        "Testcase; "
         "chức năng chưa đồng bộ để trống.",
     ]
     missing = [f["title"] for f in functions if f["key"] not in tallies]
     if missing:
         warnings.append(
-            f"{len(missing)} chức năng chưa có ca nào trong Testcase: " + "; ".join(missing[:5])
+            f"{len(missing)} chức năng chưa có test case nào trong Testcase: "
+            + "; ".join(missing[:5])
         )
     if total.failed or total.untested:
-        warnings.append(f"Còn {total.failed} ca Fail và {total.untested} ca chưa chạy.")
-    out += ["", "## 4. Tồn tại và ghi chú", "", BLANK, "", "## 5. Kết luận", "", CONCLUSION]
-    out += ["", "## 6. Ký xác nhận", "", "| Bên | Họ tên | Chữ ký | Ngày |", "|---|---|---|---|"]
-    out += ["| Bên giao | | | |", "| Bên nhận | | | |"]
-    return "\n".join(out) + "\n", warnings
+        warnings.append(
+            f"Còn {total.failed} test case Fail và {total.untested} test case chưa chạy."
+        )
+    parts["ket_qua_kiem_thu"] = "\n".join(out)
+    return templates.filled(template, parts).rstrip() + "\n", warnings

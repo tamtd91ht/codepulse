@@ -109,7 +109,7 @@ def test_read_cases_keeps_only_cases_with_known_refs() -> None:
     assert cases[0]["refs"] == ["m/r-r1"]
     assert len(cases[0]["steps"]) == 1
     assert cases[1]["category"] == "functional" and cases[1]["priority"] == "medium"
-    assert warnings and "1 ca" in warnings[0]
+    assert warnings and "1 test case" in warnings[0]
     with pytest.raises(ValueError):
         ai.read_cases({"cases": [{"title": "x", "refs": ["bogus"]}]}, {"m/r-r1"})
 

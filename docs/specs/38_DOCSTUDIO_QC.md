@@ -172,3 +172,20 @@ trước khi nghĩ tới B. Chưa làm gì ở phần này cho tới khi ngườ
   hoặc kéo thả) là lời của nhóm, không phải của nguồn: không nằm trong mã băm nên không làm tài liệu "Cần sinh lại", và import sau giữ nguyên. Thứ tự lưu ở mục cha
   (`order`), nên sắp cả nhóm chỉ là một thay đổi; thứ tự module lưu ở `pos`. Mức ưu tiên có trong phần quy tắc gửi AI.
 - Lọc thêm: tiêu chí (AC), *Chưa có test case* (cùng số với Truy vết), *Mới đổi ở phiên bản này*.
+
+## 10. Sinh tài liệu, mẫu và cấu hình (yêu cầu 5.D, 5.I, 5.J)
+
+- **D1, D2**: BRD, SRS, Test case, Biên bản chọn cùng nhau được; Script automation chọn riêng và bị mờ, kèm lý do và link, khi chưa có repo dùng được
+  hoặc chưa có bộ test case đã duyệt. Nút tạo chỉ bật khi đủ định dạng và phạm vi, nhãn nút ghi đúng số tài liệu.
+- **D3**: lựa chọn được giữ theo dự án khi đổi tab (trong bộ nhớ trang, tải lại trang thì mất).
+- **D4**: `POST …/docs` nhận `case_options` `{techniques, types, per_rule 1-10, language vi|en}` cho bộ do AI viết, lưu ở `biz_docs.options` và dùng lại khi
+  *Sinh lại*. Quy tắc có ít test case hơn số tối thiểu được nêu ở cảnh báo của bộ, không tự viết thêm.
+- **D5**: trước khi tạo hiện số quy tắc, AC sẽ phủ; quy tắc dưới 15 ký tự nội dung và không có bản gốc là *chưa đủ nội dung*; báo khi một bộ vượt 80 test case.
+- **D6**: danh sách tài liệu (`limit` tối đa 500) tìm theo tên hoặc số, lọc loại, chức năng, người tạo, *Cần sinh lại*. Chọn nhiều: gửi duyệt và xoá gọi lần
+  lượt API của từng tài liệu nên giữ nguyên mọi kiểm tra; tải về là `GET /docstudio/{bp}/docs/export?ids=` (zip, tối đa 30; văn bản là docx, test case là xlsx).
+- **I1**: `biz_templates.kind` thêm `testcases` và `acceptance`. Mẫu test case là JSON `{prefix, categories, priorities, columns, guide}`: tiền tố mã và cột chỉ áp dụng
+  cho file tải về (mã ở màn hình và Testcase vẫn là `TC-n`, vì đồng bộ dựa vào mã đó); loại, ưu tiên và quy ước viết đi vào prompt. Mẫu Text / Steps chỉ
+  đổi tiền tố. Mẫu biên bản là Markdown có chỗ điền `{{pham_vi}}`, `{{ket_qua_kiem_thu}}` (bắt buộc), `{{tieu_de}}`, `{{du_an}}`, `{{ngay}}`, `{{thong_tin_chung}}`.
+- **I2**: `POST /docstudio/targets/check` thử kết nối repo, nhánh và command; chỉ đọc, không ghi gì. Placeholder thư mục đổi theo framework.
+- **J**: tài liệu đang mở nằm trong URL (`tab=docs&doc=`), nút Back đóng nó; kho trống thì mọi tab có nút *Tới tab Import*; bảng dài có tiêu đề dính; giao diện dùng
+  một từ *test case*.

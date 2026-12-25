@@ -516,9 +516,9 @@ SHEET = (
     "BRD",
     "SRS",
     "Bộ test case",
-    "Số ca",
+    "Số test case",
     "Automation",
-    "Ca ở Testcase",
+    "Test case ở Testcase",
     "Kết quả gần nhất",
     "Bug đang mở",
 )

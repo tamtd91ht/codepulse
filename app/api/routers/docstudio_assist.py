@@ -175,7 +175,9 @@ def ask_assist(
         inside = [i["key"] for i in gate.uncovered(items, list(doc.scope or []), _cases(doc))]
         rules = rules or inside[:100]
         if not rules:
-            raise HTTPException(409, "mọi quy tắc trong phạm vi đã có ca; chọn một quy tắc cụ thể")
+            raise HTTPException(
+                409, "mọi quy tắc trong phạm vi đã có test case; chọn một quy tắc cụ thể"
+            )
     if body.kind == "regen":
         stale = _staleness(doc, current)
         rules = [*stale.changed, *stale.removed]

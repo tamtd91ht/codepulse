@@ -207,7 +207,7 @@ lịch sử.
   bản nháp, góp ý.
 - **Lead / BA / PM** (quyền *Duyệt DocStudio*): duyệt mục vào kho, xử lý mâu thuẫn, rollback kho, duyệt tài
   liệu, đưa test case vào Testcase, tạo MR cho script.
-- **Admin** (quyền *Cấu hình DocStudio*): sửa mẫu BRD / SRS, khai báo repo automation.
+- **Admin** (quyền *Cấu hình DocStudio*): sửa mẫu BRD, SRS, Test case (cột, tiền tố mã, loại, ưu tiên, quy ước viết) và Biên bản nghiệm thu; khai báo repo automation và bấm *Kiểm tra kết nối repo*.
 - Ai xem được tài liệu dự án thì xem được kho và tài liệu DocStudio của dự án đó.
 
 **1. Đưa nghiệp vụ vào kho** (tab *Import*)
@@ -297,6 +297,10 @@ sửa và xoá được.
   UI/UX, Security, Performance), mức ưu tiên, bước, kết quả mong đợi và **Rx / AC** nó kiểm. Tải Excel / CSV.
   Sau khi duyệt, bấm **Đưa vào Testcase** để tạo một bộ testcase mới trong module Testcase: mỗi ca có tag
   loại và `rx:<mã>`, ở trạng thái *Đã duyệt* nếu bạn có quyền duyệt testcase, không thì *Chờ duyệt*.
+  Khi dùng AI, chọn được kỹ thuật thiết kế, loại test case, số tối thiểu cho mỗi quy tắc và ngôn ngữ. Trước khi tạo, màn
+  hình cho biết sẽ phủ bao nhiêu quy tắc và quy tắc nào còn thiếu nội dung.
+- **Tài liệu đã sinh**: tìm theo tên hoặc số; lọc theo loại, chức năng, người tạo, *Cần sinh lại*. Tick nhiều tài liệu để gửi duyệt,
+  tải về một file zip hoặc xoá cùng lúc. Địa chỉ trang giữ tài liệu đang mở, copy gửi cho nhau được.
 - **Sinh testcase ngay trong module Testcase**: ở một bộ testcase, *Sinh testcase bằng AI* có phần **DocStudio** để
   chọn BRD, SRS (cả bài hoặc từng mục) và module / chức năng của kho làm nguồn, tối đa 5 nguồn mỗi lần. Mỗi
   testcase thêm vào bộ có dòng **Tài liệu nguồn**, bấm để mở đúng tài liệu. Khi nguồn đổi, testcase hiện

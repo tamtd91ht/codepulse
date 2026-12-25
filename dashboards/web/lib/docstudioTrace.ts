@@ -69,7 +69,7 @@ export const TRACE_SHOWS: Record<TraceShow, { text: string; fits: (r: TraceRow) 
   no_srs: { text: "Chức năng chưa có SRS", fits: without("srs") },
   no_testcases: { text: "Chức năng chưa có test case", fits: without("testcases") },
   stale: { text: "Có tài liệu cần sinh lại", fits: (r) => TRACE_COLUMNS.some((c) => r[c].some((d) => d.stale)) },
-  bugs: { text: "Có ca lỗi hoặc bug đang mở", fits: (r) => r.bugs.length > 0 || Boolean(r.results.failed) },
+  bugs: { text: "Có test case lỗi hoặc bug đang mở", fits: (r) => r.bugs.length > 0 || Boolean(r.results.failed) },
 };
 
 export function traceRows(rows: TraceRow[], f: TraceFilter): TraceRow[] {

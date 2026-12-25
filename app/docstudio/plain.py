@@ -419,7 +419,7 @@ def cases(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]
         }
         for n, r in enumerate(rules[: ai.MAX_CASES], start=1)
     ]
-    warnings = ["Bộ ca khung không dùng AI: mỗi quy tắc một ca, bước và kết quả để bạn viết."]
+    warnings = ["Bộ khung không dùng AI: mỗi quy tắc một test case, bước và kết quả để bạn viết."]
     if len(rules) > ai.MAX_CASES:
-        warnings.append(f"Chỉ tạo {ai.MAX_CASES} / {len(rules)} ca; chọn phạm vi hẹp hơn.")
+        warnings.append(f"Chỉ tạo {ai.MAX_CASES} / {len(rules)} test case; chọn phạm vi hẹp hơn.")
     return out, warnings

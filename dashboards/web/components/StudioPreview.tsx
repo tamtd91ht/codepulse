@@ -480,7 +480,7 @@ export function ImportImpact({ projectId, items }: { projectId: number; items: P
                   <a href={`/docstudio?project=${projectId}&doc=${d.id}`} target="_blank" rel="noreferrer">
                     {d.title}
                   </a>
-                  {d.cases ? ` · ${d.cases} ca` : ""}
+                  {d.cases ? ` · ${d.cases} test case` : ""}
                 </li>
               ))}
             </ul>
