@@ -148,3 +148,17 @@ def test_the_name_kept_is_the_file_name_only() -> None:
     assert files.check("a\r\nb.pdf", PDF)[0] == "ab.pdf"
     with pytest.raises(files.Refused):
         files.check("a.pdf", b"%PDF-" + b"0" * files.MAX_FILE_BYTES)
+
+
+def test_a_crafted_relationship_part_is_refused_at_once() -> None:
+    import time
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", "<x/>")
+        archive.writestr("word/_rels/a.rels", "<Relationship " * 140_000)
+    began = time.monotonic()
+    with pytest.raises(files.Refused):
+        files.check("a.docx", buffer.getvalue())
+    assert time.monotonic() - began < 5

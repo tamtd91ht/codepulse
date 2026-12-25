@@ -218,4 +218,4 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [x] 15.2 Tài liệu có sẵn vào kho tài liệu, duyệt chung một luồng, Chưa phân loại, độ phủ (38 §11; YC-2)
 - [x] 15.3 Khiếu nại: lý do ở mọi trạng thái, lần xem xét cuối, độ tin cậy theo mức, bổ sung sau từ chối (37 §10; YC-3)
 - [x] 15.4 Phản ánh: trả lời câu hỏi, liên kết, ghi chú khi Đã xong, mở lại; AI đọc đính kèm, link (32 §12; YC-4, YC-6)
-- [ ] 15.5 Rà soát các phản ánh đã đóng #3 đến #9 (YC-5)
+- [x] 15.5 Rà soát các phản ánh đã đóng #3, #4, #5, #7 (YC-5): `docs/RA_SOAT_PHAN_ANH_2026-12-25.md`; #8, #9 chờ nguyên văn, #511 đến #516 chờ kiểm trên production

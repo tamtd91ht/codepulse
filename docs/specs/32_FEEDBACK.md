@@ -317,7 +317,9 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
 - **Câu hỏi cần làm rõ**: tác giả (khi chưa xong / từ chối) và người quản lý trả lời từng câu:
   `POST /feedback/{id}/answers {question, answer}`; câu trả lời lưu ở `answers`, giữ khi phân tích
   lại, được đưa vào prompt và export. Bên kia nhận chuông.
-- **Trùng**: so với 60 phản ánh đang mở và 40 phản ánh đã xong / từ chối gần nhất.
+- **Trùng**: so với 60 phản ánh đang mở và 40 phản ánh đã xong / từ chối gần nhất, bằng **một lượt gọi
+  AI riêng chỉ trả về mã**: tác giả đọc phần AI viết, nên phản ánh của người khác không nằm trong
+  lượt gọi đó. Lượt tìm trùng lỗi thì vẫn giữ bản phân tích.
 - **Liên kết tay** (`feedback_relations`, quyền `feedback.manage`): liên quan · trùng với · phát
   sinh từ. Hai phản ánh chỉ có một liên kết (đặt lại là thay). `POST /feedback/{id}/relations`,
   `DELETE /feedback/relations/{id}`. Tác giả không thấy (là phản ánh của người khác).

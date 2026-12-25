@@ -188,3 +188,5 @@ Hướng đi do đề xuất 25/12 nêu và người dùng yêu cầu làm. Agen
 - **Bổ sung sau từ chối**: `POST /disputes/{id}/evidence` `{add}` cho khiếu nại mới nhất của finding còn mở; khiếu nại về lại hàng chờ, người duyệt được báo kèm nội dung mới,
   AI phân tích lại nếu trước đó đã từng được nhờ (cùng giới hạn 36 §2). Lần từ chối cũ chuyển vào lịch sử (`rejected`, `reopened`), không mất.
 - **Giới hạn**: một finding bị từ chối tối đa 3 lần, tính cả khiếu nại gửi mới; sau đó trao đổi trực tiếp với lead.
+- AI so sánh với khiếu nại khác thì ghi ở `comparison`, chỉ người duyệt thấy; câu nào trong lý do,
+  lý do mức và luận điểm vẫn nhắc tới khiếu nại khác thì bị bỏ khi trả cho người khiếu nại.

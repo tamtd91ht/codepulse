@@ -52,10 +52,8 @@ function FeedbackScreen() {
         title="Phản ánh & Đề xuất"
         subtitle="Góp ý, báo lỗi, đề xuất tính năng cho CodePulse. AI phân loại và tóm tắt; người quản lý chọn và giao cho agent nâng cấp."
       />
-      {error ? (
-        <Alert tone="error">{error.message}</Alert>
-      ) : !meta ? (
-        <Loading rows={6} />
+      {!meta ? (
+        error ? <Alert tone="error">{error.message}</Alert> : <Loading rows={6} />
       ) : (
         <>
           {meta.can_manage && (

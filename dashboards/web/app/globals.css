@@ -22935,6 +22935,7 @@ input.fb-cell-edit {
 }
 .fbk-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -22944,6 +22945,7 @@ input.fb-cell-edit {
   margin-left: auto;
 }
 .fbk-view-title {
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 19px;
   line-height: 1.35;
@@ -22967,6 +22969,7 @@ input.fb-cell-edit {
   min-width: 0;
 }
 .fbk-author code {
+  overflow-wrap: anywhere;
   font-size: 12px;
 }
 .fbk-reply {
@@ -22976,6 +22979,7 @@ input.fb-cell-edit {
   background: var(--good-soft);
 }
 .fbk-reply p {
+  overflow-wrap: anywhere;
   margin: 4px 0 0;
   white-space: pre-wrap;
 }
@@ -23020,6 +23024,7 @@ input.fb-cell-edit {
 }
 .fbk-files {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 10px 12px;
   border: 1px dashed var(--border-strong);
@@ -23047,6 +23052,7 @@ input.fb-cell-edit {
 .fbk-questions ul,
 .fbk-relations ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 6px 0 0;
   padding: 0;
@@ -23099,6 +23105,7 @@ input.fb-cell-edit {
 }
 .fbk-file-rows {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding: 0;

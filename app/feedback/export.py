@@ -74,6 +74,7 @@ def _sections(
     level: int,
     files: list[str] | None = None,
     relations: list[str] | None = None,
+    duplicates: bool = True,
 ) -> list[str]:
     h = "#" * level
     area = BY_KEY[area_of(item)].label
@@ -118,9 +119,9 @@ def _sections(
                 _fenced(str(a["answer"])),
                 "",
             ]
-    duplicates = (item.ai_result or {}).get("duplicates") or []
-    if duplicates:
-        out += ["Trùng / liên quan: " + ", ".join(f"#{d}" for d in duplicates), ""]
+    same = (item.ai_result or {}).get("duplicates") or []
+    if same and duplicates:
+        out += ["Trùng / liên quan: " + ", ".join(f"#{d}" for d in same), ""]
     if item.triage_note:
         out += [f"{h}# Ghi chú của người duyệt", "", item.triage_note.strip(), ""]
     out += [
@@ -139,10 +140,11 @@ def item_markdown(
     author: Author,
     files: list[str] | None = None,
     relations: list[str] | None = None,
+    duplicates: bool = True,  # ids of others' reports: managers only
 ) -> str:
     """One report as its own file (the tree's leaf)."""
     lines = [f"# #{item.id} · {title_of(item)}", "", f"`{path_of(item)}`", ""]
-    lines += _sections(item, author, 2, files, relations)
+    lines += _sections(item, author, 2, files, relations, duplicates)
     return "\n".join(lines).rstrip() + "\n"
 
 

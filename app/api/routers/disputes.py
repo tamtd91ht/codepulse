@@ -2,6 +2,7 @@
 Feedback #5 (user 2026-12-18): while pending, the raiser edits or adds to the argument and may
 withdraw it (the finding goes back to open); a rejection needs the decider's reason."""
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -282,6 +283,8 @@ def raise_dispute(
         raise HTTPException(404, "finding not found")
     if _review_of(session, finding).author_user_id != principal.user_id:
         raise HTTPException(403, "only the author of the change can dispute its findings")
+    # Two sent at once, or one beside evidence added to the last: the second sees "disputed".
+    session.refresh(finding, with_for_update=True)
     if finding.status != "open":
         raise HTTPException(409, f"finding is {finding.status}")
     _clear_way(session, finding, principal)
@@ -601,7 +604,9 @@ def _ai_view(
         else None,
         "ai_reason": "Phân tích dừng giữa chừng (worker khởi động lại?); thử lại."
         if stuck
-        else dispute.ai_reason,
+        else dispute.ai_reason
+        if may_ask
+        else _own_words(dispute, dispute.ai_reason),
         "ai_evidence": dispute.ai_evidence,
         "ai_detail": None if stuck else dispute.ai_detail if may_ask else _for_raiser(dispute),
         "ai_finished_at": dispute.ai_finished_at,
@@ -620,7 +625,31 @@ def _for_raiser(dispute: FindingDispute) -> dict[str, Any] | None:
     if not isinstance(dispute.ai_detail, dict):
         return None
     kept = ("mechanism", "suggested_severity", "severity_reason", "claims", "opened_source")
-    return {k: dispute.ai_detail[k] for k in kept if k in dispute.ai_detail}
+    detail = {k: dispute.ai_detail[k] for k in kept if k in dispute.ai_detail}
+    detail["severity_reason"] = _own_words(dispute, detail.get("severity_reason"))
+    detail["claims"] = [
+        {**c, **{k: _own_words(dispute, c.get(k)) or "" for k in ("note", "how")}}
+        for c in detail.get("claims") or []
+        if isinstance(c, dict)
+    ]
+    return detail
+
+
+_OF_OTHERS = re.compile(r"#\d|khiếu nại (khác|trước)|phân tích trước|phan_tich_truoc", re.I)
+
+
+def _own_words(dispute: FindingDispute, text: Any) -> str | None:
+    """A text of the analysis for the raiser. The model is told to keep other people's disputes
+    to `comparison`; a sentence that still speaks of them (only when it was given some) is left
+    out."""
+    if not isinstance(text, str) or not text:
+        return None
+    if not (dispute.ai_detail or {}).get("related"):
+        return text
+    said = re.split(r"(?<=[.!?;])\s+", text)
+    return " ".join(s for s in said if not _OF_OTHERS.search(s)) or (
+        "Kết luận dựa trên khiếu nại khác cùng lỗi; hỏi người duyệt để biết thêm."
+    )
 
 
 def _start_ai(
@@ -971,7 +1000,10 @@ def _own_pending(session: Session, principal: Principal, dispute_id: int) -> Fin
     if seen.raised_by != principal.user_id:
         raise HTTPException(403, "chỉ người gửi khiếu nại sửa hoặc rút được")
     dispute = session.scalars(
-        select(FindingDispute).where(FindingDispute.id == dispute_id).with_for_update()
+        select(FindingDispute)
+        .where(FindingDispute.id == dispute_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)  # as it is once the lock is held
     ).first()
     if dispute is None or not _sees(session, principal, dispute):
         raise HTTPException(404, "dispute not found")
@@ -1060,7 +1092,10 @@ def add_evidence(
     if len(added) < 10:
         raise HTTPException(422, "nêu dẫn chứng bổ sung (ít nhất 10 ký tự)")
     dispute = session.scalars(
-        select(FindingDispute).where(FindingDispute.id == dispute_id).with_for_update()
+        select(FindingDispute)
+        .where(FindingDispute.id == dispute_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)  # as it is once the lock is held
     ).first()
     if dispute is None or dispute.raised_by != principal.user_id:
         raise HTTPException(404, "dispute not found")
@@ -1068,7 +1103,10 @@ def add_evidence(
         raise HTTPException(409, "chỉ bổ sung dẫn chứng cho khiếu nại đã bị từ chối")
     finding = (
         session.scalars(
-            select(ReviewFinding).where(ReviewFinding.id == dispute.finding_id).with_for_update()
+            select(ReviewFinding)
+            .where(ReviewFinding.id == dispute.finding_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).first()
         if dispute.finding_id
         else None

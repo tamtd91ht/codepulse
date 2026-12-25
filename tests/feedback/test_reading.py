@@ -27,3 +27,11 @@ def test_links() -> None:
     for bad in ("ftp://a.vn", "https://", "https://a b.vn", "https://u:p@a.vn", "https://a.vn:x/"):
         with pytest.raises(links.BadLink):
             links.check(bad)
+
+
+def test_csv_encodings() -> None:
+    vi = "mã;tên lỗi\n1;Không lưu"
+    for data in (vi.encode(), vi.encode("utf-16"), vi.encode("utf-8-sig")):
+        assert reading.read([("a.csv", "text/csv", data)])[0][0].text == vi
+    old = reading.read([("a.csv", "text/csv", "a;caf\xe9;b1".encode("cp1258"))])[0][0]
+    assert old.text == "a;caf\xe9;b1"

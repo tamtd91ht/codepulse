@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { CLOSED_AS } from "@/components/FindingClose";
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
-import { Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
+import { Alert, Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
 import { AddEvidence, DisputeHistory, OwnDisputeActions } from "@/components/DisputeOwn";
 import { mutate as mutateAll } from "swr";
 
@@ -52,7 +52,6 @@ export default function DisputesPage() {
   const scope: Scope = oversees ? scopeChoice : "mine";
   const mine = scope === "mine";
   const { data, error, mutate } = useApi<Dispute[]>(me ? `/disputes?pending=${status === "pending"}&mine=${mine}` : null, {
-    keepPreviousData: true,
     // Poll while an AI analysis is queued or running.
     refreshInterval: (latest) =>
       latest?.some((d) => d.ai_status === "queued" || d.ai_status === "running") ? 4000 : 0,
@@ -63,13 +62,13 @@ export default function DisputesPage() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [sending, setSending] = useState(false);
   // The decision being written: the lead may add an answer the developer will read.
-  const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; needed: string; severity: string } | null>(null);
+  const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; needed: string; severity: string; seen: string | null } | null>(null);
 
   /** Both lists (pending and all) and the finding's review hold this row. */
   const refreshAll = (d: Dispute) =>
     mutateAll((key) => typeof key === "string" && (key.startsWith("/disputes") || (!!d.review_id && key.startsWith(`/reviews/${d.review_id}`))));
 
-  async function decide(dispute: Dispute, decision: Decision, note: string, severity: string, needed: string) {
+  async function decide(dispute: Dispute, decision: Decision, note: string, severity: string, needed: string, seen: string | null) {
     if (decision === "rejected" && note.trim().length < REJECT_NOTE_MIN) {
       setMessage(`Ghi lý do từ chối (ít nhất ${REJECT_NOTE_MIN} ký tự) để người khiếu nại biết.`);
       return;
@@ -82,7 +81,7 @@ export default function DisputesPage() {
         severity: decision === "lowered" ? severity : null,
         note: note.trim() || null,
         needed_evidence: decision === "rejected" ? needed.trim() || null : null,
-        seen_edited_at: dispute.reason_edited_at ?? null,
+        seen_edited_at: seen,
       });
       setMessage(
         decision === "accepted"
@@ -97,8 +96,8 @@ export default function DisputesPage() {
     } catch (e) {
       setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
       if (e instanceof ApiError && e.status === 409) {
-        // Withdrawn or decided meanwhile: show it as it is now.
-        setDeciding(null);
+        // Withdrawn or decided meanwhile: the form goes with the refreshed row. Only edited: it
+        // stays with what was written, and asks to read the new argument.
         await refreshAll(dispute);
       }
     } finally {
@@ -108,17 +107,32 @@ export default function DisputesPage() {
 
   async function decideMany(list: Dispute[], decision: "accepted" | "rejected") {
     const what = decision === "accepted" ? "Chấp nhận" : "Từ chối";
-    const note = window.prompt(
-      `${what} ${list.length} khiếu nại đã chọn. Lý do gửi cho từng người khiếu nại${decision === "rejected" ? " (bắt buộc)" : " (có thể để trống)"}:`,
-    );
-    if (note === null) return;
+    const needs = decision === "rejected" ? ` (bắt buộc, ít nhất ${REJECT_NOTE_MIN} ký tự)` : " (có thể để trống)";
+    let note = "";
+    do {
+      const typed = window.prompt(`${what} ${list.length} khiếu nại đã chọn. Lý do gửi cho từng người khiếu nại${needs}:`, note);
+      if (typed === null) return;
+      note = typed;
+    } while (decision === "rejected" && note.trim().length < REJECT_NOTE_MIN);
     setSending(true);
     try {
-      const out = await api.post<{ decided: number[]; failed: { id: number; error: string }[] }>("/disputes/decide", {
-        decision,
-        note: note.trim() || null,
-        items: list.slice(0, 50).map((d) => ({ id: d.id, seen_edited_at: d.reason_edited_at ?? null })),
-      });
+      const out: { decided: number[]; failed: { id: number; error: string }[] } = { decided: [], failed: [] };
+      // The endpoint takes 50 at a time. A part that cannot be sent leaves the others as decided.
+      for (let at = 0; at < list.length; at += 50) {
+        const part = list.slice(at, at + 50);
+        try {
+          const got = await api.post<typeof out>("/disputes/decide", {
+            decision,
+            note: note.trim() || null,
+            items: part.map((d) => ({ id: d.id, seen_edited_at: d.reason_edited_at ?? null })),
+          });
+          out.decided.push(...got.decided);
+          out.failed.push(...got.failed);
+        } catch (e) {
+          const error = e instanceof ApiError ? e.message : String(e);
+          out.failed.push(...part.map((d) => ({ id: d.id, error })));
+        }
+      }
       const why = out.failed
         .slice(0, 5)
         .map((x) => `#${x.id}: ${x.error}`)
@@ -240,6 +254,7 @@ export default function DisputesPage() {
         </p>
       )}
 
+      {error && data && <Alert tone="error">Chưa tải lại được danh sách: {error.message}</Alert>}
       {!data ? (
         <Loading error={error} rows={4} />
       ) : rows.length === 0 ? (
@@ -254,7 +269,7 @@ export default function DisputesPage() {
       ) : (
         <Card flush>
           {allAi.length > 0 && chosen.length === 0 && (
-            <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", padding: "8px 12px" }}>
               <button
                 className="sm"
                 disabled={sending}
@@ -272,7 +287,7 @@ export default function DisputesPage() {
             </div>
           )}
           {chosen.length > 0 && (
-            <div style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px" }} role="status">
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center", padding: "8px 12px" }} role="status">
               <span>
                 Đã chọn <strong>{chosen.length}</strong> / {pickable.length}
               </span>
@@ -401,9 +416,17 @@ export default function DisputesPage() {
                             style={{ display: "grid", gap: 6 }}
                             onSubmit={(e) => {
                               e.preventDefault();
-                              void decide(d, deciding.decision, deciding.note, deciding.severity, deciding.needed);
+                              void decide(d, deciding.decision, deciding.note, deciding.severity, deciding.needed, deciding.seen);
                             }}
                           >
+                            {(d.reason_edited_at ?? null) !== deciding.seen && (
+                              <Alert tone="warning">
+                                Phản biện vừa được sửa. Đọc lại rồi bấm{" "}
+                                <button type="button" className="sm" onClick={() => setDeciding({ ...deciding, seen: d.reason_edited_at ?? null })}>
+                                  Đã đọc bản mới
+                                </button>
+                              </Alert>
+                            )}
                             <label className="adm-field">
                               <span className="small muted">
                                 {deciding.decision === "accepted"
@@ -470,7 +493,7 @@ export default function DisputesPage() {
                               className={d.kind === "severity" ? "sm" : "primary sm"}
                               disabled={busy === d.id}
                               title="Finding sai: bỏ khỏi điểm."
-                              onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "", needed: "", severity: "" })}
+                              onClick={() => setDeciding({ id: d.id, decision: "accepted", note: "", needed: "", severity: "", seen: d.reason_edited_at ?? null })}
                             >
                               Chấp nhận
                             </button>
@@ -483,6 +506,7 @@ export default function DisputesPage() {
                                   setDeciding({
                                     id: d.id,
                                     decision: "lowered",
+                                    seen: d.reason_edited_at ?? null,
                                     note: "",
                                     needed: "",
                                     severity:
@@ -493,7 +517,7 @@ export default function DisputesPage() {
                                 Hạ mức
                               </button>
                             )}
-                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "", needed: "", severity: "" })}>
+                            <button className="sm" disabled={busy === d.id} onClick={() => setDeciding({ id: d.id, decision: "rejected", note: "", needed: "", severity: "", seen: d.reason_edited_at ?? null })}>
                               Từ chối
                             </button>
                             {(d.can_ai_check || d.ai_status === "queued" || d.ai_status === "running") && (
@@ -683,6 +707,7 @@ function AiDetail({ detail, current, own }: { detail: DisputeAiDetail; current: 
         )}
       </span>
       {detail.severity_reason && <span className="muted">{detail.severity_reason}</span>}
+      {detail.comparison && <span className="muted">So với khiếu nại cùng lỗi: {detail.comparison}</span>}
       {detail.action && (
         <span>
           <strong>Hướng xử lý đề xuất:</strong> {ACTION[detail.action] ?? detail.action}

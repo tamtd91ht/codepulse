@@ -444,14 +444,19 @@ def _links(raw: list[str]) -> list[str]:
         raise HTTPException(422, str(bad)) from None
 
 
-def _finish(item: FeedbackItem, version: str | None, accepted: str | None) -> None:
+def _finish(item: FeedbackItem, version: str | None, accepted: str | None) -> dict[str, str]:
     """§12: a report is finished with the release that has it and who accepted it. One already
-    finished may have them corrected."""
+    finished may have them corrected. Returns what changed, for the audit."""
     version, accepted = (" ".join((v or "").split()) for v in (version, accepted))
     if item.status != "done" and (not version or not accepted):
         raise HTTPException(422, "chuyển sang Đã xong cần phiên bản phát hành và người nghiệm thu")
+    was = (item.done_version, item.accepted_by)
     item.done_version = version or item.done_version
     item.accepted_by = accepted or item.accepted_by
+    if was == (item.done_version, item.accepted_by):
+        return {}
+    said = {"release": f"{item.done_version} / {item.accepted_by}"}
+    return {**said, "release_before": f"{was[0]} / {was[1]}"} if any(was) else said
 
 
 def _unfinish(item: FeedbackItem) -> None:
@@ -772,6 +777,8 @@ def create_export(body: ExportIn, principal: Manager, session: SessionDep) -> Ex
     items = session.scalars(
         select(FeedbackItem)
         .where(FeedbackItem.id.in_(ids))
+        .order_by(FeedbackItem.id)
+        .with_for_update()  # a report finished at this moment is not put back to planned
         .options(undefer(FeedbackItem.body), undefer(FeedbackItem.analysis_md))
     ).all()
     if len(items) != len(ids):
@@ -860,8 +867,9 @@ def set_status(body: StatusIn, principal: Manager, session: SessionDep) -> Statu
             unchanged.append(item.id)
             continue
         before = item.status
+        release: dict[str, str] = {}
         if body.status == "done":
-            _finish(item, body.done_version, body.accepted_by)
+            release = _finish(item, body.done_version, body.accepted_by)
         elif before == "done":
             _unfinish(item)
         (changed if before != body.status else unchanged).append(item.id)
@@ -879,6 +887,7 @@ def set_status(body: StatusIn, principal: Manager, session: SessionDep) -> Statu
             before=before,
             batch=len(ids),
             note=note[:200] or None,
+            **release,
         )
     moved = [i for i in items if i.id in set(changed)]
     _tell_authors(session, moved, body.status, principal.user_id, note or None)
@@ -1027,16 +1036,19 @@ async def attach_file(
 
     def store() -> FileOut:
         item = _get(session, item_id, principal)
+        blob = bytes(data)
+        refusal = ""
+        try:
+            name, content_type = fb_files.check(filename, blob)  # reading it holds no lock
+        except fb_files.Refused as refused:
+            refusal = str(refused)
         session.refresh(item, with_for_update=True)  # the cap below holds under two uploads
         if item.author_id != principal.user_id:
             raise HTTPException(403, "chỉ tác giả đính kèm được file vào phản ánh")
         if item.status != "new":
             raise HTTPException(409, "phản ánh đã được xử lý; không đính kèm được nữa")
-        blob = bytes(data)
-        try:
-            name, content_type = fb_files.check(filename, blob)
-        except fb_files.Refused as refused:
-            raise HTTPException(415, str(refused)) from None
+        if refusal:
+            raise HTTPException(415, refusal)
         # Attach-and-remove in a loop would still write every file: capped a day.
         since = datetime.now(UTC) - timedelta(days=1)
         today = session.scalar(
@@ -1103,6 +1115,7 @@ def feedback_markdown(item_id: int, principal: CurrentPrincipal, session: Sessio
             author,
             names,
             _relation_lines(session, item.id) if principal.can("feedback.manage") else None,
+            duplicates=principal.can("feedback.manage"),
         ),
         name,
     )
@@ -1144,8 +1157,11 @@ def edit_feedback(
             raise HTTPException(403, "thiếu quyền phân loại phản ánh")
         was = item.status
         finished = triage.get("status") or was
+        release: dict[str, str] = {}
         if finished == "done":
-            _finish(item, triage.pop("done_version", None), triage.pop("accepted_by", None))
+            release = _finish(
+                item, triage.pop("done_version", None), triage.pop("accepted_by", None)
+            )
         else:
             triage.pop("done_version", None)
             triage.pop("accepted_by", None)
@@ -1166,6 +1182,7 @@ def edit_feedback(
             "feedback.triage",
             f"feedback:{item.id}",
             **{k: str(v)[:200] for k, v in triage.items()},
+            **release,
         )
         if item.status != was:
             _tell_authors(session, [item], item.status, principal.user_id, item.triage_note)

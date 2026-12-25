@@ -67,8 +67,8 @@ export function StatusDialog({
     setBusy(true);
     setError(null);
     try {
-      const got = await setFeedbackStatus(rows.map((r) => r.id), status, note, finishing ? { version, acceptedBy } : undefined);
-      onDone(got.changed.length, got.unchanged.length);
+      const got = await setFeedbackStatus(rows.filter((r) => r.status !== status).map((r) => r.id), status, note, finishing ? { version, acceptedBy } : undefined);
+      onDone(got.changed.length, got.unchanged.length + already);
     } catch (err) {
       setError(errorText(err));
       setBusy(false);

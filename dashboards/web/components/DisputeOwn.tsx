@@ -35,9 +35,9 @@ export function OwnDisputeActions({ d, onChanged }: { d: Dispute; onChanged: (me
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
       if (e instanceof ApiError && e.status === 409) {
-        // Decided meanwhile: close the form and show it as it is now.
-        setMode(null);
-        await onChanged("Khiếu nại vừa được duyệt nên không sửa hoặc rút được nữa.");
+        // The server says why (decided meanwhile, or edited too often). The form goes by itself
+        // when the refreshed row can no longer be edited; until then the text stays.
+        await onChanged(`Lỗi: ${e.message}`);
       }
     } finally {
       setBusy(false);

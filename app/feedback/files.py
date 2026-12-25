@@ -6,9 +6,11 @@ content type stored is the one of the extension, never the one the browser sent.
 """
 
 import io
-import re
 import zipfile
 from pathlib import PurePosixPath
+from xml.etree.ElementTree import ParseError
+
+from app.assistant.importers import ImportError_, _safe_xml, _zip_ok
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_FILES = 5
@@ -75,7 +77,6 @@ _UNSAFE_PARTS = ("vbaproject", "/embeddings/", "/activex/")
 _UNSAFE_TYPES = (b"macroenabled", b"vbaproject", b"activex", b"oleobject")
 _MAX_ENTRIES = 3_000
 _MAX_XML = 2 * 1024 * 1024
-_RELATION = re.compile(rb"<Relationship\b[^>]*>", re.I)
 
 
 def _office(data: bytes, main: str) -> bool:
@@ -83,6 +84,7 @@ def _office(data: bytes, main: str) -> bool:
     every entry is a part of such a document, and it has no macro project, embedded object,
     ActiveX control or link to an outside template."""
     try:
+        _zip_ok(data, "Office")  # unpacks to no more than a document would
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             entries = archive.infolist()
             names = [e.filename for e in entries]
@@ -104,11 +106,21 @@ def _office(data: bytes, main: str) -> bool:
                 text = archive.read(entry)
                 if listing and any(mark in text.lower() for mark in _UNSAFE_TYPES):
                     return False
-                for tag in _RELATION.findall(text):
-                    low = tag.lower()
-                    if b"external" in low and b"/hyperlink" not in low:
+                # Read as XML, never by pattern: a crafted part would make a search very slow.
+                for tag in _safe_xml(text, "Office").iter():
+                    if tag.get("TargetMode", "").lower() != "external":
+                        continue
+                    if not tag.get("Type", "").lower().endswith("/hyperlink"):
                         return False
-    except (zipfile.BadZipFile, ValueError, OSError, RuntimeError, NotImplementedError):
+    except (
+        ImportError_,
+        ParseError,
+        zipfile.BadZipFile,
+        ValueError,
+        OSError,
+        RuntimeError,
+        NotImplementedError,
+    ):
         return False
     return True
 

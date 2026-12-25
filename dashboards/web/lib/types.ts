@@ -975,6 +975,8 @@ export interface DisputeAiDetail {
   mechanism?: "correct" | "wrong" | "partial" | "unknown" | null;
   suggested_severity?: Severity | null;
   severity_reason?: string | null;
+  /** Against the earlier analyses of the same fault; not sent to the raiser. */
+  comparison?: string | null;
   action?: "keep" | "lower" | "close_fixed" | "close_accepted_risk" | "drop" | null;
   claims?: DisputeAiClaim[];
   /** The model read the repository with tools (not only the excerpts sent). */

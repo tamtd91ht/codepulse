@@ -220,6 +220,7 @@ export function FeedbackForm({
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          disabled={busy}
           placeholder={kind === "bug" ? "Ví dụ: Board không lưu khi kéo task sang cột Done" : "Ví dụ: Lọc board theo sprint"}
           maxLength={meta.title_max}
         />
@@ -235,6 +236,7 @@ export function FeedbackForm({
           value={body}
           onChange={(e) => setBody(e.target.value)}
           placeholder={BODY_HINT[kind]}
+          disabled={busy}
           rows={7}
           maxLength={meta.body_max}
           required
@@ -242,7 +244,9 @@ export function FeedbackForm({
             const pasted = clipboardFiles(e);
             if (!pasted.length) return;
             e.preventDefault();
-            setFiles((have) => [...have, ...takeFiles(meta, have.length, pasted).ok]);
+            const got = takeFiles(meta, files.length, pasted);
+            if (got.ok.length) setFiles([...files, ...got.ok]);
+            setError(got.problems.length ? `Chưa đính kèm được: ${got.problems.join("; ")}` : null);
           }}
         />
       </label>
@@ -300,8 +304,8 @@ export function FeedbackView({
     setWasAnalysing(item.analysing);
   }, [item?.analysing]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (error) return <Alert tone="error">{error.message}</Alert>;
-  if (!item) return <Loading rows={6} />;
+  // A failed refresh keeps the report (and what is being typed) on the screen.
+  if (!item) return error ? <Alert tone="error">{error.message}</Alert> : <Loading rows={6} />;
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setBusy(true);
@@ -412,7 +416,7 @@ export function FeedbackView({
         </div>
       )}
 
-      <Reopen item={item} busy={busy} onReopen={(reason) => act(() => api.post(`/feedback/${item.id}/reopen`, { reason }), "Đã mở lại phản ánh.")} />
+      <Reopen key={`reopen-${item.id}`} item={item} busy={busy} onReopen={(reason) => act(() => api.post(`/feedback/${item.id}/reopen`, { reason }), "Đã mở lại phản ánh.")} />
       {finishing && (
         <StatusDialog
           rows={[item]}
@@ -497,7 +501,7 @@ export function FeedbackView({
           onRemove={(id) => void act(() => api.delete(`/feedback/relations/${id}`), "Đã bỏ liên kết.")}
         />
       )}
-      {item.can_manage && <Triage key={`${item.id}-${item.triaged_at}`} item={item} meta={meta} features={features ?? []} busy={busy} onSave={(body) => act(() => api.patch(`/feedback/${item.id}`, body), "Đã lưu phân loại.")} />}
+      {item.can_manage && <Triage key={`${item.id}-${item.status}-${item.triage_note}`} item={item} meta={meta} features={features ?? []} busy={busy} onSave={(body) => act(() => api.patch(`/feedback/${item.id}`, body), "Đã lưu phân loại.")} />}
     </article>
   );
 }
@@ -583,24 +587,26 @@ function Triage({
   busy: boolean;
   onSave: (body: Record<string, unknown>) => void;
 }) {
-  const [area, setArea] = useState(item.area);
-  const [feature, setFeature] = useState(item.feature === "Chưa phân loại" ? "" : item.feature);
-  const [priority, setPriority] = useState(item.priority ?? "");
-  const [status, setStatus] = useState<FeedbackStatus>(item.status);
-  const [note, setNote] = useState(item.triage_note ?? "");
-  const [version, setVersion] = useState(item.done_version ?? "");
-  const [acceptedBy, setAcceptedBy] = useState(item.accepted_by ?? "");
-  const [title, setTitle] = useState(item.ai_title ?? "");
+  // Only what the person changed is held and sent: the rest follows the report, which the
+  // analysis or a reopening may change while this form is open.
+  const saved = {
+    title: item.ai_title ?? "",
+    area: item.area,
+    feature: item.feature === "Chưa phân loại" ? "" : item.feature,
+    priority: item.priority ?? "",
+    status: item.status as string,
+    note: item.triage_note ?? "",
+    version: item.done_version ?? "",
+    acceptedBy: item.accepted_by ?? "",
+  };
+  type Form = typeof saved;
+  const [edit, setEdit] = useState<Partial<Form>>({});
+  const set = (key: keyof Form) => (value: string) => setEdit((had) => ({ ...had, [key]: value }));
+  const { title, area, feature, priority, status, note, version, acceptedBy } = { ...saved, ...edit };
+  const touched = (key: keyof Form) => edit[key] !== undefined && edit[key]!.trim() !== saved[key];
   const listId = `fbk-features-${item.id}`;
-  const titleChanged = title.trim() !== (item.ai_title ?? "");
-  const changed =
-    titleChanged ||
-    area !== item.area ||
-    feature !== (item.feature === "Chưa phân loại" ? "" : item.feature) ||
-    priority !== (item.priority ?? "") ||
-    status !== item.status ||
-    (status === "done" && (version !== (item.done_version ?? "") || acceptedBy !== (item.accepted_by ?? ""))) ||
-    note !== (item.triage_note ?? "");
+  const release = status === "done" && (item.status !== "done" || touched("version") || touched("acceptedBy"));
+  const changed = release || (["title", "area", "feature", "priority", "status", "note"] as const).some(touched);
   // Moving to Đã xong needs both (§12); a report finished earlier without them may stay so.
   const missing = status === "done" && item.status !== "done" && (!version.trim() || !acceptedBy.trim());
   return (
@@ -608,12 +614,12 @@ function Triage({
       <div className="eyebrow">Phân loại & xử lý</div>
       <label className="adm-field">
         <span className="small muted">Tiêu đề hiển thị (để trống: dùng tiêu đề của tác giả)</span>
-        <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={meta.title_max} placeholder={item.raw_title || "Không có tiêu đề"} />
+        <input value={title} onChange={(e) => set("title")(e.target.value)} maxLength={meta.title_max} placeholder={item.raw_title || "Không có tiêu đề"} />
       </label>
       <div className="fbk-triage-grid">
         <label className="adm-field">
           <span className="small muted">Lĩnh vực</span>
-          <select value={area} onChange={(e) => setArea(e.target.value)}>
+          <select value={area} onChange={(e) => set("area")(e.target.value)}>
             {meta.areas.map((a) => (
               <option key={a.key} value={a.key}>
                 {a.label}
@@ -623,7 +629,7 @@ function Triage({
         </label>
         <label className="adm-field">
           <span className="small muted">Chức năng</span>
-          <input value={feature} onChange={(e) => setFeature(e.target.value)} list={listId} maxLength={60} placeholder="Board, Bộ lọc…" />
+          <input value={feature} onChange={(e) => set("feature")(e.target.value)} list={listId} maxLength={60} placeholder="Board, Bộ lọc…" />
           <datalist id={listId}>
             {features.map((f) => (
               <option key={f} value={f} />
@@ -632,7 +638,7 @@ function Triage({
         </label>
         <label className="adm-field">
           <span className="small muted">Ưu tiên</span>
-          <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <select value={priority} onChange={(e) => set("priority")(e.target.value)}>
             {!item.priority && <option value="">—</option>}
             {meta.priorities.map((p) => (
               <option key={p.key} value={p.key}>
@@ -643,7 +649,7 @@ function Triage({
         </label>
         <label className="adm-field">
           <span className="small muted">Trạng thái</span>
-          <select value={status} onChange={(e) => setStatus(e.target.value as FeedbackStatus)}>
+          <select value={status} onChange={(e) => set("status")(e.target.value)}>
             {meta.statuses.map((s) => (
               <option key={s.key} value={s.key}>
                 {s.label}
@@ -652,10 +658,10 @@ function Triage({
           </select>
         </label>
       </div>
-      {status === "done" && <DoneFields version={version} acceptedBy={acceptedBy} onVersion={setVersion} onAcceptedBy={setAcceptedBy} />}
+      {status === "done" && <DoneFields version={version} acceptedBy={acceptedBy} onVersion={set("version")} onAcceptedBy={set("acceptedBy")} />}
       <label className="adm-field">
         <span className="small muted">Ghi chú (tác giả thấy, đi kèm file export)</span>
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={4000} placeholder="Ví dụ: Sẽ làm trong sprint 12, gộp với #31." />
+        <textarea value={note} onChange={(e) => set("note")(e.target.value)} rows={2} maxLength={4000} placeholder="Ví dụ: Sẽ làm trong sprint 12, gộp với #31." />
       </label>
       <div className="fbk-form-foot">
         <span className="muted small">{item.triaged_by ? `Lần cuối: ${item.triaged_by.name}, ${relative(item.triaged_at ?? item.created_at)}` : ""}</span>
@@ -665,13 +671,13 @@ function Triage({
           disabled={busy || !changed || missing}
           onClick={() =>
             onSave({
-              ai_area: area,
-              feature: feature.trim() || null,
-              ...(priority ? { priority } : {}),
-              status,
-              triage_note: note,
-              ...(status === "done" ? { done_version: version.trim(), accepted_by: acceptedBy.trim() } : {}),
-              ...(titleChanged ? { ai_title: title.trim() || null } : {}),
+              ...(touched("area") ? { ai_area: area } : {}),
+              ...(touched("feature") ? { feature: feature.trim() || null } : {}),
+              ...(touched("priority") && priority ? { priority } : {}),
+              ...(touched("status") ? { status } : {}),
+              ...(touched("note") ? { triage_note: note } : {}),
+              ...(release ? { done_version: version.trim(), accepted_by: acceptedBy.trim() } : {}),
+              ...(touched("title") ? { ai_title: title.trim() || null } : {}),
             })
           }
         >
@@ -714,10 +720,8 @@ export function MyFeedback({ meta, from, item }: { meta: FeedbackMeta; from: str
           {rows && <span className="muted small">{rows.length}</span>}
         </div>
         <Message text={sent} onClose={() => setSent(null)} />
-        {error ? (
-          <Alert tone="error">{error.message}</Alert>
-        ) : !rows ? (
-          <Loading rows={4} />
+        {!rows ? (
+          error ? <Alert tone="error">{error.message}</Alert> : <Loading rows={4} />
         ) : rows.length === 0 ? (
           <EmptyState icon="message" title="Chưa có phản ánh nào">
             Gặp chỗ khó dùng hay có ý tưởng? Gửi ở form bên cạnh, mất chưa tới một phút.

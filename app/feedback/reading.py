@@ -4,12 +4,15 @@ and a few pictures for the model to look at. Everything here is data somebody up
 import logging
 from dataclasses import dataclass
 
-from app.assistant.importers import ImportError_, from_file
+from rq.timeouts import JobTimeoutException
+
+from app.assistant import importers
 
 log = logging.getLogger(__name__)
 
 TEXT_EACH = 12_000
 TEXT_ALL = 30_000
+PDF_PAGES = 60
 PICTURES = 3
 PICTURE_BYTES = 5 * 1024 * 1024
 # What the model's reader opens; .bmp is not.
@@ -36,14 +39,12 @@ class Picture:
 
 
 def _text(name: str, data: bytes) -> str:
-    if name.lower().endswith(".csv"):
-        for codec in ("utf-8-sig", "utf-16", "cp1258"):
-            try:
-                return data.decode(codec)
-            except UnicodeError:
-                continue
-        return data.decode("utf-8", "replace")
-    return from_file(name, data)
+    lower = name.lower()
+    if lower.endswith(".csv"):
+        return importers._text(data)
+    if lower.endswith(".pdf"):  # no further than what is sent
+        return importers._pdf(data, max_pages=PDF_PAGES, stop_chars=TEXT_EACH)
+    return importers.from_file(name, data)
 
 
 def read(files: list[tuple[str, str, bytes]]) -> tuple[list[Doc], list[Picture]]:
@@ -61,9 +62,11 @@ def read(files: list[tuple[str, str, bytes]]) -> tuple[list[Doc], list[Picture]]
             continue
         try:
             text = _text(name, data).strip()
-        except ImportError_ as exc:
+        except importers.ImportError_ as exc:
             docs.append(Doc(name, "", f"không đọc được: {exc}"))
             continue
+        except JobTimeoutException:
+            raise
         except Exception:
             log.warning("feedback attachment not readable", extra={"kind": content_type})
             docs.append(Doc(name, "", "không đọc được"))

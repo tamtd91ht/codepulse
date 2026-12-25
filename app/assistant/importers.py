@@ -117,12 +117,13 @@ def _doc(data: bytes) -> str:
 PDF_STOP_CHARS = MAX_TEXT_CHARS + 10_000
 
 
-def _pdf(data: bytes) -> str:
+def _pdf(data: bytes, max_pages: int = MAX_PDF_PAGES, stop_chars: int = PDF_STOP_CHARS) -> str:
     """The text layer, page by page ("--- Trang N ---" between pages, for citing), at most
-    MAX_PDF_PAGES pages and PDF_STOP_CHARS characters. pypdf (>= 6.1.3, past its known
+    `max_pages` pages and about `stop_chars` characters. pypdf (>= 6.1.3, past its known
     decompression-bomb and loop fixes) runs with strict=False on an untrusted file: any failure
     of the parser is the file's fault and becomes ImportError_."""
     from pypdf import PdfReader
+    from rq.timeouts import JobTimeoutException
 
     pages: list[str] = []
     try:
@@ -131,14 +132,14 @@ def _pdf(data: bytes) -> str:
             raise ImportError_("PDF có mật khẩu: bỏ mật khẩu rồi tải lại")
         total = 0
         for number, page in enumerate(reader.pages, start=1):
-            if number > MAX_PDF_PAGES or total > PDF_STOP_CHARS:
+            if number > max_pages or total > stop_chars:
                 break
             text = (page.extract_text() or "").strip()
             if text:
                 pages.append(f"--- Trang {number} ---\n\n{text}")
                 total += len(text)
-    except ImportError_:
-        raise
+    except (ImportError_, JobTimeoutException):
+        raise  # a job out of time is not a bad file
     except MemoryError as exc:
         raise ImportError_("PDF quá phức tạp để đọc chữ") from exc
     except Exception as exc:  # pypdf raises many kinds on a corrupt file
@@ -149,6 +150,8 @@ def _pdf(data: bytes) -> str:
 
 
 def _text(data: bytes) -> str:
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16, only when it says so
+        return data.decode("utf-16", errors="replace")
     for encoding in ("utf-8-sig", "cp1258", "cp1252"):
         try:
             return data.decode(encoding)

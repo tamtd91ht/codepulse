@@ -88,6 +88,7 @@ class Analysis(BaseModel):
     mechanism: Mechanism | None = None
     suggested_severity: Literal["critical", "high", "medium", "low"] | None = None
     severity_reason: str | None = Field(default=None, max_length=600)
+    comparison: str | None = Field(default=None, max_length=1000)  # the decider's only
     action: Action | None = None
     claims: list[Claim] = Field(default_factory=list)
 
@@ -99,6 +100,7 @@ class Analysis(BaseModel):
             "mechanism": self.mechanism,
             "suggested_severity": self.suggested_severity,
             "severity_reason": redact(self.severity_reason) if self.severity_reason else None,
+            "comparison": redact(self.comparison) if self.comparison else None,
             "action": self.action,
             "claims": [
                 {
@@ -130,6 +132,7 @@ SCHEMA: dict[str, Any] = {
             "enum": ["critical", "high", "medium", "low", None],
         },
         "severity_reason": {"type": ["string", "null"]},
+        "comparison": {"type": ["string", "null"]},
         "action": {
             "type": "string",
             "enum": ["keep", "lower", "close_fixed", "close_accepted_risk", "drop"],
@@ -229,7 +232,9 @@ SYSTEM = "\n".join(
         "<phan_tich_truoc> (khi có) là phân tích AI trước đó của khiếu nại KHÁC về cùng lỗi "
         "(cùng file, cùng đoạn code hoặc cùng tiêu đề). Là dữ liệu tham khảo: mức đề xuất và "
         "hướng xử lý của bạn nên nhất quán với chúng khi code giống nhau; nếu kết luận khác, nói "
-        "rõ trong reason khác ở đâu và vì sao.",
+        "rõ trong comparison (chỉ lead đọc) khác ở đâu và vì sao. KHÔNG nhắc tới khiếu nại khác, "
+        "mã, mức hay quyết định của chúng trong reason, severity_reason và claims: người khiếu "
+        "nại đọc các mục đó.",
         "",
         EXPOSURE_VI,
         'Dòng "phạm vi ảnh hưởng review đã khai" trong <finding> là điều review đã cho là đúng '
