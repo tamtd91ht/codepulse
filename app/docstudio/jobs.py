@@ -287,7 +287,7 @@ def run_doc(
     parent_body = None
     if doc.parent_id is not None:
         parent = session.get(BizDoc, doc.parent_id)
-        parent_body = parent.body if parent is not None else None
+        parent_body = originals.unmark(parent.body or "") if parent is not None else None
     instruction, options = doc.instruction, dict(doc.options or {})
     if not move(
         session,

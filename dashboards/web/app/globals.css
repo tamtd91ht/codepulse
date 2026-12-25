@@ -24689,6 +24689,7 @@ button.lib-main {
   font-weight: 400;
   text-align: left;
   white-space: normal;
+  justify-content: flex-start;
 }
 .lib-fold {
   flex: none;
@@ -24934,4 +24935,28 @@ button.studio-doc-name {
 .studio-columns > li > span {
   flex: 1;
   min-width: 0;
+}
+
+/* docs/specs/38 §11: documents uploaded into the library */
+.studio-places {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  margin: 0;
+  padding: 8px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.studio-places .inner {
+  padding-left: 20px;
+}
+.studio-text-only {
+  margin-bottom: 12px;
+}
+.studio-text-only ul {
+  max-height: 200px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-y: auto;
 }

@@ -98,7 +98,8 @@ def studio_docs(
         if not text:
             item.error = "tài liệu trống"
             continue
-        item.text, item.truncated = text[:limit], len(text) > limit
+        said = originals.unmark(text)  # the pictures of an uploaded document are named, not shown
+        item.text, item.truncated = said[:limit], len(said) > limit
         item.origin = {
             "kind": "biz_doc",
             "id": doc.id,

@@ -104,6 +104,11 @@ def matrix(
         near = [p for p in lost if p in found] or list(found) or [p for p in lost if p in rows]
         if lost:
             found.update(dict.fromkeys(near, True))
+        # An uploaded one rests on no item: it is about the places it was given (38 §11).
+        for place in doc.get("places") or []:
+            found.update({p: found.get(p, False) for p in ancestors(place)})
+            inside = (k for k, i in current.items() if _function(i) and within(k, place))
+            found.update({k: found.get(k, False) for k in inside})
         counts: dict[str, int] = {}
         for case in doc.get("cases") or []:
             refs = [r for r in case.get("refs") or [] if r in current]

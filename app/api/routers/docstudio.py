@@ -11,9 +11,11 @@ import hashlib
 import io
 import json
 import logging
+import re
 import zipfile
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -74,6 +76,7 @@ from app.models import (
     BizImport,
     BizImportImage,
     BizSource,
+    BizSourceFile,
     BizSourceVersion,
     BizTemplate,
     BizVersion,
@@ -366,9 +369,13 @@ class DocBrief(BaseModel):
     running: bool
     revision_of: int | None  # 38 §5: the approved document this one is to replace
     replaced_by: int | None  # the one approved in its place
+    imported: bool  # 38 §11: uploaded, not written here
 
 
 class DocOut(DocBrief):
+    # Of an uploaded one: {version_id, source_id, number, file, size, original, newer}
+    upload: dict[str, Any] | None
+    can_place: bool
     body: str | None
     result: dict[str, Any] | None
     warnings: list[str]
@@ -715,7 +722,7 @@ def _doc_brief(
         base_version=doc.base_version,
         stale=stale.stale,
         stale_keys=(stale.changed + stale.removed)[:50],
-        cases=(counts[0] or 0) if doc.kind == "testcases" else None,
+        cases=(counts[0] or 0) if doc.kind == "testcases" and not doc.imported else None,
         files=(counts[1] or 0) if doc.kind == "automation" else None,
         error=doc.error,
         requested_by=names.get(doc.requested_by or 0),
@@ -728,7 +735,29 @@ def _doc_brief(
         or jobs.running(doc.status, doc.requested_at, doc.started_at),
         revision_of=doc.revision_of,
         replaced_by=doc.replaced_by,
+        imported=doc.imported,
     )
+
+
+def _upload(session: Session, doc: BizDoc) -> dict[str, Any] | None:
+    """38 §11: the file an uploaded document is, and whether the source has a newer one."""
+    row = session.get(BizSourceVersion, doc.source_version_id) if doc.source_version_id else None
+    if row is None:
+        return None
+    last = session.scalar(
+        select(func.max(BizSourceVersion.number)).where(BizSourceVersion.source_id == row.source_id)
+    )
+    meta = row.meta or {}
+    return {
+        "version_id": row.id,
+        "source_id": row.source_id,
+        "number": row.number,
+        "file": meta.get("file"),
+        "size": meta.get("size"),
+        "original": bool(meta.get("original")),
+        "plain": bool(meta.get("plain", meta.get("pasted"))),
+        "newer": int(last or 0) > row.number,
+    }
 
 
 def _in_progress(doc: BizDoc) -> bool:
@@ -844,6 +873,8 @@ def case_states(doc: BizDoc) -> dict[int, dict[str, Any]]:
 def _blockers(
     doc: BizDoc, items: list[dict[str, Any]], states: dict[int, dict[str, Any]]
 ) -> list[dict[str, str]]:
+    if doc.imported:  # as it was written elsewhere: read and approved, or sent back
+        return []
     return gate.blockers(
         doc.kind,
         stale=_staleness(doc, kb.by_key(items)).stale,
@@ -858,7 +889,7 @@ def _blockers(
 def _rules_out(doc: BizDoc, items: list[dict[str, Any]]) -> dict[str, Any]:
     """What a case of the set may be linked to: the rules of the scope and those it inherits,
     and a place in it only while it has no rule (38 §5)."""
-    if doc.kind != "testcases" or doc.status not in DOC_WRITTEN:
+    if doc.kind != "testcases" or doc.imported or doc.status not in DOC_WRITTEN:
         return {"rules": [], "scope_rules": [], "next_case_id": 1, "cases_max": CASES_MAX}
     scope = list(doc.scope or [])
     inside = kb.descendants(items, scope) if scope else kb.ordered(items)
@@ -886,6 +917,16 @@ def _rules_out(doc: BizDoc, items: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _own_comment(principal: Principal, bp_id: int, comment: BizDocComment) -> bool:
     return comment.user_id == principal.user_id and ds.may_comment(principal, bp_id)
+
+
+def _may_place(principal: Principal, bp_id: int) -> bool:
+    return any(ds.may(principal, k, bp_id) for k in ("docstudio.draft", "docstudio.doc_approve"))
+
+
+def _written_here(doc: BizDoc) -> None:
+    """38 §11: an uploaded document is changed where it was written, and uploaded again."""
+    if doc.imported:
+        raise HTTPException(409, "tài liệu tải lên không sửa ở đây: thay bản mới của file ở nguồn")
 
 
 def _doc_out(
@@ -921,6 +962,8 @@ def _doc_out(
     target = session.get(BizAutomationTarget, doc.target_id) if doc.target_id else None
     return DocOut(
         **_doc_brief(doc, names, current).model_dump(),
+        upload=_upload(session, doc),
+        can_place=doc.imported and doc.status in DOC_WRITTEN and _may_place(principal, bp),
         body=doc.body,
         result=doc.result,
         warnings=list(doc.warnings or []),
@@ -946,7 +989,9 @@ def _doc_out(
             for c in comments
         ],
         can_comment=ds.may_comment(principal, bp),
-        can_edit=doc.status in EDITABLE and ds.may(principal, "docstudio.draft", bp),
+        can_edit=doc.status in EDITABLE
+        and not doc.imported
+        and ds.may(principal, "docstudio.draft", bp),
         can_approve=doc.status == "review"
         and ds.may(principal, "docstudio.doc_approve", bp)
         and (not own or approval.settings_of(session, bp)[0]),
@@ -964,6 +1009,7 @@ def _doc_out(
         can_withdraw=doc.status == "review" and ds.may(principal, "docstudio.draft", bp),
         can_return=doc.status == "review" and ds.may(principal, "docstudio.doc_approve", bp),
         can_clone=doc.status == "approved"
+        and not doc.imported
         and doc.replaced_by is None
         and ds.may(principal, "docstudio.draft", bp),
         # Of the state it is in now: an approved document does not still say it was sent back.
@@ -972,6 +1018,7 @@ def _doc_out(
         returned_by=names.get(doc.returned_by or 0) if doc.status == "returned" else None,
         return_note=doc.return_note if doc.status == "returned" else None,
         can_push=doc.kind == "testcases"
+        and not doc.imported
         and doc.status == "approved"
         and doc.replaced_by is None
         and not (doc.case_ids and doc.suite_id is not None)
@@ -979,6 +1026,7 @@ def _doc_out(
         and tc.may_edit(principal, bp)
         and tc.may(principal, "tests.suites", bp),  # the screen always makes a new suite
         can_sync=doc.kind == "testcases"
+        and not doc.imported
         and doc.status == "approved"
         and doc.replaced_by is None
         and bool(doc.case_ids)
@@ -992,6 +1040,7 @@ def _doc_out(
         and ds.may(principal, "docstudio.mr", bp),
         can_generate_tests=ds.may(principal, "docstudio.generate_tests", bp),
         can_regenerate=doc.status in (*DOC_WRITTEN, "failed")
+        and not doc.imported
         and ds.may(principal, _generate_right(doc.kind), bp),
         can_discard=ds.may(principal, "docstudio.doc_delete", bp)
         and doc.status != "discarded"
@@ -1138,6 +1187,7 @@ def _written_docs(
             BizDoc.refs,
             BizDoc.scope,
             BizDoc.requested_by,
+            BizDoc.imported,
         )
         .where(
             BizDoc.business_project_id == bp_id,
@@ -1165,6 +1215,7 @@ def _written_docs(
             "status": d.status,
             "refs": dict(d.refs or {}),
             "scope": list(d.scope or []),
+            "places": list(d.scope or []) if d.imported else [],
             "requested_by": d.requested_by,
             "cases": cases.get(d.id, []),
         }
@@ -2663,6 +2714,8 @@ def create_doc(
         parent = _check_parent(session, bp_id, body.parent_id, ("testcases",))
         if parent is None or parent.status != "approved":
             raise HTTPException(422, "chọn một bộ test case đã duyệt")
+        if parent.imported:
+            raise HTTPException(422, "bộ tải lên từ file chưa có test case để viết script")
         target = session.get(BizAutomationTarget, body.target_id) if body.target_id else None
         if target is None or target.business_project_id != bp_id:
             raise HTTPException(422, "chọn repo automation của dự án")
@@ -2799,6 +2852,7 @@ def edit_doc(
         raise HTTPException(409, "tài liệu đã duyệt: mở bản sửa đổi để sửa")
     if doc.status not in EDITABLE:
         raise HTTPException(409, "tài liệu chưa sẵn sàng để sửa")
+    _written_here(doc)
     if body.base_hash and body.base_hash != content_hash(doc):
         raise HTTPException(409, "tài liệu vừa được người khác lưu trong lúc bạn sửa")
     if body.base_status and body.base_status != doc.status:
@@ -3114,6 +3168,7 @@ def clone_doc(
     old = _editable(session, principal, doc_id)
     if old.status != "approved":
         raise HTTPException(409, "chỉ mở bản sửa đổi từ tài liệu đã duyệt")
+    _written_here(old)
     if old.replaced_by is not None:
         raise HTTPException(409, f"tài liệu đã có bản mới được duyệt (#{old.replaced_by})")
     open_ = session.scalar(
@@ -3183,6 +3238,7 @@ def regenerate_doc(
     """A new document of the same kind, scope and sources from today's knowledge (the old one
     stays as it was, to compare)."""
     old = _doc_for(session, principal, doc_id)
+    _written_here(old)
     parent_id = old.parent_id
     while parent_id is not None:  # from the approved one that holds now
         newer = session.scalar(select(BizDoc.replaced_by).where(BizDoc.id == parent_id))
@@ -3352,6 +3408,24 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+def attachment(name: str) -> str:
+    plain = re.sub(r"[^A-Za-z0-9._-]+", "_", name) or "document"
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def _uploaded(session: Session, doc: BizDoc) -> tuple[bytes, str, str]:
+    """38 §11: (the file as it was given, its type, its name); its text when none was kept."""
+    kept = session.scalar(
+        select(BizSourceFile)
+        .where(BizSourceFile.version_id == doc.source_version_id, BizSourceFile.n == 0)
+        .options(undefer(BizSourceFile.data))
+    )
+    if kept is not None:
+        return kept.data, kept.mime, kept.name
+    text = originals.unmark(doc.body or "").encode()
+    return text, "text/markdown; charset=utf-8", f"{kb.slug(doc.title) or doc.id}.md"
+
+
 def _doc_file(
     session: Session, doc: BizDoc, format: str, template: str | None = None
 ) -> tuple[bytes, str, str]:
@@ -3403,7 +3477,11 @@ def export_doc(
     doc = _doc_for(session, principal, doc_id)
     if doc.status not in DOC_WRITTEN:
         raise HTTPException(409, "tài liệu chưa có nội dung")
-    data, mime, name = _doc_file(session, doc, format, template)
+    if doc.imported:
+        data, mime, name = _uploaded(session, doc)
+    else:
+        data, mime, name = _doc_file(session, doc, format, template)
+        name = f"{name}.{format}"
     audit(
         session,
         principal.user_id,
@@ -3416,7 +3494,7 @@ def export_doc(
     return Response(
         content=data,
         media_type=mime,
-        headers={"Content-Disposition": f'attachment; filename="{name}.{format}"'},
+        headers={"Content-Disposition": attachment(name), "Content-Security-Policy": "sandbox"},
     )
 
 
@@ -3450,8 +3528,13 @@ def export_docs(
         for doc_id in wanted:
             doc = found[doc_id]
             form = "docx" if doc.kind in TEXT_KINDS else "xlsx"
-            data, _mime, name = _doc_file(session, doc, form)
-            pack.writestr(f"{doc_id}-{name}.{form}", data)  # the number keeps two titles apart
+            if doc.imported:
+                form = "original"
+                data, _mime, name = _uploaded(session, doc)
+            else:
+                data, _mime, name = _doc_file(session, doc, form)
+                name = f"{name}.{form}"
+            pack.writestr(f"{doc_id}-{name}", data)  # the number keeps two titles apart
             audit(
                 session,
                 principal.user_id,

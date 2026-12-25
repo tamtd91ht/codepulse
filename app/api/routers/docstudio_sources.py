@@ -29,6 +29,7 @@ from app.docs import synthesis
 from app.docstudio import ai, figma, kb, library, originals, reading, split
 from app.docstudio import service as ds
 from app.models import (
+    BizDoc,
     BizImport,
     BizNode,
     BizSource,
@@ -107,6 +108,15 @@ class SourcesDelete(BaseModel):
     items: bool = False
 
 
+class SourceDoc(BaseModel):
+    """38 §11: a document of the library made from a version of the source."""
+
+    id: int
+    kind: str
+    status: str
+    number: int
+
+
 class SourceOut(BaseModel):
     id: int
     place: str
@@ -114,7 +124,7 @@ class SourceOut(BaseModel):
     type: str
     name: str
     note: str | None
-    status: str  # new | working | review | in_kb | unreadable
+    status: str  # new | working | review | in_kb | unreadable | split | kept
     error: str | None
     version_id: int
     number: int
@@ -125,6 +135,10 @@ class SourceOut(BaseModel):
     watch: bool
     changed_at: datetime | None
     suggestion: dict[str, Any] | None
+    keep_only: bool
+    documents: list[SourceDoc]
+    # Uploaded before files were kept: only its text is here, upload it again for the rest.
+    no_original: bool
     created_by: str | None
     created_at: datetime
 
@@ -178,6 +192,7 @@ class SourcePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=kb.TITLE_MAX)
     note: str | None = Field(default=None, max_length=500)
     watch: bool | None = None
+    keep_only: bool | None = None
 
 
 class MoveIn(BaseModel):
@@ -290,6 +305,24 @@ def _asked_at(source: BizSource) -> datetime:
 def _outs(session: Session, principal: Principal, entries: list[library.Entry]) -> list[SourceOut]:
     now = datetime.now(UTC)
     names = _names(session, {e.version.created_by for e in entries})
+    documents: dict[int, list[SourceDoc]] = {}
+    for source_id, doc_id, kind, state, number in session.execute(
+        select(
+            BizSourceVersion.source_id,
+            BizDoc.id,
+            BizDoc.kind,
+            BizDoc.status,
+            BizSourceVersion.number,
+        )
+        .join(BizSourceVersion, BizSourceVersion.id == BizDoc.source_version_id)
+        .where(
+            BizSourceVersion.source_id.in_([e.source.id for e in entries]),
+            BizDoc.status != "discarded",
+        )
+        .order_by(BizDoc.id.desc())
+    ):
+        made = SourceDoc(id=doc_id, kind=kind, status=state, number=number)
+        documents.setdefault(source_id, []).append(made)
     out = []
     for e in entries:
         s, v, status = e.source, e.version, e.status
@@ -319,6 +352,12 @@ def _outs(session: Session, principal: Principal, entries: list[library.Entry]) 
                 watch=s.watch,
                 changed_at=s.changed_at,
                 suggestion=_suggested(s, now),
+                keep_only=s.keep_only,
+                documents=documents.get(s.id, []),
+                no_original=s.type == "doc"
+                and bool(meta.get("file"))
+                and not meta.get("original")
+                and not meta.get("files_of"),
                 created_by=names.get(v.created_by or 0),
                 created_at=v.created_at,
             )
@@ -926,6 +965,8 @@ def edit_source(
         row.watch = body.watch
         if not body.watch:
             row.changed_at = None
+    if "keep_only" in given and body.keep_only is not None:
+        row.keep_only = body.keep_only
     _log(session, principal, "edit", row, fields=sorted(given))
     session.commit()
     return _one(session, principal, row)
@@ -1315,7 +1356,9 @@ def _version(session: Session, principal: Principal, version_id: int) -> BizSour
     source = session.get(BizSource, row.source_id) if row is not None else None
     if row is None or source is None or not ds.may_view(principal, source.business_project_id):
         raise HTTPException(404, "phiên bản không tồn tại")
-    if source.deleted_at is not None and not _in_knowledge(session, source, row.id):
+    if source.deleted_at is not None and not (
+        _in_knowledge(session, source, row.id) or _in_library(session, row.id)
+    ):
         raise HTTPException(404, "phiên bản không tồn tại")
     return row
 
@@ -1333,6 +1376,14 @@ def _in_knowledge(session: Session, source: BizSource, version_id: int) -> bool:
         .limit(1)
     )
     return found is not None
+
+
+def _in_library(session: Session, version_id: int) -> bool:
+    """38 §11: a document of the library is this content."""
+    found = select(BizDoc.id).where(
+        BizDoc.source_version_id == version_id, BizDoc.status != "discarded"
+    )
+    return session.scalar(found.limit(1)) is not None
 
 
 def _kept_file(session: Session, row: BizSourceVersion, n: int) -> BizSourceFile:
@@ -1396,10 +1447,23 @@ def get_version_asset(
 
 @router.get("/docstudio/source-versions/{version_id}/original")
 def get_version_original(
-    version_id: int, principal: CurrentPrincipal, session: SessionDep
+    version_id: int, principal: CurrentPrincipal, session: SessionDep, view: bool = False
 ) -> Response:
-    """§12.12: the uploaded file as it was given; always a download, never run as a page."""
+    """§12.12: the uploaded file as it was given; a download, never run as a page. `view`: a PDF
+    opens in the browser's own reader, with its pictures and layout (38 §11)."""
     found = _kept_file(session, _version(session, principal, version_id), 0)
+    if view and found.mime == "application/pdf" and found.data[:1024].lstrip()[:5] == b"%PDF-":
+        # No sandbox: the browser's reader does not open in one. It is no page of this site.
+        return Response(
+            content=found.data,
+            media_type=found.mime,
+            headers={
+                "Content-Disposition": f"inline; filename*=UTF-8''{quote(found.name, safe='')}",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                "Cache-Control": "private, max-age=300",
+            },
+        )
     ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", found.name) or "document"
     return Response(
         content=found.data,

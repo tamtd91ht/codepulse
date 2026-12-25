@@ -27,6 +27,8 @@ import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStu
 import { Icon, IconButton } from "@/components/icons";
 import { Knowledge } from "@/components/StudioKnowledge";
 import { StudioOverview } from "@/components/StudioOverview";
+import { OriginalText } from "@/components/StudioOriginal";
+import { PlaceDocument } from "@/components/StudioRegister";
 import { TrashDrawer } from "@/components/StudioTrash";
 import { StudioTrace } from "@/components/StudioTrace";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
@@ -1182,6 +1184,7 @@ function DocDrawer({
   const workOf = useStudioWork(projectId, active);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
   const [editing, setEditing] = useState(false);
   const cases = useRef<CaseEditor | null>(null);
   /** Being sent: what is typed now would not be part of it. */
@@ -1416,10 +1419,15 @@ function DocDrawer({
                   void post("approve", { content_hash: d.content_hash, reason }, "Đã duyệt tài liệu.");
                 }}
               >
-                Duyệt
+                Duyệt tài liệu
               </button>
             )}
-            {exportsFor[d.kind].map((f) =>
+            {d.can_place && (
+              <button type="button" className="sm" disabled={busy} onClick={() => setPlacing(true)}>
+                Gán chức năng
+              </button>
+            )}
+            {(d.imported ? [] : exportsFor[d.kind]).map((f) =>
               DOC_WRITTEN.includes(d.status) ? (
                 <a key={f} className="button sm" onClick={download} href={`/api/v1/docstudio/docs/${id}/export?format=${f}`}>
                   <Icon name="download" size={14} /> {f.toUpperCase()}
@@ -1427,6 +1435,7 @@ function DocDrawer({
               ) : null,
             )}
             {d.kind === "testcases" &&
+              !d.imported &&
               DOC_WRITTEN.includes(d.status) &&
               (["text", "steps"] as const).map((t) => (
                 <a
@@ -1551,7 +1560,7 @@ function DocDrawer({
               </Pill>
             )}
             <span className="small muted">
-              Kho v{d.base_version ?? "—"}
+              {d.imported ? `Tải lên${d.upload ? ` · bản ${d.upload.number}` : ""}` : `Kho v${d.base_version ?? "—"}`}
               {d.approved_by ? ` · duyệt bởi ${d.approved_by} ${d.approved_at ? dateTime(d.approved_at) : ""}` : ""}
             </span>
           </div>
@@ -1603,7 +1612,13 @@ function DocDrawer({
               (nhánh <span className="mono">{d.mr_branch}</span>)
             </Alert>
           )}
-          {d.kind === "testcases" && !d.suite_id && !d.replaced_by && d.status !== "approved" && (
+          {d.upload?.newer && !d.replaced_by && (
+            <Alert tone="info">
+              Nguồn đã có bản mới hơn.{" "}
+              <Link href={`/docstudio?project=${projectId}&tab=imports`}>Mở nguồn ở tab Import</Link> rồi bấm Thêm vào kho tài liệu để thay bản này.
+            </Alert>
+          )}
+          {d.kind === "testcases" && !d.imported && !d.suite_id && !d.replaced_by && d.status !== "approved" && (
             <p className="small muted">Duyệt xong, bộ này đưa được vào menu Testcase để chạy test run.</p>
           )}
           {d.suite_id && (
@@ -1612,9 +1627,21 @@ function DocDrawer({
             </Alert>
           )}
 
-          {d.body !== null && <DocMarkdown text={d.body} />}
+          {d.upload ? <OriginalText versionId={d.upload.version_id} instead={d.body ?? ""} /> : d.body !== null && <DocMarkdown text={d.body} />}
+          {placing && (
+            <PlaceDocument
+              projectId={projectId}
+              doc={d}
+              onClose={() => setPlacing(false)}
+              onDone={(out) => {
+                setPlacing(false);
+                void doc.mutate(out, { revalidate: false });
+                onChanged();
+              }}
+            />
+          )}
 
-          {d.kind === "testcases" && d.result?.cases && (
+          {d.kind === "testcases" && !d.imported && d.result?.cases && (
             <>
               {d.can_edit && <CaseAssist {...shared(d)} />}
               <div inert={sending}>

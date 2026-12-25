@@ -258,9 +258,14 @@ export interface DocBrief {
   /** docs/specs/38 §5: the approved document this one is to replace; the one approved in its place. */
   revision_of: number | null;
   replaced_by: number | null;
+  /** docs/specs/38 §11: uploaded, not written here. */
+  imported: boolean;
 }
 
 export interface DocDetail extends DocBrief {
+  /** The file an uploaded document is; `newer`: the source has a later one. */
+  upload: { version_id: number; source_id: number; number: number; file: string | null; size: number | null; original: boolean; plain: boolean; newer: boolean } | null;
+  can_place: boolean;
   body: string | null;
   result: { cases?: StudioCase[]; files?: StudioFile[] } | null;
   warnings: string[];

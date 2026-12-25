@@ -1,7 +1,7 @@
 /** DocStudio's source library (docs/specs/35 §10): shapes of the API, labels, small rules. */
 
 export type SourceType = "doc" | "mockup" | "ui" | "code" | "web" | "image";
-export type SourceStatus = "new" | "working" | "review" | "in_kb" | "unreadable" | "split";
+export type SourceStatus = "new" | "working" | "review" | "in_kb" | "unreadable" | "split" | "kept";
 export type Place = "inbox" | "common" | "node";
 
 export interface Counts {
@@ -79,6 +79,11 @@ export interface StudioSource {
   suggestion: Suggestion | null;
   created_by: string | null;
   created_at: string;
+  /** docs/specs/38 §11: a document of the library only, never cut into items. */
+  keep_only: boolean;
+  documents: { id: number; kind: string; status: string; number: number }[];
+  /** Uploaded before files were kept: only its text is here. */
+  no_original: boolean;
 }
 
 export interface SourceVersion {
@@ -126,6 +131,7 @@ export const TYPE_HINT: Record<SourceType, string> = {
 };
 
 export const STATUS: Record<SourceStatus, { text: string; tone?: "good" | "bad" | "warn" | "info" }> = {
+  kept: { text: "Chỉ ở kho tài liệu", tone: "good" },
   new: { text: "Chưa vào kho" },
   working: { text: "Đang xử lý", tone: "info" },
   review: { text: "Chờ duyệt", tone: "warn" },

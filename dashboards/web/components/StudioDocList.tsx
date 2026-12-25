@@ -289,7 +289,7 @@ export function StudioDocList({
                           </button>
                           <span className="small muted studio-doc-more">
                             #{d.id}
-                            {d.by_ai ? "" : " · Khung không dùng AI"}
+                            {d.imported ? " · Tải lên" : d.by_ai ? "" : " · Khung không dùng AI"}
                             {d.cases !== null ? ` · ${d.cases} test case` : ""}
                             {d.files !== null ? ` · ${d.files} file` : ""}
                             {d.mr_url ? " · đã có MR" : ""}

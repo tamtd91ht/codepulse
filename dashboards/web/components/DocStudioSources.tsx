@@ -15,11 +15,12 @@ import { Modal } from "@/components/CriteriaParts";
 import { forgetChoice } from "@/components/StudioDelete";
 import { ItemTree } from "@/components/StudioItems";
 import { OriginalPicture, OriginalText } from "@/components/StudioOriginal";
+import { KindField, RegisterDocument } from "@/components/StudioRegister";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
-import { COMMON_KEY, LARGE, confirmed, depth, itemsAt, studioHolds, type Kb, type KbItem, type Repo, type StudioProject } from "@/lib/docstudio";
+import { COMMON_KEY, DOC_KIND, DOC_STATUS, LARGE, confirmed, depth, itemsAt, studioHolds, type DocKind, type Kb, type KbItem, type Repo, type StudioProject } from "@/lib/docstudio";
 import {
   ENV,
   SOURCE_TYPES,
@@ -47,6 +48,7 @@ import {
   type StudioSource,
   type TreeNode,
 } from "@/lib/docstudioSources";
+import type { UploadKind } from "@/lib/docstudioLibrary";
 import { dateTime } from "@/lib/format";
 
 interface At {
@@ -72,6 +74,7 @@ export const refreshSources = (projectId: number) =>
       typeof key === "string" &&
       (key.startsWith(`/docstudio/${projectId}/tree`) ||
         key.startsWith(`/docstudio/${projectId}/sources`) ||
+        key.startsWith(`/docstudio/${projectId}/library`) ||
         key.startsWith("/docstudio/sources/")),
   );
 
@@ -157,6 +160,7 @@ export function SourceLibrary({
   return (
     <>
       <Stale error={tree.error} onRetry={() => void tree.mutate()} />
+      <TextOnlySources projectId={project.id} onOpen={setOpen} />
       <div className="studio-lib" ref={box} tabIndex={-1}>
         <Card
           title={pickedNodes ? `${pickedNodes} đã chọn` : "Nguồn theo chức năng"}
@@ -333,6 +337,27 @@ export function SourceLibrary({
         />
       )}
     </>
+  );
+}
+
+/** Uploaded before files were kept (docs/specs/38 §11): to be uploaded again. */
+function TextOnlySources({ projectId, onOpen }: { projectId: number; onOpen: (id: number) => void }) {
+  const { data } = useApi<{ id: number; name: string }[]>(`/docstudio/${projectId}/library/text-only`);
+  if (!data?.length) return null;
+  return (
+    <details className="small studio-text-only">
+      <summary>{data.length} file tải lên trước đây chỉ còn phần chữ, không còn hình và file gốc</summary>
+      <p className="muted">Mở từng nguồn, bấm Thay bản mới và tải lại file để có đủ.</p>
+      <ul>
+        {data.map((s) => (
+          <li key={s.id}>
+            <button type="button" className="link-btn" onClick={() => onOpen(s.id)}>
+              {s.name}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -1222,6 +1247,10 @@ function AddSource({
   const [where, setWhere] = useState<At>(opened);
   const at: At = suggest ? { place: "inbox", node_id: null } : where;
   const askAi = suggest;
+  // docs/specs/38 §11: it may be a document there is already, kept as one in the library.
+  const mayRegister = studioHolds(project, "docstudio.draft");
+  const [kind, setKind] = useState<UploadKind | "">("");
+  const [alsoItems, setAlsoItems] = useState(true);
 
   async function save() {
     setBusy(true);
@@ -1229,6 +1258,15 @@ function AddSource({
     const failed: string[] = [];
     const left: File[] = [];
     let added = 0;
+    /** The source is kept whatever becomes of this. */
+    const register = async (id: number, name: string) => {
+      if (!kind || type !== "doc") return;
+      try {
+        await api.post(`/docstudio/sources/${id}/document`, { kind, keep_only: !alsoItems, submit: true });
+      } catch (e) {
+        failed.push(`${name}: đã thêm nguồn nhưng chưa vào kho tài liệu (${errorText(e)}). Mở nguồn rồi bấm Thêm vào kho tài liệu.`);
+      }
+    };
     for (const file of files) {
       const query = new URLSearchParams({ type, place: at.place, filename: file.name });
       if (askAi) query.set("suggest", "true");
@@ -1239,8 +1277,9 @@ function AddSource({
         if (draft.env) query.set("env", draft.env);
       }
       try {
-        await api.postRaw(`/docstudio/${project.id}/sources/upload?${query}`, file);
+        const made = await api.postRaw<StudioSource>(`/docstudio/${project.id}/sources/upload?${query}`, file);
         added += 1;
+        await register(made.id, file.name);
       } catch (e) {
         failed.push(`${file.name || "ảnh dán"}: ${errorText(e)}`);
         left.push(file);
@@ -1248,9 +1287,10 @@ function AddSource({
     }
     if (!files.length && hasBody(type, draft)) {
       try {
-        await api.post(`/docstudio/${project.id}/sources`, { ...at, suggest: askAi, type, note: note.trim() || null, ...bodyOf(type, draft) });
+        const made = await api.post<StudioSource>(`/docstudio/${project.id}/sources`, { ...at, suggest: askAi, type, note: note.trim() || null, ...bodyOf(type, draft) });
         added += 1;
         setDraft(EMPTY);
+        await register(made.id, made.name);
       } catch (e) {
         failed.push(errorText(e));
       }
@@ -1329,6 +1369,20 @@ function AddSource({
           <input type="checkbox" checked={suggest} disabled={busy} onChange={(e) => setSuggest(e.target.checked)} />
           Chưa rõ thuộc chức năng nào – để AI đề xuất (đưa vào “Chưa phân loại”)
         </label>
+        {type === "doc" && mayRegister && (
+          <>
+            <KindField value={kind} onChange={setKind} none="Chỉ là nguồn nghiệp vụ, không đưa vào kho tài liệu" />
+            {kind && (
+              <>
+                <p className="small muted">File được giữ nguyên và gửi duyệt như tài liệu; duyệt xong thì hiện ở Kho nghiệp vụ, đúng chức năng đã gắn.</p>
+                <label className="inline-check small">
+                  <input type="checkbox" checked={alsoItems} disabled={busy} onChange={(e) => setAlsoItems(e.target.checked)} />
+                  Cũng dùng để tách mục nghiệp vụ (bỏ chọn: chỉ lưu trữ)
+                </label>
+              </>
+            )}
+          </>
+        )}
         <label className="adm-field">
           <span className="small muted">Ghi chú cho AI (tuỳ chọn)</span>
           <input disabled={busy} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} placeholder="Vd. chỉ phần hoàn tiền là mới" />
@@ -1528,6 +1582,7 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
   const [replacing, setReplacing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [splitting, setSplitting] = useState(false);
+  const [registering, setRegistering] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
@@ -1608,6 +1663,11 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
                   )}
                 </>
               )}
+              {s.type === "doc" && version.id === s.version_id && version.state === "ready" && studioHolds(project, "docstudio.draft") && !s.documents.some((x) => x.number === s.number || x.status !== "approved") && (
+                <button type="button" className="sm" disabled={busy} title="Giữ nguyên file và duyệt như một BRD, SRS…" onClick={() => setRegistering(true)}>
+                  Thêm vào kho tài liệu
+                </button>
+              )}
               {deletable && (
                 <button
                   type="button"
@@ -1651,6 +1711,27 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
           {s.error && <Alert tone="error">{s.error}</Alert>}
           {s.status === "review" && s.import_id && <p className="small muted">Đang chờ duyệt ở import #{s.import_id}.</p>}
           {s.note && <p className="small">Ghi chú: {s.note}</p>}
+          {s.no_original && <Alert tone="warning">Nguồn này được tải lên trước khi hệ thống lưu file gốc nên chỉ còn phần chữ. Bấm Thay bản mới và tải lại file để có hình và bản gốc.</Alert>}
+          {s.documents.length > 0 && (
+            <p className="small">
+              Kho tài liệu:{" "}
+              {s.documents.map((x, i) => (
+                <span key={x.id}>
+                  {i > 0 && ", "}
+                  <Link href={`/docstudio?project=${project.id}&tab=docs&doc=${x.id}`}>
+                    {DOC_KIND[x.kind as DocKind]} #{x.id}
+                  </Link>{" "}
+                  ({(DOC_STATUS[x.status]?.text ?? x.status).toLowerCase()})
+                </span>
+              ))}
+            </p>
+          )}
+          {s.type === "doc" && editable && s.status !== "in_kb" && s.status !== "split" && (
+            <label className="inline-check small">
+              <input type="checkbox" checked={s.keep_only} disabled={busy} onChange={(e) => void run(() => api.patch(`/docstudio/sources/${id}`, { keep_only: e.target.checked }))} />
+              Chỉ lưu trữ, không tách thành mục nghiệp vụ
+            </label>
+          )}
           {s.type === "web" && studioHolds(project, "docstudio.source_edit") && (
             <label className="small">
               <input
@@ -1706,6 +1787,20 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
           )}
           <VersionContent key={version.id} version={version} type={s.type} name={s.name} />
         </div>
+      )}
+      {registering && s && (
+        <RegisterDocument
+          projectId={project.id}
+          source={s}
+          at={nodes.find((n) => n.id === s.node_id)?.key ?? null}
+          onClose={() => setRegistering(false)}
+          onDone={(d) => {
+            setRegistering(false);
+            setMessage(d.status === "review" ? "Đã gửi duyệt vào kho tài liệu." : "Đã lưu nháp ở tab Sinh tài liệu.");
+            void refreshSources(project.id);
+            void row.mutate();
+          }}
+        />
       )}
       {moving && s && <MoveSource source={s} project={project} nodes={nodes} onClose={() => setMoving(false)} />}
       {splitting && s && (

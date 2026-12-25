@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.docstudio import kb
 from app.docstudio.originals import Kept
-from app.models import BizImport, BizNode, BizSource, BizSourceFile, BizSourceVersion
+from app.models import BizDoc, BizImport, BizNode, BizSource, BizSourceFile, BizSourceVersion
 
 MAX_NODES = 500  # of a dự án
 MAX_SOURCES = 1_000  # shown, of a dự án
@@ -32,6 +32,7 @@ IMPORT_ACTIVE = ("queued", "fetching", "writing")  # as app.docstudio.jobs (whic
 
 # The status of a source (§10.2), worked out, never stored.
 NEW, WORKING, REVIEW, IN_KB, UNREADABLE = "new", "working", "review", "in_kb", "unreadable"
+KEPT = "kept"  # docs/specs/38 §11: a document of the library only, never pushed
 SPLIT = "split"  # §12.6: cut into parts that go in for it; kept to be looked up, never pushed
 FAILED_READ = "Không đọc được (việc đọc bị dừng); bấm Đọc lại."
 
@@ -146,9 +147,19 @@ def rename_node(session: Session, node: BizNode, name: str) -> None:
         )
         if taken is not None:
             raise Refused("đã có mục cùng tên")
+        moved = {node.key: key}
         for child in children:
-            child.key = f"{key}/{child.key.rsplit('/', 1)[-1]}"
+            moved[child.key] = f"{key}/{child.key.rsplit('/', 1)[-1]}"
+            child.key = moved[child.key]
         node.key = key
+        # The uploaded documents placed there follow (38 §11).
+        for doc in session.scalars(
+            select(BizDoc).where(
+                BizDoc.business_project_id == node.business_project_id, BizDoc.imported.is_(True)
+            )
+        ):
+            if moved.keys() & set(doc.scope or []):
+                doc.scope = [moved.get(k, k) for k in doc.scope]
     node.name = name
 
 
@@ -218,7 +229,8 @@ class Entry:
 
     @property
     def status(self) -> str:
-        return status_of(self.version, self.imported.status if self.imported else None)
+        found = status_of(self.version, self.imported.status if self.imported else None)
+        return KEPT if found == NEW and self.source.keep_only else found
 
 
 def status_of(

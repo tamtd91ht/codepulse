@@ -274,6 +274,7 @@ DID = {
     "docstudio.plain": "tạo",
     "docstudio.doc.edit": "sửa",
     "docstudio.doc.submit": "gửi duyệt",
+    "docstudio.doc.place": "gán lại chức năng cho",
     "docstudio.doc.withdraw": "rút lại",
     "docstudio.doc.approve": "duyệt",
     "docstudio.doc.return": "trả lại",

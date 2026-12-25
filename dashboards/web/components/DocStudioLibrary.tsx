@@ -6,12 +6,16 @@
 
 import { useMemo, useState } from "react";
 
+import { OriginalText } from "@/components/StudioOriginal";
+import { PlaceDocument, RegisterDocument } from "@/components/StudioRegister";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon, type IconName } from "@/components/icons";
-import { Alert, Card, Loading, Pill } from "@/components/ui";
+import { Alert, Card, Loading, Message, Pill } from "@/components/ui";
 import { useApi } from "@/lib/api";
 import { DOC_KIND, type DocBrief, type DocDetail, type DocKind, type Kb, type KbItem, type StudioProject, generateRight, studioHolds, treeOrder } from "@/lib/docstudio";
+import { covers as isAbout, unplaced, wholeKnowledge } from "@/lib/docstudioLibrary";
+import type { SourceTree } from "@/lib/docstudioSources";
 import { dateTime } from "@/lib/format";
 
 const KINDS: DocKind[] = ["brd", "srs", "testcases", "acceptance", "automation"];
@@ -35,6 +39,14 @@ function attachKeys(doc: DocBrief, kinds: ReadonlyMap<string, KbItem["kind"]>): 
   return [...out];
 }
 
+/** Approved into the knowledge, and no document yet. */
+interface ApprovedSource {
+  id: number;
+  name: string;
+  key: string | null;
+  kb_version: number | null;
+}
+
 export function ApprovedLibrary({
   project,
   onOpen,
@@ -55,11 +67,24 @@ export function ApprovedLibrary({
   const [hideEmpty, setHideEmpty] = useState(false);
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<number | null>(null);
+  // A module or function of the source tree is a place too, before the knowledge has it.
+  const places = useApi<SourceTree>(`/docstudio/${project.id}/tree`);
+  const sources = useApi<ApprovedSource[]>(`/docstudio/${project.id}/library/sources`);
+  const [adding, setAdding] = useState<ApprovedSource | null>(null);
+  const [placing, setPlacing] = useState<DocBrief | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const mayDraft = studioHolds(project, "docstudio.draft");
+  const mayPlace = mayDraft || studioHolds(project, "docstudio.doc_approve");
   const detail = useApi<DocDetail>(picked ? `/docstudio/docs/${picked}` : null);
 
   const items = kb.data?.items;
+  const nodes = places.data?.nodes;
   const tree = useMemo(() => {
-    const ordered = treeOrder(items ?? []);
+    const held = new Set((items ?? []).map((i) => i.key));
+    const more = (nodes ?? [])
+      .filter((n) => !held.has(n.key))
+      .map((n) => ({ key: n.key, kind: n.kind, title: n.name, body: "", code: null, parent: parentKey(n.key) }) as unknown as KbItem);
+    const ordered = treeOrder([...(items ?? []), ...more]);
     const kinds = new Map(ordered.map((i) => [i.key, i.kind] as const));
     const modules = ordered.filter((i) => i.kind === "module");
     const functions = ordered.filter((i) => i.kind === "function");
@@ -73,24 +98,29 @@ export function ApprovedLibrary({
     // A function whose first key is no module still has a place to be seen.
     const stray = functions.filter((f) => kinds.get(top(f.key)) !== "module");
     return { kinds, modules, functions, rules, stray };
-  }, [items]);
+  }, [items, nodes]);
 
   if (kb.error || docs.error) return <Loading error={kb.error ?? docs.error} />;
   if (!kb.data || !docs.data) return <Loading rows={6} />;
 
   const approved = docs.data.filter((d) => d.status === "approved");
-  const whole = approved.filter((d) => d.scope.length === 0); // made from the whole knowledge
+  const whole = approved.filter(wholeKnowledge); // made from the whole knowledge
   const placed = new Map(approved.map((d) => [d.id, attachKeys(d, tree.kinds)] as const));
   const docsAt = (key: string) => approved.filter((d) => placed.get(d.id)?.includes(key));
   // As Sinh tài liệu and the API count it: a document made for one rule hangs at its function
   // but does not cover the function.
-  const covers = (d: DocBrief, fn: KbItem) => d.scope.length === 0 || d.scope.some((s) => fn.key === s || fn.key.startsWith(`${s}/`));
+  const covers = (d: DocBrief, fn: KbItem) => isAbout(d, fn.key);
   /** Made for items the knowledge no longer has, or has outside its tree: listed last. */
-  const adrift = approved.filter((d) => d.scope.length > 0 && !placed.get(d.id)?.length);
+  const adrift = approved.filter((d) => !d.imported && d.scope.length > 0 && !placed.get(d.id)?.length);
+  const loose = approved.filter((d) => unplaced(d, placed.get(d.id) ?? []));
   const term = q.trim().toLowerCase();
   const okType = (d: DocBrief) => type === "all" || d.kind === type;
   const docMatch = (d: DocBrief) => okType(d) && (!term || d.title.toLowerCase().includes(term));
   const fnMatch = (f: KbItem) => !term || f.title.toLowerCase().includes(term);
+  const srcMatch = (s: ApprovedSource) => type === "all" && (!term || s.name.toLowerCase().includes(term));
+  const waiting = (sources.data ?? []).filter(srcMatch);
+  const srcAt = (key: string) => waiting.filter((s) => s.key === key);
+  const srcLoose = waiting.filter((s) => !s.key || !tree.kinds.has(s.key));
   const withDoc = tree.functions.filter((f) => approved.some((d) => covers(d, f))).length;
   const count = (k: DocKind | "all") => approved.filter((d) => k === "all" || d.kind === k).length;
   const isOpen = (key: string) => Boolean(term) || !folded.has(key);
@@ -112,6 +142,7 @@ export function ApprovedLibrary({
             <span className="lib-doc-title">{d.title}</span>
             <span className="small muted">
               {DOC_KIND[d.kind]}
+              {d.imported ? " · tải lên" : ""}
               {d.base_version ? ` · kho v${d.base_version}` : ""}
               {d.approved_by ? ` · duyệt bởi ${d.approved_by}` : ""}
               {d.approved_at ? ` · ${dateTime(d.approved_at)}` : ""}
@@ -128,6 +159,27 @@ export function ApprovedLibrary({
             </Pill>
           )}
           <Pill tone="good">Đã duyệt</Pill>
+        </span>
+      </li>
+    );
+  }
+
+  function sourceRow(s: ApprovedSource, level: number) {
+    return (
+      <li key={`s${s.id}`} className="lib-row lib-doc">
+        <span className="lib-main" style={{ paddingLeft: level * 20 + 28 }}>
+          <Icon name="file" size={16} />
+          <span className="lib-doc-text">
+            <span className="lib-doc-title">{s.name}</span>
+            <span className="small muted">Nguồn đã duyệt vào kho nghiệp vụ{s.kb_version ? ` v${s.kb_version}` : ""} · chưa là tài liệu</span>
+          </span>
+        </span>
+        <span className="lib-side">
+          {mayDraft && (
+            <button type="button" className="ghost sm" onClick={() => setAdding(s)}>
+              Thêm vào kho tài liệu
+            </button>
+          )}
         </span>
       </li>
     );
@@ -153,8 +205,8 @@ export function ApprovedLibrary({
     const mDocs = docsAt(m.key).filter(docMatch);
     const blocks = fns
       .map((f) => ({ f, ds: term && fnMatch(f) ? docsAt(f.key).filter(okType) : docsAt(f.key).filter(docMatch) }))
-      .filter(({ f, ds }) => ds.length > 0 || (!hideEmpty && (type === "all" ? fnMatch(f) : !term)));
-    if (!mDocs.length && !blocks.length && (hideEmpty || term)) continue;
+      .filter(({ f, ds }) => ds.length > 0 || srcAt(f.key).length > 0 || (!hideEmpty && (type === "all" ? fnMatch(f) : !term)));
+    if (!mDocs.length && !srcAt(m.key).length && !blocks.length && (hideEmpty || term)) continue;
     const total = new Set([...mDocs, ...blocks.flatMap((b) => b.ds)].map((d) => d.id)).size;
     const open = isOpen(m.key);
     rows.push(
@@ -173,6 +225,7 @@ export function ApprovedLibrary({
     );
     if (!open) continue;
     mDocs.forEach((d) => rows.push(docRow(d, 1)));
+    srcAt(m.key).forEach((s) => rows.push(sourceRow(s, 1)));
     for (const { f, ds } of blocks) {
       const fOpen = Boolean(term) || type !== "all" || !folded.has(f.key);
       rows.push(
@@ -203,6 +256,7 @@ export function ApprovedLibrary({
         </li>,
       );
       if (fOpen) ds.forEach((d) => rows.push(docRow(d, 2)));
+      if (fOpen) srcAt(f.key).forEach((s) => rows.push(sourceRow(s, 2)));
     }
   }
 
@@ -216,6 +270,20 @@ export function ApprovedLibrary({
         </span>
       </li>,
       ...adriftShown.map((d) => docRow(d, 0)),
+    );
+  }
+
+  const looseShown = loose.filter(docMatch);
+  if (looseShown.length || srcLoose.length) {
+    rows.push(
+      <li key="loose" className="lib-row">
+        <span className="lib-main">
+          <Pill tone="warn">Chưa phân loại</Pill>
+          <span className="small muted">{looseShown.length + srcLoose.length} tài liệu chưa gán chức năng</span>
+        </span>
+      </li>,
+      ...looseShown.map((d) => docRow(d, 0)),
+      ...srcLoose.map((s) => sourceRow(s, 0)),
     );
   }
 
@@ -242,6 +310,32 @@ export function ApprovedLibrary({
         </button>
       </div>
 
+      <Message text={said} onClose={() => setSaid(null)} />
+      {adding && (
+        <RegisterDocument
+          projectId={project.id}
+          source={adding}
+          at={adding.key}
+          onClose={() => setAdding(null)}
+          onDone={(d) => {
+            setAdding(null);
+            setSaid(d.status === "review" ? "Đã gửi duyệt; tài liệu hiện ở đây khi được duyệt." : "Đã lưu nháp ở tab Sinh tài liệu.");
+            void sources.mutate();
+            void docs.mutate();
+          }}
+        />
+      )}
+      {placing && (
+        <PlaceDocument
+          projectId={project.id}
+          doc={placing}
+          onClose={() => setPlacing(null)}
+          onDone={() => {
+            setPlacing(null);
+            void docs.mutate();
+          }}
+        />
+      )}
       <div className="lib-grid">
         <Card collapsible={false}>
           <div className="lib-tools">
@@ -300,7 +394,7 @@ export function ApprovedLibrary({
                   <span className="small muted">{DOC_KIND[chosen.kind]}</span>
                   <h3>{chosen.title}</h3>
                   <div className="small muted">
-                    {chosen.base_version ? `Kho v${chosen.base_version} · ` : ""}
+                    {chosen.imported ? "Tải lên · " : chosen.base_version ? `Kho v${chosen.base_version} · ` : ""}
                     duyệt bởi {chosen.approved_by ?? "—"}
                     {chosen.approved_at ? ` · ${dateTime(chosen.approved_at)}` : ""}
                   </div>
@@ -314,6 +408,8 @@ export function ApprovedLibrary({
                   <Alert tone="error">Không tải được tài liệu: {detail.error.message}</Alert>
                 ) : !detail.data || detail.data.id !== chosen.id ? (
                   <Loading rows={4} />
+                ) : detail.data.upload ? (
+                  <OriginalText versionId={detail.data.upload.version_id} instead={detail.data.body ?? ""} />
                 ) : detail.data.body ? (
                   <DocMarkdown text={detail.data.body} />
                 ) : detail.data.result?.cases?.length ? (
@@ -338,7 +434,12 @@ export function ApprovedLibrary({
                 <button type="button" className="primary ink sm" onClick={() => onOpen(chosen.id)}>
                   <Icon name="expand" size={14} /> Mở đầy đủ
                 </button>
-                {EXPORTS[chosen.kind].map((f) => (
+                {chosen.imported && mayPlace && (
+                  <button type="button" className="sm" onClick={() => setPlacing(chosen)}>
+                    Gán chức năng
+                  </button>
+                )}
+                {!chosen.imported && EXPORTS[chosen.kind].map((f) => (
                   <a key={f} className="button sm" href={`/api/v1/docstudio/docs/${chosen.id}/export?format=${f}`}>
                     <Icon name="download" size={14} /> {f.toUpperCase()}
                   </a>

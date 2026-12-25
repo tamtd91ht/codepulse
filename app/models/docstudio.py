@@ -109,6 +109,8 @@ class BizSource(TimestampMixin, Base):
     watched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # docs/specs/38 §11: a document of the library only, never cut into items.
+    keep_only: Mapped[bool] = mapped_column(server_default="false", default=False)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
@@ -301,6 +303,12 @@ class BizDoc(TimestampMixin, Base):
     writers: Mapped[list[int]] = mapped_column(JSONB, server_default="[]", default=list)
     # {case id: {verdict, digest, by, at, notes: [{id, step, text, by, at, done}]}}
     case_review: Mapped[dict[str, Any] | None] = deferred(mapped_column(JSONB))
+    # docs/specs/38 §11: not written here but uploaded; `body` is the text of that version, with
+    # its pictures as `asset:n`, and the file itself is with the version.
+    imported: Mapped[bool] = mapped_column(server_default="false", default=False)
+    source_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("biz_source_versions.id", ondelete="SET NULL"), index=True
+    )
 
 
 class BizSettings(TimestampMixin, Base):

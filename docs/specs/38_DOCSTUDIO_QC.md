@@ -189,3 +189,24 @@ trước khi nghĩ tới B. Chưa làm gì ở phần này cho tới khi ngườ
 - **I2**: `POST /docstudio/targets/check` thử kết nối repo, nhánh và command; chỉ đọc, không ghi gì. Placeholder thư mục đổi theo framework.
 - **J**: tài liệu đang mở nằm trong URL (`tab=docs&doc=`), nút Back đóng nó; kho trống thì mọi tab có nút *Tới tab Import*; bảng dài có tiêu đề dính; giao diện dùng
   một từ *test case*.
+
+## 11. Tài liệu có sẵn trong kho tài liệu (phản ánh #12, #13 – người dùng 2026-12-25)
+
+**Nguyên nhân #13**: import chỉ tạo *mục nghiệp vụ* (`biz_versions`), không tạo *tài liệu* (`biz_docs`), còn tab *Kho nghiệp vụ* chỉ vẽ tài liệu.
+BRD import rồi duyệt nên không bao giờ hiện trên cây.
+
+- **Hai loại duyệt, hai tên gọi**: *duyệt vào kho nghiệp vụ* (mục tách từ nguồn) và *duyệt tài liệu* (BRD, SRS, test case, biên bản).
+- **Thêm vào kho tài liệu**: `POST /docstudio/sources/{id}/document` `{kind, title?, scope?, keep_only?, submit}` tạo `biz_docs` với `imported = true`,
+  `source_version_id` trỏ tới bản của nguồn, `body` là phần chữ. Đi chung luồng Nháp → Chờ duyệt → Đã duyệt (§5), không có lý do chặn. Có ở form
+  *Thêm nguồn* (chọn *Loại tài liệu*), ở khung nguồn và ở cây kho.
+- **Giữ nguyên bản gốc** (tiếp 35 §12.12): xem đúng chữ, bảng, ảnh của file Word; PDF có *Xem đúng như bản gốc* (mở trong trình đọc của trình duyệt); tải về là đúng file
+  đã tải lên. Không sửa, mở bản sửa đổi hay sinh lại ở đây: thay bản mới của file ở nguồn, thêm lại, duyệt xong thì thay bản cũ.
+- **Bản trích xuất** cho AI là phần chữ, ảnh được nêu bằng tên tại đúng chỗ; file gốc không bao giờ bị ghi đè.
+- **Chỉ lưu trữ** (`biz_sources.keep_only`): nguồn không bị đưa đi tách mục.
+- **Vị trí** là khoá của module / chức năng trong cây nguồn, kể cả khi kho nghiệp vụ chưa có mục đó; đổi tên trong cây thì tài liệu theo. Không gán thì nằm ở
+  *Chưa phân loại* và không tính là phủ chức năng nào (khác tài liệu sinh từ toàn bộ kho). `PATCH /docstudio/docs/{id}/place` gán lại, kể cả khi đã duyệt.
+- **Độ phủ** (thanh ở kho, *Chưa có BRD* ở Truy vết) tính cả tài liệu tải lên; nhãn *Cần sinh lại* không áp dụng cho chúng.
+- **BRD đã duyệt trước đây**: `GET /docstudio/{bp}/library/sources` là các file đã duyệt vào kho nghiệp vụ mà chưa là tài liệu. Chúng hiện ngay trên cây, đúng chức năng,
+  kèm nút *Thêm vào kho tài liệu*. Không tự chuyển thành "đã duyệt", vì chưa ai duyệt chúng như một tài liệu.
+- **File tải lên trước khi có lưu bản gốc** không khôi phục được hình: `GET …/library/text-only` liệt kê ở tab Import để tải lại.
+- Định dạng: docx, doc, pdf, xlsx, csv, md, txt, html đều giữ file gốc; riêng docx hiện được ảnh ngay trên màn hình.

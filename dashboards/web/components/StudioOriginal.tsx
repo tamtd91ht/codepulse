@@ -56,6 +56,14 @@ export const OriginalText = memo(function OriginalText({ versionId, instead, fro
           <a href={`/api/v1/docstudio/source-versions/${versionId}/original`} download>
             <Icon name="download" size={14} /> Tải file gốc{meta.file ? ` (${meta.file})` : ""}
           </a>
+          {/\.pdf$/i.test(meta.file ?? "") && (
+            <>
+              {" · "}
+              <a href={`/api/v1/docstudio/source-versions/${versionId}/original?view=true`} target="_blank" rel="noreferrer">
+                Xem đúng như bản gốc
+              </a>
+            </>
+          )}
           {TEXT_ONLY.test(meta.file ?? "") && <span className="muted"> · Dưới đây là phần chữ; hình ảnh và bố cục xem ở file gốc.</span>}
         </p>
       )}
