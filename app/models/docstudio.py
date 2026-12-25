@@ -408,7 +408,7 @@ class BizChangeset(TimestampMixin, Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(server_default="open", default="open")
     steps: Mapped[list[dict[str, Any]]] = deferred(
-        mapped_column(JSONB, server_default="[]", default=list)
+        mapped_column(JSONB, server_default="[]", default=list, nullable=False)
     )
     added: Mapped[int] = mapped_column(server_default="0", default=0)
     changed: Mapped[int] = mapped_column(server_default="0", default=0)
