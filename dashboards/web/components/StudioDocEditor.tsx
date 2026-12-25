@@ -7,6 +7,7 @@
 
 import { type ClipboardEvent, memo, useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 
+import { ask } from "@/components/Confirm";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { Icon } from "@/components/icons";
 import { Alert, Drawer, Segmented } from "@/components/ui";
@@ -157,7 +158,12 @@ export function StudioDocEditor({ doc, onSaved, onDone }: { doc: DocDetail; onSa
 
   /** Somebody saved meanwhile: their text over mine, or mine over theirs. */
   async function settle(mine: boolean) {
-    if (!window.confirm(mine ? "Lưu nội dung của bạn đè lên bản mới nhất? Nếu bản đó đã duyệt thì tài liệu về bản nháp và cần duyệt lại." : "Bỏ phần bạn vừa sửa và lấy bản mới nhất?")) return;
+    const sure = await ask(
+      mine
+        ? { title: "Ghi đè bản mới nhất?", action: "Ghi đè", body: <p>Nội dung của bạn thay cho bản vừa lưu. Nếu bản đó đã duyệt thì tài liệu về bản nháp và cần duyệt lại.</p> }
+        : { title: "Lấy bản mới nhất?", action: "Bỏ phần đã sửa", body: <p>Phần bạn vừa sửa sẽ mất.</p> },
+    );
+    if (!sure) return;
     setBusy(true);
     try {
       const now = await api.get<DocDetail>(`/docstudio/docs/${doc.id}`);
@@ -177,9 +183,9 @@ export function StudioDocEditor({ doc, onSaved, onDone }: { doc: DocDetail; onSa
     }
   }
 
-  function leave() {
+  async function leave() {
     if (busy) return;
-    if (dirty && !window.confirm("Có thay đổi chưa lưu nháp. Thoát và bỏ các thay đổi này?")) return;
+    if (dirty && !(await ask({ title: "Thoát khi chưa lưu nháp?", action: "Bỏ thay đổi", body: <p>Các thay đổi từ lần lưu trước sẽ mất.</p> }))) return;
     given.current = true;
     if (dirty) keepUnsaved(doc.id, null);
     onDone();

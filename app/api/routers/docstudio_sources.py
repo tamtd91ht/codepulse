@@ -635,7 +635,7 @@ def _log_nodes(session: Session, principal: Principal, gone: list[BizNode]) -> N
         )
 
 
-@router.delete("/docstudio/nodes/{node_id}", status_code=204)
+@router.delete("/docstudio/nodes/{node_id}", status_code=204, dependencies=ds.CONFIRMED)
 def delete_node(node_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     node = _node(session, principal, node_id, "docstudio.node_delete")
     try:
@@ -646,7 +646,9 @@ def delete_node(node_id: int, principal: CurrentPrincipal, session: SessionDep) 
     session.commit()
 
 
-@router.post("/docstudio/{bp_id}/nodes/delete", response_model=NodesDeleted)
+@router.post(
+    "/docstudio/{bp_id}/nodes/delete", response_model=NodesDeleted, dependencies=ds.CONFIRMED
+)
 def delete_nodes(
     bp_id: int, body: NodesDelete, principal: CurrentPrincipal, session: SessionDep
 ) -> NodesDeleted:
@@ -929,7 +931,7 @@ def edit_source(
     return _one(session, principal, row)
 
 
-@router.delete("/docstudio/sources/{source_id}", status_code=204)
+@router.delete("/docstudio/sources/{source_id}", status_code=204, dependencies=ds.CONFIRMED)
 def delete_source(
     source_id: int,
     principal: CurrentPrincipal,
@@ -957,16 +959,7 @@ def _forget(session: Session, principal: Principal, bp_id: int, rows: list[BizSo
     if not ds.may(principal, "docstudio.kb_delete", bp_id):
         raise ds.denied("docstudio.kb_delete")
     current = kb.current_items(session, bp_id)
-    keys: list[str] = []
-    for row in rows:
-        root: str | None = None
-        if row.place == "common":
-            root = kb.COMMON_KEY
-        elif row.node_id is not None:
-            node = session.get(BizNode, row.node_id)
-            root = node.key if node else None
-        keys += kb.from_source(current, row.name, root)
-    left, gone = kb.without(current, keys)
+    left, gone = kb.without(current, library.items_from(session, current, rows))
     if not gone:
         return 0
     named = f"“{rows[0].name[:80]}”" if len(rows) == 1 else f"{len(rows)} nguồn"
@@ -990,7 +983,7 @@ def _forget(session: Session, principal: Principal, bp_id: int, rows: list[BizSo
     return len(gone)
 
 
-@router.post("/docstudio/{bp_id}/sources/delete", status_code=204)
+@router.post("/docstudio/{bp_id}/sources/delete", status_code=204, dependencies=ds.CONFIRMED)
 def delete_sources(
     bp_id: int, body: SourcesDelete, principal: CurrentPrincipal, session: SessionDep
 ) -> None:

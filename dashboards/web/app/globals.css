@@ -2529,6 +2529,10 @@ select.compact {
   background: var(--backdrop);
   backdrop-filter: blur(2px);
 }
+/* A question asked from an open drawer stands over it. */
+.confirm-layer .modal-backdrop {
+  z-index: 110;
+}
 .modal {
   width: min(560px, 100%);
   max-height: 85vh;

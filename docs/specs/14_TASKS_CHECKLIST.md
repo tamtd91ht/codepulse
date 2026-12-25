@@ -194,3 +194,16 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [x] 13.6 Phân tích khiếu nại: hai mốc commit, tham số hệ thống của dự án, phân tích trước của cùng lỗi (37 §6)
 - [x] 13.7 Hướng dẫn trong sản phẩm: rủi ro đã chấp nhận / đã sửa sau review đi luồng Đóng finding; chỗ chỉnh chuẩn chấm (37 §7)
 - [ ] **Demo**: review một thay đổi chạm route thiếu kiểm tra thu hồi token đã có trong sổ rủi ro → một ghi chú dẫn mục sổ, không tính điểm; khiếu nại "đã có ADR" không dẫn mã bị từ chối khi gửi; phân tích khiếu nại hiện hai mốc commit
+
+## Phase 14 – DocStudio cho Lead QC (38) – người dùng yêu cầu 2026-12-25
+
+- [x] 14.1 Mọi thao tác xoá, huỷ import và rollback qua hộp xác nhận nêu ảnh hưởng; API cần cờ xác nhận (38 §3)
+- [ ] 14.2 Bản thay đổi kho: gom thêm / sửa / xoá / chuyển, gửi duyệt một lần, một phiên bản; hoàn tác, thùng rác
+- [ ] 14.3 CRUD ngay trên cây kho: chọn nhiều, chuyển mục cha, loại Rx / AC; tìm, lọc, so sánh phiên bản
+- [ ] 14.4 Soạn test case tại chỗ, câu hỏi mở, rà soát theo ca; quy trình duyệt có chặn
+- [ ] 14.5 Import: xem trước, tách theo cấu trúc, cảnh báo sai nơi gắn
+- [ ] 14.6 Tab Tổng quan; truy vết bấm được, đếm đúng, xuất Excel
+- [ ] 14.7 Nối với Testcase, Jira, biên bản nghiệm thu
+- [ ] 14.8 Wizard, mẫu test case, URL, trạng thái trống
+
+**Demo:** luồng nghiệm thu 1–7 ở phần 6 của file yêu cầu.

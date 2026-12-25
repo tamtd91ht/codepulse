@@ -514,3 +514,18 @@ def released(session: Session, row: BizImport, *, forget: bool = False) -> None:
     session.execute(
         update(BizSourceVersion).where(BizSourceVersion.import_id == row.id).values(**values)
     )
+
+
+def items_from(session: Session, items: list[dict[str, Any]], rows: list[BizSource]) -> list[str]:
+    """The keys of what these sources put in the knowledge: an item is a source's when it names
+    the source and sits where the source is (§12.9)."""
+    keys: list[str] = []
+    for row in rows:
+        root: str | None = None
+        if row.place == "common":
+            root = kb.COMMON_KEY
+        elif row.node_id is not None:
+            node = session.get(BizNode, row.node_id)
+            root = node.key if node else None
+        keys += kb.from_source(items, row.name, root)
+    return keys

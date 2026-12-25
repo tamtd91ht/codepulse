@@ -25,6 +25,7 @@ from tests.docstudio.test_word_pictures import p, pic, t, word
 
 pytestmark = pytest.mark.integration
 API = "/api/v1/docstudio"
+SURE = {"confirm": "true"}  # docs/specs/38 §3
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
 
@@ -185,7 +186,9 @@ def test_from_sources_to_the_knowledge(
     assert queue.jobs[-1][0] == "app.docstudio.jobs.import_job"
     assert tree()["nodes"][0]["counts"]["working"] == 2
     # Being worked on: neither replaced, moved nor deleted, nor pushed twice.
-    assert client.delete(f"{API}/sources/{source['id']}", headers=an).status_code == 409
+    assert (
+        client.delete(f"{API}/sources/{source['id']}", params=SURE, headers=an).status_code == 409
+    )
     moved = client.post(f"{API}/sources/{source['id']}/move", json={"place": "common"}, headers=an)
     assert moved.status_code == 409
     nothing = client.post(f"{API}/{bp}/push", json={**place, "ai": True}, headers=an)
@@ -224,19 +227,19 @@ def test_from_sources_to_the_knowledge(
     assert run(db_session, second["import_id"], answer)[0] == "review"
     blocked = client.post(f"{API}/imports/{second['import_id']}/approve", json={}, headers=admin)
     assert blocked.status_code == 422  # a conflict is settled one by one
-    dropped = client.post(f"{API}/imports/{second['import_id']}/discard", headers=an)
+    dropped = client.post(f"{API}/imports/{second['import_id']}/discard", params=SURE, headers=an)
     assert dropped.status_code == 200, dropped.text
     assert client.get(f"{API}/sources/{source['id']}", headers=an).json()["status"] == "new"
 
     # Deleted: hidden, what the knowledge took from it stays.
-    gone = client.delete(f"{API}/sources/{shot.json()['id']}", headers=an)
+    gone = client.delete(f"{API}/sources/{shot.json()['id']}", params=SURE, headers=an)
     assert gone.status_code == 204
     listed = client.get(f"{API}/{bp}/sources", params=place, headers=an).json()
     assert [s["id"] for s in listed] == [source["id"]]
     assert client.get(f"{API}/{bp}/kb", headers=an).json()["version"] == 1
 
     # §12.9: with `items`, what the source put in the knowledge goes with it, as a new version.
-    with_items = f"{API}/sources/{source['id']}?items=true"
+    with_items = f"{API}/sources/{source['id']}?items=true&confirm=true"
     assert client.delete(with_items, headers=an).status_code == 403  # no docstudio.kb_delete
     assert client.delete(with_items, headers=admin).status_code == 204
     assert client.get(f"{API}/{bp}/sources", params=place, headers=an).json() == []
@@ -333,9 +336,13 @@ def test_an_unplaced_source_is_suggested_a_place(
     node = db_session.get(BizNode, moved.json()["node_id"])
     assert node is not None and node.key == "don-hang/huy-don" and node.parent_id is not None
     # A node with a source inside stays; an empty one goes.
-    assert client.delete(f"{API}/nodes/{node.parent_id}", headers=an).status_code == 409
-    client.delete(f"{API}/sources/{source['id']}", headers=an)
-    assert client.delete(f"{API}/nodes/{node.parent_id}", headers=an).status_code == 204
+    assert (
+        client.delete(f"{API}/nodes/{node.parent_id}", params=SURE, headers=an).status_code == 409
+    )
+    client.delete(f"{API}/sources/{source['id']}", params=SURE, headers=an)
+    assert (
+        client.delete(f"{API}/nodes/{node.parent_id}", params=SURE, headers=an).status_code == 204
+    )
     db_session.expire_all()
     kept = db_session.get(BizSource, source["id"])
     assert kept is not None and kept.deleted_at is not None
@@ -363,7 +370,7 @@ def test_several_nodes_go_together_or_not_at_all(
     give(db_session, world.binh, {"docstudio.use": "all", "docstudio.node_delete": "all"})
     db_session.commit()
     binh = as_user(world.binh)
-    url = f"{API}/{bp}/nodes/delete"
+    url = f"{API}/{bp}/nodes/delete?confirm=true"
     ids = [orders, stock, cancel]
 
     refused = client.post(url, json={"ids": ids}, headers=an)
@@ -383,7 +390,7 @@ def test_several_nodes_go_together_or_not_at_all(
     ]
     working = client.post(url, json={"ids": ids, "sources": 1}, headers=an)
     assert working.status_code == 409 and "đang được xử lý" in working.text
-    dropped = client.post(f"{API}/imports/{import_id}/discard", headers=an)
+    dropped = client.post(f"{API}/imports/{import_id}/discard", params=SURE, headers=an)
     assert dropped.status_code == 200, dropped.text
     done = client.post(url, json={"ids": ids, "sources": 1}, headers=an)
     assert done.status_code == 200, done.text
@@ -416,7 +423,7 @@ def test_several_sources_go_together_or_not_at_all(
     grant(db_session, world.binh, bp)
     give(db_session, world.binh, {"docstudio.use": "all"})
     db_session.commit()
-    url = f"{API}/{bp}/sources/delete"
+    url = f"{API}/{bp}/sources/delete?confirm=true"
     refused = client.post(url, json={"ids": [one]}, headers=as_user(world.binh))
     assert refused.status_code == 403 and "docstudio.source_delete" in refused.text
     refused = client.post(url, json={"ids": [one, held]}, headers=an)
@@ -592,7 +599,9 @@ def test_a_word_file_goes_in_as_it_was_given(
     db_session.commit()
     assert client.patch(f"{API}/{bp}/kb/items", json=edit, headers=an).status_code == 422
     # The source deleted, what the knowledge holds of it is still read there, by who may.
-    assert client.delete(f"{API}/sources/{source['id']}", headers=an).status_code == 204
+    assert (
+        client.delete(f"{API}/sources/{source['id']}", params=SURE, headers=an).status_code == 204
+    )
     assert client.get(at, headers=an).status_code == 200
     assert client.get(f"{at}/assets/1", headers=an).status_code == 200
 
@@ -608,7 +617,7 @@ def test_a_deleted_source_never_put_in_is_not_read(
     ).json()
     at = f"{API}/source-versions/{made['version_id']}"
     assert client.get(f"{at}/original", headers=an).content == b"# Nham file"
-    assert client.delete(f"{API}/sources/{made['id']}", headers=an).status_code == 204
+    assert client.delete(f"{API}/sources/{made['id']}", params=SURE, headers=an).status_code == 204
     assert client.get(at, headers=an).status_code == 404
     assert client.get(f"{at}/original", headers=an).status_code == 404
 

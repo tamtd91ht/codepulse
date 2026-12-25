@@ -9,14 +9,16 @@
 import { useEffect, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
+import { ConfirmModal, type Question, ask } from "@/components/Confirm";
 import { Modal } from "@/components/CriteriaParts";
+import { askItems, forgetChoice } from "@/components/StudioDelete";
 import { EditItem, ItemTree } from "@/components/StudioItems";
 import { OriginalPicture, OriginalText } from "@/components/StudioOriginal";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
-import { COMMON_KEY, depth, itemsAt, studioHolds, type Kb, type KbItem, type Repo, type StudioProject } from "@/lib/docstudio";
+import { COMMON_KEY, LARGE, confirmed, depth, itemsAt, studioHolds, type Kb, type KbItem, type Repo, type StudioProject } from "@/lib/docstudio";
 import {
   ENV,
   SOURCE_TYPES,
@@ -145,12 +147,18 @@ export function SourceLibrary({
   async function removeItems(item: KbItem | null) {
     const inside = item ? held.filter((i) => i.key.startsWith(`${item.key}/`)).length : 0;
     const what = item ? (inside ? `“${item.title}” và ${inside} mục bên trong` : `“${item.title}”`) : `cả ${held.length} mục ở đây`;
-    if (!window.confirm(`Xoá ${what} khỏi kho? Một phiên bản kho mới được tạo; phiên bản cũ vẫn giữ các mục này và có thể quay về.`)) return;
+    const note = <p className="small muted">Một phiên bản kho mới được tạo; phiên bản cũ vẫn giữ các mục này và có thể quay về.</p>;
+    const keys = item ? [item.key] : held.map((i) => i.key);
+    try {
+      if (!(await askItems(project.id, keys, { title: `Xoá ${what} khỏi kho?`, body: note }))) return;
+    } catch (e) {
+      return setMessage(errorText(e));
+    }
     setChanging(true);
     try {
       const out = item
-        ? await api.delete<{ number: number }>(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`)
-        : await api.post<{ number: number }>(`/docstudio/${project.id}/kb/items/delete`, { version: seen, keys: held.map((i) => i.key) });
+        ? await api.delete<{ number: number }>(confirmed(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`))
+        : await api.post<{ number: number }>(confirmed(`/docstudio/${project.id}/kb/items/delete`), { version: seen, keys: held.map((i) => i.key) });
       setMessage(`Đã xoá ${what} khỏi kho ở phiên bản ${out.number}.`);
     } catch (e) {
       setMessage(e instanceof ApiError && e.status === 409 ? "Kho vừa có phiên bản mới: xem lại danh sách rồi thử lại." : errorText(e));
@@ -258,6 +266,7 @@ export function SourceLibrary({
                 url={`/docstudio/${project.id}/sources/delete`}
                 names={names}
                 verb="Xoá"
+                forget={(ids, choice) => forgetChoice(project.id, { sources: ids }, choice)}
                 noun="nguồn"
                 note="Không chọn gỡ thì các mục nghiệp vụ đã vào kho từ những nguồn này vẫn giữ nguyên."
                 option={
@@ -279,7 +288,7 @@ export function SourceLibrary({
               />
             ) : (
             <>
-              {node && !node.in_kb && <NodeActions project={project} node={node} onDone={() => void refreshSources(project.id)} onError={setMessage} />}
+              {node && !node.in_kb && <NodeActions project={project} node={node} nodes={nodes} onDone={() => void refreshSources(project.id)} onError={setMessage} />}
               {studioHolds(project, "docstudio.source_add") && (
                 <button type="button" className="sm" onClick={() => setAdding(at)}>
                   <Icon name="plus" size={14} /> Thêm nguồn
@@ -503,21 +512,21 @@ function DeleteNodes({
   onFailed: (text: string) => void;
 }) {
   const [asking, setAsking] = useState(false);
-  const [withSources, setWithSources] = useState(false);
   const [busy, setBusy] = useState(false);
   const free = nodes.filter((n) => !n.in_kb);
 
   const chosen = pickedTotals(nodes, picked);
   const count = chosen.nodes.length;
   const mayTake = studioHolds(project, "docstudio.source_delete");
+  const blocked = chosen.held > 0 || (chosen.sources > 0 && !mayTake);
   const close = () => setAsking(false);
 
   async function remove() {
     setBusy(true);
     try {
-      const out = await api.post<{ nodes: number; sources: number }>(`/docstudio/${project.id}/nodes/delete`, {
+      const out = await api.post<{ nodes: number; sources: number }>(confirmed(`/docstudio/${project.id}/nodes/delete`), {
         ids: chosen.nodes.map((n) => n.id),
-        sources: withSources ? chosen.sources : 0,
+        sources: chosen.sources,
       });
       setAsking(false);
       onPicked(NO_PICKS);
@@ -543,51 +552,38 @@ function DeleteNodes({
           icon="remove"
           tone="danger"
           label={`Xoá ${count} mục đã chọn`}
-          onClick={() => {
-            setWithSources(false);
-            setAsking(true);
-          }}
+          onClick={() => setAsking(true)}
         />
         <IconButton icon="close" label="Bỏ chọn" onClick={() => onPicked(NO_PICKS)} />
       </span>
       {asking && (
-        <Modal
-          title={`Xoá ${count} mục khỏi cây?`}
-          onClose={close}
+        <ConfirmModal
           busy={busy}
-          width={480}
-          footer={
-            <>
-              <button type="button" className="ghost" onClick={close} disabled={busy}>
-                Đóng
-              </button>
-              <button
-                type="button"
-                className="danger"
-                disabled={busy || !count || chosen.held > 0 || (chosen.sources > 0 && !(mayTake && withSources))}
-                onClick={() => void remove()}
-              >
-                {busy ? "Đang xoá…" : `Xoá ${count} mục`}
-              </button>
-            </>
-          }
-        >
-          <ul className="studio-picked">
-            {chosen.nodes.map((n) => (
-              <li key={n.id}>{placeName("node", n.id, nodes)}</li>
-            ))}
-          </ul>
-          {chosen.held > 0 ? (
-            <Alert tone="warning">{chosen.held} nguồn bên trong đang xử lý hoặc chờ duyệt: đợi xong hoặc bỏ import trước.</Alert>
-          ) : chosen.sources > 0 && !mayTake ? (
-            <Alert tone="warning">Còn {chosen.sources} nguồn bên trong và bạn không có quyền xoá nguồn: chuyển chúng đi trước.</Alert>
-          ) : chosen.sources > 0 ? (
-            <label className="inline-check">
-              <input type="checkbox" checked={withSources} disabled={busy} onChange={(e) => setWithSources(e.target.checked)} /> Xoá cả {chosen.sources} nguồn
-              bên trong
-            </label>
-          ) : null}
-        </Modal>
+          onClose={close}
+          onAnswer={() => void remove()}
+          question={{
+            title: `Xoá ${count} mục khỏi cây?`,
+            action: `Xoá ${count} mục${chosen.sources ? ` và ${chosen.sources} nguồn` : ""}`,
+            blocked: blocked || !count,
+            strong: !blocked && count + chosen.sources > 1,
+            body: (
+              <>
+                <ul className="studio-picked">
+                  {chosen.nodes.map((n) => (
+                    <li key={n.id}>{placeName("node", n.id, nodes)}</li>
+                  ))}
+                </ul>
+                {chosen.held > 0 ? (
+                  <Alert tone="warning">{chosen.held} nguồn bên trong đang xử lý hoặc chờ duyệt, chưa xoá được: đợi xong hoặc bỏ import trước.</Alert>
+                ) : blocked ? (
+                  <Alert tone="warning">Còn {chosen.sources} nguồn bên trong và bạn không có quyền xoá nguồn: chuyển chúng đi trước.</Alert>
+                ) : chosen.sources > 0 ? (
+                  <Alert tone="warning">{chosen.sources} nguồn bên trong cũng bị xoá.</Alert>
+                ) : null}
+              </>
+            ),
+          }}
+        />
       )}
     </>
   );
@@ -601,6 +597,8 @@ export function DeletePicked({
   noun,
   note,
   option,
+  forget,
+  strong = false,
   onSettled,
   onClear,
   onDone,
@@ -610,7 +608,11 @@ export function DeletePicked({
   url: string;
   /** docs/specs/35 §12.9: what they put in the knowledge goes too; `on` is how it starts. */
   option?: { label: string; hint: string; on: boolean };
+  /** The option with what it would take out; none when there is nothing. */
+  forget: (ids: number[], choice: { label: string; hint: string; on: boolean }) => Promise<Question["choice"]>;
   names: ReadonlyMap<number, string>;
+  /** Something among them asks for more care than their number does. */
+  strong?: boolean;
   verb: "Xoá" | "Huỷ";
   noun: string;
   note: string;
@@ -620,20 +622,27 @@ export function DeletePicked({
   onDone: (text: string) => void;
   onFailed: (text: string) => void;
 }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<{ choice: Question["choice"] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [withItems, setWithItems] = useState(option?.on ?? false);
   const count = names.size;
   const what = `${count} ${noun}`;
-  const close = () => setAsking(false);
+  const close = () => setAsking(null);
 
-  async function remove() {
+  async function open() {
+    try {
+      setAsking({ choice: option && (await forget([...names.keys()], option)) });
+    } catch (e) {
+      onFailed(errorText(e));
+    }
+  }
+
+  async function remove(withItems: boolean) {
     setBusy(true);
     try {
-      await api.post(url, { ids: [...names.keys()], ...(option ? { items: withItems } : {}) });
+      await api.post(confirmed(url), { ids: [...names.keys()], ...(option ? { items: withItems } : {}) });
       onDone(`Đã ${verb.toLowerCase()} ${what}.`); // the parent takes this away with the picks
     } catch (e) {
-      setAsking(false);
+      setAsking(null);
       onFailed(errorText(e));
       setBusy(false);
     }
@@ -644,42 +653,31 @@ export function DeletePicked({
     <>
       <span className="studio-picked-bar">
         <strong className="small">{count} đã chọn</strong>
-        <IconButton icon="remove" tone="danger" label={`${verb} ${what} đã chọn`} onClick={() => setAsking(true)} />
+        <IconButton icon="remove" tone="danger" label={`${verb} ${what} đã chọn`} onClick={() => void open()} />
         <IconButton icon="close" label="Bỏ chọn" onClick={onClear} />
       </span>
       {asking && (
-        <Modal
-          title={`${verb} ${what}?`}
-          onClose={close}
+        <ConfirmModal
           busy={busy}
-          width={480}
-          footer={
-            <>
-              <button type="button" className="ghost" onClick={close} disabled={busy}>
-                Đóng
-              </button>
-              <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
-                {busy ? `Đang ${verb.toLowerCase()}…` : `${verb} ${what}`}
-              </button>
-            </>
-          }
-        >
-          <ul className="studio-picked">
-            {[...names].map(([id, name]) => (
-              <li key={id}>{name}</li>
-            ))}
-          </ul>
-          {option && (
-            <label className="gen-radio">
-              <input type="checkbox" checked={withItems} disabled={busy} onChange={(e) => setWithItems(e.target.checked)} />
-              <span>
-                {option.label}
-                <span className="small muted">{option.hint}</span>
-              </span>
-            </label>
-          )}
-          <p className="small muted">{note}</p>
-        </Modal>
+          onClose={close}
+          onAnswer={(a) => void remove(a.choice)}
+          question={{
+            title: `${verb} ${what}?`,
+            action: `${verb} ${what}`,
+            strong: count >= LARGE || strong,
+            choice: asking.choice,
+            body: (
+              <>
+                <ul className="studio-picked">
+                  {[...names].map(([id, name]) => (
+                    <li key={id}>{name}</li>
+                  ))}
+                </ul>
+                <p className="small muted">{note}</p>
+              </>
+            ),
+          }}
+        />
       )}
     </>
   );
@@ -747,11 +745,13 @@ function AddNode({ projectId, module, onMade }: { projectId: number; module: Tre
 function NodeActions({
   project,
   node,
+  nodes,
   onDone,
   onError,
 }: {
   project: StudioProject;
   node: TreeNode;
+  nodes: TreeNode[];
   onDone: () => void;
   onError: (text: string) => void;
 }) {
@@ -768,16 +768,28 @@ function NodeActions({
       {studioHolds(project, "docstudio.node_edit") && (<IconButton
         icon="edit"
         label={`Đổi tên ${node.name}`}
-        onClick={() => {
-          const name = window.prompt("Tên mới", node.name)?.trim();
+        onClick={async () => {
+          const what = node.kind === "module" ? "module" : "chức năng";
+          const name = (await ask({ title: `Đổi tên ${what}`, action: "Lưu", danger: false, input: { label: "Tên mới", value: node.name, max: 200 } }))?.text;
           if (name && name !== node.name) void run(() => api.patch(`/docstudio/nodes/${node.id}`, { name }));
         }}
       />)}
       {studioHolds(project, "docstudio.node_delete") && (<IconButton
         icon="remove"
         label={`Xoá ${node.name}`}
-        onClick={() => {
-          if (window.confirm(`Xoá “${node.name}”${node.kind === "module" ? " và các chức năng bên trong" : ""} khỏi cây?`)) void run(() => api.delete(`/docstudio/nodes/${node.id}`));
+        onClick={async () => {
+          const inside = nodes.filter((n) => n.parent_id === node.id);
+          const sure = await ask({
+            title: `Xoá “${node.name}” khỏi cây?`,
+            action: inside.length ? `Xoá ${inside.length + 1} mục` : "Xoá",
+            strong: inside.length > 0,
+            body: inside.length ? (
+              <p>
+                Xoá cả {inside.length} chức năng bên trong: {inside.map((n) => n.name).join(", ")}.
+              </p>
+            ) : undefined,
+          });
+          if (sure) void run(() => api.delete(confirmed(`/docstudio/nodes/${node.id}`)));
         }}
       />)}
     </>
@@ -1657,16 +1669,23 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
                   className="ghost sm"
                   disabled={busy}
                   onClick={async () => {
-                    if (!window.confirm(`Xoá nguồn “${s.name}”?`)) return;
                     // docs/specs/35 §12.9: what it put in the knowledge goes only when asked.
-                    const items =
-                      studioHolds(project, "docstudio.kb_delete") &&
-                      window.confirm(
-                        `Gỡ luôn các mục “${s.name}” đã đưa vào kho?\n\nOK: gỡ các mục đó (tạo phiên bản kho mới, phiên bản cũ vẫn giữ).\nCancel: chỉ xoá nguồn, các mục trong kho giữ nguyên.`,
-                      );
+                    let choice;
+                    try {
+                      if (studioHolds(project, "docstudio.kb_delete"))
+                        choice = await forgetChoice(project.id, { sources: [id] }, {
+                          label: "Gỡ luôn các mục nguồn này đã đưa vào kho",
+                          hint: "Tạo một phiên bản kho mới. Không tick thì các mục trong kho giữ nguyên.",
+                        });
+                    } catch (e) {
+                      return setMessage(errorText(e));
+                    }
+                    const sure = await ask({ title: `Xoá nguồn “${s.name}”?`, action: "Xoá nguồn", choice });
+                    if (!sure) return;
+                    const items = sure.choice;
                     setBusy(true);
                     try {
-                      await api.delete(`/docstudio/sources/${id}${items ? "?items=true" : ""}`);
+                      await api.delete(confirmed(`/docstudio/sources/${id}${items ? "?items=true" : ""}`));
                       if (items) void mutateGlobal(`/docstudio/${project.id}/kb`);
                       onClose(); // the drawer would otherwise ask again for a source that is gone
                     } catch (e) {

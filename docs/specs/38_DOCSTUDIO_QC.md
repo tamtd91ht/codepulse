@@ -1,0 +1,36 @@
+# 38 – DocStudio cho Lead QC: kiểm soát chất lượng tài liệu kiểm thử
+
+Nguồn: file yêu cầu "Yêu cầu cải tiến DocStudio – góc nhìn Lead QC" người dùng giao ngày 25/12/2026. File này ghi kết quả đối
+chiếu với code và các quyết định thiết kế; nối tiếp 35 (DocStudio). Chỗ nào khác 35 thì 38 đúng.
+
+## 1. Đối chiếu với code (25/12/2026)
+
+| Mục | Thực tế trong code |
+|---|---|
+| H-06 | Nút Sửa / Xoá chỉ vẽ **bên trong** mục đã mở, dưới toàn bộ nội dung; chỉ có ở phiên bản hiện hành và khi có `docstudio.kb_edit` / `kb_delete`. |
+| H-10 | Import không mất: *Xoá import* đặt trạng thái `discarded` và danh sách lọc bỏ trạng thái này. |
+| H-13 | Máy chủ **không** chặn duyệt bản "Cần sinh lại" và **không** chặn tự duyệt; duyệt được thẳng từ `draft` (35 §12.3). |
+| H-17 | BRD, SRS, Test case, Biên bản nghiệm thu chọn cùng nhau được. Script automation đứng riêng vì đầu vào là một bộ test case đã duyệt. |
+| H-21 | Ma trận đếm số ca trỏ **thẳng** vào mục, không cộng dồn lên chức năng và module. |
+| H-22 | Đã có đẩy sang Testcase và *Đồng bộ lại* (35 §12.7), nhưng chỉ hiện khi bộ đã duyệt, nên bộ nháp không thấy nút. |
+| Quyền | 21 §18.3: từng thao tác một quyền `docstudio.*` theo dự án, cấp ở Admin › Phân quyền. |
+
+## 2. Thứ tự làm
+
+1. Kho: xác nhận khi xoá, bản thay đổi (changeset), thùng rác, CRUD trên cây (phần 4, 5.C).
+2. Soạn test case và quy trình duyệt (5.E, 5.F). 3. Import (5.B). 4. Tổng quan, truy vết (5.A, 5.G).
+5. Nối Testcase (5.H). 6. Wizard, cấu hình, trải nghiệm chung (5.D, 5.I, 5.J).
+
+**Import không dùng AI (B2) và quyết định 35 §12.12.** Hai yêu cầu cùng ngày: giữ nguyên bản gốc cả chữ và ảnh, và không để một
+file thành một quy tắc. Cách làm: tách theo tiêu đề của tài liệu, mỗi phần **giữ nguyên văn và ảnh** của mình, file gốc vẫn lưu.
+Không có AI nào sửa chữ.
+
+## 3. Xác nhận trước khi xoá (yêu cầu 4.0)
+
+- Mọi endpoint xoá của DocStudio, huỷ import và rollback cần `?confirm=true`; thiếu thì 400 và không có gì thay đổi.
+- Màn hình dùng một hộp thoại chung (`components/Confirm.tsx`), không dùng `window.confirm` / `window.prompt`. *Huỷ* được chọn sẵn nên
+  Enter và Esc đều không xoá; nút xoá màu cảnh báo, ghi rõ hành động và số lượng.
+- Ảnh hưởng lớn (module hoặc chức năng có mục con, tài liệu đã duyệt, từ 10 mục, rollback): phải gõ `XOA`.
+- `POST /docstudio/{bp}/kb/impact` `{keys}` hoặc `{version}`: số module, chức năng, quy tắc (gồm mục con), tài liệu và test case dựa vào
+  chúng. `version` là cho rollback: mục sẽ mất hoặc đổi, số mục được khôi phục, tài liệu đang đúng sẽ thành cũ. `sources` /
+  `imports` là các mục nguồn hoặc import đó đã đưa vào kho. Rollback gửi kèm `seen` (phiên bản đã xem ảnh hưởng); kho đã đổi thì 409.

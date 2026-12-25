@@ -31,6 +31,7 @@ from tests.api.conftest import FakeQueue, World, grant
 
 pytestmark = pytest.mark.integration
 API = "/api/v1/docstudio"
+SURE = {"confirm": "true"}  # docs/specs/38 §3
 
 
 def give(db: Session, user: Any, items: dict[str, str]) -> None:
@@ -198,9 +199,12 @@ def test_import_review_approve_versions_and_rollback(
 
     # Rollback: approver only, a new version holding version 1's items.
     assert (
-        client.post(f"{API}/{bp}/kb/rollback", json={"version": 1}, headers=an).status_code == 403
+        client.post(
+            f"{API}/{bp}/kb/rollback", params=SURE, json={"version": 1}, headers=an
+        ).status_code
+        == 403
     )
-    back = client.post(f"{API}/{bp}/kb/rollback", json={"version": 1}, headers=admin)
+    back = client.post(f"{API}/{bp}/kb/rollback", params=SURE, json={"version": 1}, headers=admin)
     assert back.status_code == 201, back.text
     assert back.json()["number"] == 3 and back.json()["rollback_of"] == 1
     now = client.get(f"{API}/{bp}/kb", headers=an).json()
@@ -291,7 +295,7 @@ def test_screenshots_as_import_sources(
     # Not sent yet: only its uploader sees it; taken back, it is gone.
     assert client.get(f"{API}/images/{shot['id']}", headers=an).content == PNG
     assert client.get(f"{API}/images/{shot['id']}", headers=binh).status_code == 404
-    assert client.delete(f"{API}/images/{second['id']}", headers=an).status_code == 204
+    assert client.delete(f"{API}/images/{second['id']}", params=SURE, headers=an).status_code == 204
 
     made = client.post(f"{API}/{bp}/imports", json={"image_ids": [shot["id"]]}, headers=an)
     assert made.status_code == 201, made.text
@@ -317,7 +321,9 @@ def test_screenshots_as_import_sources(
     assert [s["name"] for s in out["sources"]] == ["man-hinh.png"]
     # Sent: the import keeps only the name, nobody fetches the bytes any more.
     assert client.get(f"{API}/images/{shot['id']}", headers=an).status_code == 404
-    assert client.post(f"{API}/imports/{row.id}/discard", headers=an).status_code == 200
+    assert (
+        client.post(f"{API}/imports/{row.id}/discard", params=SURE, headers=an).status_code == 200
+    )
     assert db_session.scalar(select(BizImportImage).where(BizImportImage.id == shot["id"])) is None
 
 
@@ -337,7 +343,7 @@ def test_several_imports_are_dropped_together_or_not_at_all(
     grant(db_session, world.binh, bp)
     give(db_session, world.binh, {"docstudio.use": "all", "docstudio.import_delete": "all"})
     db_session.commit()
-    url = f"{listed}/discard"
+    url = f"{listed}/discard?confirm=true"
     assert client.post(url, json={"ids": [one]}, headers=as_user(world.binh)).status_code == 403
     assert client.post(url, json={"ids": [one, 999_999]}, headers=an).status_code == 409
     assert len(client.get(listed, headers=an).json()) == 3
@@ -413,7 +419,9 @@ def test_brd_testcases_testcase_module_and_trace(
     sent = client.post(f"{doc}/submit", headers=an)
     assert sent.status_code == 200 and sent.json()["status"] == "review", sent.text
     assert sent.json()["submitted_by"] and sent.json()["can_discard"] is False
-    assert client.delete(doc, headers=an).status_code == 409  # not from under the approver
+    assert (
+        client.delete(doc, params=SURE, headers=an).status_code == 409
+    )  # not from under the approver
     assert client.get(f"{API}/{bp}/docs?status=nope", headers=an).status_code == 422
     assert client.patch(doc, json={"title": "Khác"}, headers=an).status_code == 409
     assert (
@@ -441,7 +449,9 @@ def test_brd_testcases_testcase_module_and_trace(
     only = client.get(f"{API}/{bp}/docs?status=approved", headers=an).json()
     assert [d["id"] for d in only] == [frame["id"]]  # the library asks for these alone
     for made_plain in (frame["id"], empty["id"], again.json()["id"], copy.json()["id"]):
-        assert client.delete(f"{API}/docs/{made_plain}", headers=admin).status_code == 204
+        assert (
+            client.delete(f"{API}/docs/{made_plain}", params=SURE, headers=admin).status_code == 204
+        )
 
     made = client.post(
         f"{API}/{bp}/docs", json={"kind": "brd", "scope": ["tai-khoan"], "ai": True}, headers=an
@@ -556,7 +566,7 @@ def test_brd_testcases_testcase_module_and_trace(
     assert "| Đăng nhập | 1 | 0 | 0 | 0 | 1 |" in told["body"]  # one case, never run
     docx = client.get(f"{API}/docs/{told['id']}/export?format=docx", headers=an)
     assert docx.status_code == 200
-    assert client.delete(f"{API}/docs/{told['id']}", headers=admin).status_code == 204
+    assert client.delete(f"{API}/docs/{told['id']}", params=SURE, headers=admin).status_code == 204
 
     # The rule changes: the BRD and the test cases need writing again.
     approve_all(

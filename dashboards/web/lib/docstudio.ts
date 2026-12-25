@@ -393,3 +393,43 @@ export function treeOrder<T extends { key: string }>(items: T[]): T[] {
     return x.length - y.length;
   });
 }
+
+/* ---- docs/specs/38 §3: what goes, and what rests on it ---- */
+
+export interface Impact {
+  modules: number;
+  functions: number;
+  rules: number;
+  names: string[];
+  docs: { id: number; kind: DocKind; title: string; status: string; cases: number }[];
+  cases: number;
+  /** Of a rollback: items that come back. */
+  restored: number;
+  /** The version this was worked out on. */
+  version: number | null;
+}
+
+/** "1 module, 2 chức năng, 18 quy tắc". */
+export function impactText(i: Pick<Impact, "modules" | "functions" | "rules">): string {
+  const parts = [
+    [i.modules, "module"],
+    [i.functions, "chức năng"],
+    [i.rules, "quy tắc"],
+  ] as const;
+  return (
+    parts
+      .filter(([n]) => n > 0)
+      .map(([n, what]) => `${n} ${what}`)
+      .join(", ") || "Không mục nào"
+  );
+}
+
+export const LARGE = 10;
+/** A place with things inside, something approved, or many at once: typed before it goes. */
+export function isLarge(i: Impact): boolean {
+  const total = i.modules + i.functions + i.rules;
+  return total >= LARGE || (i.modules + i.functions > 0 && total > 1) || i.docs.some((d) => d.status === "approved");
+}
+
+/** The path of a deletion the person confirmed: the server refuses one that does not say so. */
+export const confirmed = (path: string) => `${path}${path.includes("?") ? "&" : "?"}confirm=true`;

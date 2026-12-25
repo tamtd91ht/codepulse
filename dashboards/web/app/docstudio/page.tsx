@@ -11,8 +11,10 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as mutateGlobal } from "swr";
 
+import { ConfirmHost, ask } from "@/components/Confirm";
 import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { askItems, askRollback, forgetChoice } from "@/components/StudioDelete";
 import { StudioDocEditor } from "@/components/StudioDocEditor";
 import { ItemBody } from "@/components/StudioOriginal";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
@@ -57,6 +59,7 @@ import {
   type Template,
   type Trace,
   type TraceCell,
+  confirmed,
   generateRight,
   itemsUnder,
   studioHolds,
@@ -125,6 +128,7 @@ function DocStudio() {
 
   return (
     <>
+      <ConfirmHost scope={`${projectId}-${tab}`} />
       <PageHeader
         title="DocStudio"
         eyebrow="Nghiệp vụ & tài liệu"
@@ -398,10 +402,15 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
   async function removeItem(item: KbItem) {
     const inside = itemsUnder(kb.data?.items ?? [], item.key);
     const what = inside ? `“${item.title}” và ${inside} mục bên trong` : `“${item.title}”`;
-    if (!window.confirm(`Xoá ${what} khỏi kho? Một phiên bản mới được tạo; phiên bản cũ vẫn giữ mục này.`)) return;
+    const note = <p className="small muted">Một phiên bản mới được tạo; phiên bản cũ vẫn giữ các mục này.</p>;
+    try {
+      if (!(await askItems(project.id, [item.key], { title: `Xoá “${item.title}” khỏi kho?`, body: note }))) return;
+    } catch (e) {
+      return setMessage(errorText(e));
+    }
     setBusy(true);
     try {
-      const out = await api.delete<KbVersion>(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`);
+      const out = await api.delete<KbVersion>(confirmed(`/docstudio/${project.id}/kb/items?key=${encodeURIComponent(item.key)}&version=${seen}`));
       setMessage(`Đã xoá ${what} ở phiên bản ${out.number}.`);
     } catch (e) {
       setMessage(errorText(e));
@@ -412,10 +421,16 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
   }
 
   async function rollback(version: number) {
-    if (!window.confirm(`Quay kho về phiên bản ${version}? Một phiên bản mới sẽ được tạo, lịch sử giữ nguyên.`)) return;
+    let sure: Awaited<ReturnType<typeof askRollback>>;
+    try {
+      sure = await askRollback(project.id, version);
+    } catch (e) {
+      return setMessage(errorText(e));
+    }
+    if (!sure) return;
     setBusy(true);
     try {
-      const out = await api.post<KbVersion>(`/docstudio/${project.id}/kb/rollback`, { version });
+      const out = await api.post<KbVersion>(confirmed(`/docstudio/${project.id}/kb/rollback`), { version, seen: sure.seen });
       setMessage(`Đã tạo phiên bản ${out.number} từ phiên bản ${version}.`);
       setPicked(null);
       await Promise.all([mutateGlobal(`/docstudio/${project.id}/kb`), versions.mutate(), refreshProjects()]);
@@ -599,12 +614,21 @@ function ImportsTab({
   const waiting = places.reduce((sum, p) => sum + p.ready, 0);
   const [pushing, setPushing] = useState(false);
   async function pushAll() {
-    if (
-      !window.confirm(
-        `Đưa ${waiting} nguồn ở ${places.length} nơi vào kho, mỗi nơi một lần import chờ duyệt?\n\nKhông dùng AI: mỗi nguồn thành một mục nguyên bản, đủ chữ và ảnh; code ở lại. Muốn AI tách mục thì đưa vào kho từng nơi với ô “Dùng AI tách mục”.`,
-      )
-    )
-      return;
+    const sure = await ask({
+      title: `Đưa ${waiting} nguồn vào kho?`,
+      action: `Đưa ${waiting} nguồn`,
+      danger: false,
+      body: (
+        <>
+          <p>{places.length} nơi, mỗi nơi một lần import chờ duyệt.</p>
+          <p className="small muted">
+            Không dùng AI: mỗi nguồn thành một mục nguyên bản, đủ chữ và ảnh; code ở lại. Muốn AI tách mục thì đưa vào kho từng nơi với ô “Dùng AI
+            tách mục”.
+          </p>
+        </>
+      ),
+    });
+    if (!sure) return;
     setPushing(true);
     setMessage(null);
     let sent = 0;
@@ -671,6 +695,8 @@ function ImportsTab({
               url={`/docstudio/${project.id}/imports/discard`}
               names={picked}
               verb="Xoá"
+              forget={(ids, choice) => forgetChoice(project.id, { imports: ids }, choice)}
+              strong={free.some((i) => ticked.has(i.id) && (i.status === "applied" || i.packages.applied > 0))}
               noun="lần import"
               note="Import chưa vào kho: nguồn của nó trở lại Chưa vào kho. Import đã vào kho: rời danh sách, các mục trong kho giữ nguyên trừ khi chọn gỡ."
               option={
@@ -818,10 +844,12 @@ function ImportDrawer({
   const active = Boolean(data && unfinished(data.status));
   const workOf = useStudioWork(project.id, active);
 
-  async function act(path: string, body?: unknown, done?: string) {
+  /** Whether it was done. */
+  async function act(path: string, body?: unknown, done?: string): Promise<boolean> {
     setBusy(true);
     try {
-      const out = await api.post<ImportDetail>(`/docstudio/imports/${id}/${path}`, body);
+      const url = `/docstudio/imports/${id}/${path}`;
+      const out = await api.post<ImportDetail>(path === "discard" ? confirmed(url) : url, body);
       await row.mutate(out, { revalidate: false });
       onChanged();
       if (path === "approve") void refreshProjects();
@@ -831,10 +859,12 @@ function ImportDrawer({
         void refreshProjects();
       }
       if (done) setMessage(done);
+      return true;
     } catch (e) {
       setMessage(errorText(e));
       // Refused because something moved on: the items are shown again as they are now.
       if (e instanceof ApiError && e.status === 409) void row.mutate();
+      return false;
     } finally {
       setBusy(false);
     }
@@ -898,8 +928,9 @@ function ImportDrawer({
               </button>
             )}
             {project.can_use && (data.status === "failed" || (!data.running && ["queued", "fetching", "writing"].includes(data.status))) && (
-              <button type="button" className="sm" disabled={busy} onClick={() => {
-                  if (data.ai && !window.confirm("Import này dùng AI: chạy lại sẽ để AI đọc và tách nội dung, tốn ngân sách LLM. Chạy lại?\n\nMuốn giữ nguyên bản gốc: huỷ import này, rồi đưa nguồn vào kho mà không tick “Dùng AI tách mục”.")) return;
+              <button type="button" className="sm" disabled={busy} onClick={async () => {
+                  const why = "AI sẽ đọc và tách lại nội dung, tốn ngân sách LLM. Muốn giữ nguyên bản gốc: huỷ import này, rồi đưa nguồn vào kho mà không tick “Dùng AI tách mục”.";
+                  if (data.ai && !(await ask({ title: "Chạy lại import bằng AI?", action: "Chạy lại", danger: false, body: <p>{why}</p> }))) return;
                   void act("retry");
                 }}>
                 Chạy lại
@@ -910,20 +941,28 @@ function ImportDrawer({
                 type="button"
                 className="ghost sm"
                 disabled={busy}
-                onClick={() => {
+                onClick={async () => {
                   // docs/specs/35 §12.9: one in the knowledge leaves the list; its items only when asked.
                   const inKb = data.status === "applied" || data.packages.applied > 0;
                   if (!inKb) {
-                    if (window.confirm("Huỷ import này? Các nguồn của nó trở lại Chưa vào kho.")) void act("discard", undefined, "Đã huỷ import.");
+                    const sure = await ask({ title: `Huỷ import #${data.id}?`, action: "Huỷ import", body: <p>Các nguồn của nó trở lại “Chưa vào kho”.</p> });
+                    if (sure) void act("discard", undefined, "Đã huỷ import.");
                     return;
                   }
-                  if (!window.confirm(`Xoá import #${data.id} khỏi danh sách?`)) return;
-                  const items =
-                    studioHolds(project, "docstudio.kb_delete") &&
-                    window.confirm(
-                      "Gỡ luôn các mục import này đã thêm vào kho?\n\nOK: gỡ các mục nó thêm mới (tạo phiên bản kho mới; nguồn trở lại Chưa vào kho).\nCancel: chỉ xoá import khỏi danh sách, kho giữ nguyên.",
-                    );
-                  void act("discard", { items }, items ? "Đã xoá import và gỡ các mục nó thêm vào kho." : "Đã xoá import khỏi danh sách.").then(onClose);
+                  let choice;
+                  try {
+                    if (studioHolds(project, "docstudio.kb_delete"))
+                      choice = await forgetChoice(project.id, { imports: [data.id] }, {
+                        label: "Gỡ luôn các mục import này đã thêm vào kho",
+                        hint: "Tạo một phiên bản kho mới; nguồn trở lại Chưa vào kho. Không tick thì kho giữ nguyên.",
+                      });
+                  } catch (e) {
+                    return setMessage(errorText(e));
+                  }
+                  const sure = await ask({ title: `Xoá import #${data.id} khỏi danh sách?`, action: "Xoá import", strong: true, choice });
+                  if (!sure) return;
+                  const items = sure.choice;
+                  void act("discard", { items }, items ? "Đã xoá import và gỡ các mục nó thêm vào kho." : "Đã xoá import khỏi danh sách.").then((ok) => ok && onClose());
                 }}
               >
                 {data.status === "applied" || data.packages.applied > 0 ? "Xoá import" : "Huỷ import"}
@@ -1398,8 +1437,9 @@ function CommentRow({
                 type="button"
                 className="ghost sm"
                 disabled={busy}
-                onClick={() => {
-                  if (window.confirm("Xoá góp ý này? Không khôi phục được.")) void onDelete();
+                onClick={async () => {
+                  const quote = c.body.length > 160 ? `${c.body.slice(0, 160)}…` : c.body;
+                  if (await ask({ title: "Xoá góp ý này?", action: "Xoá góp ý", body: <p>“{quote}” Không khôi phục được.</p> })) void onDelete();
                 }}
               >
                 Xoá
@@ -1477,14 +1517,20 @@ function DocDrawer({
     if (out.missing.length) said.push(`${out.missing.length} ca không còn trong bộ vẫn được giữ trong Testcase.`);
     if (out.conflicts.length) said.push(`${out.conflicts.length} ca đã bị sửa tay trong Testcase nên được giữ nguyên: ${out.conflicts.slice(0, 5).join("; ")}${out.conflicts.length > 5 ? "…" : ""}`);
     setMessage(said.join(" "));
-    if (out.conflicts.length && window.confirm(`${out.conflicts.length} ca đã bị sửa tay trong Testcase và được giữ nguyên.\n\nGhi đè cả những ca này bằng nội dung của bộ đã duyệt? Bản cũ vẫn còn trong lịch sử của từng ca.`)) await sync(true);
+    if (!out.conflicts.length) return;
+    const over = await ask({
+      title: `Ghi đè ${out.conflicts.length} ca đã sửa tay?`,
+      action: `Ghi đè ${out.conflicts.length} ca`,
+      body: <p>Các ca này đã bị sửa tay trong Testcase nên đang được giữ nguyên. Ghi đè bằng nội dung của bộ đã duyệt? Bản cũ vẫn còn trong lịch sử của từng ca.</p>,
+    });
+    if (over) await sync(true);
   }
 
   /** A comment changed, or deleted when `body` is null. */
   const change = (commentId: number, body: string | null) =>
     run(async () => {
       const path = `/docstudio/docs/${id}/comments/${commentId}`;
-      const out = body === null ? await api.delete<DocDetail>(path) : await api.patch<DocDetail>(path, { body });
+      const out = body === null ? await api.delete<DocDetail>(confirmed(path)) : await api.patch<DocDetail>(path, { body });
       await doc.mutate(out, { revalidate: false });
       return out;
     });
@@ -1534,11 +1580,14 @@ function DocDrawer({
                 type="button"
                 className="sm"
                 disabled={busy}
-                onClick={() => {
-                  const note = window.prompt("Lý do trả lại", "");
-                  if (note === null) return;
-                  if (note.trim().length < 3) return setMessage("Cần ghi lý do trả lại.");
-                  void post("return", { note: note.trim() }, "Đã trả lại cho người soạn.");
+                onClick={async () => {
+                  const why = await ask({
+                    title: "Trả lại tài liệu?",
+                    action: "Trả lại",
+                    danger: false,
+                    input: { label: "Lý do trả lại (ít nhất 3 ký tự)", min: 3, max: 1000, multiline: true },
+                  });
+                  if (why) void post("return", { note: why.text }, "Đã trả lại cho người soạn.");
                 }}
               >
                 Trả lại
@@ -1610,7 +1659,8 @@ function DocDrawer({
                 disabled={busy}
                 onClick={async () => {
                   // docs/specs/35 §12: an AI document is written again by the model, which costs.
-                  if (d.by_ai && !window.confirm("Sinh lại bằng AI từ kho hiện hành? Tốn ngân sách LLM; bản hiện tại giữ nguyên, bản mới là một nháp khác.")) return;
+                  const why = <p>Tốn ngân sách LLM. Bản hiện tại giữ nguyên, kể cả phần đã sửa tay; bản mới là một nháp khác.</p>;
+                  if (d.by_ai && !(await ask({ title: "Sinh lại bằng AI từ kho hiện hành?", action: "Sinh lại", danger: false, body: why }))) return;
                   const out = await run(() => api.post<DocDetail>(`/docstudio/docs/${id}/regenerate`), d.by_ai ? "Đang sinh lại từ kho hiện hành." : "Đã tạo lại khung từ kho hiện hành.");
                   if (out) onOpen(out.id);
                 }}
@@ -1624,9 +1674,20 @@ function DocDrawer({
                 className="ghost sm"
                 disabled={busy}
                 onClick={async () => {
-                  if (!window.confirm(d.suite_id ? "Xoá tài liệu này? Testcase đã đưa sang Testcase vẫn giữ nguyên." : "Xoá tài liệu này?")) return;
+                  const sure = await ask({
+                    title: `Xoá ${DOC_KIND[d.kind]} #${d.id}?`,
+                    action: "Xoá tài liệu",
+                    strong: d.status === "approved",
+                    body: (
+                      <p>
+                        “{d.title}”{d.result?.cases ? ` với ${d.result.cases.length} test case` : ""} sẽ không còn trong danh sách.
+                        {d.suite_id ? " Các ca đã đưa sang Testcase vẫn giữ nguyên." : ""}
+                      </p>
+                    ),
+                  });
+                  if (!sure) return;
                   const done = await run(async () => {
-                    await api.delete(`/docstudio/docs/${id}`);
+                    await api.delete(confirmed(`/docstudio/docs/${id}`));
                     return true;
                   });
                   if (done) onClose();
@@ -1708,9 +1769,10 @@ function DocDrawer({
               busy={busy}
               onDrop={
                 d.can_edit && d.result.cases.length > 1
-                  ? (caseId) => {
+                  ? async (caseId) => {
+                      const title = d.result?.cases?.find((c) => c.id === caseId)?.title;
                       const note = d.status === "approved" ? " Bộ test case sẽ về nháp và cần duyệt lại." : "";
-                      if (!window.confirm(`Bỏ TC-${caseId}?${note}`)) return;
+                      if (!(await ask({ title: `Bỏ TC-${caseId}?`, action: "Bỏ ca", strong: d.status === "approved", body: <p>“{title}” sẽ bị bỏ khỏi bộ này.{note}</p> }))) return;
                       // From the latest copy: a drop just before is not undone.
                       const latest = doc.data?.result?.cases ?? [];
                       void save({ cases: latest.filter((c) => c.id !== caseId) });
@@ -1872,7 +1934,7 @@ function TemplateEditor({ project, kind }: { project: StudioProject; kind: "brd"
     setBusy(true);
     try {
       const out = reset
-        ? await api.delete<Template>(path)
+        ? await api.delete<Template>(confirmed(path))
         : await api.put<Template>(`/docstudio/templates/${kind}`, {
             body: text,
             business_project_id: where === "project" ? project.id : null,
@@ -1912,8 +1974,11 @@ function TemplateEditor({ project, kind }: { project: StudioProject; kind: "brd"
                 Lưu mẫu
               </button>
               {tpl.data.source === (where === "project" ? "project" : "shared") && (
-                <button type="button" className="ghost sm" disabled={busy} onClick={() => save(true)}>
-                  Bỏ mẫu này
+                <button type="button" className="ghost sm" disabled={busy} onClick={async () => {
+                    const what = where === "project" ? `mẫu riêng của ${project.name}` : "mẫu chung của mọi dự án";
+                    if (await ask({ title: "Khôi phục mẫu mặc định?", action: "Khôi phục", body: <p>Bỏ {what}. Nội dung đã soạn trong mẫu này không lấy lại được.</p> })) void save(true);
+                  }}>
+                  Khôi phục mẫu mặc định
                 </button>
               )}
             </div>
@@ -1948,9 +2013,9 @@ function Targets({ project }: { project: StudioProject }) {
   }
 
   async function remove(t: Target) {
-    if (!window.confirm(`Xoá repo automation ${t.name}?`)) return;
+    if (!(await ask({ title: `Xoá repo automation “${t.name}”?`, action: "Xoá repo", body: <p>Không sinh script vào repo này được nữa. Repo và script đã có giữ nguyên.</p> }))) return;
     try {
-      await api.delete(`/docstudio/targets/${t.id}`);
+      await api.delete(confirmed(`/docstudio/targets/${t.id}`));
       await targets.mutate();
     } catch (e) {
       setMessage(errorText(e));

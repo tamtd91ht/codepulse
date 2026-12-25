@@ -19,7 +19,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rq import Queue
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import Text, delete, func, or_, select
+from sqlalchemy import cast as sql_cast
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 from starlette.concurrency import run_in_threadpool
@@ -43,6 +45,7 @@ from app.docstudio import (
     ai,
     automation,
     exports,
+    impact,
     jobs,
     kb,
     library,
@@ -75,7 +78,7 @@ from app.models import (
     TestSuite,
     User,
 )
-from app.models.docstudio import DOC_WRITTEN
+from app.models.docstudio import DOC_KINDS, DOC_WRITTEN
 from app.testcases import approval as tc_approval
 from app.testcases import service as tc
 from app.testcases import sources as case_sources
@@ -157,6 +160,7 @@ TEXT_KINDS = ("brd", "srs", "acceptance")  # a markdown text: edited whole, expo
 class RollbackIn(BaseModel):
     version: int = Field(ge=1)
     note: str | None = Field(default=None, max_length=300)
+    seen: int | None = Field(default=None, ge=1)  # the version the effect was shown for
 
 
 class RuleIn(BaseModel):
@@ -244,6 +248,16 @@ class ItemsDeleteIn(BaseModel):
 
     version: int = Field(ge=1)
     keys: list[str] = Field(min_length=1, max_length=5000)
+
+
+class ImpactIn(BaseModel):
+    """docs/specs/38 §3: of items to take out (with all inside them), of going back to a version,
+    or of taking out what sources or imports put there."""
+
+    keys: list[str] = Field(default_factory=list, max_length=5000)
+    version: int | None = Field(default=None, ge=1)
+    sources: list[int] = Field(default_factory=list, max_length=1000)
+    imports: list[int] = Field(default_factory=list, max_length=1000)
 
 
 class ImportOut(ImportBrief):
@@ -958,7 +972,87 @@ def compare(
     )
 
 
-@router.post("/docstudio/{bp_id}/kb/rollback", response_model=VersionOut, status_code=201)
+def _written_docs(
+    session: Session, bp_id: int, kinds: tuple[str, ...], keys: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """The documents with a content and what they rest on; of a test case set, its cases too
+    (never the files of a script). `keys`: every one resting on any of them, however old."""
+    query = (
+        select(BizDoc.id, BizDoc.kind, BizDoc.title, BizDoc.status, BizDoc.refs)
+        .where(
+            BizDoc.business_project_id == bp_id,
+            BizDoc.status.in_(DOC_WRITTEN),
+            BizDoc.kind.in_(kinds),
+        )
+        .order_by(BizDoc.id.desc())
+    )
+    if keys is None:
+        query = query.limit(500)
+    else:
+        query = query.where(BizDoc.refs.has_any(sql_cast(keys, ARRAY(Text))))
+    docs = session.execute(query).all()
+    sets = [d.id for d in docs if d.kind == "testcases"]
+    cases: dict[int, list[dict[str, Any]]] = {}
+    if sets:
+        for doc_id, found in session.execute(
+            select(BizDoc.id, BizDoc.result["cases"]).where(BizDoc.id.in_(sets))
+        ):
+            cases[doc_id] = list(found or [])
+    return [
+        {
+            "id": d.id,
+            "kind": d.kind,
+            "title": d.title,
+            "status": d.status,
+            "refs": dict(d.refs or {}),
+            "cases": cases.get(d.id, []),
+        }
+        for d in docs
+    ]
+
+
+@router.post("/docstudio/{bp_id}/kb/impact", response_model=impact.Impact)
+def kb_impact(
+    bp_id: int, body: ImpactIn, principal: CurrentPrincipal, session: SessionDep
+) -> impact.Impact:
+    ds.project_for(session, principal, bp_id)
+    head = kb.current(session, bp_id)
+    items = list(head.items or []) if head else []
+    if body.version is not None:
+        old = kb.version(session, bp_id, body.version)
+        if old is None:
+            raise HTTPException(404, "phiên bản không tồn tại")
+        then = list(old.items or [])
+        keys = [c.key for c in kb.compare(items, then).changes]
+        out = impact.rolled_back(items, then, _written_docs(session, bp_id, DOC_KINDS, keys))
+    else:
+        hit = impact.under(items, body.keys)
+        if body.sources or body.imports:
+            sources = session.scalars(
+                select(BizSource).where(
+                    BizSource.business_project_id == bp_id, BizSource.id.in_(body.sources)
+                )
+            )
+            imports = session.scalars(
+                select(BizImport).where(
+                    BizImport.business_project_id == bp_id, BizImport.id.in_(body.imports)
+                )
+            )
+            theirs = library.items_from(session, items, list(sources))
+            theirs += [k for row in imports for k in _added(row)]
+            hit += kb.without(items, theirs)[1]
+        keys = [i["key"] for i in hit]
+        out = impact.of(hit, _written_docs(session, bp_id, DOC_KINDS, keys))
+    out.version = head.number if head else None
+    return out
+
+
+@router.post(
+    "/docstudio/{bp_id}/kb/rollback",
+    response_model=VersionOut,
+    status_code=201,
+    dependencies=ds.CONFIRMED,
+)
 def rollback(
     bp_id: int, body: RollbackIn, principal: CurrentPrincipal, session: SessionDep
 ) -> VersionOut:
@@ -971,6 +1065,8 @@ def rollback(
     head = kb.current(session, bp_id)
     if head is not None and head.number == old.number:
         raise HTTPException(409, "đây đã là phiên bản hiện hành")
+    if body.seen is not None and (head is None or head.number != body.seen):
+        raise HTTPException(409, "kho vừa có phiên bản mới: xem lại rồi quay về")
     note = (body.note or "").strip() or f"Quay về phiên bản {old.number}"
     row = kb.save_version(
         session,
@@ -1069,7 +1165,7 @@ def edit_kb_item(
     return _by_hand(session, principal, bp_id, items, "edit", item, f"Sửa “{item['title']}”")
 
 
-@router.delete("/docstudio/{bp_id}/kb/items", response_model=VersionOut)
+@router.delete("/docstudio/{bp_id}/kb/items", response_model=VersionOut, dependencies=ds.CONFIRMED)
 def delete_kb_item(
     bp_id: int,
     principal: CurrentPrincipal,
@@ -1091,7 +1187,9 @@ def delete_kb_item(
     return _by_hand(session, principal, bp_id, left, "delete", item, note, removed=len(gone))
 
 
-@router.post("/docstudio/{bp_id}/kb/items/delete", response_model=VersionOut)
+@router.post(
+    "/docstudio/{bp_id}/kb/items/delete", response_model=VersionOut, dependencies=ds.CONFIRMED
+)
 def delete_kb_items(
     bp_id: int, body: ItemsDeleteIn, principal: CurrentPrincipal, session: SessionDep
 ) -> VersionOut:
@@ -1554,7 +1652,7 @@ def get_image(image_id: int, principal: CurrentPrincipal, session: SessionDep) -
     )
 
 
-@router.delete("/docstudio/images/{image_id}", status_code=204)
+@router.delete("/docstudio/images/{image_id}", status_code=204, dependencies=ds.CONFIRMED)
 def delete_image(image_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
     """Take back a screenshot not yet sent with an import."""
     row = _staged_image(session, principal, image_id)
@@ -1856,7 +1954,9 @@ def _discard(
     return removed
 
 
-@router.post("/docstudio/imports/{import_id}/discard", response_model=ImportOut)
+@router.post(
+    "/docstudio/imports/{import_id}/discard", response_model=ImportOut, dependencies=ds.CONFIRMED
+)
 def discard_import(
     import_id: int,
     principal: CurrentPrincipal,
@@ -1871,7 +1971,7 @@ def discard_import(
     return _import_out(session, principal, row)
 
 
-@router.post("/docstudio/{bp_id}/imports/discard", status_code=204)
+@router.post("/docstudio/{bp_id}/imports/discard", status_code=204, dependencies=ds.CONFIRMED)
 def discard_imports(
     bp_id: int, body: ImportsDiscard, principal: CurrentPrincipal, session: SessionDep
 ) -> None:
@@ -2521,7 +2621,7 @@ def edit_doc(
     return _doc_out(session, settings, principal, doc)
 
 
-@router.delete("/docstudio/docs/{doc_id}", status_code=204)
+@router.delete("/docstudio/docs/{doc_id}", status_code=204, dependencies=ds.CONFIRMED)
 def discard_doc(doc_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
     """A draft or a failed run is dropped (kept as `discarded`, never deleted); an approved
     document needs the approver too."""
@@ -2766,7 +2866,11 @@ def edit_comment(
     return _doc_out(session, settings, principal, doc)
 
 
-@router.delete("/docstudio/docs/{doc_id}/comments/{comment_id}", response_model=DocOut)
+@router.delete(
+    "/docstudio/docs/{doc_id}/comments/{comment_id}",
+    response_model=DocOut,
+    dependencies=ds.CONFIRMED,
+)
 def delete_comment(
     doc_id: int,
     comment_id: int,
@@ -3219,44 +3323,13 @@ def merge_request(
 def trace_matrix(bp_id: int, principal: CurrentPrincipal, session: SessionDep) -> dict[str, Any]:
     ds.project_for(session, principal, bp_id)
     items = kb.current_items(session, bp_id)
-    docs = list(
-        session.scalars(
-            select(BizDoc)
-            .where(
-                BizDoc.business_project_id == bp_id,
-                BizDoc.status.in_(DOC_WRITTEN),
-                BizDoc.kind.in_(trace.COLUMNS),  # a report is about the others, not a column
-            )
-            .order_by(BizDoc.id.desc())
-            .limit(500)
-        )
-    )
-    # Cases only (per-item counts); an automation document's files are never loaded here.
-    case_sets: dict[int, list[dict[str, Any]]] = {}
-    tc_ids = [d.id for d in docs if d.kind == "testcases"]
-    if tc_ids:
-        for doc_id, cases in session.execute(
-            select(BizDoc.id, BizDoc.result["cases"]).where(BizDoc.id.in_(tc_ids))
-        ):
-            case_sets[doc_id] = list(cases or [])
-    rows = trace.matrix(
-        items,
-        [
-            {
-                "id": d.id,
-                "kind": d.kind,
-                "title": d.title,
-                "status": d.status,
-                "refs": dict(d.refs or {}),
-                "cases": case_sets.get(d.id, []),
-            }
-            for d in docs
-        ],
-    )
+    # A report is about the others, not a column.
+    docs = _written_docs(session, bp_id, trace.COLUMNS)
+    rows = trace.matrix(items, docs)
     covered = sum(1 for r in rows if r["kind"] == "rule" and r["testcases"])
     rules = sum(1 for r in rows if r["kind"] == "rule")
     current = kb.by_key(items)
-    stale = sum(1 for d in docs if trace.staleness(dict(d.refs or {}), current).stale)
+    stale = sum(1 for d in docs if trace.staleness(d["refs"], current).stale)
     return {"rows": rows, "rules": rules, "covered": covered, "stale_docs": stale}
 
 
@@ -3319,7 +3392,7 @@ def put_template(
     return TemplateOut(kind=kind, body=text, source=source, can_edit=True)
 
 
-@router.delete("/docstudio/templates/{kind}", response_model=TemplateOut)
+@router.delete("/docstudio/templates/{kind}", response_model=TemplateOut, dependencies=ds.CONFIRMED)
 def reset_template(
     kind: Literal["brd", "srs"],
     principal: CurrentPrincipal,
@@ -3478,7 +3551,7 @@ def update_target(
     return _target_out(session, row)
 
 
-@router.delete("/docstudio/targets/{target_id}", status_code=204)
+@router.delete("/docstudio/targets/{target_id}", status_code=204, dependencies=ds.CONFIRMED)
 def delete_target(target_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
     row = _target_for(session, principal, target_id)
     audit(

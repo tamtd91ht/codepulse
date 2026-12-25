@@ -16,6 +16,7 @@ from tests.api.test_docstudio import give, imported, items_answer
 
 pytestmark = pytest.mark.integration
 API = "/api/v1/docstudio"
+SURE = {"confirm": "true"}  # docs/specs/38 §3
 MODULE, FUNCTION = "tai-khoan", "tai-khoan/dang-nhap"
 RULE = f"{FUNCTION}/r-r1"
 
@@ -59,9 +60,11 @@ def test_an_item_is_changed_and_deleted_each_with_its_right(
     assert node == "Tài khoản người dùng"
 
     gone: dict[str, str | int] = {"key": MODULE, "version": 3}
-    assert client.delete(url, params=gone, headers=an).status_code == 403
-    assert client.delete(url, params={**gone, "version": 1}, headers=binh).status_code == 409
-    done = client.delete(url, params=gone, headers=binh)
+    assert client.delete(url, params=gone | SURE, headers=an).status_code == 403
+    assert (
+        client.delete(url, params={**gone, **SURE, "version": 1}, headers=binh).status_code == 409
+    )
+    done = client.delete(url, params=gone | SURE, headers=binh)
     assert done.status_code == 200 and done.json()["number"] == 4, done.text
     assert "2 mục bên trong" in done.json()["note"]
     left = client.get(f"{API}/{bp}/kb", headers=an).json()["items"]
@@ -151,7 +154,7 @@ def test_nodes_and_sources_each_need_their_right(
     at = f"{API}/nodes/{node.json()['id']}"
     refused = client.patch(at, json={"name": "Khác"}, headers=an)
     assert refused.status_code == 403 and "docstudio.node_edit" in refused.text
-    assert client.delete(at, headers=an).status_code == 403
+    assert client.delete(at, params=SURE, headers=an).status_code == 403
     source = client.post(
         f"{API}/{bp}/sources", json={"place": "common", "type": "doc", "text": "x"}, headers=an
     )
@@ -160,7 +163,7 @@ def test_nodes_and_sources_each_need_their_right(
     assert client.patch(one, json={"name": "y"}, headers=an).status_code == 403
     moved = client.post(f"{one}/move", json={"place": "inbox"}, headers=an)
     assert moved.status_code == 403
-    assert client.delete(one, headers=an).status_code == 403
+    assert client.delete(one, params=SURE, headers=an).status_code == 403
     pushed = client.post(f"{API}/{bp}/push", json={"place": "common", "ai": True}, headers=an)
     assert pushed.status_code == 403
 
@@ -175,9 +178,9 @@ def test_nodes_and_sources_each_need_their_right(
     there = {"place": "node", "module": "Đơn hàng"}  # in the tree already
     assert client.post(f"{one}/move", json=there, headers=binh).status_code == 200
     assert client.patch(one, json={"name": "y"}, headers=binh).status_code == 200
-    assert client.delete(one, headers=binh).status_code == 204
+    assert client.delete(one, params=SURE, headers=binh).status_code == 204
     assert client.patch(at, json={"name": "Thống kê"}, headers=binh).status_code == 200
-    assert client.delete(at, headers=binh).status_code == 204
+    assert client.delete(at, params=SURE, headers=binh).status_code == 204
 
 
 def test_comments_and_documents(
@@ -209,15 +212,52 @@ def test_comments_and_documents(
     assert not seen["can_edit"] and seen["can_delete"]
     other = client.post(f"{url}/comments", json={"body": "Của Bình"}, headers=binh).json()
     theirs = other["comments"][1]["id"]
-    assert client.delete(f"{url}/comments/{theirs}", headers=an).status_code == 403
+    assert client.delete(f"{url}/comments/{theirs}", params=SURE, headers=an).status_code == 403
     elsewhere = f"{API}/docs/{doc.id + 1}/comments/{theirs}"
-    assert client.delete(elsewhere, headers=an).status_code == 404
-    left = client.delete(at, headers=binh)
+    assert client.delete(elsewhere, params=SURE, headers=an).status_code == 404
+    left = client.delete(at, params=SURE, headers=binh)
     assert left.status_code == 200 and [c["id"] for c in left.json()["comments"]] == [theirs]
     assert db_session.scalars(select(BizDocComment.id)).all() == [theirs]
 
     assert client.get(url, headers=an).json()["can_discard"] is False
-    assert client.delete(url, headers=an).status_code == 403
+    assert client.delete(url, params=SURE, headers=an).status_code == 403
     give(db_session, world.an, {"docstudio.doc_delete": "all", "docstudio.draft": "all"})
     db_session.commit()
-    assert client.delete(url, headers=as_user(world.an)).status_code == 204
+    assert client.delete(url, params=SURE, headers=as_user(world.an)).status_code == 204
+
+
+def test_the_effect_is_told_before_anything_goes(
+    client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
+) -> None:
+    """docs/specs/38 §3: what goes with an item, and the documents resting on it."""
+    admin, url = as_user(world.admin), f"{API}/{bp}/kb/impact"
+    digest = {i["key"]: i["hash"] for i in kb.current_items(db_session, bp)}
+    doc = BizDoc(
+        business_project_id=bp,
+        kind="testcases",
+        title="Bộ đăng nhập",
+        status="approved",
+        refs={RULE: digest[RULE]},
+        result={"cases": [{"id": 1, "title": "Khoá", "refs": [RULE]}]},
+        requested_at=datetime.now(UTC),
+    )
+    db_session.add(doc)
+    db_session.commit()
+    hit = client.post(url, json={"keys": [MODULE]}, headers=admin).json()
+    assert (hit["modules"], hit["functions"], hit["rules"]) == (1, 1, 1)
+    assert [(d["id"], d["cases"]) for d in hit["docs"]] == [(doc.id, 1)] and hit["version"] == 1
+    assert client.post(url, json={"keys": ["don-hang"]}, headers=admin).json()["docs"] == []
+
+    # A deletion that does not say it was confirmed changes nothing.
+    items = f"{API}/{bp}/kb/items"
+    gone = {"key": RULE, "version": 1}
+    assert client.delete(items, params=gone, headers=admin).status_code == 400
+    assert client.get(f"{API}/{bp}/kb", headers=admin).json()["version"] == 1
+    assert client.delete(items, params=gone | SURE, headers=admin).status_code == 200
+    back = client.post(url, json={"version": 1}, headers=admin).json()
+    assert back["restored"] == 1 and back["docs"] == [] and back["rules"] == 0
+    stale = {"version": 1, "seen": 1}
+    roll = f"{API}/{bp}/kb/rollback"
+    assert client.post(roll, params=SURE, json=stale, headers=admin).status_code == 409
+    now = {"version": 1, "seen": back["version"]}
+    assert client.post(roll, params=SURE, json=now, headers=admin).status_code == 201

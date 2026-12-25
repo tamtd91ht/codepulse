@@ -1,8 +1,9 @@
 """Who may do what in DocStudio (docs/specs/35 §2) and the shared steps of its endpoints."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,15 @@ from app.api.security import Principal
 from app.docstudio import jobs
 from app.models import AuditLog, BizDoc, BizImport, BusinessProject, Project
 from app.permissions.catalog import BY_KEY
+
+
+def confirmed(confirm: Annotated[bool, Query()] = False) -> None:
+    """docs/specs/38 §3: nothing is deleted by a request that does not say it was confirmed."""
+    if not confirm:
+        raise HTTPException(400, "thao tác này cần xác nhận (confirm=true)")
+
+
+CONFIRMED = [Depends(confirmed)]
 
 
 def may_use(principal: Principal, bp_id: int | None) -> bool:
