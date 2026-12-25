@@ -309,6 +309,11 @@ export function FeedbackBoard({ meta }: { meta: FeedbackMeta }) {
                           <Icon name="download" size={11} /> đã export
                         </span>
                       )}
+                      {r.files > 0 && (
+                        <span title={`${r.files} file đính kèm`}>
+                          <Icon name="file" size={11} /> {r.files}
+                        </span>
+                      )}
                       <AnalysisBadge row={r} />
                     </span>
                   </button>

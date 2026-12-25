@@ -436,3 +436,104 @@ def test_status_change_rings_the_authors_bell(
     # A triage edit that keeps the status is quiet.
     client.patch(f"/api/v1/feedback/{d['id']}", json={"priority": "p1"}, headers=admin)
     assert len(notes(world.binh.id)) == 3
+
+
+PDF = b"%PDF-1.7\n%%EOF\n"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def _attach(
+    client: TestClient, headers: dict[str, str], item_id: int, name: str, data: bytes
+) -> Any:
+    return client.post(
+        f"/api/v1/feedback/{item_id}/attachments",
+        params={"filename": name},
+        content=data,
+        headers={**headers, "Content-Type": "application/octet-stream"},
+    )
+
+
+def test_the_author_attaches_documents_and_whoever_sees_the_report_downloads_them(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
+    item = _send(client, an)
+    db_session.commit()
+    meta = client.get("/api/v1/feedback/meta", headers=an).json()
+    assert ".pdf" in meta["file_types"] and ".exe" not in meta["file_types"]
+    got = _attach(client, an, item["id"], "mô tả.pdf", PDF)
+    assert got.status_code == 201, got.text
+    doc = got.json()
+    assert doc["name"] == "mô tả.pdf" and doc["size"] == len(PDF) and not doc["image"]
+    pic = _attach(client, an, item["id"], "man-hinh.png", PNG).json()
+    assert pic["image"] and pic["content_type"] == "image/png"
+    # Dangerous or disguised files are refused, whatever the browser calls them.
+    assert _attach(client, an, item["id"], "run.exe", b"MZ\x90\x00").status_code == 415
+    assert _attach(client, an, item["id"], "a.html", b"<script>1</script>").status_code == 415
+    assert _attach(client, an, item["id"], "a.pdf", b"MZ\x90\x00" + b"\x00" * 9).status_code == 415
+    # Only the author attaches; someone else does not even learn the report exists.
+    assert _attach(client, binh, item["id"], "a.pdf", PDF).status_code == 404
+    assert _attach(client, admin, item["id"], "a.pdf", PDF).status_code == 403
+    # The report lists its files; the lists count them.
+    seen = client.get(f"/api/v1/feedback/{item['id']}", headers=admin).json()
+    assert [a["name"] for a in seen["attachments"]] == ["mô tả.pdf", "man-hinh.png"]
+    assert seen["files"] == 2 and not seen["can_attach"]
+    assert client.get("/api/v1/feedback/mine", headers=an).json()[0]["files"] == 2
+    assert client.get("/api/v1/feedback", headers=admin).json()["items"][0]["files"] == 2
+    # Download: the manager and the author; a document never opens in the page.
+    down = client.get(doc["url"], headers=admin)
+    assert down.status_code == 200 and down.content == PDF
+    assert down.headers["content-disposition"].startswith("attachment")
+    assert down.headers["x-content-type-options"] == "nosniff"
+    assert "%C3%B4" in down.headers["content-disposition"]  # the Vietnamese name survives
+    inline_doc = client.get(doc["url"], params={"inline": 1}, headers=an)
+    assert inline_doc.headers["content-disposition"].startswith("attachment")
+    inline_pic = client.get(pic["url"], params={"inline": 1}, headers=an)
+    assert inline_pic.headers["content-type"] == "image/png"
+    assert inline_pic.headers["content-disposition"].startswith("inline")
+    assert client.get(doc["url"], headers=binh).status_code == 404
+    # The export and the item's .md name the files.
+    md = client.get(f"/api/v1/feedback/{item['id']}/markdown", headers=an).text
+    assert "Đính kèm (2" in md and "man-hinh.png" in md
+    pack = client.post(
+        "/api/v1/feedback/exports",
+        json={"item_ids": [item["id"]], "title": "Gói", "mark_planned": False},
+        headers=admin,
+    ).json()
+    body = client.get(f"/api/v1/feedback/exports/{pack['id']}/download", headers=admin).text
+    assert "`mô tả.pdf`" in body
+
+
+def test_attachments_are_capped_and_follow_the_report(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    from app.feedback import files
+    from app.models import FeedbackAttachment
+
+    an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
+    item = _send(client, an)
+    db_session.commit()
+    ids = [
+        _attach(client, an, item["id"], f"f{i}.txt", b"ghi chu").json()["id"]
+        for i in range(files.MAX_FILES)
+    ]
+    assert _attach(client, an, item["id"], "more.txt", b"x").status_code == 409
+    big = b"%PDF-" + b"0" * files.MAX_FILE_BYTES
+    assert _attach(client, an, item["id"], "big.pdf", big).status_code == 413
+    # The author removes one while the report is new; nobody else's to remove.
+    url = f"/api/v1/feedback/attachments/{ids[0]}"
+    assert client.delete(url, headers=binh).status_code == 404
+    assert client.delete(url, headers=an).status_code == 204
+    assert client.get(f"/api/v1/feedback/{item['id']}", headers=an).json()["can_attach"]
+    # Once handled: no more files in or out by the author.
+    client.post(
+        "/api/v1/feedback/status",
+        json={"item_ids": [item["id"]], "status": "accepted"},
+        headers=admin,
+    )
+    assert _attach(client, an, item["id"], "late.txt", b"x").status_code == 409
+    assert client.delete(f"/api/v1/feedback/attachments/{ids[1]}", headers=an).status_code == 409
+    # Deleting the report takes its files along.
+    assert client.delete(f"/api/v1/feedback/{item['id']}", headers=admin).status_code == 204
+    db_session.expire_all()
+    assert db_session.scalar(select(FeedbackAttachment.id)) is None

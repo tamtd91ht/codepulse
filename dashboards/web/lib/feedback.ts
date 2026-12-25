@@ -29,6 +29,21 @@ export interface FeedbackMeta {
   per_day: number;
   title_max: number;
   body_max: number;
+  /** Attached files (docs/specs/32 §11): how many per report, how big, which extensions. */
+  files_max: number;
+  file_max_mb: number;
+  file_types: string[];
+}
+
+export interface FeedbackFile {
+  id: number;
+  name: string;
+  size: number;
+  content_type: string;
+  /** A picture: shown in the page with ?inline=1. */
+  image: boolean;
+  url: string;
+  can_delete: boolean;
 }
 
 export interface FeedbackRow {
@@ -48,6 +63,8 @@ export interface FeedbackRow {
   path: string;
   /** Queued or running and not given up as stale (the lists poll on it). */
   analysing: boolean;
+  /** How many documents / pictures are attached. */
+  files: number;
 }
 
 export interface FeedbackResult {
@@ -74,6 +91,9 @@ export interface FeedbackDetail extends FeedbackRow {
   /** The author while new, or feedback.delete. */
   can_delete: boolean;
   can_manage: boolean;
+  /** The author, while new and under the cap. */
+  can_attach: boolean;
+  attachments: FeedbackFile[];
   triaged_by: FeedbackPerson | null;
   triaged_at: string | null;
   exported_at: string | null;
@@ -184,4 +204,23 @@ export function download(url: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+/** Why this file cannot be attached (kind or size), or null. The server checks the content too. */
+export function fileProblem(meta: FeedbackMeta, file: { name: string; size: number }): string | null {
+  const dot = file.name.lastIndexOf(".");
+  const ext = dot < 0 ? "" : file.name.slice(dot).toLowerCase();
+  if (!meta.file_types.includes(ext)) return `${file.name}: chỉ nhận ${meta.file_types.join(", ")}`;
+  if (file.size > meta.file_max_mb * 1024 * 1024) return `${file.name}: lớn hơn ${meta.file_max_mb} MB`;
+  if (file.size === 0) return `${file.name}: file rỗng`;
+  return null;
+}
+
+export const uploadFeedbackFile = (itemId: number, file: File, name = file.name) =>
+  api.postRaw<FeedbackFile>(`/feedback/${itemId}/attachments?filename=${encodeURIComponent(name)}`, file);
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }

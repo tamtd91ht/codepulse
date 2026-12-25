@@ -3,14 +3,24 @@ ask of it, analysed by the LLM into a structured Markdown note on a virtual tree
 chức năng ▸ phản ánh), triaged by whoever holds `feedback.manage`, and exported in batches as one
 Markdown file a coding agent works from.
 
-FeedbackItem: one report, always with its author. FeedbackExport: one exported batch, kept as the
+FeedbackItem: one report, always with its author. FeedbackAttachment: a document or picture its
+author attached (§11). FeedbackExport: one exported batch, kept as the
 exact file handed over (downloaded again as is).
 """
 
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, String, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    LargeBinary,
+    String,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
@@ -80,6 +90,24 @@ class FeedbackItem(TimestampMixin, Base):
     export_count: Mapped[int] = mapped_column(server_default="0", default=0)
     triaged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     triaged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class FeedbackAttachment(TimestampMixin, Base):
+    """A document or picture of a report (§11), kept in the database: it goes when the report
+    goes, and needs no volume of its own."""
+
+    __tablename__ = "feedback_attachments"
+    __table_args__ = (CheckConstraint("size > 0", name="size"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("feedback_items.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(120))
+    size: Mapped[int]
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class FeedbackExport(Base):

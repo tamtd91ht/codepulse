@@ -23018,6 +23018,88 @@ input.fb-cell-edit {
   overflow-wrap: anywhere;
   color: var(--text-2);
 }
+.fbk-files {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+}
+.fbk-files.is-over {
+  border-color: var(--accent);
+  background: var(--primary-soft);
+}
+.fbk-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fbk-files-head .eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fbk-files-hint {
+  margin: 0;
+}
+.fbk-file-rows {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fbk-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-small);
+  background: var(--surface-2);
+}
+.fbk-file > svg {
+  flex: none;
+  color: var(--muted);
+}
+.fbk-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+button.fbk-file-name.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+button.fbk-file-name.link:hover {
+  text-decoration: underline;
+}
+.fbk-file-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fbk-file-thumbs a {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.fbk-file-thumbs img {
+  display: block;
+  width: 132px;
+  height: 88px;
+  object-fit: cover;
+}
 .fbk-edit,
 .fbk-triage {
   display: grid;

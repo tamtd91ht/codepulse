@@ -156,6 +156,12 @@ Tên bạn đi kèm phản ánh. AI đọc trong vài giây: phân loại Lĩnh 
 tiêu chí chấp nhận và các phản ánh trùng. Danh sách bên phải cho biết trạng thái (Mới, Đã nhận,
 Đã lên kế hoạch, Đã xong, Từ chối) và phản hồi của người duyệt; còn **Mới** thì bạn sửa / xoá được.
 
+**Đính kèm**: ở form gửi bấm **Chọn file**, kéo thả, hoặc dán ảnh chụp màn hình (Ctrl+V) vào ô mô
+tả. Chỉ nhận tài liệu Word, Excel, CSV, PDF, TXT và ảnh (PNG, JPG, GIF, WEBP, BMP); tối đa 5 file,
+mỗi file ≤ 10 MB. File loại khác, file có macro hoặc file đổi đuôi bị từ chối. Mở một phản ánh để
+xem khối **Đính kèm**: bấm tên file hoặc nút tải để tải về; tác giả thêm / gỡ file khi phản ánh
+còn **Mới**.
+
 Người có quyền **feedback.manage** (admin; cấp thêm ở Admin › Phân quyền) thấy tab **Tổng hợp**:
 cây Lĩnh vực ▸ Chức năng bên trái, danh sách có ô chọn ở giữa, chi tiết + phân loại bên phải.
 Tick các phản ánh (hoặc cả nhánh cây), bấm **Export .md** ở thanh dưới: ra một file Markdown cho

@@ -237,7 +237,7 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
 - [x] **Lĩnh vực cố định 12 mục, chức năng do AI đặt và tái dùng** — tầng 1 ổn định, tầng 2 linh hoạt.
 - [x] **`feedback.manage` chỉ admin mặc định** — nội dung phản ánh có thể nhạy cảm (phàn nàn về quy
   trình/người); admin cấp thêm cho PM qua bộ quyền.
-- [x] **Không đính kèm ảnh ở v1** — ghi IDEAS.md (dán ảnh chụp màn hình như Task).
+- [x] ~~Không đính kèm ảnh ở v1~~ — thay bằng §11 (user 2026-12-25).
 - [x] **Không vote/+1 công khai ở v1** — AI đánh dấu trùng thay thế; vote ghi IDEAS.md.
 - [x] **"Chỉ admin chuyển trạng thái" = quyền `feedback.manage`** (2026-11-19) — quyền này mặc định
   chỉ admin có; admin tự quyết cấp thêm cho ai qua bộ quyền, nên không tách thêm quyền riêng.
@@ -247,6 +247,10 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
 
 ## 10. Kiểm thử
 
+- Đính kèm (§11): từng loại được nhận, file đổi tên / có macro / loại khác bị từ chối, giới hạn số
+  file và dung lượng, chỉ tác giả đính kèm khi còn `new`, ai xem được phản ánh thì tải được, tài
+  liệu luôn tải về (không mở trong trang), xoá phản ánh xoá luôn file.
+
 - API: gửi (quyền, giới hạn/ngày, xếp job), của tôi chỉ thấy của mình, quản lý thấy hết, sửa/xoá
   khi `new`, phân loại, export (đúng thứ tự, có tác giả, đánh dấu planned, lưu gói, tải lại),
   chuyển trạng thái nhiều mục (chỉ quản lý, tất cả hoặc không, mục đã ở trạng thái giữ nguyên,
@@ -254,3 +258,36 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
 - Phân tích: kết quả hợp lệ dựng đúng `.md`; lĩnh vực lạ → `general`; trùng id lạ bị bỏ; nội dung
   người gửi nằm trong `<feedback>`; JSON hỏng → `failed`; hết ngân sách → `failed` có lý do.
 - Migration: bảng mới, quyền `feedback.submit` vào bộ "Thành viên".
+
+## 11. Đính kèm (user 2026-12-25)
+
+> "bổ sung chức năng đính kèm trong menu phản ánh đề xuất, và khi xem cho phép download về" ·
+> "lưu ý chặn các file nguy hiểm nhé, chỉ hỗ trợ các file tài liệu như word, excel, csv, pdf, txt
+> thôi" · "các loại file ảnh nữa".
+
+- **Loại được nhận** (danh sách cho phép, không phải danh sách chặn): `.doc` `.docx` `.xls` `.xlsx`
+  `.csv` `.pdf` `.txt` và ảnh `.png` `.jpg` `.jpeg` `.gif` `.webp` `.bmp`. Mọi loại khác bị từ chối
+  (415), kể cả `.svg`, `.html`, file nén, file chạy, và Office có macro (`.docm`, `.xlsm`).
+- **Kiểm cả nội dung, không chỉ tên** (`app/feedback/files.py`): chữ ký đầu file phải đúng với đuôi
+  (PDF `%PDF-`, ảnh theo từng định dạng, `.doc`/`.xls` là OLE, `.docx`/`.xlsx` là gói Office đúng
+  loại và **không** chứa `vbaProject.bin`, `.txt`/`.csv` là văn bản). File chạy đổi đuôi → từ chối.
+  Kiểu nội dung lưu lại lấy từ đuôi file, không tin header trình duyệt gửi.
+- **Giới hạn**: ≤ 10 MB / file, ≤ 5 file / phản ánh.
+- **Ai làm gì**: tác giả đính kèm / gỡ khi phản ánh còn `new` (như sửa nội dung); người có
+  `feedback.delete` gỡ được bất kỳ lúc nào. Ai xem được phản ánh (tác giả, `feedback.manage`) thì
+  tải được file; người khác nhận 404.
+- **Tải về**: tài liệu luôn trả `Content-Disposition: attachment` + `nosniff` + CSP sandbox, không
+  bao giờ mở trong trang; chỉ ảnh hiện tại chỗ (`?inline=1`).
+- **Lưu**: bảng `feedback_attachments` (id, item_id → CASCADE, name, content_type, size, data
+  `bytea`, uploaded_by). Lưu trong DB vì số lượng nhỏ, không cần thêm volume, xoá phản ánh là file
+  đi theo. File không gửi cho LLM; phân tích không chạy lại khi thêm / gỡ file.
+- **API**: `POST /feedback/{id}/attachments?filename=` (thân request là nội dung file) ·
+  `GET /feedback/attachments/{id}[?inline=1]` · `DELETE /feedback/attachments/{id}`. `ItemOut` có
+  `attachments[]`, `can_attach`; dòng danh sách có `files` (số file); `/feedback/meta` trả
+  `files_max`, `file_max_mb`, `file_types`. Audit `feedback.attachment`, `feedback.attachment.delete`.
+- **UI**: form gửi có khối *Đính kèm* (Chọn file, kéo thả, dán ảnh chụp màn hình Ctrl+V vào ô mô
+  tả); file được tải lên ngay sau khi phản ánh tạo xong, file lỗi được nêu tên và đính kèm lại
+  được từ khung chi tiết. Khung chi tiết có khối *Đính kèm (n)*: ảnh hiện thu nhỏ, mỗi file một
+  dòng tên · dung lượng · nút **Tải** (và Gỡ nếu được phép). Danh sách hiện số file.
+- **Export**: file `.md` chỉ ghi **tên** file và chỗ tải (`/feedback?item=<id>`); nội dung file
+  không nhúng vào gói.

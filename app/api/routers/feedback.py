@@ -3,7 +3,8 @@
 `feedback.submit`: send a report, see and edit one's own (while it is still `new`).
 `feedback.manage`: see every report on the tree, triage it (area, feature, priority, status,
 note), re-run the analysis, delete, and export a batch as one Markdown file for a coding agent.
-Every report shows its author.
+Every report shows its author. Its author may attach documents and pictures (§11); whoever sees
+the report downloads them.
 """
 
 import re
@@ -11,18 +12,20 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rq import Queue
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, undefer
+from starlette.concurrency import run_in_threadpool
 
 from app.api.audit import audit
 from app.api.deps import get_queue, get_session
 from app.api.security import CurrentPrincipal, Principal, require
 from app.avatars import avatar_url
 from app.feedback import analysis
+from app.feedback import files as fb_files
 from app.feedback.areas import (
     AREAS,
     KIND_LABEL,
@@ -41,7 +44,15 @@ from app.feedback.export import (
     path_of,
     title_of,
 )
-from app.models import AuditLog, FeedbackExport, FeedbackItem, Team, TeamMember, User
+from app.models import (
+    AuditLog,
+    FeedbackAttachment,
+    FeedbackExport,
+    FeedbackItem,
+    Team,
+    TeamMember,
+    User,
+)
 from app.notifications.inbox import notify
 from app.workers.queues import review_queue
 
@@ -99,6 +110,19 @@ class MetaOut(BaseModel):
     per_day: int
     title_max: int
     body_max: int
+    files_max: int  # per report
+    file_max_mb: int
+    file_types: list[str]  # extensions taken, e.g. ".pdf"
+
+
+class FileOut(BaseModel):
+    id: int
+    name: str
+    size: int
+    content_type: str
+    image: bool  # shown in the page with ?inline=1
+    url: str
+    can_delete: bool = False
 
 
 class ItemRow(BaseModel):
@@ -117,6 +141,7 @@ class ItemRow(BaseModel):
     exported: int  # how many export batches it went into
     path: str
     analysing: bool  # queued or running and not given up as stale
+    files: int = 0  # attached documents and pictures
 
 
 class ItemOut(ItemRow):
@@ -132,6 +157,8 @@ class ItemOut(ItemRow):
     can_edit: bool  # the author, while new
     can_delete: bool = False  # the author, while new; feedback.delete, always
     can_manage: bool
+    can_attach: bool = False  # the author, while new and under the cap
+    attachments: list[FileOut] = []
     triaged_by: Person | None
     triaged_at: str | None
     exported_at: str | None
@@ -248,7 +275,9 @@ def _people(session: Session, ids: set[int]) -> dict[int, Person]:
     }
 
 
-def _row(item: FeedbackItem, people: dict[int, Person], manage: bool = True) -> ItemRow:
+def _row(
+    item: FeedbackItem, people: dict[int, Person], manage: bool = True, files: int = 0
+) -> ItemRow:
     return ItemRow(
         id=item.id,
         title=title_of(item),
@@ -265,6 +294,45 @@ def _row(item: FeedbackItem, people: dict[int, Person], manage: bool = True) -> 
         exported=item.export_count,
         path=path_of(item),
         analysing=analysis.running(item),
+        files=files,
+    )
+
+
+def _file_counts(session: Session, ids: list[int]) -> dict[int, int]:
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(FeedbackAttachment.item_id, func.count())
+        .where(FeedbackAttachment.item_id.in_(ids))
+        .group_by(FeedbackAttachment.item_id)
+    )
+    return {int(item_id): int(n) for item_id, n in rows}
+
+
+def _attachments(session: Session, item_id: int) -> list[FeedbackAttachment]:
+    return list(
+        session.scalars(
+            select(FeedbackAttachment)
+            .where(FeedbackAttachment.item_id == item_id)
+            .order_by(FeedbackAttachment.id)
+        )
+    )
+
+
+def _may_drop_file(principal: Principal, item: FeedbackItem) -> bool:
+    """As the report itself: its author while new, or feedback.delete."""
+    return _may_delete(principal, item)
+
+
+def _file(row: FeedbackAttachment, can_delete: bool = False) -> FileOut:
+    return FileOut(
+        id=row.id,
+        name=row.name,
+        size=row.size,
+        content_type=row.content_type,
+        image=row.content_type in fb_files.INLINE_IMAGES,
+        url=f"/api/v1/feedback/attachments/{row.id}",
+        can_delete=can_delete,
     )
 
 
@@ -279,8 +347,10 @@ def _detail(session: Session, item: FeedbackItem, principal: Principal) -> ItemO
     people = _people(session, {item.author_id or 0, item.triaged_by or 0})
     manage = principal.can("feedback.manage")
     mine = item.author_id == principal.user_id
+    attached = _attachments(session, item.id)
+    drop = _may_drop_file(principal, item)
     return ItemOut(
-        **_row(item, people, manage).model_dump(),
+        **_row(item, people, manage, len(attached)).model_dump(),
         raw_title=item.title,
         body=item.body,
         page_url=item.page_url,
@@ -293,6 +363,8 @@ def _detail(session: Session, item: FeedbackItem, principal: Principal) -> ItemO
         can_edit=mine and item.status == "new",
         can_delete=_may_delete(principal, item),
         can_manage=manage,
+        can_attach=mine and item.status == "new" and len(attached) < fb_files.MAX_FILES,
+        attachments=[_file(a, drop) for a in attached],
         triaged_by=people.get(item.triaged_by or 0),
         triaged_at=_iso(item.triaged_at),
         exported_at=_iso(item.exported_at),
@@ -446,6 +518,9 @@ def feedback_meta(
         per_day=analysis.PER_DAY,
         title_max=analysis.TITLE_MAX,
         body_max=analysis.BODY_MAX,
+        files_max=fb_files.MAX_FILES,
+        file_max_mb=fb_files.MAX_FILE_BYTES // 1024 // 1024,
+        file_types=list(fb_files.TYPES),
     )
 
 
@@ -490,7 +565,8 @@ def my_feedback(principal: Submitter, session: SessionDep) -> list[ItemRow]:
     ).all()
     people = _people(session, {principal.user_id})
     manage = principal.can("feedback.manage")
-    return [_row(i, people, manage) for i in items]
+    counts = _file_counts(session, [i.id for i in items])
+    return [_row(i, people, manage, counts.get(i.id, 0)) for i in items]
 
 
 @router.get("/feedback", response_model=BoardOut)
@@ -501,7 +577,8 @@ def feedback_board(principal: Manager, session: SessionDep) -> BoardOut:
     truncated = len(items) > LIST_MAX
     items = items[:LIST_MAX]
     people = _people(session, {i.author_id or 0 for i in items})
-    rows = [_row(i, people) for i in items]
+    counts = _file_counts(session, [i.id for i in items])
+    rows = [_row(i, people, files=counts.get(i.id, 0)) for i in items]
     tree: list[TreeArea] = []
     for area in AREAS:
         mine = [r for r in rows if r.area == area.key]
@@ -564,9 +641,17 @@ def create_export(body: ExportIn, principal: Manager, session: SessionDep) -> Ex
     me = people.get(principal.user_id)
     now = datetime.now(UTC)
     title = " ".join(body.title.split())
+    attached: dict[int, list[str]] = {}
+    for item_id, file_name in session.execute(
+        select(FeedbackAttachment.item_id, FeedbackAttachment.name)
+        .where(FeedbackAttachment.item_id.in_(ids))
+        .order_by(FeedbackAttachment.id)
+    ):
+        attached.setdefault(int(item_id), []).append(str(file_name))
     text = build_export(
         list(items),
         authors,
+        files=attached,
         title=title,
         note=body.note,
         by=me.name if me else f"#{principal.user_id}",
@@ -663,6 +748,123 @@ def download_export(export_id: int, principal: Manager, session: SessionDep) -> 
     return _md_response(row.body, f"codepulse-feedback-{stamp}-{_filename(row.title)}")
 
 
+# -- attachments (§11) -----------------------------------------------------------------------------
+
+
+def _attachment(
+    session: Session, attachment_id: int, principal: Principal
+) -> tuple[FeedbackAttachment, FeedbackItem]:
+    row = session.get(FeedbackAttachment, attachment_id)
+    if row is None:
+        raise HTTPException(404, "không thấy file")
+    return row, _get(session, row.item_id, principal)  # 404 unless one may see the report
+
+
+@router.get("/feedback/attachments/{attachment_id}")
+def download_attachment(
+    attachment_id: int, principal: CurrentPrincipal, session: SessionDep, inline: bool = False
+) -> Response:
+    row, _item = _attachment(session, attachment_id, principal)
+    # Only plain pictures open in the page; a document always downloads, sniffing off.
+    show = inline and row.content_type in fb_files.INLINE_IMAGES
+    ascii_name = row.name.encode("ascii", "replace").decode().replace('"', "'").replace("\\", "_")
+    return Response(
+        row.data,
+        media_type=row.content_type if show else "application/octet-stream",
+        headers={
+            "Content-Disposition": f"{'inline' if show else 'attachment'}; "
+            f"filename=\"{ascii_name}\"; filename*=UTF-8''{quote(row.name)}",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "private, max-age=86400",
+        },
+    )
+
+
+@router.delete("/feedback/attachments/{attachment_id}", status_code=204)
+def delete_attachment(
+    attachment_id: int, principal: CurrentPrincipal, session: SessionDep
+) -> Response:
+    row, item = _attachment(session, attachment_id, principal)
+    session.refresh(item, with_for_update=True)
+    if not _may_drop_file(principal, item):
+        if item.author_id != principal.user_id:
+            raise HTTPException(403, "thiếu quyền xoá file của phản ánh (feedback.delete)")
+        raise HTTPException(409, "phản ánh đã được xử lý; không gỡ file được nữa")
+    audit(
+        session,
+        principal.user_id,
+        "feedback.attachment.delete",
+        f"feedback:{item.id}",
+        name=row.name,
+    )
+    session.delete(row)
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.post("/feedback/{item_id}/attachments", response_model=FileOut, status_code=201)
+async def attach_file(
+    item_id: int,
+    request: Request,
+    principal: Submitter,
+    session: SessionDep,
+    filename: Annotated[str, Query(min_length=1, max_length=255)],
+) -> FileOut:
+    """A document or picture of one's own report while it is still new: the file's bytes are the
+    body. Refused unless the name and the content are of a listed kind (app/feedback/files.py)."""
+    too_big = f"file lớn hơn {fb_files.MAX_FILE_BYTES // 1024 // 1024} MB"
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > fb_files.MAX_FILE_BYTES:
+        raise HTTPException(413, too_big)
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > fb_files.MAX_FILE_BYTES:
+            raise HTTPException(413, too_big)
+
+    def store() -> FileOut:
+        item = _get(session, item_id, principal)
+        session.refresh(item, with_for_update=True)  # the cap below holds under two uploads
+        if item.author_id != principal.user_id:
+            raise HTTPException(403, "chỉ tác giả đính kèm được file vào phản ánh")
+        if item.status != "new":
+            raise HTTPException(409, "phản ánh đã được xử lý; không đính kèm được nữa")
+        try:
+            name, content_type = fb_files.check(filename, bytes(data))
+        except fb_files.Refused as refused:
+            raise HTTPException(415, str(refused)) from None
+        have = session.scalar(
+            select(func.count())
+            .select_from(FeedbackAttachment)
+            .where(FeedbackAttachment.item_id == item.id)
+        )
+        if (have or 0) >= fb_files.MAX_FILES:
+            raise HTTPException(409, f"mỗi phản ánh tối đa {fb_files.MAX_FILES} file")
+        row = FeedbackAttachment(
+            item_id=item.id,
+            name=name,
+            content_type=content_type,
+            size=len(data),
+            data=bytes(data),
+            uploaded_by=principal.user_id,
+        )
+        session.add(row)
+        session.flush()
+        audit(
+            session,
+            principal.user_id,
+            "feedback.attachment",
+            f"feedback:{item.id}",
+            name=name,
+            size=len(data),
+        )
+        session.commit()
+        return _file(row, can_delete=True)
+
+    return await run_in_threadpool(store)
+
+
 @router.get("/feedback/{item_id}", response_model=ItemOut)
 def get_feedback(item_id: int, principal: CurrentPrincipal, session: SessionDep) -> ItemOut:
     item = _get(session, item_id, principal)
@@ -676,7 +878,8 @@ def feedback_markdown(item_id: int, principal: CurrentPrincipal, session: Sessio
     who = people.get(item.author_id or 0)
     author = Author(who.name, tuple(who.teams)) if who else Author("(không rõ)")
     name = re.sub(r"[/]", "-", path_of(item).rsplit("/", 1)[-1].removesuffix(".md"))
-    return _md_response(item_markdown(item, author), name)
+    names = [f"{a.name} ({a.size:,} B)" for a in _attachments(session, item.id)]
+    return _md_response(item_markdown(item, author, names), name)
 
 
 @router.patch("/feedback/{item_id}", response_model=ItemOut)

@@ -139,6 +139,7 @@
 - [x] 10.29 Đăng xuất cưỡng bức (33 §14): `users.session_epoch` + claim `sv`, `session_user` cho mọi đường vào, admin đá một tài khoản / tất cả (trừ mình), socket đóng 4401 và tab tự về `/login`, audit
 - [x] 10.31 Sinh testcase từ tài liệu DocStudio (30 §16, phản ánh #6): chọn BRD / SRS (cả bài hoặc từng mục) và phạm vi kho làm nguồn, lưu nguồn theo từng testcase, cờ *Cần rà soát*
 - [x] 10.32 DocStudio: thư viện nguồn theo cây Module → Chức năng, nguồn có phiên bản và 5 trạng thái, Đưa vào kho (35 §10, phản ánh #7)
+- [x] 10.46 Phản ánh & Đề xuất: đính kèm tài liệu / ảnh (chỉ loại cho phép, kiểm cả nội dung), tải về khi xem (32 §11)
 - [x] 10.33 DocStudio: AI đề xuất nơi gắn, kế thừa mục Chung, so với kho theo nút (35 §10)
 - [x] 10.34 DocStudio: theo dõi trang công khai, link Figma (35 §10)
 - [x] 10.35 DocStudio: sửa / xoá mục trong kho, góp ý; quyền thêm, sửa, xoá riêng cho từng nội dung (21 §18.3.7, 35 §3.1)

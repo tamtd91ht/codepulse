@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { FeedbackFiles, FilePicker, clipboardFiles, takeFiles } from "@/components/FeedbackFiles";
 import { StatusMenu } from "@/components/FeedbackStatusMenu";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Avatar, Drawer, EmptyState, Loading, Message, Pill } from "@/components/ui";
@@ -25,6 +26,7 @@ import {
   isAnalysing,
   itemMdUrl,
   setFeedbackStatus,
+  uploadFeedbackFile,
 } from "@/lib/feedback";
 import { dateTimeMin, relative } from "@/lib/format";
 
@@ -111,13 +113,15 @@ export function FeedbackForm({
 }: {
   meta: FeedbackMeta;
   from: string | null;
-  onSent: (item: FeedbackDetail) => void;
+  /** `missed`: files that could not be attached to the report just sent. */
+  onSent: (item: FeedbackDetail, missed: string[]) => void;
 }) {
   const [kind, setKind] = useState<FeedbackKind>("feature");
   const [area, setArea] = useState(meta.suggested_area);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [page, setPage] = useState(from ?? "");
+  const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setArea(meta.suggested_area), [meta.suggested_area]);
@@ -136,9 +140,20 @@ export function FeedbackForm({
         body: body.trim(),
         page_url: page.trim() || null,
       });
+      // The report exists; its files follow one by one. One that fails is named, and can be
+      // attached again from the report while it is still new.
+      const missed: string[] = [];
+      for (const f of files) {
+        try {
+          await uploadFeedbackFile(item.id, f);
+        } catch (err) {
+          missed.push(`${f.name} (${errorText(err)})`);
+        }
+      }
       setTitle("");
       setBody("");
-      onSent(item);
+      setFiles([]);
+      onSent(item, missed);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -209,8 +224,15 @@ export function FeedbackForm({
           rows={7}
           maxLength={meta.body_max}
           required
+          onPaste={(e) => {
+            const pasted = clipboardFiles(e);
+            if (!pasted.length) return;
+            e.preventDefault();
+            setFiles((have) => [...have, ...takeFiles(meta, have.length, pasted).ok]);
+          }}
         />
       </label>
+      <FilePicker meta={meta} files={files} onChange={setFiles} disabled={busy} />
       {error && <Alert tone="error">{error}</Alert>}
       <div className="fbk-form-foot">
         <span className="muted small">Tên bạn được ghi kèm phản ánh. Tối đa {meta.per_day} phản ánh mỗi ngày.</span>
@@ -410,6 +432,17 @@ export function FeedbackView({
         </>
       )}
 
+      <FeedbackFiles
+        itemId={item.id}
+        meta={meta}
+        files={item.attachments}
+        canAttach={item.can_attach}
+        onChanged={() => {
+          void mutate();
+          onChanged?.();
+        }}
+      />
+
       {item.can_manage && <Triage key={`${item.id}-${item.triaged_at}`} item={item} meta={meta} features={features ?? []} busy={busy} onSave={(body) => act(() => api.patch(`/feedback/${item.id}`, body), "Đã lưu phân loại.")} />}
     </article>
   );
@@ -595,8 +628,12 @@ export function MyFeedback({ meta, from, item }: { meta: FeedbackMeta; from: str
       <FeedbackForm
         meta={meta}
         from={from}
-        onSent={(item) => {
-          setSent(`Đã gửi #${item.id}. AI đang phân tích, kết quả hiện ngay trong danh sách.`);
+        onSent={(item, missed) => {
+          setSent(
+            missed.length
+              ? `Đã gửi #${item.id}, nhưng chưa đính kèm được: ${missed.join("; ")}. Mở phản ánh để đính kèm lại.`
+              : `Đã gửi #${item.id}. AI đang phân tích, kết quả hiện ngay trong danh sách.`,
+          );
           void mutate();
         }}
       />
@@ -623,6 +660,11 @@ export function MyFeedback({ meta, from, item }: { meta: FeedbackMeta; from: str
                     <KindPill kind={r.kind} />
                     <StatusPill status={r.status} />
                     <AnalysisBadge row={r} />
+                    {r.files > 0 && (
+                      <span className="muted small" title={`${r.files} file đính kèm`}>
+                        <Icon name="file" size={11} /> {r.files}
+                      </span>
+                    )}
                     <span className="muted small fbk-push">{relative(r.created_at)}</span>
                   </span>
                   <span className="fbk-mine-title">{r.title}</span>

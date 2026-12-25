@@ -64,7 +64,9 @@ def _day(at: datetime | None) -> str:
     return at.strftime("%d/%m/%Y") if at else ""
 
 
-def _sections(item: FeedbackItem, author: Author, level: int) -> list[str]:
+def _sections(
+    item: FeedbackItem, author: Author, level: int, files: list[str] | None = None
+) -> list[str]:
     h = "#" * level
     area = BY_KEY[area_of(item)].label
     out = [
@@ -77,6 +79,10 @@ def _sections(item: FeedbackItem, author: Author, level: int) -> list[str]:
     ]
     if item.summary:
         out.append(f"- **Tóm tắt:** {item.summary}")
+    if files:
+        # Names only: the files stay in CodePulse (open the report to download them).
+        listed = ", ".join(f"`{_one_line(f).replace('`', '')}`" for f in files)
+        out.append(f"- **Đính kèm ({len(files)}, tải ở `/feedback?item={item.id}`):** {listed}")
     out.append("")
     if item.analysis_status == "ready" and item.analysis_md:
         # The note's own headings sit one level under this item's.
@@ -100,10 +106,10 @@ def _sections(item: FeedbackItem, author: Author, level: int) -> list[str]:
     return out
 
 
-def item_markdown(item: FeedbackItem, author: Author) -> str:
+def item_markdown(item: FeedbackItem, author: Author, files: list[str] | None = None) -> str:
     """One report as its own file (the tree's leaf)."""
     lines = [f"# #{item.id} · {title_of(item)}", "", f"`{path_of(item)}`", ""]
-    lines += _sections(item, author, 2)
+    lines += _sections(item, author, 2, files)
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -141,6 +147,7 @@ def build_export(
     note: str | None,
     by: str,
     at: datetime,
+    files: dict[int, list[str]] | None = None,
 ) -> str:
     ordered = sorted(items, key=sort_key)
     areas = [BY_KEY[a].label for a in dict.fromkeys(area_of(i) for i in ordered)]
@@ -177,5 +184,5 @@ def build_export(
             group = here
             out += [f"## {BY_KEY[here[0]].label} ▸ {here[1]}", ""]
         out += [f"### #{i.id} · {title_of(i)}", ""]
-        out += _sections(i, authors.get(i.author_id or 0, unknown), 3)
+        out += _sections(i, authors.get(i.author_id or 0, unknown), 3, (files or {}).get(i.id))
     return "\n".join(out).rstrip() + "\n"
