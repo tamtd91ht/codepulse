@@ -41,8 +41,12 @@ def kind_of(item: FeedbackItem) -> str:
     return item.ai_kind or item.kind
 
 
+NO_TITLE = "Không có tiêu đề"
+
+
 def title_of(item: FeedbackItem) -> str:
-    return item.ai_title or item.title
+    """The analysed title, else the author's; a report may be sent without one (§7.1)."""
+    return item.ai_title or item.title or NO_TITLE
 
 
 def path_of(item: FeedbackItem) -> str:
@@ -98,7 +102,7 @@ def _sections(
     out += [
         f"{h}# Nội dung gốc của tác giả",
         "",
-        f"**{_one_line(item.title)}**",
+        f"**{_one_line(item.title or NO_TITLE)}**",
         "",
         _fenced(item.body),
         "",

@@ -126,7 +126,7 @@ export function FeedbackForm({
   const [error, setError] = useState<string | null>(null);
   useEffect(() => setArea(meta.suggested_area), [meta.suggested_area]);
 
-  const ready = title.trim().length >= 3 && body.trim().length >= 10;
+  const ready = body.trim().length >= 10; // the title is optional
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
@@ -201,13 +201,12 @@ export function FeedbackForm({
         </label>
       </div>
       <label className="adm-field">
-        <span className="small muted">Tiêu đề</span>
+        <span className="small muted">Tiêu đề (không bắt buộc)</span>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder={kind === "bug" ? "Ví dụ: Board không lưu khi kéo task sang cột Done" : "Ví dụ: Lọc board theo sprint"}
           maxLength={meta.title_max}
-          required
         />
       </label>
       <label className="adm-field">
@@ -422,7 +421,7 @@ export function FeedbackView({
           <details className="fbk-raw" open={item.analysis_status !== "ready"}>
             <summary className="small">Nội dung gốc của tác giả</summary>
             <p className="fbk-raw-title">
-              <strong>{item.raw_title}</strong>{" "}
+              <strong>{item.raw_title || "Không có tiêu đề"}</strong>{" "}
               <span className="muted small">
                 ({KIND_LABEL[item.author_kind]} · {meta.areas.find((a) => a.key === item.author_area)?.label})
               </span>
@@ -504,7 +503,7 @@ function EditForm({
         <button
           type="button"
           className="primary"
-          disabled={busy || title.trim().length < 3 || body.trim().length < 10}
+          disabled={busy || body.trim().length < 10}
           onClick={() => onSave({ title, body, kind, area })}
         >
           Lưu và cho AI đọc lại

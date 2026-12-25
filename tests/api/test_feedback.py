@@ -537,3 +537,21 @@ def test_attachments_are_capped_and_follow_the_report(
     assert client.delete(f"/api/v1/feedback/{item['id']}", headers=admin).status_code == 204
     db_session.expire_all()
     assert db_session.scalar(select(FeedbackAttachment.id)) is None
+
+
+def test_a_report_needs_no_title(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an = as_user(world.an)
+    body = {k: v for k, v in REPORT.items() if k != "title"}
+    got = client.post("/api/v1/feedback", json=body, headers=an)
+    assert got.status_code == 201, got.text
+    item = got.json()
+    assert item["raw_title"] == "" and item["title"] == "Không có tiêu đề"
+    assert client.get("/api/v1/feedback/mine", headers=an).json()[0]["title"] == "Không có tiêu đề"
+    md = client.get(f"/api/v1/feedback/{item['id']}/markdown", headers=an).text
+    assert "Không có tiêu đề" in md
+    # The analysis names it, as it does every report.
+    assert _run(db_session, item["id"], _answer()) == "ready"
+    seen = client.get(f"/api/v1/feedback/{item['id']}", headers=an).json()
+    assert seen["title"] == "Lọc board theo sprint" and seen["raw_title"] == ""

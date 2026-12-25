@@ -159,7 +159,7 @@ def build_prompt(
         f'page="{_fence(page_url or "", "feedback")[:200]}"'
     )
     parts.append(
-        f"<feedback {meta}>\nTiêu đề: {_fence(title, 'feedback')}\n\n"
+        f"<feedback {meta}>\nTiêu đề: {_fence(title or '(không có)', 'feedback')}\n\n"
         f"{_fence(body, 'feedback')}\n</feedback>"
     )
     parts.append(

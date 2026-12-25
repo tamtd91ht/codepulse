@@ -151,7 +151,7 @@ Menu **Task** (docs/specs/31) quản lý việc của dự án như Jira, độc
 
 Menu **Phản ánh & Đề xuất** (ai cũng có): báo lỗi, đề xuất tính năng, góp ý cải tiến hoặc hỏi
 cách dùng CodePulse. Mở menu từ trang đang gặp vấn đề thì lĩnh vực và trang được điền sẵn. Chọn
-loại, viết tiêu đề và mô tả (khung gợi ý "Hiện tại / Mong muốn / Vì sao"), bấm **Gửi phản ánh**.
+loại, viết mô tả và tiêu đề nếu muốn (không bắt buộc; khung gợi ý "Hiện tại / Mong muốn / Vì sao"), bấm **Gửi phản ánh**.
 Tên bạn đi kèm phản ánh. AI đọc trong vài giây: phân loại Lĩnh vực ▸ Chức năng, ưu tiên, tóm tắt,
 tiêu chí chấp nhận và các phản ánh trùng. Danh sách bên phải cho biết trạng thái (Mới, Đã nhận,
 Đã lên kế hoạch, Đã xong, Từ chối) và phản hồi của người duyệt; còn **Mới** thì bạn sửa / xoá được.

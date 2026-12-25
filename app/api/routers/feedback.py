@@ -187,7 +187,8 @@ class BoardOut(BaseModel):
 class SubmitIn(BaseModel):
     kind: Kind
     area: AreaKey | None = None
-    title: str = Field(min_length=3, max_length=analysis.TITLE_MAX)
+    # Optional (user 2026-12-26): a report without one shows as "Không có tiêu đề".
+    title: str = Field(default="", max_length=analysis.TITLE_MAX)
     body: str = Field(min_length=10, max_length=analysis.BODY_MAX)
     page_url: str | None = Field(default=None, max_length=500)
 
@@ -196,7 +197,7 @@ class EditIn(BaseModel):
     # The author's fields (while new): a change re-runs the analysis.
     kind: Kind | None = None
     area: AreaKey | None = None
-    title: str | None = Field(default=None, min_length=3, max_length=analysis.TITLE_MAX)
+    title: str | None = Field(default=None, max_length=analysis.TITLE_MAX)
     body: str | None = Field(default=None, min_length=10, max_length=analysis.BODY_MAX)
     # The manager's (triage).
     ai_kind: Kind | None = None
