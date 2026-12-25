@@ -273,6 +273,33 @@ def pushed_rows(
     return rows
 
 
+def repoint(
+    session: Session,
+    doc: BizDoc,
+    case: dict[str, Any],
+    names: dict[str, dict[str, Any]],
+    case_id: int,
+    now: "Now",
+) -> None:
+    """The set went over the case again: its sources are what the set is written from now, so a
+    rule already taken in no longer asks for a look. A source a person checked since and that
+    has not moved keeps that mark; what an AI run gave the case is not touched."""
+    old = {
+        (r.kind, r.item_key or r.biz_doc_id): r
+        for r in now.rows
+        if r.case_id == case_id and r.run_id is None and r.kind in ("biz_doc", "kb")
+    }
+    for fresh in pushed_rows(doc, case, names):
+        have = old.pop((fresh.kind, fresh.item_key or fresh.biz_doc_id), None)
+        if have is None:
+            fresh.case_id = case_id
+            session.add(fresh)
+        elif fresh.kind == "kb" and now.open(have):
+            have.digest, have.version, have.title = fresh.digest, fresh.version, fresh.title
+    for gone in old.values():
+        session.delete(gone)
+
+
 # -- is the source still what the case was written from ----------------------------------------
 
 
@@ -280,7 +307,7 @@ class Now:
     """What the sources of some rows are today, each document and knowledge read once."""
 
     def __init__(self, session: Session, rows: Iterable[TestCaseSource]) -> None:
-        rows = list(rows)
+        rows = self.rows = list(rows)
         doc_ids = {r.biz_doc_id for r in rows if r.biz_doc_id}
         # The text only where a digest is compared: a pushed test case set has none.
         read = {r.biz_doc_id for r in rows if r.biz_doc_id and r.digest}

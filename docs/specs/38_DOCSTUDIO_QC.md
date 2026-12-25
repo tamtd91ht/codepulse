@@ -137,3 +137,25 @@ Không có AI nào sửa chữ.
 - `GET /docstudio/{bp}/overview?module=&person=`: `person` chỉ lọc số của tài liệu và hoạt động; độ phủ không phụ thuộc ai viết.
 - `GET …/trace`, `…/trace/item?key=` (các ca của một hàng), `…/trace/export?format=xlsx|csv` cùng bộ lọc với màn hình.
 - Tổng quan là tab mặc định; liên kết có `tab`, `doc`, `import`, `item` vẫn mở như trước.
+
+## 8. Nối với menu Testcase (yêu cầu 5.H)
+
+- **H1**: bộ đã duyệt đưa sang Testcase và *Đồng bộ lại* như 35 §5, §12.7: loại, ưu tiên, bước, kết quả, nhãn `rx:<mã>`. Đồng bộ lại cũng
+  làm mới nguồn của ca (`sources.repoint`), nên quy tắc đã được đưa vào bộ không còn báo "Cần rà soát". Ca sửa tay được giữ nguyên thì
+  nguồn cũng giữ nguyên.
+- **H2**: chi tiết ca ở Testcase có *Tài liệu nguồn*, bấm mở đúng quy tắc trong kho (`/docstudio?project=&item=`).
+- **H3**: tab *Cần test lại* có danh sách *Nguồn đã thay đổi* (`RegressionOut.sources`): mọi ca đang dùng có quy tắc hoặc tài liệu nguồn đã đổi
+  hay không còn, tạo được test run từ đó. Ca rời danh sách khi bấm *Đã rà soát* hoặc khi bộ được sinh lại, duyệt và đồng bộ. Tên nguồn chỉ hiện với người
+  xem được DocStudio.
+- **H4**: biên bản nghiệm thu đếm theo lần chạy gần nhất của các ca bộ đã đưa sang (35 §12.8).
+
+### 8.1 Đề xuất dài hạn cho hai trình soạn (H5) `[DECISION]`
+
+| | A. Giữ hai trình soạn, một chiều (hiện tại) | B. Một trình soạn chung, dữ liệu ở Testcase |
+|---|---|---|
+| Cách chạy | Soạn và duyệt ở DocStudio, đưa sang Testcase để chạy | DocStudio mở thẳng ca của Testcase; "bộ" là một lần duyệt trên các ca đó |
+| Ưu | Đã chạy; bản nháp không lẫn vào bộ đang dùng; duyệt cả bộ rõ ràng | Hết đồng bộ và hết ca lệch; một nơi sửa; dùng được tham số, bước chung, BDD, trường tuỳ chỉnh ở cả hai |
+| Nhược | Ca sửa ở Testcase không quay về DocStudio; phải bấm *Đồng bộ lại* | Phải chuyển dữ liệu các bộ cũ; làm lại nhận xét, rà theo ca, đề xuất AI và bản sửa đổi trên bảng Testcase; rủi ro cao |
+
+**Đề xuất**: giữ A. Nếu nhóm hay sửa ca ở Testcase thì làm thêm một bước nhỏ, *Lấy thay đổi từ Testcase* (ca sửa tay thành đề xuất trong bản sửa đổi của bộ),
+trước khi nghĩ tới B. Chưa làm gì ở phần này cho tới khi người dùng chọn.

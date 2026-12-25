@@ -169,8 +169,9 @@ export function RegressionView({ projectId, canEdit, onRunCreated }: { projectId
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<false | "merged" | "sources">(false);
   const d = data.data;
+  const moved = d?.sources ?? [];
 
   const analyse = async (mrId: number) => {
     setBusy(mrId);
@@ -216,7 +217,7 @@ export function RegressionView({ projectId, canEdit, onRunCreated }: { projectId
           </a>
         )}
         {canEdit && (
-          <button type="button" className="sm primary" onClick={() => setCreating(true)} disabled={!d?.cases.length}>
+          <button type="button" className="sm primary" onClick={() => setCreating("merged")} disabled={!d?.cases.length}>
             <Icon name="plus" size={14} /> Tạo test run
           </button>
         )}
@@ -239,6 +240,22 @@ export function RegressionView({ projectId, canEdit, onRunCreated }: { projectId
               </EmptyState>
             )}
           </Card>
+          {moved.length > 0 && (
+            <Card
+              title={`Nguồn đã thay đổi (${moved.length})`}
+              id="tc-regression-sources"
+              subtitle="Quy tắc trong kho nghiệp vụ hoặc tài liệu đã đổi sau khi viết testcase, không phụ thuộc khoảng thời gian ở trên. Mở testcase, xem lại rồi bấm Đã rà soát thì testcase rời danh sách."
+              actions={
+                canEdit ? (
+                  <button type="button" className="sm" onClick={() => setCreating("sources")}>
+                    <Icon name="plus" size={14} /> Tạo test run
+                  </button>
+                ) : undefined
+              }
+            >
+              <CaseRows cases={moved} onOpen={setOpen} />
+            </Card>
+          )}
           <Card title={`Merge request (${d.mrs.length})`} id="tc-regression-mrs">
             {d.mrs.length ? (
               <div className="table-wrap">
@@ -299,7 +316,7 @@ export function RegressionView({ projectId, canEdit, onRunCreated }: { projectId
       {creating && (
         <CreateRunModal
           projectId={projectId}
-          initial={{ regression: { days, ...(branch ? { target_branch: branch } : {}) } }}
+          initial={creating === "sources" ? { case_ids: moved.map((c) => c.case.id) } : { regression: { days, ...(branch ? { target_branch: branch } : {}) } }}
           onClose={() => setCreating(false)}
           onCreated={(id) => {
             setCreating(false);

@@ -3459,6 +3459,7 @@ def sync_testcases(
     ids = [row.id for row in rows] + [row.id for row in away.values()]
     updated = added = same = 0
     conflicts: list[str] = []
+    now = case_sources.Now(session, case_sources.of_cases(session, [r.id for r in rows]))
     seen: set[str] = set()
     try:
         for case in (doc.result or {}).get("cases") or []:
@@ -3490,16 +3491,18 @@ def sync_testcases(
                 added += 1
             elif row.id in by_hand and not body.overwrite:
                 conflicts.append(f"{code} · {row.title}"[:160])
-            elif tc.change(
-                session,
-                row,
-                tc.clean(fields, partial=True, current=row),
-                user_id=principal.user_id,
-                via="sync",
-            ):
-                updated += 1
             else:
-                same += 1
+                case_sources.repoint(session, doc, case, names, row.id, now)
+                if tc.change(
+                    session,
+                    row,
+                    tc.clean(fields, partial=True, current=row),
+                    user_id=principal.user_id,
+                    via="sync",
+                ):
+                    updated += 1
+                else:
+                    same += 1
     except tc.FieldError as exc:
         raise HTTPException(422, str(exc)) from None
     missing = [f"{r.code} · {r.title}"[:160] for r in rows if r.code and r.code not in seen]

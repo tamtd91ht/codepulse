@@ -1617,6 +1617,9 @@ function DocDrawer({
               (nhánh <span className="mono">{d.mr_branch}</span>)
             </Alert>
           )}
+          {d.kind === "testcases" && !d.suite_id && !d.replaced_by && d.status !== "approved" && (
+            <p className="small muted">Duyệt xong, bộ này đưa được vào menu Testcase để chạy test run.</p>
+          )}
           {d.suite_id && (
             <Alert tone="success">
               Đã đưa {d.case_ids.length} ca vào Testcase: <a href={`/testcases?suite=${d.suite_id}`}>mở bộ testcase</a>.

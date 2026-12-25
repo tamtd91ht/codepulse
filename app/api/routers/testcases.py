@@ -37,6 +37,7 @@ from app.models import (
     TestAiRun,
     TestCase,
     TestCaseRevision,
+    TestCaseSource,
     TestMilestone,
     TestSection,
     TestSharedStep,
@@ -378,6 +379,9 @@ class ImportOut(BaseModel):
     suites: list[ImportResult]
 
 
+SOURCE_NAME = {"biz_doc": "Tài liệu", "kb": "Quy tắc", "document": "Tài liệu dự án"}
+
+
 class ImpactCase(BaseModel):
     case: CaseOut
     suite: str
@@ -431,6 +435,8 @@ class RegressionOut(BaseModel):
     branches: list[str]
     since: str
     until: str
+    # docs/specs/38 §8: whatever the period, the cases whose document or rule changed since.
+    sources: list[ImpactCase] = Field(default_factory=list)
 
 
 # -- helpers ---------------------------------------------------------------------------------------
@@ -1815,6 +1821,44 @@ def _regression(
     return out, {c.case.id: " | ".join(c.reasons) for c in listed}
 
 
+def _moved_sources(session: Session, principal: Principal, bp_id: int) -> list[ImpactCase]:
+    """Cases in use whose document or business item changed, or went, after they were written."""
+    suites = {s.id: s.name for s in _project_suites(session, bp_id)}
+    rows = list(
+        session.scalars(
+            select(TestCaseSource)
+            .join(TestCase, TestCase.id == TestCaseSource.case_id)
+            .where(TestCase.suite_id.in_(suites or [0]), TestCase.status != "obsolete")
+            .order_by(TestCaseSource.id)
+        )
+    )
+    now = origin.Now(session, rows)
+    why: dict[int, list[str]] = {}
+    for r in rows:
+        if not now.open(r):
+            continue
+        said = "không còn" if now.state(r) == "removed" else "đã thay đổi"
+        seen = r.kind != "document" and ds.may_view(principal, r.business_project_id)
+        named = f"{SOURCE_NAME[r.kind]} “{r.title}”" if seen else SOURCE_NAME[r.kind]
+        reasons = why.setdefault(r.case_id, [])
+        if f"{named} {said}" not in reasons:
+            reasons.append(f"{named} {said}")
+    cases = list(session.scalars(select(TestCase).where(TestCase.id.in_(why or [0]))))
+    listed = [
+        ImpactCase(
+            case=shown,
+            suite=suites.get(case.suite_id, ""),
+            reasons=why[case.id],
+            ai_reason=None,
+            confidence=None,
+        )
+        for case, shown in zip(cases, case_outs(session, cases), strict=True)
+    ]
+    return sorted(
+        listed, key=lambda c: (tc.PRIORITY_RANK.get(c.case.priority, 9), c.suite, c.case.id)
+    )
+
+
 @router.get("/testcases/regression", response_model=RegressionOut)
 def regression(
     principal: CurrentPrincipal,
@@ -1823,7 +1867,9 @@ def regression(
     days: Annotated[int, Query(ge=1, le=180)] = REGRESSION_DAYS,
     target_branch: Annotated[str | None, Query(max_length=255)] = None,
 ) -> RegressionOut:
-    return _regression(session, principal, business_project_id, days, target_branch or None)[0]
+    out = _regression(session, principal, business_project_id, days, target_branch or None)[0]
+    out.sources = _moved_sources(session, principal, business_project_id)
+    return out
 
 
 @router.get("/testcases/regression/export")

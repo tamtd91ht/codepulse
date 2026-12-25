@@ -169,6 +169,14 @@ def test_cases_from_docstudio_keep_their_sources(
     ).json()["items"]
     assert {c["title"] for c in items if c["needs_check"]} == {"Từ BRD", "Từ kho", "Không rõ"}
 
+    again = client.get(
+        f"{API}/testcases/regression", params={"business_project_id": bp}, headers=admin
+    ).json()
+    assert again["cases"] == []  # no merge request
+    assert {c["case"]["title"] for c in again["sources"]} == {"Từ BRD", "Từ kho", "Không rõ"}
+    [why] = [c["reasons"] for c in again["sources"] if c["case"]["title"] == "Từ kho"]
+    assert why == ["Quy tắc “Khoá” đã thay đổi"]
+
     def check(case: dict[str, Any], seen: dict[int, str] | None = None) -> Any:
         shown = {s["id"]: s["seen"] for s in detail(case)["sources"]}
         return client.post(
@@ -252,3 +260,43 @@ def test_who_may_read_docstudio_and_the_llm_rule(
     world.project.allow_external_llm = False
     db_session.commit()
     assert client.post(f"{API}/testcases/ai", json=body, headers=admin).status_code == 409
+
+
+def test_a_set_synced_again_takes_its_sources_along(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = world.project.business_project_id
+    assert bp is not None
+    admin = as_user(world.admin)
+
+    def approved(body: str) -> dict[str, Any]:
+        head = kb.save_version(db_session, bp, _items(body), user_id=None, note=body)
+        return {
+            "refs": {i["key"]: i["hash"] for i in head.items if i["key"] == RULE},
+            "base_version": head.number,
+        }
+
+    case = {"id": 1, "title": "Khoá", "refs": [RULE], "steps": [{"action": "a", "expected": "b"}]}
+    doc = _doc(
+        db_session, bp, kind="testcases", body=None, result={"cases": [case]}, **approved("5 lần")
+    )
+    db_session.commit()
+    url = f"{API}/docstudio/docs/{doc.id}/testcases"
+    pushed = client.post(url, json={}, headers=admin)
+    assert pushed.status_code == 200, pushed.text
+    [case_id] = pushed.json()["case_ids"]
+
+    def flagged() -> bool:
+        got = client.get(f"{API}/testcases/{case_id}", headers=admin).json()
+        assert [s["kind"] for s in got["sources"]] == ["biz_doc", "kb"]
+        return bool(got["needs_check"])
+
+    assert not flagged()
+    fresh = approved("3 lần")
+    db_session.commit()
+    assert flagged()
+    doc.refs, doc.base_version = fresh["refs"], fresh["base_version"]
+    db_session.commit()
+    synced = client.post(f"{url}/sync", json={}, headers=admin)
+    assert synced.status_code == 200, synced.text
+    assert not flagged()

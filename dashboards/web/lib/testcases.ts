@@ -546,6 +546,8 @@ export interface Regression {
   branches: string[];
   since: string;
   until: string;
+  /** docs/specs/38 §8: whatever the period, cases whose source document or rule changed. */
+  sources?: ImpactCase[];
 }
 
 export const AI_ACTIVE: AiStatus[] = ["queued", "fetching", "writing"];
