@@ -13,6 +13,8 @@ from app.review.references import missing_reference
         "This is an accepted risk of the platform.",
         "Team đã chấp nhận rủi ro này rồi.",
         "Việc này đã có quyết định của kiến trúc sư.",
+        # What looks like a ticket key and is not one.
+        "Đã có ADR, file mã hoá utf-8 và băm sha-256.",
     ],
 )
 def test_a_decision_claimed_and_not_named_is_missing_its_reference(text: str) -> None:
@@ -30,6 +32,9 @@ def test_a_decision_claimed_and_not_named_is_missing_its_reference(text: str) ->
         # Nothing claimed.
         "Hàm này đã kiểm tra tenant ở dòng 40, finding đọc sót.",
         "Không có ADR nào cho việc này nhưng đây không phải lỗi.",
+        "Việc này không cần ADR, chỉ là đổi tên biến.",
+        "Sẽ bổ sung ADR sau, nhưng finding đọc sai luồng.",
+        "MR đã được phê duyệt bởi lead trước khi merge.",
         "",
     ],
 )

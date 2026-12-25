@@ -75,8 +75,10 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   `pre_existing_refused`.
 - 13.3 **Trùng finding đang mở ở review khác** (`review_findings.duplicate_of`). Sau khi model trả
   lời, finding đang mở (trên `info`) được so với finding **chưa xử lý** (`open` / `disputed`, trên
-  `info`) của các review hiện hành (`done`) cùng repo nhưng **khác** MR / commit: cùng fingerprint,
-  hoặc cùng file + loại + tiêu đề. Khớp → lưu ở mức `info`, ghi "Trùng finding #N đang mở (review
+  `info`) của các review hiện hành (`done`) cùng repo nhưng **khác** MR / commit (không tính MR đã
+  đóng mà không merge): cùng fingerprint, hoặc cùng file + loại + tiêu đề **và** vùng dòng gần nhau
+  (lệch tối đa 10 dòng; tiêu đề chung chung không đủ). Finding **nặng hơn** finding đang mở thì
+  không gộp. Khớp → lưu ở mức `info`, ghi "Trùng finding #N đang mở (review
   #R): không tính lại cho thay đổi này", `duplicate_of = N`, căn cứ review `basis.duplicates`.
   Finding gốc vẫn là finding phải sửa (hạn, Critical Board, người phụ trách không đổi). Chạy trước
   bước kiểm chứng (không tốn tiền kiểm bản trùng). Finding về secret không gộp kiểu này.
@@ -92,8 +94,9 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   NHẬN`, tối đa 30 mục / 6.000 ký tự, là dữ liệu do lead viết, đã che secret). Model được dặn:
   vấn đề thuộc một mục thì báo **một lần** cho cả thay đổi, ghi `rule_id = "risk:<id>"`, không lặp
   lại theo từng route / file.
-- Khớp khi áp sổ: finding ghi `risk:<id>` của một mục **có `paths`** thì không cần khớp từ khoá
-  nữa (đường dẫn, loại, mức tối đa, secret vẫn xét). Mục toàn dự án luôn phải khớp từ khoá.
+- Khớp khi áp sổ: finding ghi `risk:<id>` của một mục **có `paths` và có loại** thì không cần khớp
+  từ khoá nữa (đường dẫn, loại, mức tối đa, secret vẫn xét). Mục chỉ có từ khoá (không loại) vẫn
+  phải khớp từ khoá: lời dẫn của model (diff có thể xui nó) không được nới mục đó. Mục toàn dự án luôn phải khớp từ khoá.
 - Nhiều finding của một review cùng thành ghi chú theo **một** mục → giữ một ghi chú, ghi các chỗ
   còn lại vào nó ("Cùng mục sổ rủi ro, còn ở: file:dòng…"): một finding cấp nền tảng. Mục hạ về
   mức vẫn tính điểm (`lower_to` khác `info`) không gộp.
@@ -122,7 +125,8 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
 
 - **Hai mốc**: phân tích khiếu nại ghi `ai_detail.anchors`: commit đã review, đầu nhánh mặc định
   lúc phân tích, và các dòng bị gắn cờ ở nhánh mặc định `unchanged` / `changed` / `file_gone`
-  (cùng phép so của job quét 36 §4 11.10, không tốn tiền). AI nhận điều đó như dữ kiện; trang
+  (cùng phép so của job quét 36 §4 11.10, không tốn tiền, và cùng điều kiện: thay đổi được review
+  phải đã nằm trên nhánh mặc định; MR chưa merge / commit nhánh khác → `not_on_branch`, không so). AI nhận điều đó như dữ kiện; trang
   Duyệt khiếu nại hiện hai mốc, và khi code đã đổi thì nhắc: lỗi có thật lúc review mà đã sửa sau
   là việc của **Đóng finding**, không phải khiếu nại.
 - **Tham số hệ thống của dự án** (`business_projects.review_facts`, tối đa 30 dòng `{key, value,
@@ -131,8 +135,8 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   tích khiếu nại và kiểm đóng (khối `THAM SỐ HỆ THỐNG` / `<tham_so>`): dùng giá trị này, không tự
   suy ra giá trị khác; code cho thấy khác thì nói rõ chỗ lệch.
 - **Phân tích trước của cùng lỗi**: khi phân tích một khiếu nại, AI nhận tối đa 3 phân tích đã
-  xong của khiếu nại khác trên cùng repo, cùng file mà cùng fingerprint, cùng tiêu đề hoặc vùng
-  dòng chồng nhau (mức đề xuất, hướng xử lý, lý do về mức). Kết luận khác thì phải nói vì sao.
+  xong của khiếu nại khác trên cùng repo, cùng file mà cùng fingerprint, cùng tiêu đề hoặc cùng
+  loại với vùng dòng chồng nhau (mức đề xuất, hướng xử lý, lý do về mức). Kết luận khác thì phải nói vì sao.
   `ai_detail.related` ghi các khiếu nại đó; trang Duyệt khiếu nại hiện "Cùng gốc: #N".
 
 ## 7. Hướng dẫn trong sản phẩm (task 13.7)
@@ -158,3 +162,11 @@ Hướng đi do đề xuất 25/12 nêu và người dùng yêu cầu làm. Agen
 - Chưa đọc phân tích AI của #153 → #137 (nhóm migration / dữ liệu #143–#146, #148): đề xuất nguồn
   cũng nêu vậy. Nếu nhóm đó có mẫu khác thì bổ sung sau.
 - Chưa chạy `make eval` với rubric v5 (tốn tiền model): cần người dùng cho chạy.
+- Reviewer nêu, chưa làm (mức medium / low):
+  - Finding gốc của một bản trùng bị đóng / loại / thay thế thì bản trùng vẫn là ghi chú cho tới
+    khi thay đổi đó được review lại; chưa có bước tự nâng lại hay tự xếp review lại.
+  - Truy vấn tìm finding trùng chạy mỗi review, chưa có index riêng theo `file_path` cho finding
+    đang mở; migration `a4c6e8f0b2d5` tạo FK và index không `CONCURRENTLY`.
+  - Repo tài liệu chỉ được mở khi repo của finding bật review sâu (bước kiểm có công cụ).
+  - Mục sổ không có từ khoá (tạo từ yêu cầu đóng) cũng gộp thành một ghi chú; mục toàn dự án
+    chưa bắt buộc `max_severity`.

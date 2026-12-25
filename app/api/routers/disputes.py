@@ -469,6 +469,8 @@ def _item(
         "can_lower_far": pending
         and (principal.is_admin or _decider(session, principal, dispute, "finding.lower_far")),
         **_ai_view(session, principal, dispute),
+        # A check of the text the viewer already reads: for whoever is not its writer.
+        "missing_reference": pending and not own and missing_reference(dispute.reason),
         "can_edit": own and pending,
         "can_withdraw": own and pending,
         "history": _history(session, dispute, raiser, decider, batch),
@@ -509,7 +511,6 @@ def _ai_view(session: Session, principal: Principal, dispute: FindingDispute) ->
         "ai_evidence": dispute.ai_evidence,
         "ai_detail": None if stuck else dispute.ai_detail,
         "ai_finished_at": dispute.ai_finished_at,
-        "missing_reference": dispute.decision is None and missing_reference(dispute.reason),
         # Edited after the analysis was asked for: the job may have read the earlier text.
         "ai_stale": bool(
             dispute.ai_requested_at

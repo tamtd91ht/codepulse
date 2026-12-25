@@ -82,7 +82,9 @@ def covers(risk: AcceptedRisk, finding: Finding) -> bool:
         return bool(risk.category) and named
     # The review saying which entry this is (`risk:<id>`, it was shown the register) stands in
     # for the keyword; the place, the category and the limit above are still checked here.
-    cited = (finding.rule_id or "").strip().lower() == f"risk:{risk.id}"
+    # Only for an entry that names a category: a keyword-only entry is narrowed by nothing but
+    # its keyword, and a citation the diff could talk the model into must not widen it.
+    cited = bool(risk.category) and (finding.rule_id or "").strip().lower() == f"risk:{risk.id}"
     if risk.keyword and not (named or cited):
         return False
     return matches(finding.file_path, paths)
@@ -106,7 +108,10 @@ def render(risks: list[AcceptedRisk]) -> str:
             parts.append(f"nặng nhất được che: {risk.max_severity}")
         if risk.reference:
             parts.append(f"căn cứ: {risk.reference}")
-        parts.append(f"lý do: {risk.reason[:300]}")
+        # An entry made from a close request carries the author's argument, which a lead
+        # confirmed for that finding: shown as that, not as the leads' own words.
+        whose = "lý do (lời tác giả, lead đã xác nhận đóng)" if risk.closure_id else "lý do"
+        parts.append(f"{whose}: {risk.reason[:300]}")
         line = _SPACE.sub(" ", " | ".join(parts)).strip()
         if used + len(line) + 1 > MAX_PROMPT_CHARS:
             break
@@ -114,7 +119,7 @@ def render(risks: list[AcceptedRisk]) -> str:
         used += len(line) + 1
     if not lines:
         return ""
-    return _TAG.sub(r"<\1 accepted_risks", redact("\n".join(lines)))
+    return _TAG.sub(r"&lt;\1accepted_risks", redact("\n".join(lines)))
 
 
 def apply(

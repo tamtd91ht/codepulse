@@ -12,13 +12,16 @@ EXCERPT = "+    token = request.headers['Authorization']\n+    return verify(tok
 
 
 class Branch:
-    def __init__(self, head: str | None, text: str | None) -> None:
-        self.head, self.text = head, text
+    def __init__(self, head: str | None, text: str | None, on_branch: bool = True) -> None:
+        self.head, self.text, self.on_branch = head, text, on_branch
 
     def commit(self, project_id: int, sha: str) -> Any:
         if self.head is None:
             raise GitLabError("down", status_code=502)
         return {"id": self.head}
+
+    def merge_base(self, project_id: int, refs: list[str]) -> Any:
+        return {"id": refs[0] if self.on_branch else "c" * 40}
 
     def file_raw(self, project_id: int, path: str, ref: str) -> str:
         if self.text is None:
@@ -46,6 +49,15 @@ def test_the_flagged_lines_are_compared_with_the_default_branch_now() -> None:
     assert state(Branch(HEAD, None))["lines"] == "file_gone"
     # The head is the reviewed commit: nothing can have changed, and nothing is fetched.
     assert state(Branch(REVIEWED, None))["lines"] == "unchanged"
+    # A change that is not on the default branch (an open MR, a commit of another branch):
+    # the branch never had its lines, which says nothing about a fix.
+    assert state(Branch(HEAD, None, on_branch=False))["lines"] == "not_on_branch"
+    unmerged = current_state(Branch(HEAD, None), 1, "main", "app/auth.py", EXCERPT, REVIEWED, False)
+    assert unmerged["lines"] == "not_on_branch"
+    merged = current_state(
+        Branch(HEAD, same, False), 1, "main", "app/auth.py", EXCERPT, REVIEWED, True
+    )
+    assert merged["lines"] == "unchanged"  # a merged MR is not asked about again
     # GitLab not answering leaves it unknown, never a guess.
     assert state(Branch(None, same)) == {"reviewed_sha": REVIEWED, "head_sha": None, "lines": None}
 
@@ -55,6 +67,8 @@ def test_the_server_says_it_in_its_own_words_only() -> None:
     assert changed is not None and HEAD[:12] in changed and "đã thay đổi hoặc bị xoá" in changed
     same = state_fact({"reviewed_sha": REVIEWED, "head_sha": REVIEWED, "lines": "unchanged"})
     assert same is not None and "chính là commit được review" in same
+    apart = state_fact({"reviewed_sha": REVIEWED, "head_sha": HEAD, "lines": "not_on_branch"})
+    assert apart is not None and "CHƯA nằm trên nhánh mặc định" in apart
     assert state_fact({"reviewed_sha": REVIEWED, "head_sha": None, "lines": None}) is None
     assert state_fact({"reviewed_sha": REVIEWED, "head_sha": HEAD, "lines": None}) is None
 

@@ -43,4 +43,4 @@ def render(raw: Any) -> str:
         ).strip()
         for f in stored(raw)
     ]
-    return _TAG.sub(r"<\1 \2", redact("\n".join(lines))) if lines else ""
+    return _TAG.sub(r"&lt;\1\2", redact("\n".join(lines))) if lines else ""

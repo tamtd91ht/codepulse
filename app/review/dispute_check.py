@@ -220,6 +220,8 @@ SYSTEM = "\n".join(
         'loại, mức) thì action "close_accepted_risk", dẫn mã mục (risk:<id>) và căn cứ của nó. '
         "Không có mục nào khớp và không mở được ADR / tài liệu được dẫn thì luận điểm đó là "
         '"to_verify", how = yêu cầu người gửi dẫn mã ADR, ticket hoặc link cụ thể.',
+        "- Khi <du_kien> nói thay đổi được review chưa nằm trên nhánh mặc định: không suy ra gì "
+        "về việc lỗi đã sửa từ code của nhánh mặc định.",
         "- Khi <du_kien> nói các dòng review gắn cờ đã thay đổi hoặc file không còn trên nhánh "
         "mặc định hiện tại: finding vẫn xét tại commit được review. Cơ chế có thật lúc đó thì "
         'action là "close_fixed" (lỗi có thật, đã sửa sau: việc của luồng Đóng finding), không '

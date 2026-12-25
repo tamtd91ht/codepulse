@@ -33,6 +33,8 @@ def held(**kw: Any) -> Open:
         "category": "security",
         "title": "Thiếu requireNotRevoked()",
         "severity": "high",
+        "line_start": 10,
+        "line_end": 12,
     }
     return Open(**{**base, **kw})
 
@@ -84,3 +86,21 @@ def test_notes_decided_findings_and_secrets_are_left_alone() -> None:
 def test_a_finding_already_decided_in_this_change_keeps_that_decision() -> None:
     out, merged = apply([finding()], [held()], frozenset({"fp-1"}))
     assert out[0].severity == "high" and out[0].duplicate_of is None and merged == []
+
+
+def test_the_same_title_elsewhere_in_the_file_is_another_problem() -> None:
+    """A generic title ("Thiếu kiểm tra quyền") names many bugs: only near the same lines."""
+    far = finding(fingerprint="fp-other", line_start=200, line_end=204)
+    out, merged = apply([far], [held(fingerprint="fp-old")])
+    assert out[0].severity == "high" and out[0].duplicate_of is None and merged == []
+    shifted = finding(fingerprint="fp-other", line_start=18, line_end=20)  # moved a little
+    assert apply([shifted], [held(fingerprint="fp-old")])[0][0].duplicate_of == 141
+    unplaced = held(fingerprint="fp-old", line_start=None, line_end=None)
+    assert apply([finding(fingerprint="fp-other")], [unplaced])[0][0].duplicate_of is None
+
+
+def test_a_heavier_finding_is_never_free_because_a_lighter_one_is_open() -> None:
+    worse = finding(severity="critical")
+    out, merged = apply([worse], [held(severity="low")])
+    assert out[0].severity == "critical" and out[0].duplicate_of is None and merged == []
+    assert apply([finding(severity="medium")], [held()])[0][0].duplicate_of == 141

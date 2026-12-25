@@ -675,8 +675,11 @@ function AiDetail({ detail, current }: { detail: DisputeAiDetail; current: Sever
       {detail.anchors?.head_sha && detail.anchors.lines && (
         <span>
           <strong>Hai mốc:</strong> review đọc commit <code>{(detail.anchors.reviewed_sha ?? "").slice(0, 8)}</code>; nhánh
-          mặc định hiện ở <code>{detail.anchors.head_sha.slice(0, 8)}</code>, các dòng bị gắn cờ{" "}
-          {detail.anchors.lines === "unchanged" ? (
+          mặc định hiện ở <code>{detail.anchors.head_sha.slice(0, 8)}</code>
+          {detail.anchors.lines === "not_on_branch" ? "; " : ", các dòng bị gắn cờ "}
+          {detail.anchors.lines === "not_on_branch" ? (
+            "thay đổi này chưa nằm trên nhánh mặc định (chưa merge) nên không so được."
+          ) : detail.anchors.lines === "unchanged" ? (
             "còn nguyên."
           ) : (
             <>

@@ -11,19 +11,22 @@ import re
 # The argument says a decision exists.
 CLAIM = re.compile(
     r"\bADRs?\b|accepted[ _-]?risk|rủi ro (?:này |đó )?đã (?:được )?chấp nhận|"
-    r"(?:đã|được) chấp nhận rủi ro|đã (?:có|được) (?:quyết định|phê duyệt)",
+    r"(?:đã|được) chấp nhận rủi ro|đã có quyết định",
     re.IGNORECASE,
 )
-# "không có ADR", "chưa có ADR nào", "no ADR": says there is none, which claims nothing.
+# "không có ADR", "chưa có ADR nào", "không cần ADR", "sẽ bổ sung ADR", "no ADR": says there
+# is none (yet), which claims nothing.
 DENIAL = re.compile(
-    r"(?:không|chưa|chẳng|thiếu|no|without)\s+(?:hề\s+)?(?:có\s+|tìm thấy\s+|thấy\s+)?"
+    r"(?:không|chưa|chẳng|thiếu|sẽ|cần|nên|phải|no|without|needs?)\s+(?:hề\s+)?"
+    r"(?:có\s+|cần\s+|tìm thấy\s+|thấy\s+|bổ sung\s+|viết\s+|thêm\s+|tạo\s+|lập\s+)*"
     r"(?:một\s+|an?\s+|any\s+)?ADRs?\b(?:\s+nào)?",
     re.IGNORECASE,
 )
 # What names the decision: ADR-0049 / ADR 49 / ADR#49, a ticket key (ABC-123), a link, a
 # document's path or file name.
 REFERENCE = re.compile(
-    r"\bADR[-_ #]{0,2}\d{1,5}\b|\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b|https?://\S+|"
+    # The ticket key in capitals only: "utf-8" and "sha-256" name no decision.
+    r"\bADR[-_ #]{0,2}\d{1,5}\b|(?-i:\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b)|https?://\S+|"
     r"[\w./-]+\.(?:md|adoc|rst|pdf|docx?)\b",
     re.IGNORECASE,
 )

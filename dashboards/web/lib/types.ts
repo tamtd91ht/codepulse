@@ -983,7 +983,7 @@ export interface DisputeAiDetail {
   anchors?: {
     reviewed_sha: string | null;
     head_sha: string | null;
-    lines: "unchanged" | "changed" | "file_gone" | null;
+    lines: "unchanged" | "changed" | "file_gone" | "not_on_branch" | null;
   };
   /** Earlier analyses of other disputes about the same problem, shown to this one. */
   related?: { id: number; suggested_severity: Severity | null; action: string | null; decision: string | null }[];

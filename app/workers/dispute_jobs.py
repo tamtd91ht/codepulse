@@ -50,8 +50,15 @@ from app.review.project_context import for_analysis
 from app.review.providers import LLMProvider, build_provider
 from app.review.references import missing_reference
 from app.review.resolve import repo_path
-from app.workers.closure_jobs import TREE_LIMIT, _closeness, _committed, _matches, _named
-from app.workers.finding_rescan import still_there
+from app.workers.closure_jobs import (
+    TREE_LIMIT,
+    _closeness,
+    _committed,
+    _matches,
+    _named,
+    _on_default,
+)
+from app.workers.finding_rescan import _merged_mr, still_there
 
 log = logging.getLogger(__name__)
 
@@ -398,6 +405,11 @@ def other_files(
 
 
 MAX_RELATED = 3
+NOT_MERGED = (
+    "Thay đổi được review CHƯA nằm trên nhánh mặc định (MR chưa merge, hoặc commit ở nhánh "
+    "khác): không so được với code hiện tại của nhánh mặc định, và việc nhánh mặc định không "
+    "có các dòng này không nói gì về lỗi đã sửa hay chưa."
+)
 LINES_NOW = {
     "unchanged": "còn nguyên",
     "changed": "đã thay đổi hoặc bị xoá",
@@ -406,11 +418,20 @@ LINES_NOW = {
 
 
 def current_state(
-    client: Any, project_id: int, branch: str, path: str | None, excerpt: str | None, ref: str
+    client: Any,
+    project_id: int,
+    branch: str,
+    path: str | None,
+    excerpt: str | None,
+    ref: str,
+    merged: bool | None = None,
 ) -> dict[str, Any]:
     """Where the default branch stands now against the reviewed commit (docs/specs/37 §6): its
     head, and whether the lines the review flagged are still in the finding's file there (the
-    free comparison of the nightly re-scan). Anything GitLab does not answer stays None."""
+    free comparison of the nightly re-scan, with its condition: the reviewed change is on that
+    branch). `merged`: the review's MR was merged into `branch` (False: it was not; None: a
+    commit review, GitLab is asked). `lines` is "not_on_branch" for a change that is not
+    there, whose lines the branch never had. Anything GitLab does not answer stays None."""
     out: dict[str, Any] = {"reviewed_sha": ref, "head_sha": None, "lines": None}
     try:
         info = client.commit(project_id, branch)
@@ -418,8 +439,20 @@ def current_state(
             out["head_sha"] = str(info["id"])
     except (GitLabError, ValueError):
         return out
+    if not out["head_sha"]:
+        return out
     if out["head_sha"] == ref:
         out["lines"] = "unchanged"
+        return out
+    if merged is None:
+        try:
+            merged = _on_default(client, project_id, ref, branch)
+        except (GitLabError, ValueError):
+            return out
+        if merged is None:
+            return out  # a host that cannot say: unknown, never a guess
+    if not merged:
+        out["lines"] = "not_on_branch"
         return out
     if not path:
         return out
@@ -440,6 +473,8 @@ def current_state(
 def state_fact(state: dict[str, Any]) -> str | None:
     """One sentence of the server's own about `current_state` (shas and its own words only)."""
     head, lines = state.get("head_sha"), state.get("lines")
+    if head and lines == "not_on_branch":
+        return NOT_MERGED
     if not head or lines not in LINES_NOW:
         return None
     if head == state.get("reviewed_sha"):
@@ -464,7 +499,8 @@ def related_analyses(
         same.append(ReviewFinding.fingerprint == finding.fingerprint)
     if finding.line_start is not None:
         same.append(
-            (ReviewFinding.line_start <= (finding.line_end or finding.line_start))
+            (ReviewFinding.category == finding.category)
+            & (ReviewFinding.line_start <= (finding.line_end or finding.line_start))
             & (
                 func.coalesce(ReviewFinding.line_end, ReviewFinding.line_start)
                 >= finding.line_start
@@ -643,6 +679,7 @@ def run_dispute_check(
     # Earlier analyses of the same problem, and what to compare the default branch with.
     related = related_analyses(session, project.id, finding, dispute_id)
     branch, excerpt = project.default_branch, finding.code_excerpt
+    merged = _merged_mr(session, review, branch) if branch else None
     # A sensitive file (SENSITIVE_PATHS) is never read for this: the model sees the finding only.
     sensitive = path is not None and (
         is_ignored(path, sensitive_paths) or is_ignored(path.rsplit("/", 1)[-1], sensitive_paths)
@@ -676,7 +713,7 @@ def run_dispute_check(
                     )
             if branch:
                 state = current_state(
-                    client, external_id, branch, None if sensitive else path, excerpt, ref
+                    client, external_id, branch, None if sensitive else path, excerpt, ref, merged
                 )
             cited, unread = read_cited(client, external_id, shas, ref, sure)
             others = other_files(

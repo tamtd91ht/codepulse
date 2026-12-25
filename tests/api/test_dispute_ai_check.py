@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.collector.gitlab.client import GitLabError
 from app.config import Settings
-from app.models import AuditLog, FindingDispute, ReviewFinding
+from app.models import AuditLog, FindingDispute, MergeRequest, ReviewFinding
 from app.review.providers import FakeLLMProvider
 from app.workers.dispute_jobs import run_dispute_check
 from app.workers.knowledge_jobs import month_spend_breakdown
@@ -413,6 +413,9 @@ def test_the_analysis_says_where_the_code_stands_now_and_reads_the_same_problems
     """docs/specs/37 §6: the reviewed commit and the default branch now are two anchors the
     lead sees; an earlier analysis of the same problem is shown to the new one."""
     world.project.default_branch = "main"
+    mr = db_session.get(MergeRequest, world.an_review.mr_id)
+    assert mr is not None
+    mr.state, mr.target_branch = "merged", "main"  # on the branch: its lines can be compared
     world.an_finding.code_excerpt = "+    q = 'select * from t where a = ' + v"
     world.an_finding.line_end = 3
     twin = ReviewFinding(

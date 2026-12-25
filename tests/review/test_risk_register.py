@@ -36,6 +36,7 @@ def risk(**kw: Any) -> Any:
         "max_severity": None,
         "lower_to": None,
         "reference": None,
+        "closure_id": None,
     }
     return SimpleNamespace(**{**base, **kw})
 
@@ -113,6 +114,13 @@ def test_the_review_citing_an_entry_stands_in_for_its_keyword_not_for_its_place(
     assert not covers(
         entry, finding("deploy/kafka/a.yml", title="x", message="m", rule_id="risk:8")
     )
+    # An entry narrowed by its keyword alone is not widened by a citation the diff could
+    # talk the model into.
+    loose = risk(category=None)
+    assert not covers(
+        loose, finding("deploy/kafka/values.yml", title="x", message="m", rule_id="risk:7")
+    )
+    assert covers(loose, finding("deploy/kafka/values.yml", title="Thiếu TLS", message="m"))
 
 
 def test_one_accepted_risk_met_in_several_places_is_one_note() -> None:
