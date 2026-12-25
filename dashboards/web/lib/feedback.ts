@@ -78,6 +78,8 @@ export interface FeedbackResult {
 
 export interface FeedbackDetail extends FeedbackRow {
   raw_title: string;
+  /** The analysed title, or the one a manager gave; null: the author's own shows. */
+  ai_title: string | null;
   body: string;
   page_url: string | null;
   author_kind: FeedbackKind;

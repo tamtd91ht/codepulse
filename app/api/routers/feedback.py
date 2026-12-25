@@ -146,6 +146,7 @@ class ItemRow(BaseModel):
 
 class ItemOut(ItemRow):
     raw_title: str
+    ai_title: str | None = None  # the analysed title, or the one a manager gave
     body: str
     page_url: str | None
     author_kind: str
@@ -206,7 +207,8 @@ class EditIn(BaseModel):
     priority: Priority | None = None
     status: Status | None = None
     triage_note: str | None = Field(default=None, max_length=TRIAGE_NOTE_MAX)
-    ai_title: str | None = Field(default=None, min_length=3, max_length=analysis.TITLE_MAX)
+    # Empty or null clears it: the author's title (or "Không có tiêu đề") shows again.
+    ai_title: str | None = Field(default=None, max_length=analysis.TITLE_MAX)
 
 
 class ExportIn(BaseModel):
@@ -353,6 +355,7 @@ def _detail(session: Session, item: FeedbackItem, principal: Principal) -> ItemO
     return ItemOut(
         **_row(item, people, manage, len(attached)).model_dump(),
         raw_title=item.title,
+        ai_title=item.ai_title,
         body=item.body,
         page_url=item.page_url,
         author_kind=item.kind,
@@ -933,7 +936,7 @@ def edit_feedback(
             raise HTTPException(403, "thiếu quyền phân loại phản ánh")
         was = item.status
         for name, value in triage.items():
-            if name == "feature":
+            if name in ("feature", "ai_title"):
                 value = " ".join(str(value or "").split()) or None
             elif name == "triage_note":
                 value = (value or "").strip() or None

@@ -117,8 +117,8 @@ Menu **"Phản ánh & Đề xuất"** (icon tin nhắn) trong sidebar, với ai 
 
 - **Tiêu đề không bắt buộc** (user 2026-12-26): để trống thì lưu rỗng và hiện "Không có tiêu đề"
   ở danh sách, chi tiết, export, **cả sau khi AI phân tích** (AI không đặt tiêu đề cho phản ánh
-  không có tiêu đề; phân loại, tóm tắt, tiêu chí vẫn có). Người quản lý vẫn đặt được tiêu đề qua
-  API (`PATCH`, trường `ai_title`; form phân loại chưa có ô này). Mô tả vẫn bắt buộc (≥ 10 ký tự).
+  không có tiêu đề; phân loại, tóm tắt, tiêu chí vẫn có). Người quản lý đặt / sửa tiêu đề ở ô
+  **Tiêu đề hiển thị** của form phân loại (mọi phản ánh; xoá trống thì về tiêu đề của tác giả). Mô tả vẫn bắt buộc (≥ 10 ký tự).
 - Loại chọn bằng 4 nút segmented to, rõ; lĩnh vực là select; mô tả có placeholder hướng dẫn
   ("Hiện tại… / Mong muốn… / Vì sao quan trọng…").
 - Gửi xong: toast "Đã gửi — AI đang phân tích", mục mới hiện đầu danh sách bên phải, trạng thái

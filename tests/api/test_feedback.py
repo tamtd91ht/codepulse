@@ -562,4 +562,9 @@ def test_a_report_needs_no_title(
         json={"ai_title": "Lọc board theo sprint"},
         headers=as_user(world.admin),
     ).json()
-    assert named["title"] == "Lọc board theo sprint"
+    assert named["title"] == "Lọc board theo sprint" and named["ai_title"] == named["title"]
+    # Cleared, the report is untitled again.
+    cleared = client.patch(
+        f"/api/v1/feedback/{item['id']}", json={"ai_title": "  "}, headers=as_user(world.admin)
+    ).json()
+    assert cleared["ai_title"] is None and cleared["title"] == "Không có tiêu đề"

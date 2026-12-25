@@ -531,8 +531,11 @@ function Triage({
   const [priority, setPriority] = useState(item.priority ?? "");
   const [status, setStatus] = useState<FeedbackStatus>(item.status);
   const [note, setNote] = useState(item.triage_note ?? "");
+  const [title, setTitle] = useState(item.ai_title ?? "");
   const listId = `fbk-features-${item.id}`;
+  const titleChanged = title.trim() !== (item.ai_title ?? "");
   const changed =
+    titleChanged ||
     area !== item.area ||
     feature !== (item.feature === "Chưa phân loại" ? "" : item.feature) ||
     priority !== (item.priority ?? "") ||
@@ -541,6 +544,10 @@ function Triage({
   return (
     <section className="fbk-triage" aria-label="Phân loại và xử lý">
       <div className="eyebrow">Phân loại & xử lý</div>
+      <label className="adm-field">
+        <span className="small muted">Tiêu đề hiển thị (để trống: dùng tiêu đề của tác giả)</span>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={meta.title_max} placeholder={item.raw_title || "Không có tiêu đề"} />
+      </label>
       <div className="fbk-triage-grid">
         <label className="adm-field">
           <span className="small muted">Lĩnh vực</span>
@@ -600,6 +607,7 @@ function Triage({
               ...(priority ? { priority } : {}),
               status,
               triage_note: note,
+              ...(titleChanged ? { ai_title: title.trim() || null } : {}),
             })
           }
         >
