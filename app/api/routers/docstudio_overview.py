@@ -257,9 +257,9 @@ def _activity(
         query = query.where(AuditLog.target.startswith("biz_doc:"))
     rows = []
     for row in session.scalars(query.limit(ACTIVITY_MAX * (10 if module else 1))):
-        what, _, number = (row.target or "").partition(":")
-        if number.isdigit():
-            rows.append((row, what, int(number)))
+        what, _, digits = (row.target or "").partition(":")
+        if digits.isdigit():
+            rows.append((row, what, int(digits)))
     ids = {n for _, what, n in rows if what == "biz_doc"}
     docs = {
         d.id: {"title": d.title, "refs": d.refs, "scope": d.scope}
