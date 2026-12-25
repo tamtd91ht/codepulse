@@ -427,3 +427,4 @@
 - 2026-12-24 DocStudio dọn kho (35 §12.9): sửa / xoá mục ngay ở *Đã có trong kho* của tab Import và xoá cả chỗ một lượt; xoá nguồn / import đã vào kho có lựa chọn gỡ luôn mục của chúng (phiên bản kho mới). Chưa bấm thử trên trình duyệt.
 - 2026-12-24 DocStudio: sửa nốt các lỗi nhỏ reviewer nêu ở chia nhỏ nguồn, đồng bộ Testcase (lịch sử ca ghi `via = sync`, migration), sửa bộ test case và biên bản nghiệm thu (35 §12.11).
 - 2026-12-25 DocStudio: đưa vào kho không dùng AI giữ nguyên bản gốc (35 §12.12): đủ chữ, ảnh trong Word đúng chỗ, ảnh tải lên riêng, tải lại được file gốc (migration `biz_source_files`); import ghi rõ Dùng AI / Không dùng AI. Ảnh trong PDF / Excel và trang web chưa tách ra được.
+- 2026-12-25 DocStudio: chỉnh sửa và lưu nháp BRD / SRS / biên bản nghiệm thu (35 §12.13): trình soạn có xem trước, Ctrl+S, giữ phần chưa lưu trong trình duyệt, 409 khi người khác đã lưu trong lúc sửa. Không có migration.

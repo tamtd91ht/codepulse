@@ -13,6 +13,7 @@ import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { StudioDocEditor } from "@/components/StudioDocEditor";
 import { ItemBody } from "@/components/StudioOriginal";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
 import { ApprovedLibrary } from "@/components/DocStudioLibrary";
@@ -1429,7 +1430,7 @@ function DocDrawer({
   const workOf = useStudioWork(projectId, active);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState("");
   const [showFile, setShowFile] = useState<string | null>(null);
   const d = doc.data;
@@ -1454,7 +1455,6 @@ function DocDrawer({
     run(async () => {
       const out = await api.patch<DocDetail>(`/docstudio/docs/${id}`, patch);
       await doc.mutate(out, { revalidate: false });
-      setEditing(null);
       return out;
     }, done);
 
@@ -1490,6 +1490,17 @@ function DocDrawer({
     });
 
   const exportsFor: Record<DocKind, string[]> = { brd: ["docx", "md"], srs: ["docx", "md"], testcases: ["xlsx", "csv"], automation: [], acceptance: ["docx", "md"] };
+  if (editing && d)
+    return (
+      <StudioDocEditor
+        doc={d}
+        onSaved={(out) => {
+          void doc.mutate(out, { revalidate: false });
+          onChanged();
+        }}
+        onDone={() => setEditing(false)}
+      />
+    );
   return (
     <Drawer
       title={d ? `${DOC_KIND[d.kind]}: ${d.title}` : `Tài liệu #${id}`}
@@ -1498,7 +1509,12 @@ function DocDrawer({
       actions={
         d && (
           <>
-            {d.can_submit && editing === null && (
+            {d.can_edit && d.body !== null && (
+              <button type="button" className="sm" disabled={busy} onClick={() => setEditing(true)}>
+                <Icon name="edit" size={14} /> Chỉnh sửa
+              </button>
+            )}
+            {d.can_submit && (
               <button
                 type="button"
                 className={d.can_approve ? "sm" : "primary sm"}
@@ -1542,7 +1558,7 @@ function DocDrawer({
                 Tạo bản nháp mới
               </button>
             )}
-            {d.can_approve && editing === null && (
+            {d.can_approve && (
               <button
                 type="button"
                 className="primary sm"
@@ -1684,32 +1700,7 @@ function DocDrawer({
             </Alert>
           )}
 
-          {(d.kind === "brd" || d.kind === "srs" || d.kind === "acceptance") && d.body !== null && (
-            editing !== null ? (
-              <div className="stack">
-                <textarea rows={24} value={editing} onChange={(e) => setEditing(e.target.value)} aria-label="Nội dung tài liệu (Markdown)" className="mono" />
-                <div className="toolbar">
-                  <button type="button" className="sm" disabled={busy || !editing.trim()} onClick={() => save({ body: editing })}>
-                    Lưu
-                  </button>
-                  <button type="button" className="ghost sm" onClick={() => setEditing(null)}>
-                    Huỷ
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <>
-                {d.can_edit && (
-                  <div>
-                    <button type="button" className="sm" onClick={() => setEditing(d.body ?? "")}>
-                      <Icon name="edit" size={14} /> Sửa
-                    </button>
-                  </div>
-                )}
-                <DocMarkdown text={d.body} />
-              </>
-            )
-          )}
+          {d.body !== null && <DocMarkdown text={d.body} />}
 
           {d.kind === "testcases" && d.result?.cases && (
             <CasesTable

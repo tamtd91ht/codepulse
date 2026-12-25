@@ -478,3 +478,13 @@ Thay phần "cắt ở 8.000 ký tự" và "ảnh không vào được" của §
 - Mỗi import ghi **Dùng AI / Không dùng AI** ở bảng và chi tiết; lý do của mục chỉ mang chữ "AI:" khi AI đã đọc. *Chạy lại* một import
   có AI hỏi xác nhận.
 - Nguồn tải lên trước bản này chỉ còn phần chữ: tải lại file mới có ảnh và file gốc.
+
+### 12.13 Chỉnh sửa và lưu nháp tài liệu AI sinh (người dùng 25/12/2026) **[Quyết định]**
+
+- BRD, SRS và biên bản nghiệm thu: **Chỉnh sửa** (quyền `docstudio.draft`, ở trạng thái nháp / trả lại / đã duyệt) mở trình soạn
+  Markdown với *Soạn / Song song / Xem trước*, sửa được cả tên. **Lưu nháp** (Ctrl/⌘+S) lưu bao nhiêu lần cũng được và vẫn ở trong
+  trình soạn; tài liệu ở trạng thái `draft` tới khi *Gửi duyệt*.
+- Sửa bản đã duyệt đưa nó về nháp: màn hình nói trước và chỉ sang *Tạo bản nháp mới*.
+- Phần chưa lưu được giữ trong trình duyệt (tải lại trang thì hỏi khôi phục); thoát khi chưa lưu thì hỏi.
+- `PATCH /docstudio/docs/{id}` nhận `base_hash` (= `content_hash` lúc mở): đã có người khác lưu thì 409, không ghi đè âm thầm.
+  `base_status` (trạng thái lúc mở): tài liệu vừa được duyệt / trả lại thì cũng 409, lưu nháp không tự huỷ một lượt duyệt.

@@ -461,6 +461,28 @@ def test_brd_testcases_testcase_module_and_trace(
     seen = client.get(f"{API}/docs/{brd_id}", headers=admin).json()["content_hash"]
     edited = client.patch(f"{API}/docs/{brd_id}", json={"body": body + "\nThêm."}, headers=an)
     assert edited.status_code == 200, edited.text
+    # §12.13: a draft saved over one that somebody saved meanwhile is refused, nothing lost.
+    stale = client.patch(
+        f"{API}/docs/{brd_id}", json={"body": "# Cũ", "base_hash": seen}, headers=an
+    )
+    assert stale.status_code == 409
+    now = client.get(f"{API}/docs/{brd_id}", headers=an).json()
+    assert now["body"].endswith("Thêm.")
+    again = client.patch(
+        f"{API}/docs/{brd_id}",
+        json={"title": "BRD sửa", "body": now["body"], "base_hash": now["content_hash"]},
+        headers=an,
+    )
+    assert again.status_code == 200, again.text
+    assert (again.json()["title"], again.json()["status"]) == ("BRD sửa", "draft")
+    # Approved while it was being edited: the save says so instead of undoing it.
+    now = again.json()
+    assert approve_doc(client, admin, brd_id).status_code == 200
+    patch = {"body": "# Đè", "base_hash": now["content_hash"], "base_status": "draft"}
+    assert client.patch(f"{API}/docs/{brd_id}", json=patch, headers=an).status_code == 409
+    seen_ok = patch | {"body": now["body"], "base_status": "approved"}
+    redone = client.patch(f"{API}/docs/{brd_id}", json=seen_ok, headers=an)
+    assert redone.status_code == 200 and redone.json()["status"] == "draft"
     late = client.post(f"{API}/docs/{brd_id}/approve", json={"content_hash": seen}, headers=admin)
     assert late.status_code == 409
     assert approve_doc(client, admin, brd_id).status_code == 200

@@ -260,6 +260,8 @@ sửa và xoá được.
 - **BRD**: chọn module / chức năng (bỏ trống là cả kho). AI viết đúng khung mẫu (Mục đích, Phạm vi, Luồng,
   User story, GUI, Acceptance Criteria, Quy tắc Rx, Câu hỏi mở). Mục mẫu bị thiếu hiện cảnh báo. Tải Word
   (.docx) hoặc Markdown.
+  Mở tài liệu và bấm **Chỉnh sửa** để sửa nội dung cạnh phần xem trước, rồi **Lưu nháp** (Ctrl+S) bao nhiêu lần cũng
+  được. Sửa xong thì **Gửi duyệt**. SRS và biên bản nghiệm thu cũng vậy.
 - **SRS**: từ một BRD hoặc từ kho (chức năng, phi chức năng, API, dữ liệu, ràng buộc). Tải Word.
 - **Test case**: từ phạm vi kho, có thể kèm BRD / SRS. Mỗi ca có loại (Functional, Negative, Boundary,
   UI/UX, Security, Performance), mức ưu tiên, bước, kết quả mong đợi và **Rx / AC** nó kiểm. Tải Excel / CSV.

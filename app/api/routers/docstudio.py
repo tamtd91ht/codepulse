@@ -351,6 +351,10 @@ class DocOut(DocBrief):
 
 
 class DocPatch(BaseModel):
+    # The content the change was made on (DocOut.content_hash): a save since then is not lost.
+    base_hash: str | None = Field(default=None, min_length=1, max_length=64)
+    # The status it had then: a save must not undo an approval its writer never saw.
+    base_status: str | None = Field(default=None, max_length=20)
     title: str | None = Field(default=None, min_length=1, max_length=200)
     body: str | None = Field(default=None, min_length=1, max_length=ai.DOC_MAX)
     cases: list[dict[str, Any]] | None = Field(default=None, max_length=ai.MAX_CASES * 2)
@@ -2441,6 +2445,10 @@ def edit_doc(
         raise HTTPException(409, "tài liệu đang chờ duyệt: rút lại rồi mới sửa")
     if doc.status not in EDITABLE:
         raise HTTPException(409, "tài liệu chưa sẵn sàng để sửa")
+    if body.base_hash and body.base_hash != content_hash(doc):
+        raise HTTPException(409, "tài liệu vừa được người khác lưu trong lúc bạn sửa")
+    if body.base_status and body.base_status != doc.status:
+        raise HTTPException(409, "tài liệu vừa đổi trạng thái (duyệt, trả lại) trong lúc bạn sửa")
     given = body.model_fields_set
     if "title" in given and body.title:
         doc.title = " ".join(body.title.split())[:200]

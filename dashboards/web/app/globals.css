@@ -10725,6 +10725,11 @@ pre.doc-plain {
   .doc-editor-fields {
     grid-template-columns: minmax(0, 1fr);
   }
+  .doc-editor-text,
+  .doc-editor-preview {
+    height: 55dvh;
+    min-height: 260px;
+  }
 }
 @media print {
   .docs-nav,
@@ -24380,3 +24385,9 @@ button.lib-add {
   gap: 8px;
 }
 
+.studio-over {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--bad-text);
+}
