@@ -63,7 +63,9 @@ def factory(client: Any) -> Any:
     return make
 
 
-def open_copy(provider: Any, client: Any, others: list[Sibling] | None = None) -> Any:
+def open_copy(
+    provider: Any, client: Any, others: list[Sibling] | None = None, own: bool = True
+) -> Any:
     return opened(
         provider,
         factory(client),
@@ -75,6 +77,7 @@ def open_copy(provider: Any, client: Any, others: list[Sibling] | None = None) -
         enabled=True,
         max_archive_mb=10,
         sensitive_paths=[".env*", "*.pem"],
+        own=own,
     )
 
 
@@ -220,3 +223,20 @@ def test_the_du_ans_documents_repo_is_pointed_out_in_the_guide() -> None:
         assert space.docs == "platform-docs"
         assert (space.root / OTHER_REPOS / "platform-docs/adr/0049.md").is_file()
         assert f"Tài liệu và ADR của dự án nằm ở {OTHER_REPOS}/platform-docs/" in space.guide()
+
+
+def test_a_repo_closed_to_deep_reading_still_has_the_documents_opened() -> None:
+    """docs/specs/37 §5: the finding's code is not copied, the dự án's documents are."""
+    client = Archives({1: {"a.py": b"x = 1\n"}, 2: {"adr/0049.md": b"# ADR 49\n"}})
+    docs = Sibling("platform-docs", "grp/platform-docs", 2, "main", docs=True)
+    with open_copy(FakeLLMProvider(), client, [docs], own=False) as asker:
+        space = asker.space
+        assert not (space.root / "a.py").exists()
+        assert (space.root / OTHER_REPOS / "platform-docs/adr/0049.md").is_file()
+        guide = space.guide()
+        assert "KHÔNG có trong bản sao" in guide and "Tài liệu và ADR của dự án" in guide
+    assert client.asked == [(2, "main")]
+    # No documents came: there is nothing to open, the check is the plain one.
+    gone = Sibling("platform-docs", "grp/platform-docs", 3, "main", docs=True)
+    with open_copy(FakeLLMProvider(), client, [gone], own=False) as asker:
+        assert not hasattr(asker, "space")

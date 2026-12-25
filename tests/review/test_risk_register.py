@@ -1,5 +1,6 @@
 """The register of accepted risks (docs/specs/36 §4, 11.8)."""
 
+from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 from typing import Any
@@ -140,6 +141,17 @@ def test_one_accepted_risk_met_in_several_places_is_one_note() -> None:
     # An entry that lowers to a scored severity keeps every finding: each still counts.
     scored, _ = apply(routes, [risk(paths=[], keyword="requireNotRevoked", lower_to="medium")])
     assert [f.severity for f in scored] == ["medium", "medium", "medium"]
+    # An entry with no keyword (made from a close request: a file and a category) may cover
+    # two different problems: each keeps its own note, unless the review cites the entry.
+    plain = risk(paths=["src/routes/*"], keyword=None)
+    two = [
+        finding("src/routes/users.ts", title="Thiếu kiểm tra quyền", line_start=10),
+        finding("src/routes/users.ts", title="Thiếu giới hạn tốc độ", line_start=40),
+    ]
+    kept, _ = apply(two, [plain])
+    assert [f.severity for f in kept] == ["info", "info"]
+    cited, _ = apply([replace(f, rule_id="risk:7") for f in two], [plain])
+    assert len(cited) == 1 and "src/routes/users.ts:40" in cited[0].message
 
 
 def test_the_register_is_shown_to_the_model_as_data() -> None:

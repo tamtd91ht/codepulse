@@ -157,13 +157,17 @@ def apply(
                 "to": to,
             }
         )
-        if to == "info" and risk.id in noted:
+        # Only an entry that names its problem (a keyword, or the review citing it): one made
+        # from a close request covers a file and a category, where two findings may be two
+        # different problems and each keeps its note.
+        one = bool(risk.keyword) or (f.rule_id or "").strip().lower() == f"risk:{risk.id}"
+        if to == "info" and one and risk.id in noted:
             # One accepted risk met in several places of one change is one note (a platform
             # gap is not a finding per route): the first stands, the rest are named in it.
             also.setdefault(risk.id, []).append(f"{f.file_path}:{f.line_start}")
             continue
-        if to == "info":
-            noted[risk.id] = len(out)
+        if to == "info" and one:
+            noted.setdefault(risk.id, len(out))
         out.append(replace(f, severity=to, message=f"{f.message}\n{note}"))
     for risk_id, places in also.items():
         at = noted[risk_id]

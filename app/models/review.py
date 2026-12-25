@@ -158,6 +158,15 @@ class ReviewFinding(TimestampMixin, Base):
             "duplicate_of",
             postgresql_where=text("duplicate_of IS NOT NULL"),
         ),
+        # What app/review/duplicates.open_elsewhere reads on every review: the unresolved,
+        # scored findings of the files a change touches.
+        Index(
+            "ix_review_findings_open_file",
+            "file_path",
+            postgresql_where=text(
+                "status IN ('open','disputed') AND severity <> 'info' AND duplicate_of IS NULL"
+            ),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

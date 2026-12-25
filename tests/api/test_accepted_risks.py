@@ -63,9 +63,10 @@ def test_an_entry_for_the_whole_du_an_needs_its_category_keyword_and_reference(
         "category": "security",
         "keyword": "requireNotRevoked",
         "reference": "ADR-0049",
+        "max_severity": "high",
         "reason": "Kiểm tra thu hồi token là lỗ hổng chung của nền tảng, xử lý ở gateway.",
     }
-    for missing in ("category", "keyword", "reference"):
+    for missing in ("category", "keyword", "reference", "max_severity"):
         refused = client.post(
             url, json={k: v for k, v in wide.items() if k != missing}, headers=as_user(world.admin)
         )

@@ -674,6 +674,7 @@ def run_dispute_check(
         )
     # Other repositories of the dự án that the dispute names: opened next to this one.
     others_named = siblings(session, project, reason)
+    docs_only = [o for o in others_named if o.docs]
     # What the dự án's leads declared (docs/specs/37 §4, §6): accepted risks, system facts.
     declared = for_analysis(session, project, clock().date())
     # Earlier analyses of the same problem, and what to compare the default branch with.
@@ -771,10 +772,13 @@ def run_dispute_check(
         external_id,
         ref,
         f"commit {ref[:12]} (cái review đã chấm)",
-        others_named,
-        enabled=settings.review_agent and deep_allowed,
+        # A repo closed to whole-repo reading still has the dự án's documents opened for the
+        # ADR its dispute names (docs/specs/37 §5): they alone, in an otherwise empty copy.
+        others_named if deep_allowed else docs_only,
+        enabled=settings.review_agent and (deep_allowed or bool(docs_only)),
         max_archive_mb=settings.deep_review_max_archive_mb,
         sensitive_paths=sensitive_paths,
+        own=deep_allowed,
     ) as asker:
         outcome = analyse(asker, prompt)
         opened_source = isinstance(asker, InRepo) and asker.used
@@ -819,6 +823,8 @@ def run_dispute_check(
         )
     a = outcome.analysis
     detail = a.detail()
+    if detail is None and (state.get("head_sha") or related):
+        detail = {}  # the anchors and the related analyses are the server's, answer or not
     if detail is not None:
         # Whether the model read the code itself: the lead weighs "verified" by it.
         detail["opened_source"] = opened_source

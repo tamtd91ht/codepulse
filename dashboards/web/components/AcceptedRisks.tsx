@@ -35,6 +35,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
   const [keyword, setKeyword] = useState("");
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
+  const [maxSeverity, setMaxSeverity] = useState("");
   const [exit, setExit] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,7 +54,8 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
       setBusy(false);
     }
   };
-  const wideReady = category.trim() !== "" && keyword.trim().length >= 4 && reference.trim() !== "";
+  const wideReady =
+    category.trim() !== "" && keyword.trim().length >= 4 && reference.trim() !== "" && maxSeverity !== "";
   const globs = paths
     .split(/[\n,]/)
     .map((p) => p.trim())
@@ -161,7 +163,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
           void run(
             () =>
               api.post(path!, {
-                max_severity: null,
+                max_severity: maxSeverity || null,
                 paths: globs,
                 category: category.trim() || null,
                 keyword: keyword.trim() || null,
@@ -181,7 +183,7 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
         <strong className="small">Thêm mục</strong>
         <label className="small">
           Đường dẫn (mẫu glob, mỗi dòng một mẫu; ví dụ <code>deploy/kafka/*</code>). Để trống cho một lỗ hổng chung của
-          toàn dự án: khi đó cần đủ loại finding, từ khoá (ít nhất 4 ký tự) và căn cứ.
+          toàn dự án: khi đó cần đủ loại finding, từ khoá (ít nhất 4 ký tự), căn cứ và mức nặng nhất được che.
           <textarea rows={2} value={paths} onChange={(e) => setPaths(e.target.value)} />
         </label>
         <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -198,6 +200,16 @@ export function AcceptedRisks({ projects }: { projects: { id: number; name: stri
           onChange={(e) => setReference(e.target.value)}
           maxLength={300}
         />
+        <label className="small">
+          Mức nặng nhất được che{" "}
+          <select value={maxSeverity} onChange={(e) => setMaxSeverity(e.target.value)}>
+            <option value="">(không giới hạn; mục toàn dự án phải chọn)</option>
+            <option value="critical">critical</option>
+            <option value="high">high</option>
+            <option value="medium">medium</option>
+            <option value="low">low</option>
+          </select>
+        </label>
         <input placeholder="Thôi chấp nhận khi… (tuỳ chọn)" value={exit} onChange={(e) => setExit(e.target.value)} />
         <div>
           <button className="primary sm" type="submit" disabled={busy || reason.trim().length < 10 || (globs.length === 0 && !wideReady)}>

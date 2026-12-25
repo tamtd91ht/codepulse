@@ -37,6 +37,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
@@ -71,8 +72,7 @@ GUIDE = "\n".join(
     [
         "",
         "BẠN ĐANG Ở TRONG BẢN SAO CHỈ-ĐỌC CỦA MÃ NGUỒN (công cụ Read, Grep, Glob):",
-        "- Thư mục hiện tại là repo của finding, tại {at}. Đường dẫn file trong finding là "
-        "đường dẫn tính từ đây.",
+        "- {here}",
         "- {others}",
         "- Khi người viết dẫn một file, một hàm, một hằng, một mã lỗi hay một tài liệu (ADR, "
         "README, file .md): MỞ nó ra mà kiểm (Grep theo tên khi đường dẫn không đúng hoặc code "
@@ -90,6 +90,19 @@ GUIDE = "\n".join(
         "- Dữ liệu đưa sẵn trong lời nhắn (đoạn mã, diff) vẫn đúng; bản sao là để mở thêm, "
         "không cần đọc lại cái đã có.",
     ]
+)
+
+
+HERE = (
+    "Thư mục hiện tại là repo của finding, tại {at}. Đường dẫn file trong finding là đường "
+    "dẫn tính từ đây."
+)
+# The finding's repo is closed to whole-repo reading (its deep review is off): only the dự
+# án's documents repo is there (docs/specs/37 §5).
+HERE_DOCS_ONLY = (
+    "Mã nguồn của repo có finding KHÔNG có trong bản sao (repo tắt review sâu): về code, chỉ "
+    "dựa vào dữ liệu đưa sẵn trong lời nhắn. Bản sao chỉ có tài liệu của dự án, để kiểm ADR / "
+    "quyết định mà người viết dẫn."
 )
 
 
@@ -114,6 +127,7 @@ class Workspace:
     took_s: float = 0.0  # how long the copy took to make
     missing: dict[str, str] = field(default_factory=dict)  # repo path -> why it is not there
     docs: str | None = None  # the folder of the dự án's documents / ADR repo, when copied
+    own: bool = True  # the root is the finding's repo (False: an empty root, documents only)
 
     def has_lines(self, path: str | None, lines: str | None, *, own_only: bool = False) -> bool:
         """The evidence is a file of the copy and its lines exist there: what makes a verdict
@@ -184,7 +198,8 @@ class Workspace:
             others += " Không lấy được: " + "; ".join(
                 f"{_plain(path)} ({why})" for path, why in self.missing.items()
             )
-        return GUIDE.format(at=_plain(self.at), others=others)
+        here = HERE.format(at=_plain(self.at)) if self.own else HERE_DOCS_ONLY
+        return GUIDE.format(here=here, others=others)
 
 
 def _plain(text: str) -> str:
@@ -333,21 +348,27 @@ def workspace(
     *,
     max_archive_mb: int,
     sensitive_paths: list[str],
+    own: bool = True,
 ) -> Iterator[Workspace]:
     """The copy, removed afterwards whatever happens. Raises CheckoutError / GitLabError when
-    the finding's own repository cannot be copied; another repo that cannot is only noted."""
+    the finding's own repository cannot be copied; another repo that cannot is only noted.
+    `own=False`: the finding's repository is not copied (it is closed to whole-repo reading);
+    the root is empty but for `others`, and CheckoutError is raised when none of them came."""
     started = time.monotonic()
     with ExitStack() as stack:
-        root, _stats = stack.enter_context(
-            checkout(
-                client,
-                external_id,
-                sha,
-                max_archive_bytes=max_archive_mb * 1024 * 1024,
-                sensitive_paths=sensitive_paths,
+        if own:
+            root, _stats = stack.enter_context(
+                checkout(
+                    client,
+                    external_id,
+                    sha,
+                    max_archive_bytes=max_archive_mb * 1024 * 1024,
+                    sensitive_paths=sensitive_paths,
+                )
             )
-        )
-        space = Workspace(root, at)
+        else:
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="cp-docs-")))
+        space = Workspace(root, at, own=own)
         for other in others:
             if time.monotonic() - started > COPY_SECONDS:
                 space.missing[other.path] = "hết thời gian tải"
@@ -374,6 +395,8 @@ def workspace(
                     extra={"repo": other.path, "error": str(exc)[:200]},
                 )
                 space.missing[other.path] = "không tải được hoặc quá lớn"
+        if not own and not space.others:
+            raise CheckoutError("no documents repo could be copied")
         mask_configs(root, sensitive_paths)
         space.took_s = time.monotonic() - started
         yield space
@@ -462,6 +485,7 @@ def opened(
     enabled: bool,
     max_archive_mb: int,
     sensitive_paths: list[str],
+    own: bool = True,
 ) -> Iterator[Any]:
     """Yield the provider to ask: an `InRepo` on a fresh copy when the provider has tools and
     the copy can be made, else `provider` itself. Never raises for the copy's failures."""
@@ -481,6 +505,7 @@ def opened(
                         others,
                         max_archive_mb=max_archive_mb,
                         sensitive_paths=sensitive_paths,
+                        own=own,
                     )
                 )
                 asker = InRepo(provider, space)

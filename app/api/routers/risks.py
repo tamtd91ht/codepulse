@@ -153,6 +153,12 @@ def add_risk(bp_id: int, body: RiskIn, principal: Setup, session: SessionDep) ->
             "mục cho toàn dự án (không có đường dẫn) cần đủ loại finding, từ khoá "
             f"(ít nhất {MIN_WIDE_KEYWORD} ký tự) và mã ADR / ticket / link làm căn cứ",
         )
+    if not paths and body.max_severity is None:
+        # A category and one word across every repo: how heavy a finding it may cover is said.
+        raise HTTPException(
+            422,
+            "mục cho toàn dự án cần nêu mức nặng nhất được che (critical / high / medium / low)",
+        )
     if body.project_id is not None:
         repo = session.get(Project, body.project_id)
         if repo is None or repo.business_project_id != bp_id:

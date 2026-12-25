@@ -19,9 +19,10 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import Settings
 from app.models import Commit, MergeRequest, Project, Review, ReviewFinding
 from app.review.postprocess import Finding
 from app.review.severity_rules import about_secret
@@ -71,36 +72,52 @@ def open_elsewhere(
         if review.mr_id is not None
         else Review.commit_sha.is_distinct_from(review.commit_sha)
     )
-    rows = session.execute(
-        select(
-            ReviewFinding.id,
-            ReviewFinding.review_id,
-            ReviewFinding.fingerprint,
-            ReviewFinding.file_path,
-            ReviewFinding.category,
-            ReviewFinding.title,
-            ReviewFinding.severity,
-            ReviewFinding.line_start,
-            ReviewFinding.line_end,
-        )
+    columns = (
+        ReviewFinding.id,
+        ReviewFinding.review_id,
+        ReviewFinding.fingerprint,
+        ReviewFinding.file_path,
+        ReviewFinding.category,
+        ReviewFinding.title,
+        ReviewFinding.severity,
+        ReviewFinding.line_start,
+        ReviewFinding.line_end,
+    )
+    holding = (
+        Review.status == "done",
+        Review.id != review.id,
+        other,
+        ReviewFinding.status.in_(UNRESOLVED),
+        ReviewFinding.severity != "info",
+        ReviewFinding.duplicate_of.is_(None),
+        ReviewFinding.file_path.in_(sorted(paths)),
+    )
+    # Two plain joins, not one over both kinds of target: each is driven by the partial index
+    # on the open findings' file (ix_review_findings_open_file) and the repo's own rows.
+    of_mrs = (
+        select(*columns)
         .join(Review, Review.id == ReviewFinding.review_id)
-        .outerjoin(MergeRequest, MergeRequest.id == Review.mr_id)
-        .outerjoin(Commit, Commit.sha == Review.commit_sha)
+        .join(MergeRequest, MergeRequest.id == Review.mr_id)
         .where(
-            func.coalesce(MergeRequest.project_id, Commit.project_id) == project.id,
-            Review.status == "done",
-            Review.id != review.id,
-            other,
+            MergeRequest.project_id == project.id,
             # An MR closed without merging holds nothing open: its code went nowhere.
-            or_(MergeRequest.id.is_(None), MergeRequest.state.is_distinct_from("closed")),
-            ReviewFinding.status.in_(UNRESOLVED),
-            ReviewFinding.severity != "info",
-            ReviewFinding.duplicate_of.is_(None),
-            ReviewFinding.file_path.in_(sorted(paths)),
+            MergeRequest.state.is_distinct_from("closed"),
+            *holding,
         )
         .order_by(ReviewFinding.id)
         .limit(MAX_ROWS)
-    ).all()
+    )
+    of_commits = (
+        select(*columns)
+        .join(Review, Review.id == ReviewFinding.review_id)
+        .join(Commit, Commit.sha == Review.commit_sha)
+        .where(Commit.project_id == project.id, Review.mr_id.is_(None), *holding)
+        .order_by(ReviewFinding.id)
+        .limit(MAX_ROWS)
+    )
+    rows = sorted(
+        [*session.execute(of_mrs).all(), *session.execute(of_commits).all()], key=lambda r: r[0]
+    )[:MAX_ROWS]
     return [
         Open(int(fid), int(rid or 0), fp, path, str(category), title, str(severity), lo, hi)
         for fid, rid, fp, path, category, title, severity, lo, hi in rows
@@ -169,3 +186,109 @@ def apply(
             replace(f, severity="info", message=f"{f.message}\n{note}", duplicate_of=first.id)
         )
     return out, merged
+
+
+REPORTED = re.compile(re.escape(NOTE) + r"\d+ [^\n]*\(mức review báo: (\w+)\)")
+BACK = "Finding gốc #{id} không còn được theo dõi ({why}): tính lại cho thay đổi này."
+MAX_SETTLE = 500
+
+
+def _live_copy(session: Session, held: Review, original: ReviewFinding) -> int | bool | None:
+    """The same finding in the current review of the original's change: its id; None when
+    that review has none (the problem left the change); False while a review of the change is
+    still to come (asked again later)."""
+    same = (
+        Review.target_type == held.target_type,
+        Review.mr_id.is_not_distinct_from(held.mr_id),
+        Review.commit_sha.is_not_distinct_from(held.commit_sha),
+    )
+    if session.scalar(
+        select(Review.id).where(*same, Review.status.in_(("queued", "running"))).limit(1)
+    ):
+        return False
+    if not original.fingerprint:
+        return None
+    found = session.scalar(
+        select(ReviewFinding.id)
+        .join(Review, Review.id == ReviewFinding.review_id)
+        .where(
+            *same,
+            Review.status == "done",
+            ReviewFinding.fingerprint == original.fingerprint,
+            ReviewFinding.status.in_(UNRESOLVED),
+            ReviewFinding.severity != "info",
+            ReviewFinding.duplicate_of.is_(None),
+        )
+        .order_by(ReviewFinding.id)
+        .limit(1)
+    )
+    return int(found) if found is not None else None
+
+
+def settle(session: Session, settings: Settings, limit: int = MAX_SETTLE) -> dict[str, int]:
+    """The notes whose open finding is no longer held (docs/specs/37 §3; nightly, with the
+    re-scan). A note says "not charged here: finding #N is the one to fix", which holds only
+    while #N is tracked:
+
+    - #N's review was replaced (a new head, a new round) and the new review still reports the
+      problem: the note points at that row.
+    - the new review no longer reports it, or #N sits on an MR closed without merging: nobody
+      is fixing it for this change, so the note is a finding again, at the severity the review
+      reported, and its review is scored again.
+
+    Left as notes: an original a person decided (fixed, wrong, accepted) - that decision is
+    about the problem, and the re-scan and the close flow follow the code from there."""
+    from app.scoring.rescore import rescore_copies
+
+    original, held = ReviewFinding.__table__.alias("o"), Review.__table__.alias("ro")
+    theirs = MergeRequest.__table__.alias("mo")
+    rows = session.execute(
+        select(ReviewFinding.id, original.c.id, theirs.c.state)
+        .join(Review, Review.id == ReviewFinding.review_id)
+        .outerjoin(MergeRequest, MergeRequest.id == Review.mr_id)
+        .join(original, original.c.id == ReviewFinding.duplicate_of)
+        .join(held, held.c.id == original.c.review_id)
+        .outerjoin(theirs, theirs.c.id == held.c.mr_id)
+        .where(
+            ReviewFinding.duplicate_of.is_not(None),
+            ReviewFinding.severity == "info",
+            ReviewFinding.status == "open",
+            Review.status == "done",
+            MergeRequest.state.is_distinct_from("closed"),  # its own change went nowhere
+            original.c.status.in_(UNRESOLVED),
+            (held.c.status != "done") | (theirs.c.state == "closed"),
+        )
+        .order_by(ReviewFinding.id)
+        .limit(limit)
+    ).all()
+    out = {"repointed": 0, "restored": 0, "waiting": 0}
+    rescored: set[int] = set()
+    for note_id, original_id, state in rows:
+        note = session.get(ReviewFinding, note_id)
+        first = session.get(ReviewFinding, original_id)
+        review = session.get(Review, first.review_id) if first and first.review_id else None
+        if note is None or first is None or review is None or note.review_id is None:
+            continue
+        why = "MR của nó đã đóng mà không merge"
+        if state != "closed":
+            live = _live_copy(session, review, first)
+            if live is False:
+                out["waiting"] += 1
+                continue
+            if live is not None:
+                note.duplicate_of = live
+                note.message = (note.message or "").replace(f"{NOTE}{first.id} ", f"{NOTE}{live} ")
+                out["repointed"] += 1
+                continue
+            why = "review mới nhất của thay đổi đó không còn báo"
+        said = REPORTED.search(note.message or "")
+        severity = said.group(1) if said and said.group(1) in RANK else first.severity
+        note.severity, note.duplicate_of = severity, None
+        note.message = f"{note.message or ''}\n{BACK.format(id=first.id, why=why)}"
+        rescored.add(note.review_id)
+        out["restored"] += 1
+    session.flush()
+    if rescored:
+        rescore_copies(session, sorted(rescored), settings)
+    session.commit()
+    return out

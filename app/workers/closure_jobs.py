@@ -470,6 +470,7 @@ def run_close_request(
     others_named = siblings(
         session, project, " ".join(t for t in (closure.argument, closure.note) if t)
     )
+    docs_only = [o for o in others_named if o.docs] if closure.argument else []
     # What the dự án's leads declared (docs/specs/37 §4, §6): only an argued request needs it.
     declared = (
         for_analysis(session, project, datetime.now(UTC).date()) if closure.argument else None
@@ -585,10 +586,13 @@ def run_close_request(
         target.external_id,
         code_ref,
         code_at,
-        others_named,
-        enabled=settings.review_agent and deep_allowed,
+        # docs/specs/37 §5: a repo closed to whole-repo reading still has the dự án's
+        # documents opened, for the ADR an argued request names.
+        others_named if deep_allowed else docs_only,
+        enabled=settings.review_agent and (deep_allowed or bool(docs_only)),
         max_archive_mb=settings.deep_review_max_archive_mb,
         sensitive_paths=list(settings.sensitive_paths),
+        own=deep_allowed,
     ) as asker:
         checked = check(
             asker,

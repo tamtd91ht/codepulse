@@ -39,6 +39,7 @@ from app.crypto import secret_box
 from app.db import get_sessionmaker
 from app.models import Connection, FindingClosure, MergeRequest, Review, ReviewFinding
 from app.models.review import CLOSURE_OPEN
+from app.review.duplicates import settle as settle_duplicates
 from app.review.prepare import redact
 from app.review.providers import LLMProvider, build_provider
 from app.review.resolve import check
@@ -381,6 +382,12 @@ def rescan_open_job() -> dict[str, int]:
     with get_sessionmaker()() as session:
         tuned = with_overrides(session, settings)
         session.commit()
+        try:
+            # docs/specs/37 §3: notes whose open finding is no longer held.
+            log.info("duplicate notes settled", extra=settle_duplicates(session, tuned))
+        except Exception:  # never the night's scan
+            log.exception("duplicate notes: settle failed")
+            session.rollback()
         return rescan_open(session, client_factory(secret_box()), build_provider(tuned), tuned)
 
 

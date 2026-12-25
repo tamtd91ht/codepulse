@@ -82,6 +82,11 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   #R): không tính lại cho thay đổi này", `duplicate_of = N`, căn cứ review `basis.duplicates`.
   Finding gốc vẫn là finding phải sửa (hạn, Critical Board, người phụ trách không đổi). Chạy trước
   bước kiểm chứng (không tốn tiền kiểm bản trùng). Finding về secret không gộp kiểu này.
+  **Khi finding gốc không còn được theo dõi** (job đêm, cùng lượt quét 36 §4 11.10): review của
+  thay đổi gốc đã được thay (head mới, lần mới) mà review mới vẫn báo lỗi đó → ghi chú trỏ sang
+  dòng mới; review mới không còn báo, hoặc MR gốc đã đóng mà không merge → ghi chú trở lại là
+  finding ở mức review đã báo, review đó được tính điểm lại. Finding gốc đã có người quyết (đã
+  sửa, sai, chấp nhận rủi ro) thì ghi chú giữ nguyên.
   Còn lại: cùng lỗi gốc ở **file khác** (thiếu một lời gọi ở từng route) không phải trùng
   fingerprint: thuộc sổ rủi ro (§4).
 
@@ -97,7 +102,9 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
 - Khớp khi áp sổ: finding ghi `risk:<id>` của một mục **có `paths` và có loại** thì không cần khớp
   từ khoá nữa (đường dẫn, loại, mức tối đa, secret vẫn xét). Mục chỉ có từ khoá (không loại) vẫn
   phải khớp từ khoá: lời dẫn của model (diff có thể xui nó) không được nới mục đó. Mục toàn dự án luôn phải khớp từ khoá.
-- Nhiều finding của một review cùng thành ghi chú theo **một** mục → giữ một ghi chú, ghi các chỗ
+- Mục toàn dự án phải nêu `max_severity` (mức nặng nhất được che).
+- Nhiều finding của một review cùng thành ghi chú theo **một** mục có từ khoá (hoặc được review
+  dẫn `risk:<id>`) → giữ một ghi chú, ghi các chỗ
   còn lại vào nó ("Cùng mục sổ rủi ro, còn ở: file:dòng…"): một finding cấp nền tảng. Mục hạ về
   mức vẫn tính điểm (`lower_to` khác `info`) không gộp.
 - Bước phân tích khiếu nại và kiểm đóng nhận các mục đang hiệu lực của repo (khối `<so_rui_ro>`):
@@ -112,7 +119,8 @@ và trong điều kiện lỗi thật sự xảy ra**. Với mỗi finding criti
   không cần ai nhắc tên; prompt nói rõ ADR / tài liệu nằm ở đó. Điều kiện: cùng kết nối, đang theo
   dõi, không cấm LLM ngoài; **không** cần bật review sâu (chọn làm repo tài liệu là đồng ý cho
   đọc). Không tính vào giới hạn 2 repo được nhắc tên. File nhạy cảm và giá trị cấu hình vẫn bị
-  loại / che như mọi bản sao.
+  loại / che như mọi bản sao. Khi repo **của finding** tắt review sâu: mã nguồn của nó không
+  được chép, bản sao chỉ có repo tài liệu (prompt nói rõ), để vẫn kiểm được ADR người viết dẫn.
 - Lượt review chính **không** mở repo tài liệu (thêm một lượt tải cho mỗi review): rủi ro đã chấp
   nhận tới review qua sổ rủi ro (§4) kèm mã ADR. Ghi ở `IDEAS.md`.
 - **Khiếu nại phải dẫn được căn cứ**: lý do nói đã có ADR / quyết định chấp nhận rủi ro mà không
@@ -162,11 +170,9 @@ Hướng đi do đề xuất 25/12 nêu và người dùng yêu cầu làm. Agen
 - Chưa đọc phân tích AI của #153 → #137 (nhóm migration / dữ liệu #143–#146, #148): đề xuất nguồn
   cũng nêu vậy. Nếu nhóm đó có mẫu khác thì bổ sung sau.
 - Chưa chạy `make eval` với rubric v5 (tốn tiền model): cần người dùng cho chạy.
-- Reviewer nêu, chưa làm (mức medium / low):
-  - Finding gốc của một bản trùng bị đóng / loại / thay thế thì bản trùng vẫn là ghi chú cho tới
-    khi thay đổi đó được review lại; chưa có bước tự nâng lại hay tự xếp review lại.
-  - Truy vấn tìm finding trùng chạy mỗi review, chưa có index riêng theo `file_path` cho finding
-    đang mở; migration `a4c6e8f0b2d5` tạo FK và index không `CONCURRENTLY`.
-  - Repo tài liệu chỉ được mở khi repo của finding bật review sâu (bước kiểm có công cụ).
-  - Mục sổ không có từ khoá (tạo từ yêu cầu đóng) cũng gộp thành một ghi chú; mục toàn dự án
-    chưa bắt buộc `max_severity`.
+- Reviewer nêu, giữ nguyên có chủ ý:
+  - Migration `a4c6e8f0b2d5` (FK + index `duplicate_of`) đã chạy, không viết lại; index mới
+    (`d3f5b7c9e1a8`) tạo `CONCURRENTLY`.
+  - `ai_detail.related` theo repo, không theo người: lead của một thành viên thấy mã khiếu nại,
+    mức AI đề xuất và quyết định của khiếu nại cùng lỗi trong cùng repo của thành viên khác
+    (cùng dự án). Cần vậy để kết luận thống nhất.
