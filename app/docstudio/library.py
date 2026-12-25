@@ -10,7 +10,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.docstudio import kb
-from app.models import BizImport, BizNode, BizSource, BizSourceVersion
+from app.docstudio.originals import Kept
+from app.models import BizImport, BizNode, BizSource, BizSourceFile, BizSourceVersion
 
 MAX_NODES = 500  # of a dự án
 MAX_SOURCES = 1_000  # shown, of a dự án
@@ -306,7 +307,13 @@ def room_for(session: Session, bp_id: int, user_id: int, source_id: int | None) 
         .join(BizSource, BizSource.id == BizSourceVersion.source_id)
         .where(BizSource.business_project_id == bp_id)
     )
-    if int(stored or 0) >= STORED_MAX:
+    files = session.scalar(
+        select(func.sum(BizSourceFile.size))
+        .join(BizSourceVersion, BizSourceVersion.id == BizSourceFile.version_id)
+        .join(BizSource, BizSource.id == BizSourceVersion.source_id)
+        .where(BizSource.business_project_id == bp_id)
+    )
+    if int(stored or 0) + int(files or 0) >= STORED_MAX:
         return "dự án đã dùng hết 1 GB lưu nguồn"
     return None
 
@@ -321,6 +328,7 @@ def add_version(
     data: bytes | None = None,
     digest: str | None = None,
     state: str = "ready",
+    files: list[Kept] | None = None,
 ) -> BizSourceVersion:
     last = session.scalar(
         select(func.max(BizSourceVersion.number)).where(BizSourceVersion.source_id == source.id)
@@ -338,6 +346,13 @@ def add_version(
         created_at=datetime.now(UTC),
     )
     session.add(row)
+    session.flush()
+    session.add_all(
+        BizSourceFile(
+            version_id=row.id, n=f.n, name=f.name, mime=f.mime, size=len(f.data), data=f.data
+        )
+        for f in files or []
+    )
     session.flush()
     return row
 
@@ -452,10 +467,10 @@ def choose(waiting: list[Entry]) -> tuple[list[Entry], int]:
 
 
 def plain_ok(entry: Entry) -> bool:
-    """§12: whether a push without the model can put this source in: a text of its own. A
-    picture has none, and code is read at push time only for the model, never kept."""
+    """§12: whether a push without the model can put this source in: a text or a picture, as it
+    is. Code is read at push time only for the model, never kept."""
     meta = entry.version.meta or {}
-    return entry.source.type != "code" and not meta.get("mime") and entry.version.chars > 0
+    return entry.source.type != "code" and (bool(meta.get("mime")) or entry.version.chars > 0)
 
 
 def waiting(session: Session, bp_id: int, place: str, node: BizNode | None) -> list[Entry]:

@@ -23962,18 +23962,29 @@ li.studio-pick:has(> input[type="checkbox"]:checked) {
   overflow-y: auto;
   overflow-wrap: anywhere;
 }
+.studio-original {
+  padding: 8px 12px;
+  margin: 4px 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.studio-original img {
+  max-width: 100%;
+  height: auto;
+}
 .studio-shot {
   max-width: 100%;
   height: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.studio-proposal,
 /* The version history scrolls inside its card on a phone rather than breaking words apart. */
 .studio-versions table {
   min-width: 520px;
 }
+.studio-proposal,
 .studio-change {
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 12px;

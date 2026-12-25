@@ -13,6 +13,7 @@ import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
 import { DocMarkdown } from "@/components/DocMarkdown";
+import { ItemBody } from "@/components/StudioOriginal";
 import { GenerateDocs, type GeneratePreset } from "@/components/DocStudioGenerate";
 import { ApprovedLibrary } from "@/components/DocStudioLibrary";
 import { DeletePicked, SourceLibrary, refreshSources } from "@/components/DocStudioSources";
@@ -552,8 +553,8 @@ function KbTab({ project, initialItem }: { project: StudioProject; initialItem: 
                     <strong>{(c.after ?? c.before)?.title}</strong> <span className="mono small muted">{c.key}</span>
                     {c.change === "changed" && (
                       <div className="grid two">
-                        <div className="studio-body muted">{c.before?.body}</div>
-                        <div className="studio-body">{c.after?.body}</div>
+                        <div>{c.before && <ItemBody item={c.before} muted later />}</div>
+                        <div>{c.after && <ItemBody item={c.after} later />}</div>
                       </div>
                     )}
                   </div>
@@ -599,7 +600,7 @@ function ImportsTab({
   async function pushAll() {
     if (
       !window.confirm(
-        `Đưa ${waiting} nguồn ở ${places.length} nơi vào kho, mỗi nơi một lần import chờ duyệt?\n\nKhông dùng AI: mỗi nguồn có chữ thành một mục nguyên văn; ảnh và code ở lại. Muốn AI tách mục thì đưa vào kho từng nơi với ô “Dùng AI tách mục”.`,
+        `Đưa ${waiting} nguồn ở ${places.length} nơi vào kho, mỗi nơi một lần import chờ duyệt?\n\nKhông dùng AI: mỗi nguồn thành một mục nguyên bản, đủ chữ và ảnh; code ở lại. Muốn AI tách mục thì đưa vào kho từng nơi với ô “Dùng AI tách mục”.`,
       )
     )
       return;
@@ -612,7 +613,7 @@ function ImportsTab({
         await api.post(`/docstudio/${project.id}/push`, { place: p.place, node_id: p.node_id, ai: false });
         sent += 1;
       } catch (e) {
-        // A place with only pictures or code has nothing a push without the model can take.
+        // A place with only code has nothing a push without the model can take.
         if (e instanceof ApiError && e.status === 422) continue;
         failed = errorText(e);
         break;
@@ -755,7 +756,7 @@ function ImportsTab({
                     </td>
                     <td className="small">{i.place ? placeName(i.place, i.node_id, nodes) : "—"}</td>
                     <td className="small">
-                      {importText(i)}
+                      <AiPill ai={i.ai} /> {importText(i)}
                       {unfinished(i.status) && <WorkLine found={workOf("import", i.id)} compact />}
                       {i.error && <div className="muted">{i.error}</div>}
                     </td>
@@ -790,6 +791,9 @@ function ImportsTab({
     </>
   );
 }
+
+/** Whether a model read an import: said on each, so nobody has to guess. */
+const AiPill = ({ ai }: { ai: boolean }) => <Pill tone={ai ? "info" : undefined}>{ai ? "Dùng AI" : "Không dùng AI"}</Pill>;
 
 function ImportDrawer({
   id,
@@ -893,7 +897,10 @@ function ImportDrawer({
               </button>
             )}
             {project.can_use && (data.status === "failed" || (!data.running && ["queued", "fetching", "writing"].includes(data.status))) && (
-              <button type="button" className="sm" disabled={busy} onClick={() => act("retry")}>
+              <button type="button" className="sm" disabled={busy} onClick={() => {
+                  if (data.ai && !window.confirm("Import này dùng AI: chạy lại sẽ để AI đọc và tách nội dung, tốn ngân sách LLM. Chạy lại?\n\nMuốn giữ nguyên bản gốc: huỷ import này, rồi đưa nguồn vào kho mà không tick “Dùng AI tách mục”.")) return;
+                  void act("retry");
+                }}>
                 Chạy lại
               </button>
             )}
@@ -932,6 +939,7 @@ function ImportDrawer({
           <Message text={message} onClose={() => setMessage(null)} />
           <div className="toolbar">
             <Pill tone={IMPORT_STATUS[data.status]?.tone}>{IMPORT_STATUS[data.status]?.text ?? data.status}</Pill>
+            <AiPill ai={data.ai} />
             <span className="small muted">
               Dựa trên kho v{data.base_version ?? 0}
               {data.current_version !== data.base_version ? ` · kho hiện là v${data.current_version ?? 0} (nhãn được tính lại khi duyệt)` : ""}
@@ -1046,7 +1054,7 @@ function ImportDrawer({
                 )}
               </div>
               {shown.map((item) => (
-                <ProposalRow key={item.id} item={item} editable={data.can_edit && item.stage !== "applied"} busy={busy} onChoose={(c) => choose([{ id: item.id, ...c }])} />
+                <ProposalRow key={item.id} item={item} byAi={data.ai} later={data.items.length > 3} editable={data.can_edit && item.stage !== "applied"} busy={busy} onChoose={(c) => choose([{ id: item.id, ...c }])} />
               ))}
             </>
           )}
@@ -1058,11 +1066,16 @@ function ImportDrawer({
 
 function ProposalRow({
   item,
+  byAi,
+  later,
   editable,
   busy,
   onChoose,
 }: {
   item: Proposal;
+  byAi: boolean;
+  /** Among many: a long original is opened when asked for. */
+  later: boolean;
   editable: boolean;
   busy: boolean;
   onChoose: (c: { decision?: string | null; label?: Label; resolution?: Resolution | null; body?: string }) => void;
@@ -1104,17 +1117,17 @@ function ProposalRow({
           </select>
         )}
       </div>
-      {item.reason && <div className="small muted">AI: {item.reason}</div>}
+      {item.reason && <div className="small muted">{byAi ? `AI: ${item.reason}` : item.reason}</div>}
       <div className={item.existing ? "grid two" : undefined}>
         {item.existing && (
           <div>
             <div className="small muted">Mục trong kho</div>
-            <div className="studio-body muted">{item.existing.body}</div>
+            <ItemBody item={item.existing} muted later />
           </div>
         )}
         <div>
           {item.existing && <div className="small muted">Bản mới</div>}
-          <div className="studio-body">{item.body}</div>
+          <ItemBody item={item} later={later} />
           {item.source.name && (
             <div className="small muted">
               Nguồn: {item.source.name}
@@ -1130,7 +1143,8 @@ function ProposalRow({
               label="Xử lý mâu thuẫn"
               value={item.resolution ?? ("" as Resolution)}
               onChange={(r) => onChoose({ resolution: r, ...(r === "edited" ? { body } : {}) })}
-              options={(Object.keys(RESOLUTION) as Resolution[]).map((r) => ({ value: r, label: RESOLUTION[r] }))}
+              // The words of a source longer than an item are not retyped here: what is past them would go.
+              options={(Object.keys(RESOLUTION) as Resolution[]).filter((r) => r !== "edited" || !item.original || item.original.whole).map((r) => ({ value: r, label: RESOLUTION[r] }))}
             />
           ) : (
             <span className="small">Xử lý: {item.resolution ? RESOLUTION[item.resolution] : "chưa chọn"}</span>

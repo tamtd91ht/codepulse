@@ -11,6 +11,7 @@ import { mutate as mutateGlobal } from "swr";
 
 import { Modal } from "@/components/CriteriaParts";
 import { EditItem, ItemTree } from "@/components/StudioItems";
+import { OriginalPicture, OriginalText } from "@/components/StudioOriginal";
 import { WorkLine, useStudioWork } from "@/components/StudioWork";
 import { Icon, IconButton } from "@/components/icons";
 import { Alert, Card, Drawer, EmptyState, ExternalLink, Loading, Message, Pill, Segmented } from "@/components/ui";
@@ -181,7 +182,7 @@ export function SourceLibrary({
       const out = await api.post<{ import_id: number; taken: number; left: number; held: number }>(`/docstudio/${project.id}/push`, { ...at, ai: pushAi });
       const said = [
         out.left ? `Còn ${out.left} nguồn cho lần đưa vào kho sau.` : "",
-        out.held ? `${out.held} nguồn là ảnh, code hoặc không có chữ nên chưa vào: tick Dùng AI tách mục để đọc chúng.` : "",
+        out.held ? `${out.held} nguồn là code hoặc không có chữ nên chưa vào: tick Dùng AI tách mục để đọc chúng.` : "",
       ].filter(Boolean);
       if (said.length) setMessage(`Đã gửi ${out.taken} nguồn. ${said.join(" ")}`);
       void refreshSources(project.id);
@@ -288,7 +289,7 @@ export function SourceLibrary({
                 <>
                   <label
                     className="inline-check small"
-                    title="Tick: AI đọc nguồn và tách thành chức năng, quy tắc (tốn ngân sách LLM). Không tick: mỗi nguồn có chữ vào kho nguyên văn thành một mục; ảnh và code cần AI."
+                    title="Tick: AI đọc nguồn và tách thành chức năng, quy tắc (tốn ngân sách LLM). Không tick: mỗi nguồn vào kho nguyên bản thành một mục, đủ chữ và ảnh; riêng code cần AI."
                   >
                     <input type="checkbox" checked={pushAi} disabled={busy} onChange={(e) => setPushAi(e.target.checked)} />
                     Dùng AI tách mục
@@ -1763,7 +1764,6 @@ function SourceDrawer({ id, project, nodes, onClose }: { id: number; project: St
 function VersionContent({ version, type, name }: { version: SourceVersion; type: SourceType; name: string }) {
   const { meta } = version;
   const textual = version.state === "ready" && !meta.mime && type !== "code";
-  const full = useApi<SourceVersion>(textual ? `/docstudio/source-versions/${version.id}` : null);
   return (
     <>
       {meta.url && (
@@ -1789,16 +1789,8 @@ function VersionContent({ version, type, name }: { version: SourceVersion; type:
           )}
         </>
       )}
-      {meta.mime && (
-        // eslint-disable-next-line @next/next/no-img-element -- behind the session, not a static file
-        <img className="studio-shot" src={`/api/v1/docstudio/source-versions/${version.id}/image`} alt={name} loading="lazy" />
-      )}
-      {textual &&
-        (full.error || !full.data ? (
-          <Loading error={full.error} rows={6} />
-        ) : (
-          <div className="studio-body studio-text">{full.data.text}</div>
-        ))}
+      {meta.mime && <OriginalPicture versionId={version.id} name={name} />}
+      {textual && <OriginalText versionId={version.id} />}
     </>
   );
 }

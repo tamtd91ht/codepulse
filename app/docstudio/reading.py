@@ -26,7 +26,7 @@ from app.docs.synthesis import (
     gitlab_target,
     read_gitlab,
 )
-from app.docstudio import ai, figma, jobs, kb, library
+from app.docstudio import ai, figma, jobs, kb, library, originals
 from app.models import (
     AuditLog,
     BizNode,
@@ -198,6 +198,13 @@ def pin_code(
 # -- one source -----------------------------------------------------------------------------------
 
 
+def clipped(meta: dict[str, Any], text: str) -> dict[str, Any]:
+    """The facts of a text, saying so when it was too long to keep whole (§12.12). The readers
+    cut at the same length, then drop the blanks at its end."""
+    kept = {k: v for k, v in meta.items() if k != "cut"}
+    return kept | ({"cut": TEXT_MAX} if len(text) >= TEXT_MAX - 100 else {})
+
+
 @dataclass
 class Read:
     text: str = ""
@@ -234,7 +241,7 @@ def read_source(
             title, text = figma_read(url)
         except figma.FigmaError as exc:
             raise LinkError(str(exc)) from None
-        return Read(text=text[:TEXT_MAX], title=title, meta=meta)
+        return Read(text=text[:TEXT_MAX], title=title, meta=clipped(meta, text))
     target = gitlab_target(session, bp_id, url)
     reader = gitlab(target.connection) if target is not None else None
     session.rollback()
@@ -251,7 +258,7 @@ def read_source(
     text = text.replace("\x00", "")
     if not text.strip():
         raise LinkError("trang không có nội dung chữ")
-    return Read(text=text[:TEXT_MAX], title=title, meta=meta)
+    return Read(text=text[:TEXT_MAX], title=title, meta=clipped(meta, text))
 
 
 def run_source(
@@ -416,7 +423,7 @@ def suggest_place(
         name=source.name,
         note=source.note,
         meta=meta,
-        text=text[:SUGGEST_CHARS],
+        text=originals.unmark(text)[:SUGGEST_CHARS],
         shots=shots,
     )
     session.rollback()

@@ -6,13 +6,18 @@ import re
 from collections.abc import Sequence
 from typing import Any, Protocol
 
-from app.docstudio import ai, kb
+from app.docstudio import ai, kb, originals
 
 NO_AI = "Không dùng AI"
 WHOLE = "Toàn bộ nguồn (không dùng AI)"
 NEEDS_AI = {
     "code": "nguồn Code cần AI đọc (mã nguồn không được chép vào kho)",
-    "image": "ảnh cần AI đọc, hoặc nhập quy tắc bằng tay ở Kho nghiệp vụ",
+}
+SAID = {
+    "cut": "phần chữ dài quá {} ký tự nên chỉ hiện phần đầu; bản đầy đủ ở file gốc.",
+    "partial": "{} chưa được đọc; xem trong file gốc.",
+    "notes": "{} chú thích cuối trang không hiện ở đây; xem trong file gốc.",
+    "missed": "{} hình không hiện được ngoài Word (biểu đồ, EMF…); xem trong file gốc.",
 }
 CELL_MAX = 300
 SCOPE_NAMES = 20
@@ -24,6 +29,9 @@ class Source(Protocol):
     version_id: int
     type: str
     name: str
+    note: str | None
+    meta: dict[str, Any]
+    digest: str | None
     place: ai.Place
     text: str
     shot: Any
@@ -34,14 +42,15 @@ def needs_ai(source: Source) -> str | None:
     """Why this source cannot go in without a model; None when it can."""
     if source.type == "code":
         return NEEDS_AI["code"]
-    if source.shot is not None or not source.text.strip():
-        return NEEDS_AI["image"] if source.shot is not None else "nguồn không có chữ đọc được"
+    if source.shot is None and not source.text.strip():
+        return "nguồn không có chữ đọc được"
     return None
 
 
 def items_of(sources: Sequence[Source]) -> tuple[list[dict[str, Any]], list[str], set[int]]:
     """(proposals, warnings, versions left out): one item a source, at the place it was put,
-    under its own name. The same shape as `ai.read_import` makes, labels still to be settled."""
+    under its own name, pointing at the source for its whole text and pictures (§12.12). The same
+    shape as `ai.read_import` makes, labels still to be settled."""
     found: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
     left: set[int] = set()
@@ -53,14 +62,24 @@ def items_of(sources: Sequence[Source]) -> tuple[list[dict[str, Any]], list[str]
             warnings.append(f"{source.name}: {why or 'không có chỗ trong cây'}")
             continue
         kind, key, title = put
-        text = source.text.strip()
-        if len(text) > kb.BODY_MAX:
-            warnings.append(
-                f"{source.name}: chỉ giữ {kb.BODY_MAX} / {len(text)} ký tự đầu "
-                "(một mục của kho có giới hạn); chia nhỏ nguồn hoặc dùng AI để tách."
-            )
+        picture = source.shot is not None
+        # The words of a picture are the note somebody gave it.
+        body, whole = originals.excerpt((source.note or "") if picture else source.text)
+        for said in SAID:
+            if source.meta.get(said):
+                warnings.append(f"{source.name}: {SAID[said].format(source.meta[said])}")
         item = kb.make_item(
-            kind=kind, key=key, title=title, body=text, source={"name": source.name, "where": WHOLE}
+            kind=kind,
+            key=key,
+            title=title,
+            body=body,
+            source={"name": source.name, "where": WHOLE},
+            original={
+                "version": source.version_id,
+                "digest": source.digest or "",
+                "kind": "image" if picture else "text",
+                "whole": whole and not picture,
+            },
         )
         if key in found:
             left.add(source.version_id)

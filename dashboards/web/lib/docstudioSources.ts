@@ -37,6 +37,10 @@ export interface SourceMeta {
   mime?: string;
   size?: number;
   pasted?: boolean;
+  /** No Markdown in it: shown as written. */
+  plain?: boolean;
+  /** The uploaded file is kept and can be downloaded (docs/specs/35 §12.12). */
+  original?: boolean;
   project_id?: number;
   repo?: string;
   ref?: string;
@@ -94,6 +98,11 @@ export interface SourceVersion {
 export interface SourceDetail extends StudioSource {
   versions: SourceVersion[];
 }
+
+/** The text of a version as the document renderer takes it: its pictures (`asset:n`) are served
+ * with that version. */
+export const withPictures = (text: string, versionId: number) =>
+  text.replace(/(!\[[^\]\n]*\]\()asset:(\d+)\)/g, `$1/api/v1/docstudio/source-versions/${versionId}/assets/$2)`);
 
 export type Env = "dev" | "staging" | "production";
 export const ENV: Record<Env, string> = { dev: "Dev", staging: "Staging", production: "Production" };

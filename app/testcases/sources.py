@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.docs import sections as md
 from app.docs.synthesis import Fetched
-from app.docstudio import kb
+from app.docstudio import kb, originals
 from app.models import BizDoc, ProjectDocument, TestAiRun, TestCase, TestCaseSource
 
 STUDIO_KINDS = ("brd", "srs")
@@ -125,10 +125,15 @@ def studio_scope(
         return item, set()
     names = kb.by_key(items + shared)
     item.title = "Kho nghiệp vụ: " + ", ".join(names[k]["title"] for k in scope if k in names)[:200]
+    # §12.12: whole originals, as far as they leave the rules it inherits in.
+    items, short = originals.expand(
+        session, items, max(limit - originals.weight(shared) - 40, limit // 2)
+    )
+    shared, more = originals.expand(session, shared, limit - originals.weight(items) - 40)
     text = kb.as_markdown(items)
     if shared:
         text += "\n\n# Quy tắc chung kế thừa\n\n" + kb.as_markdown(shared)
-    item.text, item.truncated = text[:limit], len(text) > limit
+    item.text, item.truncated = text[:limit], len(text) > limit or bool(short or more)
     item.origin = {
         "kind": "kb",
         "version": head.number,

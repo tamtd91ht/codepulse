@@ -576,7 +576,11 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
   );
 }
 
+/** Off where several documents share a page: their headings would have the same ids. */
+const Anchors = createContext(true);
+
 function Blocks({ blocks, term, offset }: { blocks: Block[]; term?: string; offset: number }) {
+  const anchors = useContext(Anchors);
   return (
     <>
       {blocks.map((b, i) => {
@@ -585,11 +589,13 @@ function Blocks({ blocks, term, offset }: { blocks: Block[]; term?: string; offs
             const level = Math.min(6, b.level + offset) as 1 | 2 | 3 | 4 | 5 | 6;
             const Tag = `h${level}` as const;
             return (
-              <Tag key={i} id={b.id} className="doc-h">
+              <Tag key={i} id={anchors ? b.id : undefined} className="doc-h">
                 <Inline text={b.text} term={term} />
-                <a className="doc-anchor" href={`#${b.id}`} aria-label="Liên kết tới mục này">
-                  #
-                </a>
+                {anchors && (
+                  <a className="doc-anchor" href={`#${b.id}`} aria-label="Liên kết tới mục này">
+                    #
+                  </a>
+                )}
               </Tag>
             );
           }
@@ -697,6 +703,7 @@ export function DocMarkdown({
   offset = 1,
   className,
   dropTitle,
+  anchors = true,
 }: {
   text: string;
   term?: string;
@@ -704,13 +711,16 @@ export function DocMarkdown({
   className?: string;
   /** The page's own title: a first "# heading" saying the same is not shown again. */
   dropTitle?: string;
+  anchors?: boolean;
 }) {
   let blocks = parseDoc(text);
   const first = blocks[0];
   if (dropTitle && first?.t === "h" && first.level === 1 && fold(plainText(first.text)) === fold(dropTitle)) blocks = blocks.slice(1);
   return (
     <div className={`doc-body${className ? ` ${className}` : ""}`}>
-      <Blocks blocks={blocks} term={term} offset={offset} />
+      <Anchors.Provider value={anchors}>
+        <Blocks blocks={blocks} term={term} offset={offset} />
+      </Anchors.Provider>
     </div>
   );
 }

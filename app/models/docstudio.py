@@ -140,6 +140,27 @@ class BizSourceVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class BizSourceFile(Base):
+    """What came with a version of a source, as it was given (docs/specs/35 §12.12): `n` 0 is the
+    uploaded file itself, 1… the pictures its text names (`asset:n`)."""
+
+    __tablename__ = "biz_source_files"
+    __table_args__ = (
+        UniqueConstraint("version_id", "n"),
+        CheckConstraint("n >= 0", name="n"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(
+        ForeignKey("biz_source_versions.id", ondelete="CASCADE")
+    )
+    n: Mapped[int]
+    name: Mapped[str]
+    mime: Mapped[str]
+    size: Mapped[int]
+    data: Mapped[bytes] = deferred(mapped_column(LargeBinary, nullable=False))
+
+
 class BizVersion(Base):
     """One version of a dự án's knowledge: every item, whole (docs/specs/35 §3)."""
 

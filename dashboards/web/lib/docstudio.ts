@@ -5,6 +5,14 @@ export type Label = "new" | "changed" | "duplicate" | "conflict";
 export type Resolution = "keep_old" | "take_new" | "edited";
 export type DocKind = "brd" | "srs" | "testcases" | "automation" | "acceptance";
 
+/** docs/specs/35 §12.12: the version of a source an item is word for word. */
+export interface Original {
+  version: number;
+  kind: "text" | "image";
+  /** The item's `body` is all of it; else only its beginning. */
+  whole: boolean;
+}
+
 export interface KbItem {
   key: string;
   kind: ItemKind;
@@ -14,6 +22,7 @@ export interface KbItem {
   body: string;
   source: { name: string; where: string };
   hash: string;
+  original?: Original | null;
 }
 
 export interface StudioProject {
@@ -113,7 +122,7 @@ export interface Proposal extends KbItem {
   decision: "approve" | "skip" | null;
   resolution: Resolution | null;
   edited_body: string | null;
-  existing: { title: string; body: string; hash: string } | null;
+  existing: { title: string; body: string; hash: string; original?: Original | null } | null;
   /** docs/specs/35 §12.5: its module's package is in the knowledge, or was sent back. */
   stage?: "applied" | "returned" | null;
 }

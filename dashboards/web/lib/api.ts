@@ -76,14 +76,18 @@ export function useApi<T>(
     redirect = true,
     keepPreviousData = false,
     refreshInterval = 0,
+    fixed = false,
   }: {
     redirect?: boolean;
     keepPreviousData?: boolean;
     /** ms between polls; a function decides from the latest data (0 = no polling). */
     refreshInterval?: number | ((latest?: T) => number);
+    /** What is at `path` never changes: asked for once. */
+    fixed?: boolean;
   } = {},
 ): SWRResponse<T, ApiError> {
   return useSWR<T, ApiError>(path, (p: string) => request<T>(p, undefined, redirect), {
+    ...(fixed ? { revalidateOnFocus: false, revalidateOnReconnect: false, revalidateIfStale: false } : {}),
     keepPreviousData,
     refreshInterval,
     // A 4xx is an answer (not allowed, not found), not a transient failure: do not retry it.

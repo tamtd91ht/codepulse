@@ -75,9 +75,17 @@ def make_item(
     body: str = "",
     code: str | None = None,
     source: dict[str, Any] | None = None,
+    original: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """`original` (§12.12): {version, digest, kind: text | image, whole}, the source this item is
+    word for word. Unless `body` is all of it, it is the original that tells a change."""
     title = clean_text(title, TITLE_MAX) or key
     body = clean_text(body, BODY_MAX)
+    said = body
+    if original is not None and not original.get("whole"):
+        said = f"original\0{original['digest']}"
+        if original["kind"] == "image":  # its note is a text of its own
+            said += f"\0{body}"
     parent = key.rsplit("/", 1)[0] if "/" in key else None
     return {
         "key": key,
@@ -90,7 +98,8 @@ def make_item(
             "name": clean_text((source or {}).get("name"), SOURCE_MAX),
             "where": clean_text((source or {}).get("where"), SOURCE_MAX),
         },
-        "hash": item_hash(kind, title, body),
+        "hash": item_hash(kind, title, said),
+        **({"original": original} if original else {}),
     }
 
 
@@ -258,6 +267,10 @@ class Unchanged(ValueError):
     """An edit that says what the item says already."""
 
 
+class Original(ValueError):
+    """The text is that of a source, longer than an item: it is changed at the source."""
+
+
 class Taken(ValueError):
     """That place has the rule already: `args[0]` is it."""
 
@@ -293,6 +306,12 @@ def edit_item(
     made of) stay, so that the documents, test cases and later imports about it still find it.
     KeyError when there is none."""
     old = by_key(items)[key]
+    original = old.get("original")
+    retyped = clean_text(body, BODY_MAX) != old["body"]
+    if original and original["kind"] == "text" and retyped:
+        if not original.get("whole"):
+            raise Original(key)
+        original = None  # corrected by hand: no longer what the source says
     new = make_item(
         kind=old["kind"],
         key=key,
@@ -300,6 +319,7 @@ def edit_item(
         body=body,
         code=old.get("code"),
         source=old.get("source"),
+        original=original,
     )
     if new["hash"] == old["hash"]:
         raise Unchanged(key)
@@ -450,7 +470,12 @@ def settle_labels(proposals: list[dict[str, Any]], kb: list[dict[str, Any]]) -> 
         p["matches"] = matched
         old = keys.get(matched) if matched else None
         p["existing"] = (
-            {"title": old["title"], "body": old["body"][:1_500], "hash": old["hash"]}
+            {
+                "title": old["title"],
+                "body": old["body"][:1_500],
+                "hash": old["hash"],
+                "original": old.get("original"),
+            }
             if old
             else None
         )
@@ -491,10 +516,13 @@ def apply(
             body=body if body is not None else p["body"],
             code=p.get("code"),
             source=p.get("source"),
+            original=None if p.get("resolution") == "edited" else p.get("original"),
         )
         if old is not None and old["hash"] == new["hash"]:
             if old.get("source") != new["source"]:
                 keys[target] = {**old, "source": new["source"]}
+            if new.get("original"):  # the same words, now with the file they are from
+                keys[target] = {**keys[target], "original": new["original"]}
             continue
         keys[target] = new
         changed += 1

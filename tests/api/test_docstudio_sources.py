@@ -21,6 +21,7 @@ from app.models import (
 from app.review.providers.fake import FakeLLMProvider
 from tests.api.conftest import FakeQueue, World, grant
 from tests.api.test_docstudio import give
+from tests.docstudio.test_word_pictures import p, pic, t, word
 
 pytestmark = pytest.mark.integration
 API = "/api/v1/docstudio"
@@ -65,6 +66,31 @@ def run(db: Session, import_id: int, *answers: Any) -> tuple[str, FakeLLMProvide
     )
     db.expire_all()
     return status, model
+
+
+def run_plain(db: Session, import_id: int) -> str:
+    """A push without the model: whatever asks for one fails the test."""
+    row = db.get(BizImport, import_id)
+    assert row is not None
+
+    def no_model() -> Any:
+        raise AssertionError("a model was asked")
+
+    def no_cost(cost: float, name: str) -> None:
+        raise AssertionError("a model was paid")
+
+    status = jobs.run_import(
+        db,
+        import_id,
+        row.requested_at,
+        web=lambda url: ("", ""),
+        gitlab=lambda conn: None,  # type: ignore[arg-type,return-value]
+        provider=no_model,
+        over_budget=lambda: True,  # a budget used up is no reason: nothing is spent
+        audit_cost=no_cost,
+    )
+    db.expire_all()
+    return status
 
 
 def read(db: Session, version_id: int, text: str) -> str:
@@ -505,23 +531,86 @@ def test_without_ai_a_source_goes_in_whole_and_no_model_is_asked(
 
     made = client.post(f"{API}/{bp}/push", json=place, headers=an)
     assert made.status_code == 201, made.text
-    # The picture needs a model: it is not taken, so it never holds a text's place.
-    assert made.json()["taken"] == 1 and made.json()["held"] == 1
+    assert made.json()["taken"] == 2 and made.json()["held"] == 0  # the picture as it is too
     import_id = made.json()["import_id"]
-    status, model = run(db_session, import_id)
-    assert status == "review" and not model.repo_calls
+    assert run_plain(db_session, import_id) == "review"
     got = client.get(f"{API}/imports/{import_id}", headers=an).json()
     assert got["ai"] is False
-    assert [i["key"] for i in got["items"]] == ["tai-khoan/chung/r-quy-dinh-khoa"]
-    assert got["items"][0]["body"] == "Sai 5 lần thì khoá" and got["items"][0]["label"] == "new"
-    # The picture waits, for a push with the model or a rule typed in.
-    assert client.get(f"{API}/sources/{shot.json()['id']}", headers=an).json()["status"] == "new"
+    assert got["model"] is None and not got["cost_usd"]
+    by = {i["title"]: i for i in got["items"]}
+    assert set(by) == {"Quy định khoá", "a.png"}
+    assert by["Quy định khoá"]["key"] == "tai-khoan/chung/r-quy-dinh-khoa"
+    assert by["Quy định khoá"]["body"] == "Sai 5 lần thì khoá"
+    assert by["a.png"]["original"]["kind"] == "image" and by["a.png"]["label"] == "new"
     done = client.post(f"{API}/imports/{import_id}/approve", json={}, headers=admin)
     assert done.status_code == 200, done.text
     row = client.get(f"{API}/sources/{text.json()['id']}", headers=an).json()
     assert row["status"] == "in_kb"
     only = client.post(f"{API}/{bp}/push", json=place, headers=an)
-    assert only.status_code == 422 and "Dùng AI" in only.text  # nothing here it could put in
+    assert only.status_code == 422  # everything here is in the knowledge
+
+
+def test_a_word_file_goes_in_as_it_was_given(
+    client: TestClient,
+    db_session: Session,
+    world: World,
+    as_user: Any,
+    bp: int,
+    an: dict[str, str],
+    admin: dict[str, str],
+) -> None:
+    """docs/specs/35 §12.12: the whole text, its pictures and the file itself, with no model."""
+    module = client.post(f"{API}/{bp}/nodes", json={"name": "Tài khoản"}, headers=an).json()
+    place = {"place": "node", "node_id": module["id"]}
+    rules = "".join(t(f"Quy tắc {n}: nội dung đủ dài để vượt giới hạn một mục") for n in range(300))
+    data = word(t("Mở đầu") + p(pic("r1")) + rules + t("DÒNG CUỐI"), {"a.png": PNG})
+    made = client.post(
+        f"{API}/{bp}/sources/upload",
+        params={**place, "type": "doc", "filename": "Đặc tả.docx"},
+        content=data,
+        headers=an,
+    )
+    assert made.status_code == 201, made.text
+    source = made.json()
+    pushed = client.post(f"{API}/{bp}/push", json=place, headers=an).json()
+    assert run_plain(db_session, pushed["import_id"]) == "review"
+    done = client.post(f"{API}/imports/{pushed['import_id']}/approve", json={}, headers=admin)
+    assert done.status_code == 200, done.text
+    held = client.get(f"{API}/{bp}/kb", headers=an).json()
+    (item,) = [i for i in held["items"] if i["kind"] == "rule"]
+    assert item["original"]["version"] == source["version_id"]
+    at = f"{API}/source-versions/{item['original']['version']}"
+    text = client.get(at, headers=an).json()["text"]
+    assert "![Ảnh 1](asset:1)" in text and text.endswith("DÒNG CUỐI")
+    shown = client.get(f"{at}/assets/1", headers=an)
+    assert shown.content == PNG and shown.headers["content-type"] == "image/png"
+    file = client.get(f"{at}/original", headers=an)
+    assert file.content == data and "attachment" in file.headers["content-disposition"]
+    assert client.get(f"{at}/assets/2", headers=an).status_code == 404
+    edit = {"version": held["version"], "key": item["key"], "title": item["title"], "body": "khác"}
+    give(db_session, world.an, {"docstudio.kb_edit": "all"})
+    db_session.commit()
+    assert client.patch(f"{API}/{bp}/kb/items", json=edit, headers=an).status_code == 422
+    # The source deleted, what the knowledge holds of it is still read there, by who may.
+    assert client.delete(f"{API}/sources/{source['id']}", headers=an).status_code == 204
+    assert client.get(at, headers=an).status_code == 200
+    assert client.get(f"{at}/assets/1", headers=an).status_code == 200
+
+
+def test_a_deleted_source_never_put_in_is_not_read(
+    client: TestClient, bp: int, an: dict[str, str]
+) -> None:
+    made = client.post(
+        f"{API}/{bp}/sources/upload",
+        params={"type": "doc", "filename": "a.md"},
+        content=b"# Nham file",
+        headers=an,
+    ).json()
+    at = f"{API}/source-versions/{made['version_id']}"
+    assert client.get(f"{at}/original", headers=an).content == b"# Nham file"
+    assert client.delete(f"{API}/sources/{made['id']}", headers=an).status_code == 204
+    assert client.get(at, headers=an).status_code == 404
+    assert client.get(f"{at}/original", headers=an).status_code == 404
 
 
 def test_a_place_is_suggested_only_when_asked(
@@ -595,3 +684,40 @@ def test_a_document_is_cut_by_its_headings(
     )
     again = client.get(f"{at}/parts", headers=an)
     assert again.status_code == 409
+
+
+def test_the_pictures_of_a_part_stay_with_the_whole(
+    client: TestClient, bp: int, an: dict[str, str]
+) -> None:
+    """docs/specs/35 §12.6, §12.12: also for a part cut again."""
+    module = client.post(f"{API}/{bp}/nodes", json={"name": "Tài khoản"}, headers=an).json()
+    text = "".join(t(x) for x in ("# Một", "a", "# Hai", "## Ba", "b"))
+    data = word(text + p(pic("r1")) + t("## Bốn") + p(pic("r2")), {"a.png": PNG, "b.png": PNG})
+    made = client.post(
+        f"{API}/{bp}/sources/upload",
+        params={
+            "place": "node",
+            "node_id": module["id"],
+            "type": "doc",
+            "filename": "a.docx",
+        },
+        content=data,
+        headers=an,
+    )
+    assert made.status_code == 201, made.text
+
+    def cut(source_id: int, n: int) -> dict[str, Any]:
+        out = client.post(
+            f"{API}/sources/{source_id}/split",
+            json={"module_id": module["id"], "parts": [{"n": n, "place": "common"}]},
+            headers=an,
+        )
+        assert out.status_code == 200, out.text
+        return dict(out.json()[0])
+
+    second = cut(made.json()["id"], 2)
+    last = cut(second["id"], 2)
+    at = f"{API}/source-versions/{last['version_id']}"
+    assert "![Ảnh 2](asset:2)" in client.get(at, headers=an).json()["text"]
+    assert client.get(f"{at}/assets/2", headers=an).content == PNG
+    assert client.get(f"{at}/original", headers=an).status_code == 404  # the whole has it

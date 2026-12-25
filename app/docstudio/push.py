@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.collector.gitlab.client import GitLabError
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, LinkError, Shot
-from app.docstudio import ai, jobs, kb, library, plain, reading
+from app.docstudio import ai, jobs, kb, library, originals, plain, reading
 from app.models import BizImport, BizNode, BizSource, BizSourceVersion, BusinessProject
 from app.review.prepare import redact
 from app.review.providers.base import LLMProvider, ReviewResult
@@ -35,6 +35,7 @@ class Item:
     meta: dict[str, Any]
     place: ai.Place
     text: str = ""
+    digest: str | None = None
     shot: Shot | None = None
     error: str | None = None
     partly: str | None = None  # read, but not all of it
@@ -79,6 +80,7 @@ def load(session: Session, wanted: list[int]) -> list[Item]:
             meta=dict(version.meta or {}),
             place=place_of(node, parent),
             text=version.text or "",
+            digest=version.digest,
         )
         if version.data:
             mime = str(item.meta.get("mime") or "image/png")
@@ -203,6 +205,10 @@ def run(
     use_ai = given.get("ai") is not False
     if use_ai:
         read_code(session, bp_id, items, gitlab)
+        for source in items:
+            if inside := originals.pictures_in(source.text):
+                source.partly = f"AI chỉ đọc phần chữ, không xem {len(inside)} ảnh trong tài liệu"
+                source.text = originals.unmark(source.text)
     else:
         for source in items:
             source.error = source.error or plain.needs_ai(source)

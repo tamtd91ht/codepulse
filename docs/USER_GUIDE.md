@@ -215,9 +215,16 @@ lịch sử.
    - **Ảnh**: PNG, JPEG, WebP, GIF (≤ 5 MB); dán bằng Ctrl+V được.
 3. Chưa biết gắn vào đâu thì thêm vào *Chưa phân loại*: AI đề xuất nơi gắn kèm lý do, bạn bấm **Chấp nhận**
    hoặc **Chọn khác**.
-4. Bấm **Đưa vào kho (n)**: AI đọc các nguồn chưa vào kho ở nơi đang chọn (module gồm cả chức năng bên trong),
-   tối đa 20 nguồn mỗi lần, tách thành mục và so với kho. Mỗi mục có nhãn **Mới**, **Thay đổi**, **Trùng**
-   hoặc **Mâu thuẫn**. Kết quả vào thẳng *Chờ duyệt*.
+4. Bấm **Đưa vào kho (n)** để gửi các nguồn chưa vào kho ở nơi đang chọn (module gồm cả chức năng bên trong), tối đa
+   20 nguồn mỗi lần:
+   - **Không tick *Dùng AI tách mục*** (mặc định): không có AI nào đọc. Mỗi nguồn thành một mục **giữ nguyên bản gốc**:
+     đủ chữ, bảng và ảnh trong file Word, ảnh tải lên riêng, và **Tải file gốc**. Với PDF, Excel, .doc và HTML, màn hình hiện
+     phần chữ; hình và bố cục xem ở file gốc. Riêng nguồn Code cần AI nên ở lại.
+   - **Tick *Dùng AI tách mục***: AI đọc nguồn, tách thành chức năng, quy tắc và so với kho. AI chỉ đọc phần chữ của tài
+     liệu, chưa xem ảnh nằm trong đó.
+
+   Mỗi import ghi rõ *Dùng AI* hay *Không dùng AI*. Mỗi mục có nhãn **Mới**, **Thay đổi**, **Trùng** hoặc **Mâu thuẫn**.
+   Kết quả vào thẳng *Chờ duyệt*. File tải lên trước 25/12/2026 chỉ còn phần chữ: tải lại để có ảnh và file gốc.
 5. Người duyệt mở lần import, bỏ tick mục không muốn lấy, xử lý từng mục **Mâu thuẫn** (*Giữ bản cũ*, *Lấy bản
    mới*, *Sửa tay*) rồi bấm **Duyệt vào kho**. **Trả lại** thì người import chọn lại mục và bấm **Gửi duyệt**.
 

@@ -217,7 +217,10 @@ def _in_knowledge(
             f"“{old['title']}”: AI báo có khác biệt nhưng không ghi nội dung mới; "
             "đang giữ nội dung trong kho, xem lại nguồn."
         )
-    return {**item, **{k: old[k] for k in ("title", "body", "code", "hash")}, "filled": True}
+    same: dict[str, Any] = {
+        k: old[k] for k in ("title", "body", "code", "hash", "original") if k in old
+    }
+    return {**item, **same, "filled": True}
 
 
 def read_import(

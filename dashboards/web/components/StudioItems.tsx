@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Modal } from "@/components/CriteriaParts";
 import { Icon } from "@/components/icons";
+import { ItemBody } from "@/components/StudioOriginal";
 import { Alert, Pill } from "@/components/ui";
 import { KIND_LABEL, depth, treeOrder, type KbItem } from "@/lib/docstudio";
 
@@ -26,18 +27,24 @@ export function ItemTree({
   onEdit?: (item: KbItem) => void;
   onDelete?: (item: KbItem) => void;
 }) {
+  // An original is fetched once its row is opened, never for the whole tree.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   if (!items.length) return <p className="muted small">{searching ? "Không có mục khớp." : "Kho trống."}</p>;
   return (
     <ul className="studio-tree">
       {treeOrder(items).map((item) => (
         <li key={item.key} style={{ paddingLeft: Math.max(depth(item.key) - top, 0) * 20 }}>
-          <details>
+          <details
+            onToggle={(e) => {
+              if (e.currentTarget.open) setOpened((was) => (was.has(item.key) ? was : new Set(was).add(item.key)));
+            }}
+          >
             <summary>
               <Pill tone={item.kind === "rule" ? "primary" : undefined}>{KIND_LABEL[item.kind]}</Pill>{" "}
               {item.code && <strong>{item.code} · </strong>}
               {item.title} <span className="mono small muted">{item.key}</span>
             </summary>
-            {item.body && <div className="studio-body">{item.body}</div>}
+            {opened.has(item.key) && <ItemBody item={item} />}
             {(item.source.name || item.source.where) && (
               <div className="small muted">
                 Nguồn: {item.source.name}
@@ -79,6 +86,8 @@ export function EditItem({
   const [body, setBody] = useState(item.body);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The words of a source longer than an item: changed at the source, not here.
+  const fixed = item.original?.kind === "text" && !item.original.whole;
   const same = title.trim() === item.title && body.trim() === item.body;
 
   async function save() {
@@ -112,10 +121,14 @@ export function EditItem({
           <span className="small muted">Tên</span>
           <input value={title} maxLength={300} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
         </label>
-        <label className="adm-field">
-          <span className="small muted">Nội dung</span>
-          <textarea rows={8} value={body} maxLength={8000} disabled={busy} onChange={(e) => setBody(e.target.value)} />
-        </label>
+        {fixed ? (
+          <Alert tone="info">Nội dung mục này là bản gốc của nguồn “{item.source.name}”. Muốn đổi nội dung, thay bản mới cho nguồn đó ở tab Import.</Alert>
+        ) : (
+          <label className="adm-field">
+            <span className="small muted">Nội dung</span>
+            <textarea rows={8} value={body} maxLength={8000} disabled={busy} onChange={(e) => setBody(e.target.value)} />
+          </label>
+        )}
         <p className="small muted">Lưu tạo một phiên bản kho mới. Tài liệu và testcase dựa vào mục này sẽ được báo cần xem lại.</p>
       </div>
     </Modal>

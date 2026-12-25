@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.config import Settings
 from app.docs.synthesis import IMAGE_EXT, ClientFactory, Shot, WebFetch, fetch_all
-from app.docstudio import ai, kb, library, templates, trace
+from app.docstudio import ai, kb, library, originals, templates, trace
 from app.models import BizDoc, BizImport, BizImportImage, BusinessProject
 from app.review.providers.base import LLMProvider, ReviewPrompt
 
@@ -280,6 +280,10 @@ def run_doc(
     shared = kb.inherited(items, scope)  # §10.1: the rules it inherits
     if not scoped:
         return fail("Phạm vi đã chọn không còn trong kho.")
+    # §12.12: a source put in whole is read whole, as far as a prompt goes.
+    scoped, cut = originals.expand(session, scoped, ai.SCOPE_CHARS)
+    left = max(ai.SCOPE_CHARS - originals.weight(scoped), 20_000)
+    shared, more = originals.expand(session, shared, left)
     parent_body = None
     if doc.parent_id is not None:
         parent = session.get(BizDoc, doc.parent_id)
@@ -350,7 +354,7 @@ def run_doc(
         token,
         "draft",
         DOC_ACTIVE,
-        warnings=warnings,
+        warnings=cut + more + warnings,
         finished_at=datetime.now(UTC),
         **values,
     )

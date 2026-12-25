@@ -5,28 +5,38 @@ Reading needs DocStudio view in the dự án, any change `docstudio.use`. Every 
 dự án's lock: a push, a move and a new version of the same source never cross."""
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, BeforeValidator, Field
 from rq import Queue
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 from starlette.concurrency import run_in_threadpool
 
 from app.api.audit import audit
 from app.api.deps import get_queue, get_session
 from app.api.routers.docstudio import _budget, _enqueue, _names
-from app.api.routers.project_docs import _convert, _file_name, _read_body
+from app.api.routers.project_docs import MIME, _convert, _file_name, _looks_plain, _read_body
 from app.api.security import CurrentPrincipal, Principal
 from app.assistant import importers
 from app.config import Settings, get_settings
 from app.docs import synthesis
-from app.docstudio import ai, figma, kb, library, reading, split
+from app.docstudio import ai, figma, kb, library, originals, reading, split
 from app.docstudio import service as ds
-from app.models import BizImport, BizNode, BizSource, BizSourceVersion, Project
+from app.models import (
+    BizImport,
+    BizNode,
+    BizSource,
+    BizSourceFile,
+    BizSourceVersion,
+    BizVersion,
+    Project,
+)
 from app.workers.queues import review_queue
 
 log = logging.getLogger(__name__)
@@ -431,7 +441,7 @@ def _content(
         text = (body.text or "").replace("\r\n", "\n").replace("\x00", "").strip()
         if not text:
             raise HTTPException(422, "dán nội dung hoặc tải file lên")
-        return {"pasted": True}, text
+        return {"pasted": True, "plain": _looks_plain(text)}, text
     if source_type in ("web", "mockup"):
         try:
             url = synthesis.clean_urls([body.url or ""])[0]
@@ -714,10 +724,14 @@ def _saved(
     meta: dict[str, Any],
     text: str | None = None,
     data: bytes | None = None,
+    files: list[originals.Kept] | None = None,
     what: str,
 ) -> SourceOut:
     """A version with its content, or queued to be read; committed, then handed to the worker."""
     given = data if data is not None else text
+    digest = reading.digest(given) if given is not None else None
+    if meta.get("images"):  # another picture is another content
+        digest = reading.digest(" ".join([digest or "", *meta["images"].values()]))
     version = library.add_version(
         session,
         row,
@@ -725,8 +739,9 @@ def _saved(
         meta=meta,
         text=text,
         data=data,
-        digest=reading.digest(given) if given is not None else None,
+        digest=digest,
         state="ready" if given is not None else "queued",
+        files=files,
     )
     row.changed_at = None
     _log(session, principal, what, row, type=row.type, version=version.number)
@@ -736,8 +751,26 @@ def _saved(
     return _one(session, principal, row)
 
 
-def _file_content(source_type: str, filename: str, data: bytes) -> tuple[str, dict[str, Any], Any]:
-    """(name, meta, text or picture) of an uploaded file, by the kind of source it is for."""
+def _word(name: str, data: bytes) -> tuple[str, dict[str, Any], list[originals.Kept]]:
+    """A Word file with the pictures in it, each named in the text where it stands."""
+    try:
+        text, pictures = importers.word_with_pictures(data)
+    except importers.ImportError_ as exc:
+        raise HTTPException(422, f"Không đọc được {name}: {exc}") from None
+    meta: dict[str, Any] = {}
+    if pictures.kept:
+        meta["images"] = {str(p.n): reading.digest(p.data)[:16] for p in pictures.kept}
+    for what in ("missed", "notes"):
+        if count := getattr(pictures, what):
+            meta[what] = count
+    return text, meta, [originals.Kept(p.n, p.name, p.mime, p.data) for p in pictures.kept]
+
+
+def _file_content(
+    source_type: str, filename: str, data: bytes
+) -> tuple[str, dict[str, Any], Any, list[originals.Kept]]:
+    """(name, meta, text or picture, files kept with it) of an uploaded file, by the kind of
+    source it is for. A document is kept as it was given, beside its text (§12.12)."""
     base = filename.replace("\\", "/").rsplit("/", 1)[-1]
     name = " ".join("".join(c for c in base if c.isprintable()).split())[:200]
     mime = synthesis.image_mime(data[:16])
@@ -750,9 +783,12 @@ def _file_content(source_type: str, filename: str, data: bytes) -> tuple[str, di
             name or f"Ảnh chụp {datetime.now(UTC):%H%M%S}",
             {"mime": mime, "size": len(data)},
             data,
+            [],
         )
     if source_type in ("ui", "image"):
         raise HTTPException(422, "chỉ nhận ảnh PNG, JPEG, WebP, GIF")
+    kept: list[originals.Kept] = []
+    file_mime = "text/html"
     if source_type == "mockup":
         if not name.lower().endswith(HTML):
             raise HTTPException(422, "mockup: chỉ nhận ảnh hoặc file HTML")
@@ -763,13 +799,22 @@ def _file_content(source_type: str, filename: str, data: bytes) -> tuple[str, di
         meta: dict[str, Any] = {}
     elif source_type == "doc":
         name, kind = _file_name(name)
-        text, meta = _convert(name, kind, data)
+        file_mime = MIME.get(kind, "application/octet-stream")
+        if kind == ".docx":
+            text, meta, kept = _word(name, data)
+        else:
+            text, meta = _convert(name, kind, data)
+            if partial := importers.left_out(name, data):
+                meta["partial"] = partial
     else:
         raise HTTPException(422, "loại nguồn này thêm bằng link, không bằng file")
     text = text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         raise HTTPException(422, f"{name} không có nội dung chữ")
-    return name, {**meta, "file": name, "size": len(data)}, text[: reading.TEXT_MAX]
+    meta |= {"file": name, "size": len(data), "original": True}
+    meta = reading.clipped(meta, text)
+    kept.append(originals.Kept(0, name, file_mime, data))
+    return name, meta, text[: reading.TEXT_MAX], kept
 
 
 def _ui_meta(source_type: str, url: str | None, env: str | None) -> dict[str, Any]:
@@ -812,7 +857,7 @@ async def upload_source(
     data = await _read_body(request, session)
 
     def store() -> SourceOut:
-        name, meta, content = _file_content(type, filename, data)
+        name, meta, content, files = _file_content(type, filename, data)
         ds.project_for(session, principal, bp_id, need="docstudio.source_add")
         ds.lock(session, bp_id)
         _room(session, principal, bp_id)
@@ -834,6 +879,7 @@ async def upload_source(
             meta={**extra, **meta},
             text=None if picture else content,
             data=content if picture else None,
+            files=files,
             what="add",
         )
 
@@ -1122,13 +1168,23 @@ def split_source(
             )
             session.add(source)
             session.flush()
+            whole = entry.version.meta or {}
+            meta: dict[str, Any] = {"split_of": row.id, "part": to.n, "line": part.line}
+            meta |= {"plain": whole.get("plain", whole.get("pasted", False))}
+            shas = whole.get("images") or {}
+            inside = {
+                str(n): shas[str(n)] for n in originals.pictures_in(part.text) if str(n) in shas
+            }
+            digest = reading.digest(part.text)
+            if inside:  # its pictures stay with the whole, however often it is cut
+                meta |= {"images": inside, "files_of": whole.get("files_of") or entry.version.id}
+                digest = reading.digest(" ".join([digest, *inside.values()]))
+            if missed := part.text.count(importers.MISSED):
+                meta["missed"] = missed
+            if whole.get("cut") and to.n == len(found):
+                meta["cut"] = whole["cut"]
             library.add_version(
-                session,
-                source,
-                principal.user_id,
-                meta={"split_of": row.id, "part": to.n, "line": part.line},
-                text=part.text,
-                digest=reading.digest(part.text),
+                session, source, principal.user_id, meta=meta, text=part.text, digest=digest
             )
             made.append(source)
     except library.Refused as exc:
@@ -1196,7 +1252,7 @@ async def upload_version(
     def store() -> SourceOut:
         row = _source(session, principal, source_id, need="docstudio.source_edit")
         old = _not_busy(session, principal, row).version.meta or {}
-        _name, meta, content = _file_content(row.type, filename, data)
+        _name, meta, content, files = _file_content(row.type, filename, data)
         kept = {k: old[k] for k in ("url", "env") if row.type == "ui" and old.get(k)}
         picture = isinstance(content, bytes)
         return _saved(
@@ -1207,6 +1263,7 @@ async def upload_version(
             meta={**kept, **meta},
             text=None if picture else content,
             data=content if picture else None,
+            files=files,
             what="version",
         )
 
@@ -1262,10 +1319,40 @@ def suggest_source(
 
 def _version(session: Session, principal: Principal, version_id: int) -> BizSourceVersion:
     row = session.get(BizSourceVersion, version_id)
-    if row is None:
+    source = session.get(BizSource, row.source_id) if row is not None else None
+    if row is None or source is None or not ds.may_view(principal, source.business_project_id):
         raise HTTPException(404, "phiên bản không tồn tại")
-    _source(session, principal, row.source_id)
+    if source.deleted_at is not None and not _in_knowledge(session, source, row.id):
+        raise HTTPException(404, "phiên bản không tồn tại")
     return row
+
+
+def _in_knowledge(session: Session, source: BizSource, version_id: int) -> bool:
+    """§12.12: an item of the knowledge, in any version of it, is this content word for word: it
+    is read there even when the source has been deleted."""
+    held = [{"original": {"version": version_id}}]
+    found = session.scalar(
+        select(BizVersion.id)
+        .where(
+            BizVersion.business_project_id == source.business_project_id,
+            BizVersion.items.contains(held),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+def _kept_file(session: Session, row: BizSourceVersion, n: int) -> BizSourceFile:
+    """A file kept with a version; the pictures of a part (§12.6) are with the whole."""
+    at = row.id if n == 0 else int((row.meta or {}).get("files_of") or row.id)
+    found = session.scalar(
+        select(BizSourceFile)
+        .where(BizSourceFile.version_id == at, BizSourceFile.n == n)
+        .options(undefer(BizSourceFile.data))
+    )
+    if found is None:
+        raise HTTPException(404, "phiên bản này không có file đó")
+    return found
 
 
 @router.get("/docstudio/source-versions/{version_id}", response_model=VersionText)
@@ -1273,7 +1360,8 @@ def get_version(version_id: int, principal: CurrentPrincipal, session: SessionDe
     row = _version(session, principal, version_id)
     text = session.scalar(select(BizSourceVersion.text).where(BizSourceVersion.id == row.id))
     names = _names(session, {row.created_by})
-    full = _may_sources(principal, _source(session, principal, row.source_id).business_project_id)
+    source = session.get_one(BizSource, row.source_id)
+    full = _may_sources(principal, source.business_project_id)
     return VersionText(**_brief(row, names, full), text=text)
 
 
@@ -1286,6 +1374,10 @@ def get_version_image(
     data = session.scalar(select(BizSourceVersion.data).where(BizSourceVersion.id == row.id))
     if not data or not mime:
         raise HTTPException(404, "phiên bản này không có ảnh")
+    return _picture(data, mime)
+
+
+def _picture(data: bytes, mime: str) -> Response:
     return Response(
         content=data,
         media_type=mime,
@@ -1293,6 +1385,40 @@ def get_version_image(
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
+@router.get("/docstudio/source-versions/{version_id}/assets/{n}")
+def get_version_asset(
+    version_id: int,
+    n: Annotated[int, Path(ge=1)],
+    principal: CurrentPrincipal,
+    session: SessionDep,
+) -> Response:
+    """§12.12: a picture of a document, named `asset:n` in its text."""
+    found = _kept_file(session, _version(session, principal, version_id), n)
+    return _picture(found.data, found.mime)
+
+
+@router.get("/docstudio/source-versions/{version_id}/original")
+def get_version_original(
+    version_id: int, principal: CurrentPrincipal, session: SessionDep
+) -> Response:
+    """§12.12: the uploaded file as it was given; always a download, never run as a page."""
+    found = _kept_file(session, _version(session, principal, version_id), 0)
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", found.name) or "document"
+    return Response(
+        content=found.data,
+        media_type=found.mime,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(found.name, safe='')}"
+            ),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, max-age=300",
         },
     )
 
@@ -1324,14 +1450,14 @@ def push(
         raise HTTPException(422, "không có nguồn nào chờ đưa vào kho ở đây")
     held = 0
     if not body.ai:
-        # What needs a model (a picture, code, nothing to read) stays where it is: it would
+        # What needs a model (code, nothing to read) stays where it is: it would
         # only take the place of a text, push after push.
         able = [e for e in waiting if library.plain_ok(e)]
         held = len(waiting) - len(able)
         if not able:
             raise HTTPException(
                 422,
-                f"{held} nguồn ở đây là ảnh, code hoặc không có chữ: tick Dùng AI tách mục, "
+                f"{held} nguồn ở đây là code hoặc không có chữ: tick Dùng AI tách mục, "
                 "hoặc nhập quy tắc bằng tay ở Kho nghiệp vụ",
             )
         waiting = able

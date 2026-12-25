@@ -47,6 +47,7 @@ from app.docstudio import (
     kb,
     library,
     live,
+    originals,
     plain,
     reading,
     templates,
@@ -91,6 +92,7 @@ BoxDep = Annotated[SecretBox, Depends(get_secret_box)]
 REQUEST_TIMEOUT_S = 20.0
 LIST_LIMIT = 100
 COMMAND_QUEUE = "commands"  # as get_command_queue
+AUTOMATION_CHARS = 1_000_000  # of the knowledge given to a command as a file
 CASE_TYPE = {k: v[1] for k, v in ai.CATEGORIES.items()}
 FRAMEWORK_LABEL = {
     "selenium_testng": "Java Selenium / TestNG",
@@ -1056,6 +1058,10 @@ def edit_kb_item(
         raise HTTPException(404, "mục không có trong kho") from None
     except kb.Unchanged:
         raise HTTPException(422, "nội dung chưa thay đổi") from None
+    except kb.Original:
+        raise HTTPException(
+            422, "nội dung mục này là bản gốc của nguồn: thay bản mới ở nguồn, ở đây chỉ sửa tên"
+        ) from None
     return _by_hand(session, principal, bp_id, items, "edit", item, f"Sửa “{item['title']}”")
 
 
@@ -1588,6 +1594,11 @@ def choose_items(
         if "label" in given and choice.label is not None:
             item["label"] = choice.label
         if "resolution" in given:
+            original = item.get("original")
+            if choice.resolution == "edited" and original and not original.get("whole"):
+                raise HTTPException(
+                    422, f"mục {choice.id} là bản gốc của nguồn: thay bản mới ở nguồn để sửa"
+                )
             item["resolution"] = choice.resolution
         if "body" in given:
             item["edited_body"] = kb.clean_text(choice.body, kb.BODY_MAX) or None
@@ -1718,7 +1729,7 @@ def approve_import(
         "docstudio.import.approve",
         f"biz_import:{row.id}",
         business_project_id=bp,
-        version=version.number,
+        version=number,
         changed=changed,
     )
     session.commit()
@@ -2020,6 +2031,12 @@ def _start_automation(
     if not cases:
         raise HTTPException(422, "bộ test case trống")
     items = kb.current_items(session, doc.business_project_id)
+    cited = {r for c in cases for r in c.get("refs") or []}
+    full, short = originals.expand(
+        session, [i for i in items if i["key"] in cited], AUTOMATION_CHARS
+    )
+    doc.warnings = short or None
+    items = [kb.by_key(full).get(i["key"], i) for i in items]
     files = automation.inputs(
         cases,
         items,

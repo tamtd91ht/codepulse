@@ -453,3 +453,28 @@ Yêu cầu của người dùng 24/12/2026; thay câu "mục đã vào kho luôn
 - **Biên bản nghiệm thu (§12.8)**: xét tới 500 tài liệu đã duyệt (trước là 100).
 - `biz_docs.case_form` có CHECK `text | steps`.
 
+### 12.12 Không dùng AI thì giữ nguyên bản gốc (người dùng 25/12/2026) **[Quyết định]**
+
+Người dùng: "nếu không chọn option AI thì ứng dụng sẽ giữ nguyên bản gốc để đẩy lên bao gồm cả nội dung và hình ảnh".
+Thay phần "cắt ở 8.000 ký tự" và "ảnh không vào được" của §12.1.
+
+- **Bản gốc của nguồn**: file tải lên (tài liệu, mockup HTML) lưu nguyên trong `biz_source_files` (migration; `n = 0` là file,
+  `n ≥ 1` là ảnh trong tài liệu), tính vào 1 GB nguồn của dự án. Mã nguồn vẫn không lưu (AGENTS.md).
+- **Ảnh trong .docx**: mỗi ảnh PNG / JPEG / WebP / GIF thành một dòng `![Ảnh n](asset:n)` đúng chỗ trong chữ; ảnh trong ô bảng
+  nằm ngay sau bảng. Tối đa 200 ảnh, 5 MB / ảnh, 40 MB / file. Hình trình duyệt không hiện được (EMF, biểu đồ, ảnh liên kết
+  ngoài) để lại một dòng nói rõ, kèm cảnh báo. PDF, .doc, .xlsx, HTML: hiện phần chữ, hình và bố cục xem ở file gốc.
+  Chữ trong khung nội dung (content control) và công thức cũng được lấy; chú thích cuối trang, phần vượt giới hạn đọc và ảnh hỏng có
+  cảnh báo, không mất âm thầm.
+- **Mục trong kho** từ một lần đưa vào không dùng AI có `original {version, digest, kind: text | image, whole}`: trỏ tới bản của
+  nguồn, nên đủ chữ và ảnh mà mỗi phiên bản kho không chép lại. `body` là phần đầu (tối đa 8.000 ký tự) để tìm và liệt kê. Khi
+  `body` không phải là toàn bộ, `hash` tính theo `digest`: đổi ở bất kỳ đâu trong bản gốc cũng là *đã đổi*.
+- Mục có `body` không phải toàn bộ chỉ sửa được tên; nội dung sửa bằng *Thay bản mới* ở nguồn (422). Mục ngắn sửa tay được, khi đó
+  không còn là bản gốc.
+- **Ảnh tải lên riêng** vào kho được không cần AI: mục hiện ảnh, `body` là ghi chú của nguồn. Chỉ nguồn Code và nguồn không có chữ ở lại.
+- `GET /docstudio/source-versions/{id}/assets/{n}`, `/original` (luôn là tải xuống): ai xem được dự án thì đọc được. Nguồn đã xoá: chỉ
+  còn đọc được bản mà một phiên bản kho đang trỏ tới.
+- AI viết BRD / SRS / test case / script (khi người dùng chọn) đọc toàn văn bản gốc trong giới hạn của prompt; phần không vừa có cảnh
+  báo. AI chỉ đọc chữ, ảnh trong tài liệu chưa được gửi; lần đưa vào kho có AI cảnh báo số ảnh không được xem.
+- Mỗi import ghi **Dùng AI / Không dùng AI** ở bảng và chi tiết; lý do của mục chỉ mang chữ "AI:" khi AI đã đọc. *Chạy lại* một import
+  có AI hỏi xác nhận.
+- Nguồn tải lên trước bản này chỉ còn phần chữ: tải lại file mới có ảnh và file gốc.

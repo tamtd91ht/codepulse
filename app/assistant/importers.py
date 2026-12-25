@@ -32,7 +32,9 @@ import socket
 import struct
 import time
 import zipfile
-from collections.abc import Iterable
+import zlib
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
@@ -237,7 +239,160 @@ def md_link(text: str, raw: str | None) -> str:
     return f"[{label}]({target})"
 
 
-def _docx(data: bytes) -> str:
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_V = "{urn:schemas-microsoft-com:vml}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+MISSED = "[Hình không hiện được ở đây"
+MAX_PICTURES = 200  # of one Word file
+MAX_PICTURE_BYTES = 5 * 1024 * 1024
+MAX_PICTURES_BYTES = 40 * 1024 * 1024
+
+
+@dataclass
+class Picture:
+    n: int  # as the text names it: ![Ảnh n](asset:n)
+    name: str
+    mime: str
+    data: bytes
+
+
+@dataclass
+class Pictures:
+    """The pictures of a Word file, taken as its text is read, each where it stands. One that
+    a browser cannot show (EMF, a chart…) leaves a line saying so."""
+
+    z: zipfile.ZipFile
+    rels: dict[str, str]
+    kept: list[Picture] = field(default_factory=list)
+    missed: int = 0
+    notes: int = 0  # footnotes and endnotes: only in the file
+    seen: dict[str, str] = field(default_factory=dict)  # part of the file -> its line
+    size: int = 0
+
+    def lines(self, el: ElementTree.Element) -> list[str]:
+        """The Markdown line of each picture inside `el`, in order."""
+        out: list[str] = []
+
+        def walk(node: ElementTree.Element) -> None:
+            if node.tag == f"{_MC}Fallback":  # the same drawing again, for an older Word
+                return
+            if node.tag == f"{_A}blip":
+                out.append(self._line(node.get(f"{_R}embed") or node.get(f"{_R}link") or ""))
+            elif node.tag == f"{_V}imagedata":
+                out.append(self._line(node.get(f"{_R}id") or ""))
+            elif node.tag in (f"{_W}footnoteReference", f"{_W}endnoteReference"):
+                self.notes += 1
+            elif node.tag == f"{_A}graphicData" and self._drawn(node):
+                out.append(self._miss("biểu đồ, hình vẽ"))
+            for child in node:
+                walk(child)
+
+        walk(el)
+        return out
+
+    @staticmethod
+    def _drawn(node: ElementTree.Element) -> bool:
+        """A chart, a diagram or shapes drawn in Word: neither a picture nor a box of text."""
+        kind = (node.get("uri") or "").rpartition("/")[2]
+        if kind in ("chart", "chartex", "diagram"):
+            return True
+        return kind.startswith("wordprocessing") and not any(
+            e.tag in (f"{_A}blip", f"{_W}t") for e in node.iter()
+        )
+
+    def _miss(self, what: str) -> str:
+        self.missed += 1
+        return f"{MISSED} ({what}): xem trong file gốc]"
+
+    def _line(self, rel: str) -> str:
+        from app.docs.synthesis import image_mime
+
+        target = self.rels.get(rel, "")
+        path = target.lstrip("/") if target.startswith("/") else f"word/{target}"
+        if path in self.seen:
+            return self.seen[path]
+        kind = path.rpartition(".")[2].upper()[:5] if "." in path else "không rõ"
+        try:
+            info = self.z.getinfo(path)
+        except KeyError:
+            return self._miss("ảnh liên kết ngoài")
+        if (
+            len(self.kept) >= MAX_PICTURES
+            or info.file_size > MAX_PICTURE_BYTES
+            or self.size + info.file_size > MAX_PICTURES_BYTES
+        ):
+            return self._miss("ảnh quá lớn hoặc quá nhiều ảnh")
+        try:
+            data = self.z.read(info)
+        except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError):
+            return self._miss("ảnh hỏng")  # the text is still worth having
+        mime = image_mime(data[:16])
+        if mime is None:
+            return self._miss(f"định dạng {kind}")
+        n = len(self.kept) + 1
+        self.size += len(data)
+        self.kept.append(Picture(n, path.rpartition("/")[2][:200], mime, data))
+        self.seen[path] = f"![Ảnh {n}](asset:{n})"
+        return self.seen[path]
+
+
+def left_out(name: str, data: bytes) -> str | None:
+    """What of a spreadsheet or a PDF `from_file` did not read, being too long."""
+    lower = name.lower()
+    if lower.endswith(".pdf"):
+        from pypdf import PdfReader
+
+        try:
+            pages = len(PdfReader(io.BytesIO(data), strict=False).pages)
+        except Exception:  # read once already: only the count is missing
+            return None
+        return f"{pages - MAX_PDF_PAGES} trang cuối" if pages > MAX_PDF_PAGES else None
+    if lower.endswith(".xlsx"):
+        from openpyxl import load_workbook
+
+        try:
+            book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        except Exception:
+            return None
+        try:
+            long = [
+                s.title
+                for s in book.worksheets
+                if (s.max_row or 0) > MAX_SHEET_ROWS or (s.max_column or 0) > MAX_SHEET_COLS
+            ]
+        finally:
+            book.close()
+        if long:
+            return (
+                f"Phần ngoài {MAX_SHEET_ROWS} dòng, {MAX_SHEET_COLS} cột đầu của sheet "
+                + ", ".join(long[:5])
+            )
+    return None
+
+
+def word_with_pictures(data: bytes) -> tuple[str, Pictures]:
+    """(Markdown, its pictures and what could not be taken) of a .docx: `from_file`, and each
+    picture named in the text where it stands."""
+    if len(data) > MAX_FILE_BYTES:
+        raise ImportError_(f"file lớn hơn {MAX_FILE_BYTES // (1024 * 1024)} MB")
+    _zip_ok(data, ".docx")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            pictures = Pictures(z, _rels(z, "word/_rels/document.xml.rels", "tài liệu Word"))
+            text = _clip(_docx(data, pictures))
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        ElementTree.ParseError,
+        NotImplementedError,
+        RuntimeError,
+    ) as exc:
+        raise ImportError_("không phải file .docx hợp lệ") from exc
+    return text, pictures
+
+
+def _docx(data: bytes, pictures: Pictures | None = None) -> str:
     _zip_ok(data, ".docx")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
@@ -251,12 +406,27 @@ def _docx(data: bytes) -> str:
     if body is None:
         return ""
     out: list[str] = []
-    for el in body:
+    for el in _parts(body):
         if el.tag == f"{_W}p":
             out.append(_docx_paragraph(el, links))
+            if pictures is not None:
+                out += pictures.lines(el)
         elif el.tag == f"{_W}tbl":
-            out.append(_docx_table(el, links))
+            shown: list[str] = []  # a cell holds one line: its pictures follow the table
+            out.append(_docx_table(el, links, pictures, shown))
+            out += shown
     return "\n\n".join(x for x in out if x.strip())
+
+
+def _parts(el: ElementTree.Element) -> Iterator[ElementTree.Element]:
+    """Its children, those inside a content control (<w:sdt>: templates, cover pages) with them."""
+    for child in el:
+        if child.tag == f"{_W}sdt":
+            inside = child.find(f"{_W}sdtContent")
+            if inside is not None:
+                yield from _parts(inside)
+        else:
+            yield child
 
 
 _FIELD_LINK = re.compile(r'HYPERLINK\s+"([^"]+)"')
@@ -300,7 +470,7 @@ def _runs(el: ElementTree.Element, links: dict[str, str] | None = None) -> str:
                 del out[field["start"] :]
                 out.append(md_link(text, field["url"]))
                 field.clear()
-        elif tag == f"{_W}t" and node.text:
+        elif tag in (f"{_W}t", f"{_M}t") and node.text:
             out.append(node.text)
         elif tag == f"{_W}tab":
             out.append("\t")
@@ -342,8 +512,26 @@ def _table(rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def _docx_table(tbl: ElementTree.Element, links: dict[str, str] | None = None) -> str:
-    rows = [[_runs(tc, links) for tc in tr.findall(f"{_W}tc")] for tr in tbl.findall(f"{_W}tr")]
+def _docx_table(
+    tbl: ElementTree.Element,
+    links: dict[str, str] | None = None,
+    pictures: Pictures | None = None,
+    shown: list[str] | None = None,
+) -> str:
+    def cell(tc: ElementTree.Element) -> str:
+        text = _runs(tc, links)
+        if pictures is None or shown is None:
+            return text
+        found = pictures.lines(tc)
+        shown.extend(line for line in found if line not in shown)
+        names = [re.sub(r"^!(\[[^\]]*\])\(.*\)$", r"\1", line) for line in found]
+        return " ".join([text, *names]).strip()
+
+    rows = [
+        [cell(tc) for tc in _parts(tr) if tc.tag == f"{_W}tc"]
+        for tr in _parts(tbl)
+        if tr.tag == f"{_W}tr"
+    ]
     return _table(rows)
 
 

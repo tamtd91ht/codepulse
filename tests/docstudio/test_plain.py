@@ -3,16 +3,17 @@ the knowledge, an empty case a rule."""
 
 from typing import Any
 
-from app.docstudio import ai, kb, plain, templates
+import pytest
+
+from app.docstudio import ai, kb, originals, plain, templates
 from app.docstudio.push import Item
 
 LOGIN = ai.Place("tai-khoan", "Tài khoản", "tai-khoan/dang-nhap", "Đăng nhập")
 
 
 def source(n: int, name: str, text: str = "", kind: str = "doc", **more: Any) -> Item:
-    return Item(
-        version_id=n, type=kind, name=name, note=None, meta={}, place=LOGIN, text=text, **more
-    )
+    given = {"note": None, "meta": {}, "digest": f"d{n}", **more}
+    return Item(version_id=n, type=kind, name=name, place=LOGIN, text=text, **given)
 
 
 def rule(code: str, title: str, body: str = "") -> dict[str, Any]:
@@ -32,19 +33,106 @@ def test_a_source_goes_in_whole_at_its_place() -> None:
 def test_what_needs_a_model_is_left_out_and_said() -> None:
     sources = [
         source(1, "repo", "def f(): ...", kind="code"),
-        source(2, "Ảnh", shot=object()),
         source(3, "Trống"),
         source(4, "Lỗi", "x", error="không đọc được"),
         source(5, "Dài", "a" * (kb.BODY_MAX + 10)),
         source(6, "dài", "khác"),
     ]
     items, warnings, left = plain.items_of(sources)
-    assert left == {1, 2, 3, 4, 6}  # the last one has the name of another at the same place
-    assert [i["title"] for i in items] == ["Dài"] and len(items[0]["body"]) == kb.BODY_MAX
+    assert left == {1, 3, 4, 6}  # the last one has the name of another at the same place
+    assert [i["title"] for i in items] == ["Dài"]
     said = " | ".join(warnings)
-    assert "mã nguồn không được chép vào kho" in said and "ảnh cần AI" in said
-    assert "không đọc được" in said and "chỉ giữ" in said and "trùng tên" in said
+    assert "mã nguồn không được chép vào kho" in said
+    assert "không đọc được" in said and "trùng tên" in said and "Dài" not in said
     assert not any("def f()" in str(i) for i in items)  # no code in the knowledge
+
+
+def test_a_source_stays_as_it_was_given() -> None:
+    """§12.12: nothing of a long text or a picture is lost; the item points at the original."""
+    long = "a" * (kb.BODY_MAX + 10)
+    marked = "Trước\n\n![Ảnh 1](asset:1)\n\nSau"
+    sources = [
+        source(1, "Dài", long),
+        source(2, "Ảnh chụp", shot=object(), note="Màn đăng nhập"),
+        source(3, "Có ảnh", marked, meta={"missed": 2}),
+        source(4, "Ngắn", "Sai 5 lần thì khoá"),
+    ]
+    items, warnings, left = plain.items_of(sources)
+    assert left == set()
+    by = {i["title"]: i for i in items}
+    assert by["Dài"]["body"].endswith("…") and len(by["Dài"]["body"]) == kb.BODY_MAX
+    assert by["Dài"]["original"] == {"version": 1, "digest": "d1", "kind": "text", "whole": False}
+    assert by["Ảnh chụp"]["original"]["kind"] == "image"
+    assert by["Ảnh chụp"]["body"] == "Màn đăng nhập"
+    assert by["Có ảnh"]["body"] == "Trước\n\n[Ảnh 1]\n\nSau"
+    assert by["Có ảnh"]["original"]["whole"] is False
+    assert by["Ngắn"]["original"]["whole"] is True
+    assert len(warnings) == 1 and "2 hình" in warnings[0]
+
+
+def test_the_original_tells_a_change_past_the_excerpt() -> None:
+    long = "a" * (kb.BODY_MAX + 10)
+    (old,), _, _ = plain.items_of([source(1, "Dài", long, digest="x")])
+    (same,), _, _ = plain.items_of([source(2, "Dài", long, digest="x")])
+    (other,), _, _ = plain.items_of([source(3, "Dài", long + "b", digest="y")])
+    assert old["body"] == other["body"]
+    assert old["hash"] == same["hash"] != other["hash"]
+
+
+def test_the_original_goes_through_an_approval_and_an_edit() -> None:
+    long = "a" * (kb.BODY_MAX + 10)
+    made, _, _ = plain.items_of([source(1, "Dài", long), source(2, "Ngắn", "Khoá sau 5 lần")])
+    picked = [{**i, "decision": "approve"} for i in made]
+    items, changed = kb.apply([], picked)
+    assert changed == 2 and all(i["original"]["version"] in (1, 2) for i in items)
+    assert not any("hash" not in i or "decision" in i for i in items)
+    whole, short = (next(i for i in items if i["title"] == t) for t in ("Dài", "Ngắn"))
+    with pytest.raises(kb.Original):
+        kb.edit_item(items, whole["key"], title="Dài", body="khác")
+    _, renamed = kb.edit_item(items, whole["key"], title="Tên mới", body=whole["body"])
+    assert renamed["original"] == whole["original"]
+    _, corrected = kb.edit_item(items, short["key"], title="Ngắn", body="Khoá sau 3 lần")
+    assert "original" not in corrected and corrected["body"] == "Khoá sau 3 lần"
+    # What was put in before originals were kept takes the pointer once it is put in again.
+    before = kb.make_item(kind="rule", key=short["key"], title="Ngắn", body="Khoá sau 5 lần")
+    again, changed = kb.apply([before], [p for p in picked if p["title"] == "Ngắn"])
+    assert changed == 0 and again[0]["original"]["version"] == 2
+
+
+def test_an_ai_import_saying_it_is_there_already_keeps_the_original() -> None:
+    marked = "Trước\n\n![Ảnh 1](asset:1)\n\nSau"
+    made, _, _ = plain.items_of([source(1, "Đặc tả", marked)])
+    items, _ = kb.apply([], [{**made[0], "decision": "approve"}])
+    answer = {
+        "items": [
+            {"kind": "rule", "title": "Đặc tả", "body": "", "label": "duplicate", "source": 1}
+        ]
+    }
+    read = ai.read_import(answer, [(LOGIN, "Đặc tả")], kb.by_key(items))
+    kb.settle_labels(read.items, items)
+    said = [i for i in read.items if i["kind"] == "rule"]
+    assert [i["label"] for i in said] == ["duplicate"]
+    after, changed = kb.apply(items, [{**i, "decision": "approve"} for i in said])
+    assert changed == 0
+    kept = next(i for i in after if i["kind"] == "rule")
+    assert kept["original"]["version"] == 1 and kept["hash"] == items[0]["hash"]
+
+
+def test_the_note_of_a_picture_is_its_own() -> None:
+    def shot(note: str) -> dict[str, Any]:
+        (item,), _, _ = plain.items_of([source(1, "Ảnh", shot=object(), note=note, digest="x")])
+        return item
+
+    assert shot("cũ")["hash"] != shot("mới")["hash"]
+    items, _ = kb.apply([], [{**shot("cũ"), "decision": "approve"}])
+    _, edited = kb.edit_item(items, items[0]["key"], title="Ảnh", body="Ghi chú mới")
+    assert edited["body"] == "Ghi chú mới" and edited["original"]["kind"] == "image"
+
+
+def test_pictures_are_only_named_outside_the_original() -> None:
+    text = "![Sơ đồ](asset:12) và ![x](https://a.vn/b.png)"
+    assert originals.unmark(text) == "[Sơ đồ] và ![x](https://a.vn/b.png)"
+    assert originals.pictures_in(text + " ![y](asset:3)") == [3, 12]
 
 
 def test_the_template_is_filled_from_the_knowledge() -> None:
