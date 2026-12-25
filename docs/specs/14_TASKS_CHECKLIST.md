@@ -188,7 +188,7 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 
 - [x] 13.1 Rubric v5: model khai `exposure` (môi trường, thời gian khai thác, phạm vi, điều kiện), code ép bậc thang; bước phân tích khiếu nại dùng cùng chuẩn (37 §2)
 - [x] 13.2 Lỗi có từ trước (`origin = pre_existing`) thành ghi chú, không tính điểm cho thay đổi hiện tại (37 §3)
-- [ ] 13.3 Finding trùng finding đang mở ở review khác của cùng repo: gắn `duplicate_of`, không tính lại (37 §3)
+- [x] 13.3 Finding trùng finding đang mở ở review khác của cùng repo: gắn `duplicate_of`, không tính lại (37 §3)
 - [ ] 13.4 Sổ rủi ro: mã ADR / ticket, mục toàn dự án, model nhìn thấy sổ và dẫn `risk:<id>`, gộp thành một ghi chú; phân tích khiếu nại đọc sổ (37 §4)
 - [ ] 13.5 Repo tài liệu / ADR của dự án luôn mở khi phân tích khiếu nại và kiểm đóng; khiếu nại nói có ADR phải dẫn mã / link (37 §5)
 - [ ] 13.6 Phân tích khiếu nại: hai mốc commit, tham số hệ thống của dự án, phân tích trước của cùng lỗi (37 §6)

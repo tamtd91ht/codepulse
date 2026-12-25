@@ -58,6 +58,8 @@ from app.review.claude_repo import (
     load_shared_config,
     pack_instructions,
 )
+from app.review.duplicates import apply as apply_duplicates
+from app.review.duplicates import open_elsewhere
 from app.review.exposure import enforce as enforce_exposure
 from app.review.live import LiveTracker, describe
 from app.review.postprocess import Finding, postprocess
@@ -1066,6 +1068,19 @@ class ReviewService:
             enforced.findings, reach = enforce_exposure(enforced.findings)
         # A finding a dispute or a close already settled keeps that decision (_store).
         decided = frozenset(decided_before(self._session, review))
+        # docs/specs/37 §3: what another review of the repo already holds open is not charged
+        # again (nor verified again); a decision made in this MR / commit comes first.
+        held = open_elsewhere(
+            self._session,
+            review,
+            project,
+            {
+                f.file_path
+                for f in enforced.findings
+                if f.status == "open" and f.severity != "info" and f.fingerprint not in decided
+            },
+        )
+        enforced.findings, repeated = apply_duplicates(enforced.findings, held, decided)
         outcome.findings, accepted = apply_risks(
             enforced.findings,
             risks_in_force(self._session, project, self._clock().date()),
@@ -1076,6 +1091,8 @@ class ReviewService:
                 review.basis["severity_enforced"] = enforced.applied[:50]
             if reach:
                 review.basis["exposure_enforced"] = reach[:50]
+            if repeated:
+                review.basis["duplicates"] = repeated[:50]
             if accepted:
                 review.basis["accepted_risks"] = accepted[:50]
         # Read from the database between two model calls: end the transaction (19 §4.6).
@@ -1501,6 +1518,7 @@ class ReviewService:
                     verified=f.verified,
                     verification=f.verification,
                     exposure=f.exposure,
+                    duplicate_of=f.duplicate_of,
                 )
             )
         self._session.add_all(stored)

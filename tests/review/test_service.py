@@ -1542,3 +1542,55 @@ def test_a_review_under_the_new_rubric_retires_the_older_one_of_the_same_sha(
     assert review.status == "done" and review.id != old.id
     db_session.refresh(old)
     assert (old.status, old.superseded_by) == ("superseded", review.id)
+
+
+def test_a_finding_another_change_already_holds_open_is_not_charged_again(
+    db_session: Session, mr: tuple[Project, MergeRequest]
+) -> None:
+    """docs/specs/37 §3: the same problem, open in the review of another MR of the repo, is a
+    note pointing at it; an earlier review of this same MR does not count as "another"."""
+    project, merge_request = mr
+    other = MergeRequest(project_id=project.id, iid=2, title="Earlier", head_sha="e" * 40)
+    db_session.add(other)
+    db_session.flush()
+    earlier = Review(
+        target_type="mr", mr_id=other.id, reviewed_sha="e" * 40, rubric_version="v5", status="done"
+    )
+    same_mr = Review(
+        target_type="mr",
+        mr_id=merge_request.id,
+        reviewed_sha="d" * 40,
+        rubric_version="v5",
+        status="superseded",
+    )
+    db_session.add_all([earlier, same_mr])
+    db_session.flush()
+    held = [
+        ReviewFinding(
+            review_id=r.id,
+            severity="critical",
+            category="security",
+            file_path="app/review/parser.py",
+            line_start=5,
+            line_end=6,
+            title="SQL injection",
+            message="m",
+            fingerprint=f"fp-{r.id}",
+            status="open",
+        )
+        for r in (same_mr, earlier)
+    ]
+    db_session.add_all(held)
+    db_session.flush()
+
+    review = run(db_session, FakeLLMProvider(sqli), project, merge_request)
+
+    finding = db_session.scalars(
+        select(ReviewFinding).where(ReviewFinding.review_id == review.id)
+    ).one()
+    assert (finding.severity, finding.duplicate_of) == ("info", held[1].id)
+    assert f"Trùng finding #{held[1].id} đang mở (review #{earlier.id}" in (finding.message or "")
+    assert review.basis["duplicates"][0]["duplicate_of"] == held[1].id
+    assert review.verdict == "approve"
+    db_session.refresh(held[1])
+    assert (held[1].severity, held[1].status) == ("critical", "open")  # still the one to fix

@@ -38,6 +38,8 @@ class Finding:
     criteria: dict[str, str] | None = None
     # docs/specs/37 §2: where and how far the harm reaches, as the model declared it.
     exposure: dict[str, Any] | None = None
+    # docs/specs/37 §3: the open finding of another review this one repeats (its id).
+    duplicate_of: int | None = None
 
 
 @dataclass

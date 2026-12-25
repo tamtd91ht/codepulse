@@ -153,6 +153,11 @@ class ReviewFinding(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("severity IN ('critical','high','medium','low','info')", name="severity"),
         Index("ix_review_findings_review_id_severity", "review_id", "severity"),
+        Index(
+            "ix_review_findings_duplicate_of",
+            "duplicate_of",
+            postgresql_where=text("duplicate_of IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -186,6 +191,11 @@ class ReviewFinding(TimestampMixin, Base):
     # docs/specs/37 §2: where and how far the harm reaches, as the review declared it
     # ({environment, window, scope, precondition, why}); None: nothing declared, or before v5.
     exposure: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # docs/specs/37 §3: the finding another review of the repo already held open when this one
+    # was reported (app/review/duplicates.py); this row is then a note, not scored.
+    duplicate_of: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("review_findings.id", ondelete="SET NULL")
+    )
 
 
 DISPUTE_KINDS = ("not_a_bug", "severity")

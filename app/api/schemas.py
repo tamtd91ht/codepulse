@@ -582,6 +582,8 @@ class FindingOut(ORM):
     verification: dict[str, Any] | None = None
     # docs/specs/37 §2: the reach the review declared for it (None before rubric v5).
     exposure: dict[str, Any] | None = None
+    # docs/specs/37 §3: the open finding of another review this one repeats.
+    duplicate_of: int | None = None
     # docs/specs/22 §4: the component the model placed it in, per criteria set.
     criteria: dict[str, str] | None = None
 
