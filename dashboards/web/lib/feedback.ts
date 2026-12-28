@@ -1,6 +1,6 @@
 import { api } from "./api";
 
-export { linkProblem, questionsOf, splitLinks } from "./feedbackText";
+export { linkProblem, linkProblems, questionsOf, splitLinks } from "./feedbackText";
 
 /* Phản ánh & Đề xuất (docs/specs/32): shapes of app/api/routers/feedback.py and small helpers. */
 

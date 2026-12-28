@@ -7,7 +7,7 @@
 import { useMemo, useState } from "react";
 
 import { OriginalText } from "@/components/StudioOriginal";
-import { PlaceDocument, RegisterDocument } from "@/components/StudioRegister";
+import { PlaceDocument, RegisterDocument, RegisterMany } from "@/components/StudioRegister";
 import { DocMarkdown } from "@/components/DocMarkdown";
 import { EmptyKnowledge } from "@/components/StudioEmpty";
 import { Icon, type IconName } from "@/components/icons";
@@ -71,6 +71,7 @@ export function ApprovedLibrary({
   const places = useApi<SourceTree>(`/docstudio/${project.id}/tree`);
   const sources = useApi<ApprovedSource[]>(`/docstudio/${project.id}/library/sources`);
   const [adding, setAdding] = useState<ApprovedSource | null>(null);
+  const [addingAll, setAddingAll] = useState<ApprovedSource[] | null>(null);
   const [placing, setPlacing] = useState<DocBrief | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const mayDraft = studioHolds(project, "docstudio.draft");
@@ -122,6 +123,8 @@ export function ApprovedLibrary({
   const srcAt = (key: string) => waiting.filter((s) => s.key === key);
   // Before the tree is read nothing is known to hang nowhere.
   const srcLoose = places.data ? waiting.filter((s) => !s.key || !tree.kinds.has(s.key)) : [];
+  // Uploaded and hung at a module: documents of the library, standing for no function (38 §12).
+  const atModule = approved.filter((d) => d.imported && d.scope.length > 0 && d.scope.every((k) => tree.kinds.get(k) === "module")).length;
   const withDoc = tree.functions.filter((f) => approved.some((d) => covers(d, f))).length;
   const count = (k: DocKind | "all") => approved.filter((d) => k === "all" || d.kind === k).length;
   const isOpen = (key: string) => Boolean(term) || !folded.has(key);
@@ -304,6 +307,7 @@ export function ApprovedLibrary({
           </span>
           <span className="small muted">
             {approved.length} tài liệu đã duyệt · {withDoc}/{tree.functions.length} chức năng có tài liệu · {tree.modules.length} module
+            {atModule > 0 && ` · ${atModule} tài liệu cấp module (không tính là phủ từng chức năng)`}
           </span>
         </div>
         <button type="button" className="ghost sm" onClick={onHistory}>
@@ -340,6 +344,26 @@ export function ApprovedLibrary({
             void docs.mutate();
           }}
         />
+      )}
+      {addingAll && (
+        <RegisterMany
+          sources={addingAll}
+          onClose={() => setAddingAll(null)}
+          onDone={(sent, failed) => {
+            setAddingAll(null);
+            setSaid(`Đã gửi duyệt ${sent} tài liệu; chúng hiện ở đây khi được duyệt.${failed.length ? ` Chưa thêm được: ${failed.join("; ")}` : ""}`);
+            void sources.mutate();
+            void docs.mutate();
+          }}
+        />
+      )}
+      {mayDraft && (sources.data?.length ?? 0) > 1 && (
+        <Alert tone="info">
+          {sources.data?.length} file đã duyệt vào kho nghiệp vụ nhưng chưa là tài liệu của kho này.{" "}
+          <button type="button" className="link-btn" onClick={() => setAddingAll(sources.data ?? [])}>
+            Thêm tất cả vào kho tài liệu
+          </button>
+        </Alert>
       )}
       {placing && (
         <PlaceDocument

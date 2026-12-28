@@ -237,6 +237,10 @@ lịch sử.
    **Có sẵn BRD, SRS hay tài liệu khác?** Ở form **Thêm nguồn** chọn *Loại tài liệu* (hoặc bấm **Thêm vào kho tài liệu** ở
    nguồn đã có): file vào thẳng luồng duyệt tài liệu, duyệt xong thì nằm trong **Kho nghiệp vụ** đúng module / chức năng,
    xem và tải về đúng file gốc. Chưa gán nơi thì nằm ở *Chưa phân loại*; gán lại được bất cứ lúc nào.
+   Tài liệu đã gửi duyệt như vậy được **duyệt cùng lúc khi lần import chứa file đó được duyệt vào kho**, nếu người duyệt có quyền duyệt tài liệu
+   và không phải người tải file lên; nếu không thì nó tiếp tục chờ người duyệt tài liệu. Màn chi tiết lần import có khối *Tài liệu thành phẩm*
+   để xem và thêm trước khi duyệt. Nhiều file đã duyệt từ trước: ở cây kho bấm **Thêm tất cả vào kho tài liệu**, xem lại loại từng file rồi gửi duyệt.
+   Tài liệu tải lên gắn ở module được đếm là tài liệu của module, không tính là phủ từng chức năng con. Mỗi tài liệu tối đa 10 MB.
 2. Chọn một nơi trong cây rồi bấm **Thêm nguồn**. Có 6 loại:
    - **Tài liệu**: file docx, pdf, xlsx, md, txt (≤ 10 MB) hoặc văn bản dán.
    - **Mockup**: ảnh thiết kế, file HTML, hoặc link Figma (khi quản trị đã cấu hình).

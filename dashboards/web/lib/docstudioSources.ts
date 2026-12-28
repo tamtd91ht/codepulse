@@ -41,6 +41,10 @@ export interface SourceMeta {
   plain?: boolean;
   /** The uploaded file is kept and can be downloaded (docs/specs/35 §12.12). */
   original?: boolean;
+  /** Of the file as it was uploaded (docs/specs/38 §12). */
+  sha256?: string;
+  /** A part cut from a document: the version of the whole its files are with. */
+  files_of?: number;
   project_id?: number;
   repo?: string;
   ref?: string;
@@ -223,3 +227,7 @@ export function pickedTotals(nodes: TreeNode[], picked: ReadonlySet<number>): { 
     held: tops.reduce((sum, n) => sum + n.counts.working + n.counts.review, 0),
   };
 }
+
+/** docs/specs/35 §12: an uploaded document is 10 MB at most; the server refuses a larger one. */
+export const DOC_MAX_MB = 10;
+export const tooLarge = (type: string, f: { size: number }) => type === "doc" && f.size > DOC_MAX_MB * 1024 * 1024;

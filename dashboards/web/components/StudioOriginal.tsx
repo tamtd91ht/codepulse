@@ -14,6 +14,8 @@ import { withPictures, type SourceVersion } from "@/lib/docstudioSources";
 
 /** Word files show their pictures in place; of the others only the text can be shown. */
 const TEXT_ONLY = /\.(pdf|doc|xlsx|html?)$/i;
+/** Shown word for word: nothing of the file is left out of the view. */
+const AS_WRITTEN = /\.(md|markdown|txt)$/i;
 
 export function OriginalPicture({ versionId, name }: { versionId: number; name: string }) {
   const [failed, setFailed] = useState(false);
@@ -64,7 +66,24 @@ export const OriginalText = memo(function OriginalText({ versionId, instead, fro
               </a>
             </>
           )}
-          {TEXT_ONLY.test(meta.file ?? "") && <span className="muted"> · Dưới đây là phần chữ; hình ảnh và bố cục xem ở file gốc.</span>}
+          {TEXT_ONLY.test(meta.file ?? "") ? (
+            <span className="muted"> · Dưới đây là phần chữ trích từ file, không phải bản gốc; hình ảnh và bố cục xem ở file gốc.</span>
+          ) : (
+            !AS_WRITTEN.test(meta.file ?? "") && <span className="muted"> · Bản xem dưới đây dựng lại từ file (chữ, bảng, ảnh) nên có thể khác bản gốc về bố cục; tải file gốc để xem đúng.</span>
+          )}
+          {meta.sha256 && (
+            <span className="muted small" title={`SHA-256 của file đã tải lên: ${meta.sha256}`}>
+              {" "}
+              · SHA-256 <span className="mono">{meta.sha256.slice(0, 12)}…</span>
+            </span>
+          )}
+        </p>
+      )}
+      {meta.file && !meta.original && (
+        <p className="small muted">
+          {meta.files_of
+            ? "Đây là một phần cắt ra từ tài liệu; file gốc nằm ở nguồn tài liệu đầy đủ."
+            : "Chỉ còn phần chữ trích từ file: file được tải lên trước khi hệ thống lưu bản gốc nên không còn hình và file gốc. Thay bản mới ở nguồn để có đủ."}
         </p>
       )}
       <div className={`studio-text ${plain ? "studio-body" : "studio-original"}`} role="region" aria-label="Nội dung bản gốc" tabIndex={0}>

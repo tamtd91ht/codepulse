@@ -11,7 +11,7 @@ import {
   RELATION_LABEL,
   type RelationKind,
   STATUS_LABEL,
-  linkProblem,
+  linkProblems,
   questionsOf,
   relationText,
   splitLinks,
@@ -27,7 +27,7 @@ import { relative } from "@/lib/format";
 export function linksProblem(meta: FeedbackMeta, text: string): string | null {
   const links = splitLinks(text);
   if (links.length > meta.links_max) return `Tối đa ${meta.links_max} link`;
-  return links.map(linkProblem).find(Boolean) ?? null;
+  return linkProblems(text).join(" · ") || null;
 }
 
 export function LinksField({ meta, value, onChange, disabled }: { meta: FeedbackMeta; value: string; onChange: (v: string) => void; disabled?: boolean }) {

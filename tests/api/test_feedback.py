@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.docstudio.docx import to_docx
 from app.feedback import analysis
 from app.feedback.areas import area_for_page, slug, tree_path
 from app.models import AuditLog, FeedbackExport, FeedbackItem, UserNotification
@@ -510,6 +511,48 @@ def test_the_author_attaches_documents_and_whoever_sees_the_report_downloads_the
         assert z.read(f"files/{item['id']}/2-man-hinh.png") == PNG
         body = z.read(next(n for n in names if n.endswith(".md"))).decode()
     assert "`mô tả.pdf`" in body
+
+
+def test_a_report_of_any_kind_carries_its_files_and_links_to_whoever_reads_it(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    """Phản ánh #11: a Word file, a picture and two links, seen by the manager and by the
+    author, and named in the file an agent works from."""
+    an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
+    links = ["https://x.vn/tai-lieu", "http://y.vn/bang?a=1"]
+    word = to_docx("# Đề xuất\n\nCho đính kèm file", "Đề xuất")
+    for kind in ("bug", "improvement", "question", "feature"):
+        item = _send(client, an, kind=kind, links=links)
+        db_session.commit()
+        assert _attach(client, an, item["id"], "đề xuất.docx", word).status_code == 201, kind
+        assert _attach(client, an, item["id"], "man-hinh.png", PNG).status_code == 201, kind
+    for reader in (admin, an):
+        seen = client.get(f"/api/v1/feedback/{item['id']}", headers=reader).json()
+        assert seen["links"] == links
+        assert [a["name"] for a in seen["attachments"]] == ["đề xuất.docx", "man-hinh.png"]
+        got = client.get(seen["attachments"][0]["url"], headers=reader)
+        assert got.status_code == 200 and got.content == word
+        assert "sandbox" in got.headers["content-security-policy"]
+    url = seen["attachments"][0]["url"]
+    assert client.get(url, headers=binh).status_code == 404  # no report of theirs
+    assert client.get(url).status_code in (401, 403)  # nobody signed in
+    md = client.get(f"/api/v1/feedback/{item['id']}/markdown", headers=an).text
+    assert "đề xuất.docx" in md and all(link in md for link in links)
+
+
+def test_a_link_that_is_no_web_address_stores_nothing(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    an = as_user(world.an)
+    db_session.commit()
+    before = len(client.get("/api/v1/feedback/mine", headers=an).json())
+    for bad in ("javascript:alert(1)", "data:text/html,<b>x</b>", "file:///etc/passwd", "chưa rõ"):
+        got = client.post(
+            "/api/v1/feedback", json={**REPORT, "links": ["https://x.vn/a", bad]}, headers=an
+        )
+        assert got.status_code == 422, bad
+        assert bad[:20] in got.text or "link" in got.text  # the line at fault is named
+    assert len(client.get("/api/v1/feedback/mine", headers=an).json()) == before
 
 
 def test_attachments_are_capped_and_follow_the_report(

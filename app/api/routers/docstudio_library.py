@@ -1,7 +1,7 @@
 """Documents there are already, kept in the library beside the generated ones (docs/specs/38 §11):
 an uploaded BRD goes through the same approval, at the module or function it is about."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -20,7 +20,7 @@ from app.api.routers.docstudio import (
     submit_doc,
 )
 from app.api.security import CurrentPrincipal
-from app.docstudio import kb, library
+from app.docstudio import kb, library, shelf
 from app.docstudio import service as ds
 from app.models import BizDoc, BizNode, BizSource, BizSourceVersion
 from app.models.docstudio import DOC_OPEN, DOC_WRITTEN
@@ -100,19 +100,7 @@ def add_document(
     text = session.scalar(select(BizSourceVersion.text).where(BizSourceVersion.id == version.id))
     if not text:
         raise HTTPException(422, "nguồn này không có nội dung chữ")
-    earlier = list(
-        session.scalars(
-            select(BizDoc)
-            .join(BizSourceVersion, BizSourceVersion.id == BizDoc.source_version_id)
-            .where(
-                BizSourceVersion.source_id == source.id,
-                BizDoc.kind == body.kind,
-                BizDoc.status.in_(DOC_WRITTEN),
-                BizDoc.replaced_by.is_(None),
-            )
-            .order_by(BizDoc.id.desc())
-        )
-    )
+    earlier = shelf.standing(session, source.id, body.kind)
     for old in earlier:
         if old.status in DOC_OPEN:
             raise HTTPException(409, f"nguồn này đang có tài liệu chưa duyệt (#{old.id})")
@@ -127,30 +115,17 @@ def add_document(
         node = session.get(BizNode, source.node_id) if source.node_id else None
         scope = [node.key] if node else []
     ds.check_plain(session, principal.user_id)
-    now = datetime.now(UTC)
-    name = source.name.rsplit(".", 1)[0] if (version.meta or {}).get("file") else source.name
-    doc = BizDoc(
-        business_project_id=bp,
+    doc = shelf.draft(
+        session,
+        source,
+        version,
+        text,
         kind=body.kind,
-        title=kb.clean_text(" ".join((body.title or (base.title if base else name)).split()), 200)
-        or source.name[:200],
-        status="draft",
-        by_ai=False,
-        imported=True,
-        source_version_id=version.id,
+        title=body.title,
         scope=scope,
-        body=text,
-        base_version=version.kb_version,
-        revision_of=base.id if base else None,
-        requested_by=principal.user_id,
-        # Whoever uploaded the file does not approve it either (§5).
-        writers=[version.created_by] if version.created_by else [],
-        requested_at=now,
-        started_at=now,
-        finished_at=now,
+        base=base,
+        by=principal.user_id,
     )
-    session.add(doc)
-    session.flush()
     audit(
         session,
         principal.user_id,

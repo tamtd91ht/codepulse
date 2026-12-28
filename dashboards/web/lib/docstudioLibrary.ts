@@ -21,6 +21,12 @@ export const titleOf = (name: string) => name.replace(/\.[a-z]{2,4}$/i, "").trim
 export const unplaced = (d: { imported: boolean; scope: string[] }, at: string[]) => d.imported && at.length === 0;
 export const wholeKnowledge = (d: { imported: boolean; scope: string[] }) => !d.imported && d.scope.length === 0;
 
-/** Whether a document is about this function: made for it, for its module or for everything. */
+/** Whether a document is about this function: made for it, for its module or for everything.
+ * An uploaded one is about the places it was put at only (docs/specs/38 §12): a BRD hung at a
+ * module is counted as a document, and does not stand for each function under the module. */
 export const covers = (d: { imported: boolean; scope: string[] }, key: string) =>
-  wholeKnowledge(d) || d.scope.some((s) => key === s || key.startsWith(`${s}/`));
+  d.imported ? d.scope.includes(key) : wholeKnowledge(d) || d.scope.some((s) => key === s || key.startsWith(`${s}/`));
+
+/** The sources to add in one go, each with the kind its name suggests: shown, and changed by
+ * the person before anything is sent. */
+export const proposed = <S extends { id: number; name: string }>(sources: S[]) => sources.map((s) => ({ ...s, kind: guessKind(s.name) as UploadKind | "", title: titleOf(s.name) }));

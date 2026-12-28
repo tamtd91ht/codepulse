@@ -9,7 +9,7 @@ import { Modal } from "@/components/CriteriaParts";
 import { Message } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/api";
 import { DOC_KIND, type DocDetail } from "@/lib/docstudio";
-import { type UploadKind, guessKind, titleOf } from "@/lib/docstudioLibrary";
+import { type UploadKind, guessKind, proposed, titleOf } from "@/lib/docstudioLibrary";
 import type { SourceTree } from "@/lib/docstudioSources";
 
 const KINDS: UploadKind[] = ["brd", "srs", "testcases", "acceptance"];
@@ -125,6 +125,87 @@ function RegisterForm({
           <input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
         </label>
         <Places projectId={projectId} picked={scope} onPick={setScope} />
+      </div>
+    </Modal>
+  );
+}
+
+/** docs/specs/38 §12: the files approved into the knowledge before, added in one go. Each is
+ * listed with the kind it will get, which the person sees and changes; "Không thêm" leaves one
+ * out. Each goes the way of one added alone: sent to the approver of documents, at the place the
+ * source is at. */
+export function RegisterMany({
+  sources,
+  onClose,
+  onDone,
+}: {
+  sources: { id: number; name: string; key: string | null }[];
+  onClose: () => void;
+  onDone: (sent: number, failed: string[]) => void;
+}) {
+  const [rows, setRows] = useState(() => proposed(sources));
+  const [busy, setBusy] = useState(false);
+  const picked = rows.filter((r) => r.kind);
+
+  async function save() {
+    setBusy(true);
+    const failed: string[] = [];
+    let sent = 0;
+    for (const r of picked) {
+      try {
+        await api.post<DocDetail>(`/docstudio/sources/${r.id}/document`, { kind: r.kind, title: r.title, submit: true });
+        sent += 1;
+      } catch (e) {
+        failed.push(`${r.name} (${said(e)})`);
+      }
+    }
+    onDone(sent, failed);
+  }
+
+  return (
+    <Modal title={`Thêm ${picked.length} file vào kho tài liệu`} onClose={onClose} busy={busy}
+      footer={
+        <>
+          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
+            Đóng
+          </button>
+          <button type="button" className="primary" disabled={busy || !picked.length} onClick={() => void save()}>
+            Gửi duyệt {picked.length} tài liệu
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <p className="small muted">
+          Xem lại loại của từng file trước khi gửi: loại được gợi ý từ tên file, bạn sửa được. File được giữ nguyên, nằm ở module / chức năng nguồn đang gắn, và hiện trong kho sau khi người duyệt tài liệu duyệt. Kho nghiệp vụ không đổi.
+        </p>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Loại tài liệu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td>{r.name}</td>
+                  <td>
+                    <select value={r.kind} disabled={busy} aria-label={`Loại tài liệu của ${r.name}`} onChange={(e) => setRows((now) => now.map((x) => (x.id === r.id ? { ...x, kind: e.target.value as UploadKind | "" } : x)))}>
+                      <option value="">Không thêm</option>
+                      {KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {DOC_KIND[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </Modal>
   );

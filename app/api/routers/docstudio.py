@@ -62,6 +62,7 @@ from app.docstudio import (
     preview,
     questions,
     reading,
+    shelf,
     templates,
     trace,
 )
@@ -290,6 +291,8 @@ class ImportOut(ImportBrief):
     can_decide: bool
     model: str | None
     cost_usd: float | None
+    # 38 §12: its uploaded documents, each with the documents it is in the library
+    documents: list[dict[str, Any]]
 
 
 class ItemChoice(BaseModel):
@@ -683,6 +686,9 @@ def _import_out(session: Session, principal: Principal, row: BizImport) -> Impor
         can_decide=row.status == "review" and ds.may_approve(principal, bp),
         model=row.model,
         cost_usd=float(row.cost_usd) if row.cost_usd is not None else None,
+        documents=shelf.of_versions(
+            session, [int(i) for i in (row.input or {}).get("source_versions") or []]
+        ),
     )
 
 
@@ -2030,7 +2036,11 @@ def submit_import(
 
 @router.post("/docstudio/imports/{import_id}/approve", response_model=ImportOut)
 def approve_import(
-    import_id: int, body: PackagesIn, principal: CurrentPrincipal, session: SessionDep
+    import_id: int,
+    body: PackagesIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
 ) -> ImportOut:
     """§4.5: the chosen items become a new version. Labels are worked out again against the
     knowledge as it is now (it may have moved on since the import read it). §12.5: of the
@@ -2101,6 +2111,7 @@ def approve_import(
             row.status = "applied"
             _drop_images(session, row.id)
             library.applied(session, row, number)
+            _documents_follow(session, settings, principal, row)
     row.decided_by, row.decided_at = principal.user_id, datetime.now(UTC)
     row.decision_note = (body.note or "").strip() or None
     audit(
@@ -3055,27 +3066,111 @@ def approve_doc(
     reason = " ".join((body.reason or "").split())
     if left and not reason:
         raise HTTPException(409, "chưa duyệt được: " + "; ".join(b["text"] for b in left))
+    _approved(
+        session,
+        doc,
+        principal.user_id,
+        **({"override": [b["code"] for b in left], "reason": reason} if left else {}),
+    )
+    session.commit()
+    return _doc_out(session, settings, principal, doc)
+
+
+def _approved(session: Session, doc: BizDoc, user_id: int, **said: Any) -> None:
+    """A document waiting becomes the approved one, in the place of the one it was made from.
+    The dự án is locked; whether `user_id` may is the caller's to check."""
     doc.status = "approved"
-    doc.approved_by, doc.approved_at = principal.user_id, datetime.now(UTC)
-    doc.override_note = reason if left else None
+    doc.approved_by, doc.approved_at = user_id, datetime.now(UTC)
+    doc.override_note = said.get("reason")
     old = _replaced(session, doc)
     if old is not None:
         old.replaced_by = doc.id
         if old.kind == "testcases" and old.suite_id is not None:
             # Pushed or synced since the revision was opened: the same cases go on.
             doc.suite_id, doc.case_ids = old.suite_id, list(old.case_ids or [])
-    approval.decided(session, doc, actor_id=principal.user_id)
+    approval.decided(session, doc, actor_id=user_id)
     audit(
         session,
-        principal.user_id,
+        user_id,
         "docstudio.doc.approve",
         f"biz_doc:{doc.id}",
         business_project_id=doc.business_project_id,
         kind=doc.kind,
-        **({"override": [b["code"] for b in left], "reason": reason} if left else {}),
+        **said,
     )
-    session.commit()
-    return _doc_out(session, settings, principal, doc)
+
+
+def _documents_follow(
+    session: Session, settings: Settings, principal: Principal, row: BizImport
+) -> None:
+    """38 §12: the uploaded documents of an import that went into the knowledge. One waiting to
+    be approved as a document is approved with it, and the newer file of an approved document
+    takes its place, when whoever approves the import may approve the document too (the right,
+    and not their own unless the dự án lets them); otherwise it waits for its approver as before.
+    A draft was not sent to anyone and stays one. The dự án is locked."""
+    bp = row.business_project_id
+    may = ds.may(principal, "docstudio.doc_approve", bp)
+    alone = approval.settings_of(session, bp)[0]
+    taken = session.execute(
+        select(BizSourceVersion, BizSource)
+        .join(BizSource, BizSource.id == BizSourceVersion.source_id)
+        .where(
+            BizSourceVersion.import_id == row.id,
+            BizSource.type == "doc",
+            BizSource.deleted_at.is_(None),
+        )
+        .order_by(BizSourceVersion.id)
+    ).all()
+    now = datetime.now(UTC)
+    for version, source in taken:
+        docs = shelf.standing(session, source.id)
+        here = [d for d in docs if d.source_version_id == version.id]
+        waiting = [d for d in here if d.status == "review"]
+        fresh: list[BizDoc] = []
+        for old in docs:
+            if (
+                old.status != "approved"
+                or (old.source_version_id or 0) >= version.id
+                or any(d.kind == old.kind for d in here)
+            ):
+                continue
+            text = session.scalar(
+                select(BizSourceVersion.text).where(BizSourceVersion.id == version.id)
+            )
+            if not text:
+                continue
+            doc = shelf.draft(
+                session,
+                source,
+                version,
+                text,
+                kind=old.kind,
+                title=old.title,
+                scope=list(old.scope or []),
+                base=old,
+                by=version.created_by,
+            )
+            doc.base_version = row.applied_version
+            doc.status = "review"
+            doc.submitted_by, doc.submitted_at = version.created_by, now
+            audit(
+                session,
+                principal.user_id,
+                "docstudio.doc.submit",
+                f"biz_doc:{doc.id}",
+                business_project_id=bp,
+                kind=doc.kind,
+                source=source.id,
+                import_id=row.id,
+            )
+            here.append(doc)
+            fresh.append(doc)
+        for doc in [*waiting, *fresh]:
+            if may and (alone or not approval.own(doc, principal.user_id)):
+                doc.base_version = doc.base_version or row.applied_version
+                _approved(session, doc, principal.user_id, import_id=row.id)
+            elif doc in fresh:
+                approval.waits(session, settings, doc, actor_id=principal.user_id)
 
 
 def _not_replaced(doc: BizDoc) -> None:

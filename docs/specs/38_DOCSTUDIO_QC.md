@@ -215,3 +215,33 @@ BRD import rồi duyệt nên không bao giờ hiện trên cây.
 - Người tải file lên không tự duyệt được tài liệu đó. Câu hỏi "cần bổ sung" trong file tải lên không trả lời ở đây (file không đổi).
 - Sinh tài liệu từ một tài liệu tải lên mà không chọn phạm vi: chỉ lấy các chức năng có trong kho; không có thì phải chọn. Zip tối đa 60 MB file gốc.
 - Định dạng: docx, doc, pdf, xlsx, md, txt đều giữ file gốc; riêng docx hiện được ảnh ngay trên màn hình.
+
+## 12. Tài liệu import được duyệt cùng lần import (phản ánh #12, #13, #11 – đợt 2, review 2026-12-28)
+
+Bổ sung cho §11; chỗ nào khác §11 thì mục này thay.
+
+- **Một logic tạo tài liệu** (`app/docstudio/shelf.py`): nút *Thêm vào kho tài liệu* và việc duyệt lần import cùng gọi `shelf.draft`; việc duyệt
+  cùng gọi `_approved` của `approve_doc`. Không có đường thứ hai.
+- **Loại tài liệu** vẫn chọn ở form *Thêm nguồn* (ô *Loại tài liệu*, mặc định *Chỉ là nguồn nghiệp vụ*), ở khung nguồn, ở cây kho, và nay ở màn chi tiết
+  lần import (khối *Tài liệu thành phẩm*, người duyệt thấy và thêm được trước khi duyệt). Không đoán bằng AI; tên file chỉ là gợi ý hiện ra để sửa.
+- **Duyệt lần import** (`POST /docstudio/imports/{id}/approve`, khi lần import thành *Đã vào kho*): với mỗi nguồn loại Tài liệu của lần import,
+  - tài liệu của đúng bản đó đang **Chờ duyệt** được duyệt luôn, `approved_by` là người duyệt lần import, `base_version` là phiên bản kho vừa tạo;
+  - nguồn đã là tài liệu đã duyệt mà lần import mang **bản mới** của file: tạo bản sửa đổi cùng loại, tên, vị trí, duyệt xong thì thay bản cũ;
+  - chỉ khi người duyệt lần import có `docstudio.doc_approve` **và** không phải người tải file / gửi tài liệu (trừ khi dự án bật *tự duyệt*). Không đủ
+    điều kiện thì tài liệu tiếp tục chờ người duyệt tài liệu như §5 (bản sửa đổi mới tạo thì báo cho họ). Bản **Nháp** không được duyệt theo.
+  - Lần import ở Xem trước, Chờ duyệt, Lỗi, Đã huỷ, hoặc mới duyệt một phần gói: không tài liệu nào đổi trạng thái.
+  - `ImportOut.documents`: các nguồn loại Tài liệu của lần import và tài liệu của từng nguồn.
+- **Thay bản mới** trên nguồn đã là tài liệu: kho tiếp tục giữ bản đã duyệt (`upload.newer` báo có bản mới) cho tới khi bản mới được duyệt.
+- **Độ phủ**: tài liệu tải lên chỉ phủ đúng nơi nó được gắn. Gắn ở **module** thì được đếm là tài liệu và theo loại, **không** tính là phủ từng chức năng
+  con (cây kho ghi "n tài liệu cấp module"); máy chủ (`trace.matrix`) và giao diện (`covers`) cùng một quy tắc. Tài liệu sinh từ kho không đổi.
+- **Thêm tất cả vào kho tài liệu**: ở cây kho, một hộp liệt kê từng file đã duyệt vào kho nghiệp vụ kèm loại sẽ gán (sửa được, *Không thêm* để bỏ qua),
+  rồi gửi duyệt từng file qua đúng API của nút đơn. Không tự backfill; kho nghiệp vụ không có phiên bản mới.
+- **File gốc** (#12): `meta.sha256` là SHA-256 của file đã tải lên, hiện cạnh nút *Tải file gốc*. Một tài liệu tối đa 10 MB: quá thì 413 nêu tên file,
+  dung lượng và giới hạn (trước đây 10–20 MB bị báo "không đọc được"); giao diện chặn trước khi gửi. Bản xem trên màn hình luôn ghi rõ nó là bản trích /
+  dựng lại khi không phải nguyên văn (pdf, doc, xlsx, docx), và ghi rõ khi nguồn chỉ còn phần chữ hoặc là một phần cắt ra.
+- **Chưa phân loại**: ô tích ở form *Thêm nguồn* là để AI đề xuất nơi gắn; không tích thì chọn *Chưa phân loại* ở ô trên, không có lời gọi AI nào.
+- **Sinh tài liệu**: thêm thẻ lọc *Trả lại* (thẻ *Nháp* vẫn gồm cả bản bị trả lại).
+- **Phản ánh (#11)**: dòng link sai được báo theo **số dòng**, mọi dòng sai cùng lúc; `<links>` được nêu là dữ liệu trong prompt phân tích.
+
+Chưa làm, chờ quyết định: mô hình "mỗi file không dùng AI là một quy tắc" (đợt 2 mục 2.4); người tải file tự duyệt lần import của mình thì tài liệu vẫn
+chờ người khác (theo §5), trừ khi dự án bật tự duyệt.

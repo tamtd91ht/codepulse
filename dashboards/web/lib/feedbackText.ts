@@ -20,6 +20,19 @@ export function linkProblem(raw: string): string | null {
   return null;
 }
 
+/** Every line that holds something that is no link, each said with its line number (#11): the
+ * person sees which line to correct, and nothing is dropped silently. */
+export function linkProblems(text: string): string[] {
+  const out: string[] = [];
+  text.split("\n").forEach((line, n) => {
+    for (const raw of line.split(/\s+/).filter(Boolean)) {
+      const problem = linkProblem(raw);
+      if (problem) out.push(`Dòng ${n + 1}: ${problem}`);
+    }
+  });
+  return out;
+}
+
 /** The questions to show: those of the last analysis, then answered ones it no longer asks. */
 export function questionsOf<A extends { question: string }>(asked: string[], answers: A[]): { question: string; answer: A | null }[] {
   const clean = [...new Set(asked.map((q) => q.split(/\s+/).filter(Boolean).join(" ")).filter(Boolean))];

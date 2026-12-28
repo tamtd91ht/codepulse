@@ -97,3 +97,17 @@ def test_shared_rules_are_in_no_function() -> None:
     items = [*_items(), kb.make_item(kind="function", key=shared, title="Chung")]
     totals = trace.totals(trace.matrix(items, []))
     assert (totals["functions"], totals["no_brd"]) == (2, 2)
+
+
+def test_an_upload_at_a_module_does_not_stand_for_its_functions() -> None:
+    """38 §12: a BRD uploaded and hung at a module is a document of the module; each function
+    under it still lacks one. Hung at a function, it is that function's."""
+    items = _items()
+    brd = {"id": 7, "kind": "brd", "title": "BRD", "status": "approved", "refs": {}, "cases": []}
+    rows = {r["key"]: r for r in trace.matrix(items, [brd | {"places": ["tai-khoan"]}])}
+    assert rows["tai-khoan"]["brd"] and not rows[PLACE]["brd"]
+    assert trace.totals(list(rows.values()))["no_brd"] == 2
+    rows = {r["key"]: r for r in trace.matrix(items, [brd | {"places": [PLACE]}])}
+    assert rows[PLACE]["brd"] and rows["tai-khoan"]["brd"]
+    assert not rows["tai-khoan/dang-xuat"]["brd"]
+    assert trace.totals(list(rows.values()))["no_brd"] == 1

@@ -21,6 +21,8 @@ const STATES: { value: string; label: string }[] = [
   { value: "draft", label: "Nháp" },
   { value: "review", label: "Chờ duyệt" },
   { value: "approved", label: "Đã duyệt" },
+  // What the approver sent back, on its own too: its writer has to find it (phản ánh #9).
+  { value: "returned", label: "Trả lại" },
 ];
 /** "Nháp" also holds what the approver sent back: it is the drafter's to change again. */
 const inState = ({ status, replaced_by: replaced }: DocBrief, state: string) => state === "all" || (status === state && !replaced) || (state === "draft" && status === "returned");

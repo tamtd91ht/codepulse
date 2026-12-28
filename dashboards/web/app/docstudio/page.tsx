@@ -9,6 +9,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type MouseEvent, type RefObject, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RegisterDocument } from "@/components/StudioRegister";
 import { mutate as mutateGlobal } from "swr";
 
 import { ConfirmHost, ask } from "@/components/Confirm";
@@ -710,6 +711,7 @@ function ImportDrawer({
   const note = useRef<HTMLInputElement>(null);
   const said = () => note.current?.value.trim() || null;
   const [filter, setFilter] = useState<"all" | "held" | Label>("all");
+  const [registering, setRegistering] = useState<ImportDetail["documents"][number] | null>(null);
   const data = row.data;
   const active = Boolean(data && unfinished(data.status));
   const workOf = useStudioWork(project.id, active);
@@ -720,7 +722,12 @@ function ImportDrawer({
       const url = `/docstudio/imports/${id}/${path}`;
       await save(() => api.post<ImportDetail>(path === "discard" ? confirmed(url) : url, body));
       onChanged();
-      if (path === "approve") void refreshProjects();
+      if (path === "approve") {
+        void refreshProjects();
+        // The documents approved with it are in the library at once (docs/specs/38 §12).
+        void mutateGlobal(`/docstudio/${project.id}/docs?status=approved`);
+        void mutateGlobal(`/docstudio/${project.id}/library/sources`);
+      }
       if (path === "discard") {
         void mutateGlobal(`/docstudio/${project.id}/kb`);
         void refreshSources(project.id);
@@ -944,6 +951,47 @@ function ImportDrawer({
                     Trả lại gói đã chọn
                   </button>
                 </div>
+              )}
+            </section>
+          )}
+          {data.documents.length > 0 && data.status !== "discarded" && data.status !== "failed" && (
+            <section aria-label="Tài liệu thành phẩm">
+              <h3>Tài liệu thành phẩm ({data.documents.filter((s) => s.documents.length).length}/{data.documents.length})</h3>
+              <p className="small muted">
+                File là BRD, SRS, test case hay biên bản thì đưa vào kho tài liệu ở đây. Tài liệu đang chờ duyệt được duyệt cùng lúc khi lần import này được duyệt vào kho, nếu người duyệt có quyền duyệt tài liệu và không phải người tải file lên; nếu không thì tiếp tục chờ người duyệt tài liệu.
+              </p>
+              <ul className="stack">
+                {data.documents.map((s) => (
+                  <li key={s.source_id} className="row-actions">
+                    <span>{s.name}</span>
+                    {s.documents.length ? (
+                      s.documents.map((d) => (
+                        <Pill key={d.id} tone={d.status === "approved" ? "good" : "info"}>
+                          {DOC_KIND[d.kind]} #{d.id} · {DOC_STATUS[d.status]?.text ?? d.status}
+                        </Pill>
+                      ))
+                    ) : (
+                      <span className="small muted">Chỉ là nguồn nghiệp vụ</span>
+                    )}
+                    {!s.documents.length && studioHolds(project, "docstudio.draft") && (
+                      <button type="button" className="ghost sm" disabled={busy} onClick={() => setRegistering(s)}>
+                        Thêm vào kho tài liệu
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {registering && (
+                <RegisterDocument
+                  projectId={project.id}
+                  source={{ id: registering.source_id, name: registering.name }}
+                  at={registering.key}
+                  onClose={() => setRegistering(null)}
+                  onDone={() => {
+                    setRegistering(null);
+                    void row.mutate();
+                  }}
+                />
               )}
             </section>
           )}

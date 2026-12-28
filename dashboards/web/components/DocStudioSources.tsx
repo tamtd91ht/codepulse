@@ -46,8 +46,7 @@ import {
   type SourceType,
   type SourceVersion,
   type StudioSource,
-  type TreeNode,
-} from "@/lib/docstudioSources";
+  type TreeNode, DOC_MAX_MB, tooLarge } from "@/lib/docstudioSources";
 import type { UploadKind } from "@/lib/docstudioLibrary";
 import { dateTime } from "@/lib/format";
 
@@ -1367,14 +1366,14 @@ function AddSource({
         </label>
         <label className="inline-check small">
           <input type="checkbox" checked={suggest} disabled={busy} onChange={(e) => setSuggest(e.target.checked)} />
-          Chưa rõ thuộc chức năng nào – để AI đề xuất (đưa vào “Chưa phân loại”)
+          Chưa rõ thuộc chức năng nào – đưa vào “Chưa phân loại” và để AI đề xuất nơi gắn (bỏ chọn và chọn “Chưa phân loại” ở trên nếu muốn tự gắn sau, không dùng AI)
         </label>
         {type === "doc" && mayRegister && (
           <>
             <KindField value={kind} onChange={setKind} none="Chỉ là nguồn nghiệp vụ, không đưa vào kho tài liệu" />
             {kind && (
               <>
-                <p className="small muted">File được giữ nguyên và gửi duyệt như tài liệu; duyệt xong thì hiện ở Kho nghiệp vụ, {at.place === "node" ? "đúng chức năng đã gắn" : "nhóm Chưa phân loại cho đến khi được gắn chức năng"}.</p>
+                <p className="small muted">File được giữ nguyên và gửi duyệt như tài liệu; người duyệt lần import chứa file này, nếu có quyền duyệt tài liệu, duyệt luôn tài liệu cùng lúc. Duyệt xong thì hiện ở Kho nghiệp vụ, {at.place === "node" ? "đúng chức năng đã gắn" : "nhóm Chưa phân loại cho đến khi được gắn chức năng"}.</p>
                 <label className="inline-check small">
                   <input type="checkbox" checked={alsoItems} disabled={busy} onChange={(e) => setAlsoItems(e.target.checked)} />
                   Cũng dùng để tách mục nghiệp vụ (bỏ chọn: chỉ lưu trữ)
@@ -1430,12 +1429,14 @@ function ContentFields({
 
   function take(picked: File[]) {
     if (busy || !picked.length) return;
-    const good = picked.filter((f) => fits(type, f));
+    const good = picked.filter((f) => fits(type, f) && !tooLarge(type, f));
     const wrong = picked.filter((f) => !fits(type, f)).map((f) => f.name);
+    const large = picked.filter((f) => fits(type, f) && tooLarge(type, f)).map((f) => `${f.name} (${(f.size / 1048576).toFixed(1)} MB)`);
     const room = replacing ? 1 : MAX_FILES - files.length;
     const over = good.slice(room).map((f) => f.name);
     const notes = [
-      wrong.length ? `Lỗi: loại ${TYPE_LABEL[type]} không nhận ${wrong.join(", ")}.` : "",
+      wrong.length ? `Lỗi: loại ${TYPE_LABEL[type]} không nhận ${wrong.join(", ")}${type === "doc" ? " (chỉ nhận docx, doc, pdf, xlsx, md, txt)" : ""}.` : "",
+      large.length ? `Lỗi: mỗi tài liệu tối đa ${DOC_MAX_MB} MB, chưa lấy ${large.join(", ")}.` : "",
       over.length ? `Lỗi: tối đa ${replacing ? 1 : MAX_FILES} file mỗi lần, chưa lấy ${over.join(", ")}.` : "",
     ].filter(Boolean);
     onNote(notes.join(" ") || null);

@@ -4,6 +4,7 @@ under it with their versions, and 'Đưa vào kho', which makes one import of th
 Reading needs DocStudio view in the dự án, any change `docstudio.use`. Every change takes the
 dự án's lock: a push, a move and a new version of the same source never cross."""
 
+import hashlib
 import logging
 import re
 from datetime import UTC, datetime
@@ -807,6 +808,9 @@ def _word(name: str, data: bytes) -> tuple[str, dict[str, Any], list[originals.K
     return text, meta, [originals.Kept(p.n, p.name, p.mime, p.data) for p in pictures.kept]
 
 
+DOC_MAX_BYTES = importers.MAX_FILE_BYTES  # of an uploaded document (35 §12)
+
+
 def _file_content(
     source_type: str, filename: str, data: bytes
 ) -> tuple[str, dict[str, Any], Any, list[originals.Kept]]:
@@ -840,6 +844,12 @@ def _file_content(
         meta: dict[str, Any] = {}
     elif source_type == "doc":
         name, kind = _file_name(name)
+        if len(data) > DOC_MAX_BYTES:  # said here, by name, and not as a file that cannot be read
+            raise HTTPException(
+                413,
+                f"{name}: file {len(data) / 1_048_576:.1f} MB, lớn hơn giới hạn "
+                f"{DOC_MAX_BYTES // 1_048_576} MB của một tài liệu",
+            )
         file_mime = MIME.get(kind, "application/octet-stream")
         if kind == ".docx":
             text, meta, kept = _word(name, data)
@@ -852,7 +862,13 @@ def _file_content(
     text = text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         raise HTTPException(422, f"{name} không có nội dung chữ")
-    meta |= {"file": name, "size": len(data), "original": True}
+    # 38 §12: the digest of the file as it was given, to tell the download is the same file.
+    meta |= {
+        "file": name,
+        "size": len(data),
+        "original": True,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
     meta = reading.clipped(meta, text)
     kept.append(originals.Kept(0, name, file_mime, data))
     return name, meta, text[: reading.TEXT_MAX], kept

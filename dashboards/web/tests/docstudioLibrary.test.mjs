@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { covers, guessKind, titleOf, unplaced, wholeKnowledge } from "../lib/docstudioLibrary.ts";
+import { covers, guessKind, proposed, titleOf, unplaced, wholeKnowledge } from "../lib/docstudioLibrary.ts";
 
 test("the kind is guessed from the name", () => {
   assert.equal(guessKind("BRD đăng nhập v2.docx"), "brd");
@@ -18,7 +18,18 @@ test("an uploaded document without a place covers nothing", () => {
   assert.ok(wholeKnowledge(generated) && covers(generated, "a/b"));
   assert.ok(!wholeKnowledge(loose) && !covers(loose, "a/b") && unplaced(loose, []));
   const placed = { imported: true, scope: ["a"] };
-  assert.ok(covers(placed, "a/b") && !covers(placed, "ab/c") && !unplaced(placed, ["a"]));
+  assert.ok(covers(placed, "a") && !covers(placed, "ab/c") && !unplaced(placed, ["a"]));
+});
+
+test("an uploaded document at a module does not stand for the functions under it", () => {
+  assert.ok(!covers({ imported: true, scope: ["a"] }, "a/b"));
+  assert.ok(covers({ imported: true, scope: ["a/b"] }, "a/b"));
+  assert.ok(covers({ imported: false, scope: ["a"] }, "a/b")); // one generated from the module does
+});
+
+test("adding many sources starts from the kind each name suggests", () => {
+  const rows = proposed([{ id: 1, name: "BRD-QuanLyTaiKhoan.docx" }, { id: 2, name: "SRS thanh toán.pdf" }]);
+  assert.deepEqual(rows.map((r) => [r.id, r.kind, r.title]), [[1, "brd", "BRD-QuanLyTaiKhoan"], [2, "srs", "SRS thanh toán"]]);
 });
 
 test("the title is the name without its extension", () => {
