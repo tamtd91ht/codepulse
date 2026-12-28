@@ -23186,9 +23186,13 @@ button.fbk-file-name.link:hover {
   .fbk-board {
     grid-template-columns: 240px minmax(0, 1fr);
   }
+  /* The detail takes the row below; the tree, still stuck to the top, slides under it instead
+     of lying over what is read. */
   .fbk-detail {
     grid-column: 1 / -1;
-    position: static;
+    position: relative;
+    top: auto;
+    z-index: 1;
     max-height: none;
   }
 }
