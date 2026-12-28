@@ -208,6 +208,9 @@ BRD import rồi duyệt nên không bao giờ hiện trên cây.
 - **Độ phủ** (thanh ở kho, *Chưa có BRD* ở Truy vết) tính cả tài liệu tải lên; nhãn *Cần sinh lại* không áp dụng cho chúng.
 - **BRD đã duyệt trước đây**: `GET /docstudio/{bp}/library/sources` là các file đã duyệt vào kho nghiệp vụ mà chưa là tài liệu. Chúng hiện ngay trên cây, đúng chức năng,
   kèm nút *Thêm vào kho tài liệu*. Không tự chuyển thành "đã duyệt", vì chưa ai duyệt chúng như một tài liệu.
+  Danh sách xét việc **đã từng được duyệt vào kho** (`biz_source_versions.approved_version`, migration `a4c6e8f0b2d3`), không xét trạng thái của bản mới nhất:
+  file được tải lại (bản mới còn chờ) hoặc nguồn bị chuyển chỗ / chia nhỏ vẫn hiện, ở nơi nguồn đang nằm. Nguồn như vậy chỉ hiện khi kho hiện hành
+  còn ít nhất một mục đọc từ nó (theo bản của nguồn hoặc theo tên nguồn), nên gỡ mục theo import, theo nguồn hay rollback đều làm nó rời danh sách. Nguồn đã bị chuyển chỗ trước migration này không khôi phục được dấu đó: đưa vào kho lại thì hiện.
 - **File tải lên trước khi có lưu bản gốc** không khôi phục được hình: `GET …/library/text-only` liệt kê ở tab Import để tải lại.
 - Người tải file lên không tự duyệt được tài liệu đó. Câu hỏi "cần bổ sung" trong file tải lên không trả lời ở đây (file không đổi).
 - Sinh tài liệu từ một tài liệu tải lên mà không chọn phạm vi: chỉ lấy các chức năng có trong kho; không có thì phải chọn. Zip tối đa 60 MB file gốc.

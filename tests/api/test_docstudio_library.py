@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.docstudio import kb
 from app.docstudio.docx import to_docx
 from app.models import BizDoc, BizSource, BizSourceVersion
 from tests.api.conftest import World, grant
@@ -164,6 +165,22 @@ def test_approved_sources_that_are_no_document_are_listed(
     assert got.content == b"# BRD"  # no file to give back
 
 
+def in_knowledge(db: Session, bp: int, name: str) -> None:
+    """One rule of the knowledge that says it was read from the source of that name."""
+    items = [
+        kb.make_item(kind="module", key="chung-toan-du-an", title="Chung toàn dự án"),
+        kb.make_item(
+            kind="rule",
+            key="chung-toan-du-an/r-r1",
+            title="Khoá",
+            body="Sai 5 lần thì khoá",
+            code="R1",
+            source={"name": name},
+        ),
+    ]
+    kb.save_version(db, bp, items, user_id=None, note="v1")
+
+
 def test_a_file_uploaded_again_stays_among_the_approved_sources(
     client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
 ) -> None:
@@ -174,9 +191,16 @@ def test_a_file_uploaded_again_stays_among_the_approved_sources(
     db_session.flush()
     db_session.add(
         BizSourceVersion(
-            source_id=source.id, number=1, state="ready", kb_version=3, text="# BRD", chars=5
+            source_id=source.id,
+            number=1,
+            state="ready",
+            kb_version=3,
+            approved_version=3,
+            text="# BRD",
+            chars=5,
         )
     )
+    in_knowledge(db_session, bp, "BRD cũ.docx")
     db_session.commit()
     an = as_user(world.an)
     again = client.post(
@@ -191,6 +215,44 @@ def test_a_file_uploaded_again_stays_among_the_approved_sources(
     assert listed["id"] == source.id and listed["kb_version"] == 3
     made = client.post(f"{API}/sources/{source.id}/document", json={"kind": "brd"}, headers=an)
     assert made.status_code == 201, made.text
+    assert client.get(f"{API}/{bp}/library/sources", headers=an).json() == []
+
+
+def test_an_approved_source_moved_stays_among_the_approved_sources(
+    client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
+) -> None:
+    """A BRD with one content, approved into the knowledge and then moved, waits to go in again
+    where it is now; it was approved all the same, and stays on the tree there (phản ánh #13)."""
+    source = BizSource(business_project_id=bp, place="common", type="doc", name="BRD.docx")
+    db_session.add(source)
+    db_session.flush()
+    db_session.add(
+        BizSourceVersion(
+            source_id=source.id,
+            number=1,
+            state="ready",
+            kb_version=2,
+            approved_version=2,
+            text="# BRD",
+            chars=5,
+        )
+    )
+    in_knowledge(db_session, bp, "BRD.docx")
+    db_session.commit()
+    an = as_user(world.an)
+    moved = client.post(
+        f"{API}/sources/{source.id}/move",
+        json={"place": "node", "module": "Tài khoản"},
+        headers=an,
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["status"] == "new" and moved.json()["kb_version"] is None
+    (listed,) = client.get(f"{API}/{bp}/library/sources", headers=an).json()
+    assert listed["id"] == source.id and listed["key"] == "tai-khoan"
+    assert listed["kb_version"] == 2
+    # What it put in the knowledge is taken out: approved once, it is no approved source now.
+    kb.save_version(db_session, bp, [], user_id=None, note="v2")
+    db_session.commit()
     assert client.get(f"{API}/{bp}/library/sources", headers=an).json() == []
 
 

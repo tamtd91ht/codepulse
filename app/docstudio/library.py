@@ -516,7 +516,7 @@ def applied(session: Session, row: BizImport, number: int) -> None:
     session.execute(
         update(BizSourceVersion)
         .where(BizSourceVersion.import_id == row.id)
-        .values(kb_version=number)
+        .values(kb_version=number, approved_version=number)
     )
 
 
@@ -525,10 +525,21 @@ def released(session: Session, row: BizImport, *, forget: bool = False) -> None:
     knowledge, when what they put there was taken out with it."""
     values: dict[str, Any] = {"import_id": None}
     if forget:
-        values["kb_version"] = None
+        values["kb_version"] = values["approved_version"] = None
     session.execute(
         update(BizSourceVersion).where(BizSourceVersion.import_id == row.id).values(**values)
     )
+    taken = list((row.input or {}).get("source_versions") or [])
+    if forget and taken and row.applied_version is not None:
+        # A source moved since is no longer tied to the import; what it was approved for went too.
+        session.execute(
+            update(BizSourceVersion)
+            .where(
+                BizSourceVersion.id.in_(taken),
+                BizSourceVersion.approved_version == row.applied_version,
+            )
+            .values(approved_version=None)
+        )
 
 
 def items_from(session: Session, items: list[dict[str, Any]], rows: list[BizSource]) -> list[str]:

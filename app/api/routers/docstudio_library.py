@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.audit import audit
@@ -206,21 +206,35 @@ def approved_sources(
 ) -> list[Approved]:
     """The uploaded documents whose items were approved into the knowledge and that are not in the
     library: they are shown there, to be given a kind and approved as documents. A newer file
-    still waiting to go in (uploaded again for its pictures, say) does not take one off the list."""
+    still waiting to go in (uploaded again for its pictures, say) does not take one off the list,
+    nor does moving the source, which only makes it wait again where it is now."""
     ds.project_for(session, principal, bp_id)
-    held = {
-        source_id: int(version or 0)
-        for source_id, version in session.execute(
-            select(BizSourceVersion.source_id, func.max(BizSourceVersion.kb_version))
-            .join(BizSource, BizSource.id == BizSourceVersion.source_id)
-            .where(
-                BizSource.business_project_id == bp_id,
-                BizSource.type == "doc",
-                BizSourceVersion.kb_version.is_not(None),
-            )
-            .group_by(BizSourceVersion.source_id)
+    approved: dict[int, int] = {}
+    versions: dict[int, set[int]] = {}
+    for source_id, version_id, number in session.execute(
+        select(BizSourceVersion.source_id, BizSourceVersion.id, BizSourceVersion.approved_version)
+        .join(BizSource, BizSource.id == BizSourceVersion.source_id)
+        .where(
+            BizSource.business_project_id == bp_id,
+            BizSource.type == "doc",
+            BizSource.deleted_at.is_(None),
+            BizSourceVersion.approved_version.is_not(None),
         )
-    }
+    ):
+        approved[source_id] = max(approved.get(source_id, 0), int(number or 0))
+        versions.setdefault(source_id, set()).add(version_id)
+    # Approved once is not enough: something of it has to be in the knowledge still, wherever
+    # the source was moved to since (what it put there may have been taken out or rolled back).
+    said = [i.get("source") or {} for i in kb.current_items(session, bp_id)]
+    names = {s.get("name") for s in said}
+    read = {s.get("version") for s in said}
+
+    def held(source: BizSource) -> bool:
+        return source.id in approved and (
+            kb.clean_text(source.name, kb.SOURCE_MAX) in names
+            or not versions[source.id].isdisjoint(read)
+        )
+
     listed = set(
         session.scalars(
             select(BizSourceVersion.source_id)
@@ -234,14 +248,14 @@ def approved_sources(
             id=e.source.id,
             name=e.source.name,
             key=keys.get(e.source.node_id or 0),
-            kb_version=e.version.kb_version or held.get(e.source.id),
+            kb_version=e.version.kb_version or approved.get(e.source.id),
             created_at=e.version.created_at,
         )
         for e in library.entries_of(
             session, BizSource.business_project_id == bp_id, BizSource.type == "doc"
         )
         if e.source.id not in listed
-        and (e.status in (library.IN_KB, library.SPLIT) or e.source.id in held)
+        and (e.status in (library.IN_KB, library.SPLIT) or held(e.source))
         and not (e.version.meta or {}).get("split_of")  # the whole stands for its parts
     ]
 

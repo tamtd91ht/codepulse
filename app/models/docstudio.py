@@ -138,6 +138,9 @@ class BizSourceVersion(Base):
         ForeignKey("biz_imports.id", ondelete="SET NULL"), index=True
     )
     kb_version: Mapped[int | None]  # the knowledge's version its import became
+    # 38 §11: the same, kept when the source is moved or cut afterwards (which only make it wait
+    # again where it is now); emptied when what it put in the knowledge is taken out.
+    approved_version: Mapped[int | None]
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
