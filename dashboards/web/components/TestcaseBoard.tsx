@@ -28,6 +28,7 @@ import { CASE_DRAG_TYPE, SectionOptions, SectionTree } from "@/components/Testca
 import { BoardColumns, BoardTree, ProgressBar } from "@/components/TestcaseTree";
 import { StatusPill as ResultPill, useStatuses } from "@/components/TestRunParts";
 import { CreateRunModal } from "@/components/TestRuns";
+import { shortcutBlocked } from "@/components/tasks/shortcutEvents";
 import { EmptyState, Loading, Message, Pill } from "@/components/ui";
 import { useUndo } from "@/components/UndoToast";
 import { api, useApi, useCanIn } from "@/lib/api";
@@ -47,12 +48,13 @@ import {
   activeFilters,
   clearFilters,
   listQuery,
+  neighbour,
   readColumns,
   readWhere,
   tallyOf,
   writeWhere,
 } from "@/lib/testboard";
-import { type RunOut, type TestProjectSettings, statusName } from "@/lib/testruns";
+import { RESULT_STATUSES, type RunOut, STATUS_KEYS, type TestProjectSettings, statusName } from "@/lib/testruns";
 import {
   AI_ACTIVE,
   type AiRun,
@@ -221,6 +223,8 @@ export function CasesTab({
   const [addTitle, setAddTitle] = useState("");
   const [subOf, setSubOf] = useState<{ suiteId: number; parentId: number | null; label: string } | null>(null);
   const [undoEl, offerUndo] = useUndo();
+  const [editSignal, setEditSignal] = useState(0);
+  const searchBox = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
     await Promise.all([cases.mutate(), suites.mutate(), stats.mutate(), sections.mutate(), tree.mutate()]);
@@ -409,6 +413,57 @@ export function CasesTab({
     for (const c of all) if ((c.section_id ?? null) !== null) group(c.suite_id, c.section_id ?? null, c.section).cases.push(c);
     return out;
   }, [where.sort, where.archived, tree.data, treeSuite, chosenSection, suiteId, filtering, all]);
+
+  // The cases in the order they are read on screen (folded sections left out).
+  const shownIds = useMemo(
+    () => (groups ? groups.filter((g) => !folded.has(g.key)).flatMap((g) => g.cases.map((c) => c.id)) : all.map((c) => c.id)),
+    [groups, folded, all],
+  );
+  const step = (by: 1 | -1) => {
+    const next = neighbour(shownIds, where.open, by);
+    if (next !== null && next !== where.open) patch({ open: next });
+    return next;
+  };
+  const openCase = where.open !== null ? all.find((c) => c.id === where.open) : undefined;
+  /** A result for the open case, in the run looked at (30b §5); "passed" goes on to the next. */
+  const record = async (status: string) => {
+    const test = openCase?.result;
+    if (!inRun || !test || busy) return;
+    setBusy(true);
+    try {
+      await api.post(`/testcases/tests/${test.test_id}/results`, { status });
+      await Promise.all([cases.mutate(), tree.mutate()]);
+      if (status === "passed") step(1);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Single keys while nothing is typed into (docs/specs/30b §7): J / K, Esc, N, E, X, "/", and
+  // P / F / B / R / S for a result when a run is looked at.
+  const keys = useRef<(e: KeyboardEvent) => void>(() => {});
+  keys.current = (e) => {
+    if (shortcutBlocked(e)) return;
+    const k = e.key.toLowerCase();
+    const done = () => e.preventDefault();
+    // The arrows move between cases only once one is open: before that they scroll the page.
+    if (k === "j" || (k === "arrowdown" && where.open !== null)) return void (step(1), done());
+    if (k === "k" || (k === "arrowup" && where.open !== null)) return void (step(-1), done());
+    if (k === "escape" && where.open !== null) return void (patch({ open: null }), done());
+    if (k === "/") return void (searchBox.current?.focus(), done());
+    if (k === "n" && suite?.can_edit && !suite.archived && !where.archived) return void (setNewCase({ sectionId: where.section }), done());
+    if (where.open === null) return;
+    if (k === "e" && canEdit && !where.archived) return void (setEditSignal((n) => n + 1), done());
+    if (k === "x" && canEdit) return void (tick([where.open], !picked.has(where.open)), done());
+    const status = Object.entries(STATUS_KEYS).find(([, key]) => key.toLowerCase() === k)?.[0];
+    if (status && inRun && project.can_run && openCase?.result) return void (void record(status), done());
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keys.current(e);
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
 
   const dragCases = (c: TestCase) => (e: DragEvent) => {
     const ids = picked.has(c.id) ? [...picked] : [c.id];
@@ -640,7 +695,7 @@ export function CasesTab({
   const scopeName = chosenSection ? chosenSection.path : suite ? suite.name : "Tất cả bộ";
 
   return (
-    <div className="tc-shell">
+    <div className={`tc-shell${where.open !== null && !newCase ? " with-detail" : ""}`}>
       <aside className="card tc-nav" aria-label="Bộ testcase và section">
         <div className="tc-nav-head">
           <strong>Bộ testcase</strong>
@@ -802,7 +857,7 @@ export function CasesTab({
           </label>
           <label className="filter search">
             <span className="small muted">Tìm</span>
-            <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="C123, tiêu đề, bước, mã quy tắc, nhãn… (không dấu cũng được)" />
+            <input ref={searchBox} value={term} onChange={(e) => setTerm(e.target.value)} placeholder="C123, tiêu đề, bước, mã quy tắc, nhãn… (không dấu cũng được)" />
           </label>
           <Select label="Type" value={where.type} onChange={(v) => patch({ type: v })} options={CASE_TYPES.map((t) => [t, TYPE_LABEL[t]])} all="Mọi type" />
           <Select label="Ưu tiên" value={where.priority} onChange={(v) => patch({ priority: v })} options={PRIORITIES.map((p) => [p, PRIORITY_LABEL[p]])} all="Mọi mức" />
@@ -1169,6 +1224,35 @@ export function CasesTab({
             patch({ open: null });
           }}
           onSaved={() => void refresh()}
+          pane
+          editSignal={editSignal}
+          onArchive={where.archived ? undefined : (c) => void setArchived([c.id], true)}
+          onDuplicated={where.archived ? undefined : (c) => patch({ open: c.id })}
+          paneHead={
+            <>
+              <IconButton icon="chevronUp" label="Ca trước (K)" className="tip-left" disabled={shownIds.indexOf(where.open ?? -1) <= 0} onClick={() => step(-1)} />
+              <IconButton
+                icon="chevronDown"
+                label="Ca sau (J)"
+                className="tip-left"
+                disabled={shownIds.indexOf(where.open ?? -1) < 0 || shownIds.indexOf(where.open ?? -1) >= shownIds.length - 1}
+                onClick={() => step(1)}
+              />
+            </>
+          }
+          paneFoot={
+            where.archived ? undefined : (
+              <ResultBar
+                inRun={inRun}
+                runName={runLooked ? `${runLooked.key} · ${runLooked.name}` : null}
+                result={openCase?.result ?? null}
+                mayRecord={project.can_run}
+                busy={busy}
+                statuses={statuses}
+                onRecord={(st) => void record(st)}
+              />
+            )
+          }
         />
       )}
       {archiving && (
@@ -1296,6 +1380,59 @@ export function CasesTab({
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** The foot of the detail pane: the result of the case where it is looked at, and the buttons that
+ *  record one. They work only with a test run chosen in "Xem kết quả theo": a result belongs to a
+ *  test of a run, never to the case itself. */
+function ResultBar({
+  inRun,
+  runName,
+  result,
+  mayRecord,
+  busy,
+  statuses,
+  onRecord,
+}: {
+  inRun: boolean;
+  runName: string | null;
+  result: TestCase["result"] | null;
+  mayRecord: boolean;
+  busy: boolean;
+  statuses: Parameters<typeof statusName>[1];
+  onRecord: (status: string) => void;
+}) {
+  const hint = !inRun
+    ? "Chọn một test run ở “Xem kết quả theo” để ghi kết quả."
+    : !result
+      ? "Ca này không thuộc test run đang xem."
+      : !mayRecord
+        ? "Bạn chưa có quyền ghi kết quả test."
+        : null;
+  return (
+    <div className="tc-result-bar">
+      <span className="small tc-result-now">
+        {result ? (
+          <>
+            <ResultPill status={result.status} statuses={statuses} />{" "}
+            <span className="muted">
+              {result.test_key} · {inRun ? (runName ?? result.run_name) : `${result.run_key} · ${result.run_name}`}
+            </span>
+          </>
+        ) : (
+          <span className="muted">{inRun ? "Không có trong test run này" : "Chưa có kết quả ở test run nào"}</span>
+        )}
+      </span>
+      <span className="tc-result-actions" title={hint ?? undefined}>
+        {RESULT_STATUSES.filter((s) => s !== "skipped").map((s) => (
+          <button key={s} type="button" className={s === "passed" ? "primary ink sm" : "sm"} disabled={!!hint || busy} onClick={() => onRecord(s)}>
+            {s === "passed" ? "Passed & tiếp" : statusName(s, statuses)} <kbd>{STATUS_KEYS[s]}</kbd>
+          </button>
+        ))}
+      </span>
+      {hint && <span className="small muted tc-result-hint">{hint}</span>}
     </div>
   );
 }

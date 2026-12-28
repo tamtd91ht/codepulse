@@ -97,9 +97,17 @@ Chi tiết theo mục 4.2–4.8 và 5 của tài liệu nâng cấp.
 - Nơi đang xem, ca đang mở, sắp xếp, lọc và ngữ cảnh kết quả nằm trên URL (`section, case, ctx, sort, archived, f_*`).
 - Chữ "Thư mục" trên tab này đổi thành "Section".
 
-### 7.2 Chưa có
+### 7.2 Khung chi tiết và soạn ca (2026-12-28)
 
-Khung chi tiết ghim bên phải (ca vẫn mở trong hộp thoại), ghi kết quả ngay từ tab này, "Lưu & thêm tiếp", cảnh báo chưa lưu, bản nháp cục bộ, phím tắt, nhân bản từ giao diện.
+- Bấm một ca: chi tiết mở trong khung bên phải, danh sách vẫn dùng được. Từ 1440px khung là cột thứ ba (dính theo trang); hẹp hơn thì nổi trên danh sách ở mép phải. Nút Ca trước / Ca sau theo đúng thứ tự đang hiện, ca cuối đứng yên (BRD R11).
+- Chân khung: kết quả của ca theo ngữ cảnh đang xem, và các nút Passed & tiếp / Failed / Blocked / Retest. Nút chỉ bật khi đã chọn một test run ở "Xem kết quả theo", ca có trong run đó và người dùng có `tests.run`; lý do tắt ghi ngay bên dưới.
+- Hành động: Lưu trữ (thay cho Xoá; Xoá vĩnh viễn chỉ ở danh sách đã lưu trữ), Nhân bản (mở luôn bản sao), Sửa (form mở trong ngăn kéo rộng).
+- Soạn ca: "Lưu & thêm tiếp" giữ section và template; Ctrl + Enter lưu; đóng hay Huỷ khi có thay đổi chưa lưu thì hỏi lại; ca mới đang viết được giữ trong trình duyệt (mỗi bộ một bản) và khôi phục khi mở lại.
+- Phím tắt khi không gõ vào ô nào: J / K (và mũi tên khi đã mở một ca) ca sau / trước, Esc đóng khung, `/` vào ô tìm, N ca mới, E sửa, X tick ca đang mở, P / F / B / R / S ghi kết quả khi đang xem một test run.
+
+### 7.3 Chưa có
+
+Bảng trợ giúp phím tắt (`?`), ghi kết quả hàng loạt từ tab này (làm ở màn test run, giai đoạn 3), bình luận và tệp đính kèm khi ghi kết quả từ khung (mở test trong tab Test run để ghi đủ).
 
 ## 8. Phân quyền
 

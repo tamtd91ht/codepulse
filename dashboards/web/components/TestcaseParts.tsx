@@ -731,6 +731,12 @@ export function CaseDrawer({
   canApprove,
   onClose,
   onSaved,
+  pane,
+  paneHead,
+  paneFoot,
+  onArchive,
+  onDuplicated,
+  editSignal,
 }: {
   caseId: number | null;
   suite: Suite | null;
@@ -743,6 +749,17 @@ export function CaseDrawer({
   canApprove?: boolean;
   onClose: () => void;
   onSaved: (c?: TestCase) => void;
+  /** docs/specs/30b §7: a saved case is read in a pane beside the list (edited in the drawer). */
+  pane?: boolean;
+  /** Pane only: buttons before the actions (previous / next), and a bar kept at its foot. */
+  paneHead?: ReactNode;
+  paneFoot?: ReactNode;
+  /** "Lưu trữ" in place of deleting for good. */
+  onArchive?: (c: CaseDetail) => void;
+  /** "Nhân bản": the copy was made. */
+  onDuplicated?: (c: TestCase) => void;
+  /** Raised by the caller's "E" shortcut: start editing. */
+  editSignal?: number;
 }) {
   const detail = useApi<CaseDetail>(caseId ? `/testcases/${caseId}` : null);
   const [editing, setEditing] = useState(caseId === null);
@@ -767,6 +784,64 @@ export function CaseDrawer({
   useEffect(() => {
     if (c && !editing) setDraft(toDraft(c));
   }, [c, editing]);
+  useEffect(() => {
+    if (editSignal && c?.can_edit) setEditing(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the caller raises it
+  }, [editSignal]);
+
+  // What the form held when it opened: closing asks before changes are lost.
+  const clean = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editing) clean.current = null;
+    else if (clean.current === null && (caseId === null ? !!fields.data || !pid : !!c)) clean.current = JSON.stringify(draft);
+  }, [editing, draft, c, caseId, fields.data, pid]);
+  const dirty = editing && clean.current !== null && clean.current !== JSON.stringify(draft);
+  const leave = (then: () => void) => {
+    if (!dirty || window.confirm("Bỏ các thay đổi chưa lưu?")) then();
+  };
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  // A new case being written is kept in this browser until it is saved (one per suite).
+  const draftKey = caseId === null && suite ? `cp:testcases:draft:${suite.id}` : null;
+  const [recovered, setRecovered] = useState(false);
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!draftKey) return;
+    try {
+      const kept = window.localStorage.getItem(draftKey);
+      const got = kept ? (JSON.parse(kept) as Draft) : null;
+      if (got && typeof got.title === "string" && got.title.trim()) {
+        setDraft((d) => ({ ...d, ...got, section_id: d.section_id || got.section_id }));
+        setRecovered(true);
+      }
+    } catch {
+      /* nothing kept, or not readable */
+    }
+  }, [draftKey]);
+  useEffect(() => {
+    if (!draftKey || !dirty) return;
+    const t = setTimeout(() => {
+      try {
+        window.localStorage.setItem(draftKey, JSON.stringify(draft));
+      } catch {
+        /* per-viewer convenience only */
+      }
+    }, 600);
+    return () => clearTimeout(t);
+  }, [draftKey, dirty, draft]);
+  const forget = () => {
+    if (!draftKey) return;
+    try {
+      window.localStorage.removeItem(draftKey);
+    } catch {
+      /* nothing to forget */
+    }
+  };
 
   // A new case starts with each field's default (once the fields are known).
   const seeded = useRef(false);
@@ -777,7 +852,8 @@ export function CaseDrawer({
     setDraft((d) => ({ ...d, custom: { ...defaultValues(live), ...d.custom } }));
   }, [caseId, fields.data, suite]);
 
-  const save = async () => {
+  const save = async (more = false) => {
+    if (busy) return;
     if (!draft.title.trim()) {
       setError("Testcase cần tiêu đề.");
       return;
@@ -808,8 +884,18 @@ export function CaseDrawer({
         onSaved(got);
       } else if (suite) {
         const got = await api.post<TestCase>("/testcases", { ...body, suite_id: suite.id });
+        forget();
+        setRecovered(false);
         onSaved(got);
-        onClose();
+        if (more) {
+          // "Lưu & thêm tiếp": the same section and template, an empty case.
+          const next = { ...toDraft(undefined, draft.section_id ? Number(draft.section_id) : null), template: draft.template };
+          const live = applicableFields(fields.data, suite.id, null);
+          const fresh = { ...next, custom: defaultValues(live) };
+          clean.current = JSON.stringify(fresh);
+          setDraft(fresh);
+          setSavedNote(`Đã lưu ${caseKey(got)} · ${got.title}`);
+        } else onClose();
       }
     } catch (e) {
       setError(errorText(e));
@@ -845,6 +931,20 @@ export function CaseDrawer({
     }
   };
 
+  const duplicate = async () => {
+    if (!c) return;
+    setBusy(true);
+    try {
+      const got = await api.post<TestCase>(`/testcases/${c.id}/duplicate`);
+      onSaved(got);
+      onDuplicated?.(got);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const key = c ? caseKey(c) : "";
   const title = c ? `${key} · ${c.title}` : "Testcase mới";
   // Required fields a saved case lacks (made before the field, or filled by import / AI).
@@ -861,19 +961,37 @@ export function CaseDrawer({
   const actions = editing ? (
     <>
       {c && (
-        <button className="ghost sm" onClick={() => setEditing(false)} disabled={busy}>
+        <button className="ghost sm" onClick={() => leave(() => setEditing(false))} disabled={busy}>
           Huỷ
         </button>
       )}
-      <button className="primary sm" onClick={() => void save()} disabled={busy}>
+      {!c && (
+        <button className="sm" onClick={() => void save(true)} disabled={busy}>
+          Lưu & thêm tiếp
+        </button>
+      )}
+      <button className="primary sm" onClick={() => void save()} disabled={busy} title="Ctrl + Enter">
         {busy ? "Đang lưu…" : "Lưu"}
       </button>
     </>
   ) : c?.can_edit ? (
     <>
-      {(c.can_delete ?? c.can_edit) && (
-        <button className="ghost sm" onClick={() => setConfirming(true)} disabled={busy}>
-          Xoá
+      {onArchive ? (
+        !c.archived_at && (
+          <button className="ghost sm" onClick={() => onArchive(c)} disabled={busy}>
+            Lưu trữ
+          </button>
+        )
+      ) : (
+        (c.can_delete ?? c.can_edit) && (
+          <button className="ghost sm" onClick={() => setConfirming(true)} disabled={busy}>
+            Xoá
+          </button>
+        )
+      )}
+      {onDuplicated && (
+        <button className="ghost sm" onClick={() => void duplicate()} disabled={busy}>
+          Nhân bản
         </button>
       )}
       <button className="sm" onClick={() => setEditing(true)}>
@@ -883,7 +1001,32 @@ export function CaseDrawer({
   ) : null;
 
   return (
-    <Drawer title={title} onClose={onClose} width={760} actions={actions}>
+    <CaseFrame
+      pane={!!pane && !editing && caseId !== null}
+      title={title}
+      onClose={() => leave(onClose)}
+      actions={actions}
+      head={paneHead}
+      foot={paneFoot}
+      onSave={editing ? () => void save() : undefined}
+    >
+      {recovered && editing && (
+        <Alert
+          tone="info"
+          onClose={() => {
+            forget();
+            setRecovered(false);
+            setDraft(toDraft(undefined, sectionId));
+          }}
+        >
+          Đã khôi phục bản nháp chưa lưu của bạn. Đóng thông báo này để bỏ bản nháp và viết lại từ đầu.
+        </Alert>
+      )}
+      {savedNote && editing && (
+        <Alert tone="success" onClose={() => setSavedNote(null)}>
+          {savedNote}. Nhập ca tiếp theo.
+        </Alert>
+      )}
       {error && (
         <Alert tone="error" onClose={() => setError(null)}>
           {error}
@@ -1109,7 +1252,65 @@ export function CaseDrawer({
           )}
         </div>
       ) : null}
-    </Drawer>
+    </CaseFrame>
+  );
+}
+
+/** Where a case shows: a pane beside the list (reading a saved case), else the drawer over the
+ *  page. Ctrl + Enter saves while a form is in it. */
+function CaseFrame({
+  pane,
+  title,
+  onClose,
+  actions,
+  head,
+  foot,
+  onSave,
+  children,
+}: {
+  pane: boolean;
+  title: string;
+  onClose: () => void;
+  actions: ReactNode;
+  head?: ReactNode;
+  foot?: ReactNode;
+  onSave?: () => void;
+  children: ReactNode;
+}) {
+  const keys = (e: { key: string; ctrlKey: boolean; metaKey: boolean; preventDefault: () => void }) => {
+    if (onSave && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      onSave();
+    }
+  };
+  if (!pane)
+    return (
+      <Drawer title={title} onClose={onClose} width={760} actions={actions}>
+        <div onKeyDown={keys}>{children}</div>
+      </Drawer>
+    );
+  return (
+    <aside
+      className="card tc-detail"
+      aria-label={`Chi tiết ${title}`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className="side-drawer-head">
+        <h2>{title}</h2>
+        <div className="side-drawer-actions">
+          {head}
+          {actions}
+          <IconButton icon="close" label="Đóng chi tiết" className="tip-left" onClick={onClose} />
+        </div>
+      </div>
+      <div className="side-drawer-body">{children}</div>
+      {foot && <div className="tc-detail-foot">{foot}</div>}
+    </aside>
   );
 }
 

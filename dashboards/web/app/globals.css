@@ -25234,3 +25234,74 @@ button.tc-group-toggle {
   width: 24px;
   height: 24px;
 }
+
+/* The detail pane of the tab "Testcase": a third column on a wide screen, over the list below. */
+.tc-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.tc-detail .side-drawer-head {
+  align-items: flex-start;
+  padding: 12px 14px;
+}
+.tc-detail .side-drawer-head h2 {
+  font-size: 15px;
+}
+.tc-detail .side-drawer-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.tc-detail .side-drawer-body {
+  padding: 14px;
+}
+.tc-detail-foot {
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.tc-result-bar {
+  display: grid;
+  gap: 8px;
+}
+.tc-result-now {
+  overflow-wrap: anywhere;
+}
+.tc-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tc-result-actions kbd {
+  margin-left: 4px;
+  font-size: 11px;
+  opacity: 0.7;
+}
+@media (min-width: 1440px) {
+  .tc-shell.with-detail {
+    grid-template-columns: 260px minmax(0, 1fr) minmax(380px, 30vw);
+  }
+  .tc-shell.with-detail > .tc-detail {
+    grid-column: 3;
+    grid-row: 1;
+    position: sticky;
+    top: calc(var(--topbar-h) + 12px);
+    align-self: start;
+    max-height: calc(100vh - var(--topbar-h) - 24px);
+  }
+}
+@media (max-width: 1439px) {
+  .tc-shell > .tc-detail {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 90;
+    width: min(520px, 100vw);
+    border-radius: 0;
+    box-shadow: var(--shadow-lg);
+  }
+}
