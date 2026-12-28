@@ -39,13 +39,14 @@ from app.models import (
     TestCaseRevision,
     TestCaseSource,
     TestMilestone,
+    TestRun,
     TestSection,
     TestSharedStep,
     TestSuite,
     TestSuiteLink,
 )
 from app.models.testcases import CASE_STATUSES, CASE_TYPES, PRIORITIES
-from app.testcases import approval, content, gherkin, sheets
+from app.testcases import approval, board, content, gherkin, sheets
 from app.testcases import ci as tc_ci
 from app.testcases import events as tc_events
 from app.testcases import fields as tf
@@ -60,6 +61,8 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 Priority = Literal["critical", "high", "medium", "low"]
 Kind = Literal["manual", "automated"]
 Status = Literal["draft", "review", "approved", "obsolete"]
+Origin = Literal["docstudio", "import", "ai", "manual"]
+Sort = Literal["section", "priority", "code"]
 Template = Literal["text", "steps", "bdd", "exploratory"]
 CaseType = Literal[
     "acceptance",
@@ -168,6 +171,9 @@ class CaseFields(BaseModel):
     tags: list[str] | None = Field(default=None, max_length=tc.LIST_MAX)
     jira_keys: list[str] | None = Field(default=None, max_length=tc.LIST_MAX)
     code_paths: list[str] | None = Field(default=None, max_length=tc.LIST_MAX)
+    # 30b §3: a user id (null on PATCH: nobody); references as written ("AC1", "OMI-123").
+    assigned_to: int | None = Field(default=None, ge=1)
+    refs: list[str] | None = Field(default=None, max_length=tc.LIST_MAX)
     status: Status | None = None
     milestone_id: int | None = None
     estimate: str | None = Field(default=None, max_length=tc.ESTIMATE_MAX)
@@ -227,6 +233,27 @@ class CaseOut(BaseModel):
     charter: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)  # §15.15 G13
     needs_check: bool = False  # §16: a document or business item it was written from changed
+    # docs/specs/30b: whom it is given to, what it refers to, where it came from (docstudio |
+    # import | ai | manual), whether it is archived, and the result of its test (`result`).
+    assigned_to: int | None = None
+    assignee: Person | None = None
+    refs: list[str] = Field(default_factory=list)
+    origin: str = "manual"
+    archived_at: str | None = None
+    result: "CaseResult | None" = None
+
+
+class CaseResult(BaseModel):
+    """30b §5: the result of a case is that of a test: the one last given a result in any run,
+    or its test in the run looked at."""
+
+    status: str
+    test_id: int
+    test_key: str | None
+    run_id: int
+    run_key: str | None
+    run_name: str
+    tested_at: str | None
 
 
 class SourceOut(BaseModel):
@@ -486,19 +513,35 @@ def _case_out(case: TestCase, paths: dict[int, str], shared: dict[int, TestShare
         bdd=case.bdd,
         charter=case.charter,
         params=dict(case.params or {}),
+        assigned_to=case.assigned_to,
+        refs=list(case.refs or []),
+        origin=case.source,
+        archived_at=_iso(case.archived_at),
     )
 
 
-def case_outs(session: Session, cases: list[TestCase]) -> list[CaseOut]:
-    """Cases as shown, with their section paths and shared steps read once for all."""
+def case_outs(
+    session: Session, cases: list[TestCase], *, run_id: int | None = None
+) -> list[CaseOut]:
+    """Cases as shown, with their section paths and shared steps read once for all. `run_id`:
+    the run their result is read from (30b §5); None: the result each last had in any run."""
     paths = content.section_paths(session, {c.suite_id for c in cases})
     shared = content.shared_map(
         session, [i for c in cases for i in content.shared_ids(c.steps_list)]
     )
     out = [_case_out(c, paths, shared) for c in cases]
     open_ids = origin.to_check(session, [c.id for c in cases])
+    people = _people(session, {c.assigned_to for c in cases})
+    studio = board.docstudio_ids(session, [c.id for c in cases])
+    last = board.results(session, cases, run_id)
     for row in out:
         row.needs_check = row.id in open_ids
+        row.assignee = people.get(row.assigned_to or 0)
+        if row.id in studio:
+            row.origin = "docstudio"
+        got = last.get(row.id)
+        if got is not None:
+            row.result = CaseResult(**{**got, "tested_at": _iso(got["tested_at"])})
     return out
 
 
@@ -886,11 +929,21 @@ def list_cases(
     milestone_id: int | None = None,
     tag: Annotated[str | None, Query(max_length=tc.TAG_MAX)] = None,
     problem: bool = False,
+    archived: bool = False,
+    origin: Origin | None = None,
+    assigned_to: int | None = None,
+    result: Annotated[str | None, Query(max_length=40)] = None,
+    run_id: int | None = None,
+    sort: Sort = "section",
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> CaseList:
     """`section_id`: the cases of that section and every one below it. `q` also finds a case by
-    its key ("C12"). `f.<key>=<value>` (§15.8): a custom field of the dự án (of the suite's home
+    its key ("C12"). docs/specs/30b: `archived` lists the archived cases instead of those in
+    use; `origin` where the case came from; `assigned_to` (0: nobody); `run_id` the run the
+    results are read from (else the result each case last had), and `result` only the cases
+    with that result ("untested": none yet; in a run, its tests still untested); `sort`.
+         `f.<key>=<value>` (§15.8): a custom field of the dự án (of the suite's home
     dự án with `suite_id`) equals (dropdown, multi-select, checkbox, user, number, date) or
     contains (text, textarea, url) the value."""
     bp = tc.project_for(session, principal, business_project_id)
@@ -923,10 +976,30 @@ def list_cases(
             query = query.where(TestCase.search.contains(word, autoescape=True))
     if priority:
         query = query.where(TestCase.priority == priority)
+    query = query.where(
+        TestCase.archived_at.is_not(None) if archived else TestCase.archived_at.is_(None)
+    )
     if status:
         query = query.where(TestCase.status == status)
-    elif not q:
+    elif not q and not archived:
         query = query.where(TestCase.status != "obsolete")
+    if origin:
+        query = query.where(board.origin_is(origin))
+    if assigned_to is not None:
+        query = query.where(
+            TestCase.assigned_to == assigned_to if assigned_to else TestCase.assigned_to.is_(None)
+        )
+    if run_id is not None:
+        run = session.get(TestRun, run_id)
+        if run is None or run.business_project_id != bp.id:
+            raise HTTPException(404, "test run không thuộc dự án này")
+    if result:
+        last = board.latest(scope, run_id)
+        query = query.outerjoin(last, last.c.case_id == TestCase.id)
+        if result == "untested" and run_id is None:
+            query = query.where(last.c.status.is_(None))
+        else:
+            query = query.where(last.c.status == result)
     if kind:
         query = query.where(TestCase.kind == kind)
     if type:
@@ -957,13 +1030,11 @@ def list_cases(
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(
         session.scalars(
-            query.order_by(TestCase.suite_id, TestCase.position, TestCase.id)
-            .offset(offset)
-            .limit(limit)
+            query.order_by(*board.order_by(session, scope, sort)).offset(offset).limit(limit)
         )
     )
     return CaseList(
-        items=case_outs(session, rows),
+        items=case_outs(session, rows, run_id=run_id),
         total=int(total),
         tags=tags,
         can_edit=tc.may_edit(principal, bp.id),
@@ -1251,7 +1322,7 @@ def stats(principal: CurrentPrincipal, session: SessionDep, business_project_id:
     missing = tc.problem_clause()
     for status_, priority_, kind_, missed, n in session.execute(
         select(TestCase.status, TestCase.priority, TestCase.kind, missing, func.count())
-        .where(TestCase.suite_id.in_(scope))
+        .where(TestCase.suite_id.in_(scope), TestCase.archived_at.is_(None))
         .group_by(TestCase.status, TestCase.priority, TestCase.kind, missing)
     ):
         by_status[status_] += n
@@ -1263,7 +1334,11 @@ def stats(principal: CurrentPrincipal, session: SessionDep, business_project_id:
     covered_keys.update(
         session.scalars(
             select(func.jsonb_array_elements_text(TestCase.jira_keys))
-            .where(TestCase.suite_id.in_(scope), TestCase.status != "obsolete")
+            .where(
+                TestCase.suite_id.in_(scope),
+                TestCase.status != "obsolete",
+                TestCase.archived_at.is_(None),
+            )
             .distinct()
         )
     )
@@ -1630,7 +1705,7 @@ def export(
     for s in suites:
         query = select(TestCase).where(TestCase.suite_id == s.id)
         if not include_obsolete:
-            query = query.where(TestCase.status != "obsolete")
+            query = query.where(TestCase.status != "obsolete", TestCase.archived_at.is_(None))
         groups.append(
             (s.name, list(session.scalars(query.order_by(TestCase.position, TestCase.id))))
         )
@@ -1828,7 +1903,11 @@ def _moved_sources(session: Session, principal: Principal, bp_id: int) -> list[I
         session.scalars(
             select(TestCaseSource)
             .join(TestCase, TestCase.id == TestCaseSource.case_id)
-            .where(TestCase.suite_id.in_(suites or [0]), TestCase.status != "obsolete")
+            .where(
+                TestCase.suite_id.in_(suites or [0]),
+                TestCase.status != "obsolete",
+                TestCase.archived_at.is_(None),
+            )
             .order_by(TestCaseSource.id)
         )
     )

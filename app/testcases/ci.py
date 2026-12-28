@@ -595,6 +595,7 @@ def _live_cases(session: Session, bp_id: int, ids: Iterable[int]) -> dict[int, T
                 TestCase.id.in_(wanted),
                 tc.suite_in([bp_id]),
                 TestCase.status != "obsolete",
+                TestCase.archived_at.is_(None),
             )
         )
     }
@@ -1213,6 +1214,7 @@ def automated_with_ci(session: Session, suite_ids: list[int], now: datetime | No
                 TestCase.suite_id.in_(suite_ids or [0]),
                 TestCase.kind == "automated",
                 TestCase.status != "obsolete",
+                TestCase.archived_at.is_(None),
                 TestResult.source == "ci",
                 TestResult.created_at >= since,
             )

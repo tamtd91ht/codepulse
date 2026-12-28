@@ -262,7 +262,12 @@ def _day(f: Filters, column: Any) -> ColumnElement[date]:
 def _live_cases(f: Filters) -> list[ColumnElement[bool]]:
     """Live cases of the dự án (suites made there or shared with it, not archived, case not
     obsolete); joined with TestSuite."""
-    where = [tc.suite_in([f.bp_id]), TestSuite.archived_at.is_(None), TestCase.status != "obsolete"]
+    where = [
+        tc.suite_in([f.bp_id]),
+        TestSuite.archived_at.is_(None),
+        TestCase.status != "obsolete",
+        TestCase.archived_at.is_(None),
+    ]
     if f.suite_id:
         where.append(TestCase.suite_id == f.suite_id)
     return where

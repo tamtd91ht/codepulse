@@ -92,7 +92,9 @@ def _ordered(session: Session, suite_id: int, cases: list[TestCase]) -> list[Tes
 def live_cases(session: Session, suite: TestSuite, section_ids: list[int] | None) -> list[TestCase]:
     """The suite's cases that are not obsolete, limited to these folders and the ones below
     them when given (422 for a folder not in the suite), in reading order."""
-    query = select(TestCase).where(TestCase.suite_id == suite.id, TestCase.status != "obsolete")
+    query = select(TestCase).where(
+        TestCase.suite_id == suite.id, TestCase.status != "obsolete", TestCase.archived_at.is_(None)
+    )
     if section_ids:
         rows = content.section_rows(session, [suite.id])
         known = {s.id for s in rows}

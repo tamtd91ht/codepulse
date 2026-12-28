@@ -348,7 +348,10 @@ def feature_files(
     order of the tree; the cases at the suite's root make a Feature named after the suite."""
     sections = content.section_rows(session, [suite.id])
     query = select(TestCase).where(
-        TestCase.suite_id == suite.id, TestCase.template == "bdd", TestCase.status != "obsolete"
+        TestCase.suite_id == suite.id,
+        TestCase.template == "bdd",
+        TestCase.status != "obsolete",
+        TestCase.archived_at.is_(None),
     )
     if section_id is not None:
         query = query.where(TestCase.section_id.in_(content.descendants(sections, section_id)))

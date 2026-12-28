@@ -43,6 +43,7 @@ class BulkIn(BaseModel):
         "jira",
         "custom",
         "copy",
+        "assign",
     ]
     status: BulkStatus | None = None
     priority: Priority | None = None
@@ -55,6 +56,7 @@ class BulkIn(BaseModel):
     kind: Literal["manual", "automated"] | None = None
     estimate: str | None = Field(default=None, max_length=tc.ESTIMATE_MAX)  # "1h 30m"; empty: none
     jira_add: list[str] = Field(default_factory=list, max_length=tc.LIST_MAX)
+    assigned_to: int | None = None  # action "assign": None = nobody
     field_key: str | None = Field(default=None, max_length=100)
     value: Any = None  # action "custom": the field's value; None clears it
 
@@ -132,7 +134,9 @@ def replace(
     case and change, or the change applied (one revision "bulk" a case, one undoable op)."""
     suite = tc.suite_for(session, principal, body.suite_id, edit=True)
     sub = tb.replacer(body.find, body.replace, regex=body.regex, case_sensitive=body.case_sensitive)
-    query = select(TestCase).where(TestCase.suite_id == suite.id, TestCase.status != "obsolete")
+    query = select(TestCase).where(
+        TestCase.suite_id == suite.id, TestCase.status != "obsolete", TestCase.archived_at.is_(None)
+    )
     if body.section_id is not None:
         rows = content.section_rows(session, [suite.id])
         if body.section_id not in {s.id for s in rows}:

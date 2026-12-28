@@ -1078,7 +1078,11 @@ def run(
         existing = list(
             session.scalars(
                 select(TestCase)
-                .where(TestCase.suite_id == suite_id, TestCase.status != "obsolete")
+                .where(
+                    TestCase.suite_id == suite_id,
+                    TestCase.status != "obsolete",
+                    TestCase.archived_at.is_(None),
+                )
                 .order_by(TestCase.position, TestCase.id)
             )
         )
@@ -1104,7 +1108,11 @@ def run(
         cases = list(
             session.scalars(
                 select(TestCase)
-                .where(TestCase.suite_id == suite.id, TestCase.status != "obsolete")
+                .where(
+                    TestCase.suite_id == suite.id,
+                    TestCase.status != "obsolete",
+                    TestCase.archived_at.is_(None),
+                )
                 .order_by(TestCase.position, TestCase.id)
             )
         )
@@ -1164,7 +1172,11 @@ def run(
         cases = list(
             session.scalars(
                 select(TestCase)
-                .where(TestCase.suite_id == suite.id, TestCase.status != "obsolete")
+                .where(
+                    TestCase.suite_id == suite.id,
+                    TestCase.status != "obsolete",
+                    TestCase.archived_at.is_(None),
+                )
                 .order_by(TestCase.position, TestCase.id)
             )
         )
@@ -1187,7 +1199,11 @@ def run(
         suite = session.get(TestSuite, suite_id) if suite_id else None
         if suite is None:
             return _fail(session, run_id, token, "Bộ testcase không còn.")
-        query = select(TestCase).where(TestCase.suite_id == suite.id, TestCase.status != "obsolete")
+        query = select(TestCase).where(
+            TestCase.suite_id == suite.id,
+            TestCase.status != "obsolete",
+            TestCase.archived_at.is_(None),
+        )
         section_id = data.get("section_id")
         if isinstance(section_id, int):
             below = content.descendants(content.section_rows(session, [suite.id]), section_id)

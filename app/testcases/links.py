@@ -252,7 +252,12 @@ def _issue_filters(
 
 def _live_cases(bp_id: int) -> list[ColumnElement[bool]]:
     """The live cases of the dự án (suites made there or shared with it, not archived)."""
-    return [tc.suite_in([bp_id]), TestSuite.archived_at.is_(None), TestCase.status != "obsolete"]
+    return [
+        tc.suite_in([bp_id]),
+        TestSuite.archived_at.is_(None),
+        TestCase.status != "obsolete",
+        TestCase.archived_at.is_(None),
+    ]
 
 
 def traceability(

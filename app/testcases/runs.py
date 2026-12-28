@@ -181,7 +181,7 @@ def resolve(session: Session, bp_id: int, sel: Selection, now: datetime) -> Chos
     query = (
         select(TestCase)
         .join(TestSuite, TestSuite.id == TestCase.suite_id)
-        .where(suite_in([bp_id]), TestCase.status != "obsolete")
+        .where(suite_in([bp_id]), TestCase.status != "obsolete", TestCase.archived_at.is_(None))
     )
     meta = sel.meta()
     source = "manual"

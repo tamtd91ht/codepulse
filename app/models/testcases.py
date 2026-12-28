@@ -181,6 +181,16 @@ class TestCase(TimestampMixin, Base):
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", default=dict)
     status: Mapped[str] = mapped_column(server_default="draft", default="draft")
     source: Mapped[str] = mapped_column(server_default="manual", default="manual")
+    # docs/specs/30b §3: whom the case is given to; what it refers to, as written (rule codes
+    # "R8", "AC1", tickets), next to the Jira keys.
+    assigned_to: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    refs: Mapped[list[str]] = mapped_column(JSONB, server_default="[]", default=list)
+    # 30b §4: archived ("Lưu trữ"): out of the lists, the counts and new runs; its key, content
+    # and results stay, and it comes back as it was.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    archived_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     revision: Mapped[int] = mapped_column(server_default="1", default=1)
     # The accent-folded text searched (code, section, title, steps, expected, tags, Jira).
     search: Mapped[str] = mapped_column(String, server_default="", default="")

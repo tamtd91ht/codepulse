@@ -135,6 +135,7 @@ def project_cases(session: Session, bp_ids: list[int]) -> list[TestCase]:
                 tc.suite_in(bp_ids),
                 TestSuite.archived_at.is_(None),
                 TestCase.status != "obsolete",
+                TestCase.archived_at.is_(None),
             )
             .order_by(TestCase.suite_id, TestCase.position, TestCase.id)
             .limit(MAX_CASES)

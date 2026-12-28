@@ -220,3 +220,11 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 - [x] 15.4 Phản ánh: trả lời câu hỏi, liên kết, ghi chú khi Đã xong, mở lại; AI đọc đính kèm, link (32 §12; YC-4, YC-6)
 - [x] 15.5 Rà soát các phản ánh đã đóng #3, #4, #5, #7 (YC-5): `docs/RA_SOAT_PHAN_ANH_2026-12-25.md`; #8, #9 chờ nguyên văn, #511 đến #516 chờ kiểm trên production
 - [x] 15.6 Đợt 2 sau review 28/12: tài liệu import được duyệt cùng lần import, thêm hàng loạt, độ phủ cấp module, SHA-256 và giới hạn 10 MB của file gốc, link phản ánh báo theo dòng (38 §12)
+
+## Phase 16 – Testcase kiểu TestRail (30b) – phản ánh #14, người dùng yêu cầu 2026-12-28
+
+- [x] 16.1 Máy chủ giai đoạn 1: lưu trữ / khôi phục ca, giao cho, tham chiếu, nguồn, kết quả của ca đọc từ test theo ngữ cảnh, cây Bộ → Section của dự án, sắp xếp và lọc mới, nhân bản (30b §3–§6)
+- [ ] 16.2 Giao diện giai đoạn 1: tab Testcase 3 cột (30b §7)
+- [ ] 16.3 Giai đoạn 2: import 4 bước, xuất mẫu OMICX 18 cột
+- [ ] 16.4 Giai đoạn 3: test run (tạo bằng chọn đích danh, màn chạy, đóng hàng loạt, chạy lại, xuất kết quả)
+

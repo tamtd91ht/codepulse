@@ -66,8 +66,10 @@ EDIT_ACTIONS = (
     "estimate",
     "jira",
     "custom",
+    "assign",
 )
 LABEL = {
+    "assign": "Giao cho",
     "status": "Đổi trạng thái",
     "priority": "Đổi ưu tiên",
     "type": "Đổi loại test",
@@ -386,6 +388,10 @@ def _values_of(
             return lambda case: fixed
         if action == "estimate":
             fixed = tc.clean({"estimate": params.get("estimate")}, partial=True)
+            return lambda case: fixed
+        if action == "assign":  # 30b §3: to one person, or to nobody
+            given = tc.clean({"assigned_to": params.get("assigned_to")}, partial=True)
+            fixed = tc.check_refs(session, next(iter(suites.values())), given)
             return lambda case: fixed
     except tc.FieldError as exc:
         raise HTTPException(422, str(exc)) from None

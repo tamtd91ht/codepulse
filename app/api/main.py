@@ -87,6 +87,7 @@ from app.api.routers import (
     test_audit,
     test_baselines,
     test_bdd,
+    test_board,
     test_bugs,
     test_bulk,
     test_ci,
@@ -203,6 +204,7 @@ for api_router in (
     test_reports.router,  # before test_runs and testcases: /testcases/reports, /report-schedules
     # §15.8-§15.10, before testcases: /testcases/fields, /testcases/bulk..., /testcases/replace
     test_fields.router,
+    test_board.router,
     test_bulk.router,
     test_approval.router,
     # §15.12-§15.14, before testcases: /testcases/baselines, /audit, /import/feature...

@@ -30,6 +30,7 @@ from app.models import (
     TestSharedStep,
     TestSuite,
     TestSuiteLink,
+    User,
 )
 from app.models.testcases import CASE_KINDS, CASE_STATUSES, CASE_TYPES, PRIORITIES, TEMPLATES
 from app.permissions.catalog import BY_KEY
@@ -84,11 +85,15 @@ FIELDS = (
     "charter",
     # §15.15 G13: the parameter table {columns, rows}.
     "params",
+    # 30b §3: whom it is given to; the references as written.
+    "assigned_to",
+    "refs",
 )
 # What a restore puts back: not the sheet's code (only an import sets it).
 RESTORED = tuple(f for f in FIELDS if f != "code")
 # Fields that are not the case's content: changing only these keeps an approved case approved.
-NOT_CONTENT = ("status", "code")
+NOT_CONTENT = ("status", "code", "assigned_to")
+REF_MAX = 60
 TEXT_FIELDS = ("preconditions", "steps", "test_data", "expected", "notes")
 PRIORITY_LABEL = {"critical": "Rất cao", "high": "Cao", "medium": "Trung bình", "low": "Thấp"}
 KIND_LABEL = {"manual": "Thủ công", "automated": "Tự động"}
@@ -530,6 +535,10 @@ def clean(
             out[key] = _list(value, TAG_MAX)
         elif key == "jira_keys":
             out[key] = jira_keys(value)
+        elif key == "refs":
+            out[key] = _list(value, REF_MAX)
+        elif key == "assigned_to":
+            out[key] = _ref(value, "người được giao")
         elif key == "code_paths":
             out[key] = globs(value)
         elif key == "priority":
@@ -670,6 +679,13 @@ def check_refs(
             if not lenient:
                 raise FieldError("milestone không thuộc dự án của bộ testcase")
             values["milestone_id"] = None
+    assignee = values.get("assigned_to")
+    if assignee is not None and assignee != (current.assigned_to if current else None):
+        person = session.get(User, assignee)
+        if person is None or person.active is False:
+            if not lenient:
+                raise FieldError("người được giao không còn trong hệ thống")
+            values["assigned_to"] = None
     if values.get("code_paths") and not lenient:
         # A "{repo}:" must be a repo of the suite's dự án; entries the case had stay.
         had_paths = (current.code_paths or []) if current is not None else []
@@ -724,6 +740,7 @@ def search_text(case: TestCase) -> str:
         " ".join(str(v) for row in (case.params or {}).get("rows") or [] for v in row),
         " ".join(case.tags or []),
         " ".join(case.jira_keys or []),
+        " ".join(case.refs or []),
         custom_words(case.custom),
     ]
     return fold(" ".join(parts))[:20_000]
@@ -739,6 +756,11 @@ def custom_words(custom: dict[str, Any] | None) -> str:
         elif isinstance(value, list):
             parts.extend(v for v in value if isinstance(v, str))
     return " ".join(parts)
+
+
+def in_use() -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """The cases that count: neither obsolete nor archived (30b §4). Spread into a `where`."""
+    return (TestCase.status != "obsolete", TestCase.archived_at.is_(None))
 
 
 def snapshot(case: TestCase) -> dict[str, Any]:
@@ -854,6 +876,7 @@ def create(
         updated_by=user_id,
     )
     case.tags = case.tags or []
+    case.refs = case.refs or []
     case.jira_keys = case.jira_keys or []
     case.code_paths = case.code_paths or []
     case.steps_list = case.steps_list or []
@@ -924,7 +947,7 @@ def section_tree(session: Session, suite_id: int) -> list[SectionRow]:
             .where(
                 TestCase.suite_id == suite_id,
                 TestCase.section_id.is_not(None),
-                TestCase.status != "obsolete",
+                *in_use(),
             )
             .group_by(TestCase.section_id)
         ).all()
