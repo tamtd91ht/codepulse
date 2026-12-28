@@ -11650,7 +11650,8 @@ button.ghost.danger:hover:not(:disabled) {
 .tc-suites li {
   min-width: 0;
 }
-.tc-suites button {
+.tc-suites > li > button,
+.tc-suites .tc-node-line > button {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -11667,10 +11668,12 @@ button.ghost.danger:hover:not(:disabled) {
   text-align: left;
   font-weight: 400;
 }
-.tc-suites button:hover:not(:disabled) {
+.tc-suites > li > button:hover:not(:disabled),
+.tc-suites .tc-node-line > button:hover:not(:disabled) {
   background: var(--surface-hover);
 }
-.tc-suites button.active {
+.tc-suites > li > button.active,
+.tc-suites .tc-node-line > button.active {
   background: var(--primary-soft);
   color: var(--primary-text);
   font-weight: 600;
@@ -11688,7 +11691,8 @@ button.ghost.danger:hover:not(:disabled) {
   overflow-wrap: anywhere;
   line-height: 1.35;
 }
-.tc-suites button > :not(.tc-suite-name) {
+.tc-suites > li > button > :not(.tc-suite-name),
+.tc-suites .tc-node-line > button > :not(.tc-suite-name) {
   flex-shrink: 0;
 }
 .tc-empty-nav {
@@ -25083,7 +25087,7 @@ button.studio-doc-name {
 .tc-node-line > .tc-node {
   flex: 1;
 }
-.tc-suites button.tc-twist {
+.tc-suites .tc-node-line > button.tc-twist {
   flex: none;
   width: 20px;
   min-height: 32px;
@@ -25091,7 +25095,7 @@ button.studio-doc-name {
   justify-content: center;
   color: var(--muted);
 }
-.tc-suites button.tc-twist:disabled {
+.tc-suites .tc-node-line > button.tc-twist:disabled {
   opacity: 1;
   cursor: default;
   background: transparent;
@@ -25281,10 +25285,10 @@ button.tc-group-toggle {
   opacity: 0.7;
 }
 @media (min-width: 1440px) {
-  .tc-shell.with-detail {
+  .tc-shell:has(> .tc-detail) {
     grid-template-columns: 260px minmax(0, 1fr) minmax(380px, 30vw);
   }
-  .tc-shell.with-detail > .tc-detail {
+  .tc-shell > .tc-detail {
     grid-column: 3;
     grid-row: 1;
     position: sticky;
@@ -25296,7 +25300,7 @@ button.tc-group-toggle {
 @media (max-width: 1439px) {
   .tc-shell > .tc-detail {
     position: fixed;
-    top: 0;
+    top: var(--topbar-h);
     right: 0;
     bottom: 0;
     z-index: 90;
@@ -25304,4 +25308,13 @@ button.tc-group-toggle {
     border-radius: 0;
     box-shadow: var(--shadow-lg);
   }
+}
+
+.tc-list-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tc-table.stale {
+  opacity: 0.6;
 }

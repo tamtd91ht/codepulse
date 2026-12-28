@@ -152,7 +152,7 @@ export default function TestcasesPage() {
           </button>
         ))}
       </nav>
-      {!projects.data ? (
+      {!projects.data || !ready ? (
         <Loading error={projects.error} rows={6} />
       ) : !project ? (
         <EmptyState icon="inbox" title="Bạn chưa xem được dự án nào" />
@@ -183,7 +183,7 @@ export default function TestcasesPage() {
       ) : where.tab === "regression" ? (
         <RegressionView projectId={project.id} canEdit={project.can_manage} onRunCreated={(id) => go({ tab: "runs", run: id, plan: null })} />
       ) : (
-        <CasesTab project={project} projects={projects.data} suiteId={where.suite} onSuite={(id) => go({ suite: id })} onChanged={() => void projects.mutate()} />
+        <CasesTab key={project.id} project={project} projects={projects.data} suiteId={where.suite} onSuite={(id) => go({ suite: id })} onChanged={() => void projects.mutate()} />
       )}
     </>
   );

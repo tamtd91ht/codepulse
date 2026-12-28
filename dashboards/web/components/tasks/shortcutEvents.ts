@@ -37,7 +37,8 @@ const OVERLAY = [
   "[aria-modal='true']",
   "[role='dialog']:not([aria-modal='false'])",
   "[role='alertdialog']",
-  "[role='menu']",
+  // A menu kept in the page inside a closed <details> is not open.
+  "[role='menu']:not(details:not([open]) [role='menu'])",
   "[role='listbox']:not([aria-hidden='true']):not([data-inline])",
   "[aria-haspopup]:not([aria-haspopup='false'])[aria-expanded='true']",
   ".msel-pop",

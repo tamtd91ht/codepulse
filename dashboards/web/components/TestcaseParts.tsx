@@ -784,20 +784,26 @@ export function CaseDrawer({
   useEffect(() => {
     if (c && !editing) setDraft(toDraft(c));
   }, [c, editing]);
+  // Only a signal raised while this case is open counts (the pane is made anew for each case).
+  const seenSignal = useRef(editSignal);
   useEffect(() => {
-    if (editSignal && c?.can_edit) setEditing(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the caller raises it
-  }, [editSignal]);
+    if (editSignal === seenSignal.current) return;
+    seenSignal.current = editSignal;
+    if (c?.can_edit) setEditing(true);
+  }, [editSignal, c]);
 
   // What the form held when it opened: closing asks before changes are lost.
   const clean = useRef<string | null>(null);
   useEffect(() => {
     if (!editing) clean.current = null;
-    else if (clean.current === null && (caseId === null ? !!fields.data || !pid : !!c)) clean.current = JSON.stringify(draft);
+    // A new case: only once the defaults of its fields are in (they are not a change).
+    else if (clean.current === null && (caseId === null ? seeded.current || !pid : !!c)) clean.current = JSON.stringify(draft);
   }, [editing, draft, c, caseId, fields.data, pid]);
   const dirty = editing && clean.current !== null && clean.current !== JSON.stringify(draft);
   const leave = (then: () => void) => {
-    if (!dirty || window.confirm("Bỏ các thay đổi chưa lưu?")) then();
+    if (dirty && !window.confirm("Bỏ các thay đổi chưa lưu?")) return;
+    if (dirty) forget();
+    then();
   };
   useEffect(() => {
     if (!dirty) return;
@@ -977,10 +983,17 @@ export function CaseDrawer({
   ) : c?.can_edit ? (
     <>
       {onArchive ? (
-        !c.archived_at && (
+        !c.archived_at ? (
           <button className="ghost sm" onClick={() => onArchive(c)} disabled={busy}>
             Lưu trữ
           </button>
+        ) : (
+          // Deleting for good is for an archived case only (docs/specs/30b §4).
+          (c.can_delete ?? c.can_edit) && (
+            <button className="ghost sm" onClick={() => setConfirming(true)} disabled={busy}>
+              Xoá vĩnh viễn
+            </button>
+          )
         )
       ) : (
         (c.can_delete ?? c.can_edit) && (
@@ -1004,7 +1017,8 @@ export function CaseDrawer({
     <CaseFrame
       pane={!!pane && !editing && caseId !== null}
       title={title}
-      onClose={() => leave(onClose)}
+      // Leaving the form of a saved case goes back to reading it; anything else closes.
+      onClose={() => leave(editing && c && pane ? () => setEditing(false) : onClose)}
       actions={actions}
       head={paneHead}
       foot={paneFoot}
@@ -1013,13 +1027,22 @@ export function CaseDrawer({
       {recovered && editing && (
         <Alert
           tone="info"
-          onClose={() => {
-            forget();
-            setRecovered(false);
-            setDraft(toDraft(undefined, sectionId));
-          }}
+          onClose={() => setRecovered(false)}
         >
-          Đã khôi phục bản nháp chưa lưu của bạn. Đóng thông báo này để bỏ bản nháp và viết lại từ đầu.
+          Đã khôi phục bản nháp chưa lưu của bạn.{" "}
+          <button
+            className="link sm"
+            onClick={() => {
+              if (!window.confirm("Bỏ bản nháp và viết lại từ đầu?")) return;
+              forget();
+              setRecovered(false);
+              const fresh = { ...toDraft(undefined, sectionId), custom: defaultValues(applicableFields(fields.data, suite?.id ?? null, null)) };
+              clean.current = JSON.stringify(fresh);
+              setDraft(fresh);
+            }}
+          >
+            Bỏ bản nháp
+          </button>
         </Alert>
       )}
       {savedNote && editing && (

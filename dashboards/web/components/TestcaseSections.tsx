@@ -39,7 +39,7 @@ export function descendantsOf(sections: Section[], id: number): Set<number> {
 }
 
 /** `<option>`s of a section select: "— Gốc của bộ —" then each section by its path. */
-export function SectionOptions({ sections, exclude, root = "Gốc của bộ (không thư mục)" }: { sections: Section[]; exclude?: Set<number>; root?: string | null }) {
+export function SectionOptions({ sections, exclude, root = "Gốc của bộ (không section)" }: { sections: Section[]; exclude?: Set<number>; root?: string | null }) {
   return (
     <>
       {root !== null && <option value="">{root}</option>}
@@ -125,7 +125,7 @@ export function SectionTree({
     try {
       await api.patch(`/testcases/sections/${id}`, { parent_id: parentId });
       const target = parentId === null ? "gốc của bộ" : `“${list.find((x) => x.id === parentId)?.name ?? ""}”`;
-      onMessage(`Đã chuyển thư mục “${s.name}” vào ${target}.`);
+      onMessage(`Đã chuyển section “${s.name}” vào ${target}.`);
       await onChanged();
     } catch (e) {
       onMessage(`Lỗi: ${errorText(e)}`);
@@ -169,12 +169,12 @@ export function SectionTree({
 
   const rootCount = suite.total - suite.obsolete;
   return (
-    <div className="tc-sec" aria-label={`Thư mục của bộ ${suite.name}`} role="group">
+    <div className="tc-sec" aria-label={`Section của bộ ${suite.name}`} role="group">
       <div className="tc-nav-head">
-        <strong>Thư mục</strong>
+        <strong>Section</strong>
         {canSections && (
           <span className="tc-nav-actions">
-            <IconButton icon="plus" label="Thêm thư mục" onClick={() => setModal({ kind: "add", parent: null })} />
+            <IconButton icon="plus" label="Thêm section" onClick={() => setModal({ kind: "add", parent: null })} />
           </span>
         )}
       </div>
@@ -193,15 +193,15 @@ export function SectionTree({
           {visible.map((s) => {
             const open = !collapsed.has(s.id);
             const menu = [
-              ...(onCreateRun && s.total ? [{ icon: "clipboardCheck" as const, label: "Tạo test run từ thư mục", run: () => onCreateRun(s.id) }] : []),
+              ...(onCreateRun && s.total ? [{ icon: "clipboardCheck" as const, label: "Tạo test run từ section", run: () => onCreateRun(s.id) }] : []),
               ...(canSections
                 ? [
-                    { icon: "plus" as const, label: "Thêm thư mục con", run: () => setModal({ kind: "add", parent: s }) },
+                    { icon: "plus" as const, label: "Thêm section con", run: () => setModal({ kind: "add", parent: s }) },
                     { icon: "edit" as const, label: "Đổi tên", run: () => setModal({ kind: "rename", section: s }) },
-                    { icon: "folder" as const, label: "Chuyển vào thư mục…", run: () => setModal({ kind: "move", section: s }) },
+                    { icon: "folder" as const, label: "Chuyển vào section…", run: () => setModal({ kind: "move", section: s }) },
                   ]
                 : []),
-              ...(canDelete && (canDeleteCases || !s.total) ? [{ icon: "remove" as const, label: "Xoá thư mục", danger: true, run: () => setModal({ kind: "delete", section: s }) }] : []),
+              ...(canDelete && (canDeleteCases || !s.total) ? [{ icon: "remove" as const, label: "Xoá section", danger: true, run: () => setModal({ kind: "delete", section: s }) }] : []),
             ];
             return (
               <li key={s.id} className="tc-sec-row" style={{ paddingLeft: `${Math.min(s.depth, 8) * 14}px` }} data-dragging={dragging === s.id ? "" : undefined} {...dropProps(s.id)}>
@@ -236,10 +236,10 @@ export function SectionTree({
               </li>
             );
           })}
-          {!list.length && <li className="small muted tc-empty-nav">{canSections ? "Chưa có thư mục. Thêm thư mục để chia testcase theo chức năng / màn hình." : "Bộ chưa chia thư mục."}</li>}
+          {!list.length && <li className="small muted tc-empty-nav">{canSections ? "Chưa có section. Thêm section để chia testcase theo chức năng / màn hình." : "Bộ chưa chia section."}</li>}
         </ul>
       )}
-      {canEdit && list.length > 0 && <p className="small muted tc-sec-hint">Kéo testcase hoặc thư mục thả vào một thư mục để chuyển.</p>}
+      {canEdit && list.length > 0 && <p className="small muted tc-sec-hint">Kéo testcase hoặc section thả vào một section để chuyển.</p>}
 
       {modal?.kind === "add" && (
         <SectionModal
@@ -247,7 +247,7 @@ export function SectionTree({
           parent={modal.parent}
           onClose={() => setModal(null)}
           onSaved={async (s) => {
-            onMessage(`Đã thêm thư mục “${s.name}”.`);
+            onMessage(`Đã thêm section “${s.name}”.`);
             if (modal.parent) setCollapsed((c) => new Set([...c].filter((x) => x !== modal.parent?.id)));
             await onChanged();
           }}
@@ -259,7 +259,7 @@ export function SectionTree({
           section={modal.section}
           onClose={() => setModal(null)}
           onSaved={async () => {
-            onMessage("Đã đổi tên thư mục.");
+            onMessage("Đã đổi tên section.");
             await onChanged();
           }}
         />
@@ -271,7 +271,7 @@ export function SectionTree({
           subsections={descendantsOf(list, modal.section.id).size}
           onClose={() => setModal(null)}
           onDeleted={async (got) => {
-            onMessage(`Đã xoá ${got.sections} thư mục và ${got.cases} testcase.`);
+            onMessage(`Đã xoá ${got.sections} section và ${got.cases} testcase.`);
             const gone = new Set([modal.section.id, ...descendantsOf(list, modal.section.id)]);
             if (selected !== null && gone.has(selected)) onSelect(null);
             await onChanged();
@@ -321,7 +321,7 @@ function SectionModal({
   };
   return (
     <Modal
-      title={section ? "Đổi tên thư mục" : parent ? `Thư mục con của “${parent.name}”` : "Thư mục mới"}
+      title={section ? "Đổi tên section" : parent ? `Section con của “${parent.name}”` : "Section mới"}
       onClose={onClose}
       busy={busy}
       footer={
@@ -330,7 +330,7 @@ function SectionModal({
             Huỷ
           </button>
           <button className="primary" onClick={() => void save()} disabled={busy || !name.trim()}>
-            {busy ? "Đang lưu…" : section ? "Lưu" : "Thêm thư mục"}
+            {busy ? "Đang lưu…" : section ? "Lưu" : "Thêm section"}
           </button>
         </>
       }
@@ -344,7 +344,7 @@ function SectionModal({
         }}
       >
         <label className="adm-field">
-          <span className="small muted">Tên thư mục (chức năng / màn hình)</span>
+          <span className="small muted">Tên section (chức năng / màn hình)</span>
           <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} autoFocus />
         </label>
         <label className="adm-field">
@@ -364,7 +364,7 @@ function MoveSectionModal({ section, sections, onClose, onMove }: { section: Sec
   const exclude = useMemo(() => new Set([section.id, ...descendantsOf(sections, section.id)]), [section.id, sections]);
   return (
     <Modal
-      title={`Chuyển thư mục “${section.name}”`}
+      title={`Chuyển section “${section.name}”`}
       onClose={onClose}
       busy={busy}
       footer={
@@ -387,12 +387,12 @@ function MoveSectionModal({ section, sections, onClose, onMove }: { section: Sec
       }
     >
       <label className="adm-field">
-        <span className="small muted">Vào thư mục</span>
+        <span className="small muted">Vào section</span>
         <select value={parent} onChange={(e) => setParent(e.target.value)} autoFocus>
           <SectionOptions sections={sections} exclude={exclude} />
         </select>
       </label>
-      <p className="small muted">Thư mục con và testcase bên trong đi theo.</p>
+      <p className="small muted">Section con và testcase bên trong đi theo.</p>
     </Modal>
   );
 }
@@ -424,7 +424,7 @@ function DeleteSectionModal({
   const empty = !section.total && !subsections;
   return (
     <Modal
-      title={`Xoá thư mục “${section.name}”?`}
+      title={`Xoá section “${section.name}”?`}
       onClose={onClose}
       busy={busy}
       footer={
@@ -433,17 +433,17 @@ function DeleteSectionModal({
             Huỷ
           </button>
           <button className="danger" onClick={() => void remove()} disabled={busy}>
-            {busy ? "Đang xoá…" : empty ? "Xoá thư mục" : `Xoá thư mục và ${section.total} testcase`}
+            {busy ? "Đang xoá…" : empty ? "Xoá section" : `Xoá section và ${section.total} testcase`}
           </button>
         </>
       }
     >
       {error && <Alert tone="error">{error}</Alert>}
       {empty ? (
-        <p>Thư mục đang trống.</p>
+        <p>Section đang trống.</p>
       ) : (
         <p>
-          Xoá cả <strong>{subsections}</strong> thư mục con và <strong>{section.total}</strong> testcase bên trong (cùng lịch sử sửa). Không khôi phục được — muốn giữ testcase thì chuyển chúng sang thư mục khác trước.
+          Xoá cả <strong>{subsections}</strong> section con và <strong>{section.total}</strong> testcase bên trong (cùng lịch sử sửa). Không khôi phục được — muốn giữ testcase thì chuyển chúng sang section khác trước.
         </p>
       )}
       <p className="small muted">{section.path}</p>

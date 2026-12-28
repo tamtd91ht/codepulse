@@ -210,7 +210,7 @@ export type FilterKey = (typeof TEXT_KEYS)[number] | "problem";
 /** URL names: short, and none of them the page's own (project, suite, tab, run, plan). */
 const NAMES: Record<string, string> = { section: "section", open: "case", run: "ctx", sort: "sort", archived: "archived", problem: "problem" };
 
-const whole = (raw: string | null): number | null => (raw && /^\d{1,12}$/.test(raw) ? Number(raw) : null);
+const whole = (raw: string | null): number | null => (raw && /^[1-9]\d{0,11}$/.test(raw) ? Number(raw) : null);
 
 export function readWhere(search: string): BoardWhere {
   const p = new URLSearchParams(search);

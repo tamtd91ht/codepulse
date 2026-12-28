@@ -105,6 +105,14 @@ Chi tiết theo mục 4.2–4.8 và 5 của tài liệu nâng cấp.
 - Soạn ca: "Lưu & thêm tiếp" giữ section và template; Ctrl + Enter lưu; đóng hay Huỷ khi có thay đổi chưa lưu thì hỏi lại; ca mới đang viết được giữ trong trình duyệt (mỗi bộ một bản) và khôi phục khi mở lại.
 - Phím tắt khi không gõ vào ô nào: J / K (và mũi tên khi đã mở một ca) ca sau / trước, Esc đóng khung, `/` vào ô tìm, N ca mới, E sửa, X tick ca đang mở, P / F / B / R / S ghi kết quả khi đang xem một test run.
 
+### 7.2.1 Sau review giao diện (2026-12-28)
+
+- Trên tab này không xoá được section còn ca (trước đó xoá section sẽ xoá hẳn các ca bên trong); section trống thì xoá được.
+- Phím tắt của tab chạy trước phím tắt toàn ứng dụng (N ở đây là ca mới, không phải task mới); giữ phím không lặp lại việc ghi kết quả; một menu đang đóng không còn chặn phím tắt.
+- Đổi dự án thì tab dựng lại từ đầu; liên kết sâu chỉ được đọc khi trang đã biết dự án.
+- Danh sách tối đa 500 ca một lần: section có ca chưa được tải ghi rõ "chưa được tải", không ghi "trống". Chưa có phân trang.
+- Lỗi tải danh sách sau lần đầu hiện ngay trên bảng kèm "Thử lại".
+
 ### 7.3 Chưa có
 
 Bảng trợ giúp phím tắt (`?`), ghi kết quả hàng loạt từ tab này (làm ở màn test run, giai đoạn 3), bình luận và tệp đính kèm khi ghi kết quả từ khung (mở test trong tab Test run để ghi đủ).

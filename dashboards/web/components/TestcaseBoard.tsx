@@ -146,16 +146,11 @@ export function CasesTab({
     const next = writeWhere(window.location.search, where);
     if (next !== window.location.search.replace(/^\?/, "")) window.history.replaceState(null, "", `${window.location.pathname}${next ? `?${next}` : ""}`);
   }, [where, suiteId]);
-  // Another dự án: nothing of the view carries over (the first render keeps what the URL said).
-  const firstProject = useRef(project.id);
+  // The suite in the URL is gone (deleted, or a stale link): back to every suite.
   useEffect(() => {
-    if (firstProject.current === project.id) return;
-    firstProject.current = project.id;
-    setWhere(NO_WHERE);
-    setTerm("");
-    setPicked(new Set());
-  }, [project.id]);
-  const [limit, setLimit] = useState(PAGE);
+    if (suiteId !== null && suites.data && !suites.data.some((x) => x.id === suiteId)) onSuite(null);
+  }, [suiteId, suites.data, onSuite]);
+  const limit = PAGE;
   // §15.8: one custom field filter (f.<key>=<value>) and the custom columns shown.
   const [fieldFilter, setFieldFilter] = useState<{ key: string; value: string }>({ key: "", value: "" });
   const [columnKeys, setColumnKeys] = useFieldColumns(project.id);
@@ -224,6 +219,7 @@ export function CasesTab({
   const [subOf, setSubOf] = useState<{ suiteId: number; parentId: number | null; label: string } | null>(null);
   const [undoEl, offerUndo] = useUndo();
   const [editSignal, setEditSignal] = useState(0);
+  const addingNow = useRef(false);
   const searchBox = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
@@ -240,7 +236,6 @@ export function CasesTab({
     if (nextSuite !== suiteId) onSuite(nextSuite);
     patch({ section, open: null });
     setPicked(new Set());
-    setLimit(PAGE);
     setAdding(null);
   };
 
@@ -362,6 +357,15 @@ export function CasesTab({
     }
   };
 
+  // A tick is on a case that is listed: what a filter hides is not acted on.
+  useEffect(() => {
+    setPicked((had) => {
+      if (!had.size) return had;
+      const here = new Set(all.map((c) => c.id));
+      const kept = [...had].filter((id) => here.has(id));
+      return kept.length === had.size ? had : new Set(kept);
+    });
+  }, [all]);
   const canEdit = project.can_edit;
   const suiteList = suites.data ?? [];
   const sectionList = sections.data;
@@ -404,13 +408,19 @@ export function CasesTab({
       }
       return g;
     };
-    const rooted = all.filter((c) => (c.section_id ?? null) === null);
-    for (const c of rooted) group(c.suite_id, null).cases.push(c);
+    // The server lists a suite's loose cases, then its sections in reading order. With one
+    // suite chosen and nothing filtered, its sections all show, the empty ones too.
     if (treeSuite && !filtering && !where.archived) {
-      const root = chosenSection?.path;
-      for (const x of treeSuite.sections) if (!root || x.path === root || x.path.startsWith(`${root} > `)) group(treeSuite.id, x.id);
+      if (all.some((c) => (c.section_id ?? null) === null)) group(treeSuite.id, null);
+      const under = new Set<number>();
+      for (const x of treeSuite.sections) {
+        if (!chosenSection || x.id === chosenSection.id || (x.parent_id !== null && under.has(x.parent_id))) {
+          under.add(x.id);
+          group(treeSuite.id, x.id);
+        }
+      }
     }
-    for (const c of all) if ((c.section_id ?? null) !== null) group(c.suite_id, c.section_id ?? null, c.section).cases.push(c);
+    for (const c of all) group(c.suite_id, c.section_id ?? null, c.section).cases.push(c);
     return out;
   }, [where.sort, where.archived, tree.data, treeSuite, chosenSection, suiteId, filtering, all]);
 
@@ -431,9 +441,12 @@ export function CasesTab({
     if (!inRun || !test || busy) return;
     setBusy(true);
     try {
+      const at = where.open;
+      const next = neighbour(shownIds, at, 1);
       await api.post(`/testcases/tests/${test.test_id}/results`, { status });
       await Promise.all([cases.mutate(), tree.mutate()]);
-      if (status === "passed") step(1);
+      // On to the next, unless the reader moved meanwhile.
+      if (status === "passed" && next !== null) setWhere((w) => (w.open === at ? { ...w, open: next } : w));
     } catch (e) {
       fail(e);
     } finally {
@@ -446,7 +459,16 @@ export function CasesTab({
   keys.current = (e) => {
     if (shortcutBlocked(e)) return;
     const k = e.key.toLowerCase();
-    const done = () => e.preventDefault();
+    const moving = k === "j" || k === "k" || k === "arrowdown" || k === "arrowup";
+    if (e.repeat && !moving) return;
+    // Handled here: the app-wide keys (N makes a task) do not also run.
+    const done = () => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    // In the pane the arrows scroll what is read.
+    const inPane = e.target instanceof Element && !!e.target.closest(".tc-detail");
+    if (inPane && (k === "arrowdown" || k === "arrowup")) return;
     // The arrows move between cases only once one is open: before that they scroll the page.
     if (k === "j" || (k === "arrowdown" && where.open !== null)) return void (step(1), done());
     if (k === "k" || (k === "arrowup" && where.open !== null)) return void (step(-1), done());
@@ -455,15 +477,25 @@ export function CasesTab({
     if (k === "n" && suite?.can_edit && !suite.archived && !where.archived) return void (setNewCase({ sectionId: where.section }), done());
     if (where.open === null) return;
     if (k === "e" && canEdit && !where.archived) return void (setEditSignal((n) => n + 1), done());
-    if (k === "x" && canEdit) return void (tick([where.open], !picked.has(where.open)), done());
+    if (k === "x" && canEdit && openCase) return void (tick([where.open], !picked.has(where.open)), done());
     const status = Object.entries(STATUS_KEYS).find(([, key]) => key.toLowerCase() === k)?.[0];
     if (status && inRun && project.can_run && openCase?.result) return void (void record(status), done());
   };
   useEffect(() => {
     const on = (e: KeyboardEvent) => keys.current(e);
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+    window.addEventListener("keydown", on, true);
+    return () => window.removeEventListener("keydown", on, true);
   }, []);
+  // The row of the open case stays in view while moving with the keys.
+  useEffect(() => {
+    if (where.open !== null) document.querySelector(".tc-case-row.current")?.scrollIntoView({ block: "nearest" });
+  }, [where.open]);
+
+  const holds_ = useMemo(() => {
+    const out = new Map<number, number>();
+    for (const x of treeSuite?.sections ?? []) out.set(x.id, x.cases);
+    return out;
+  }, [treeSuite]);
 
   const dragCases = (c: TestCase) => (e: DragEvent) => {
     const ids = picked.has(c.id) ? [...picked] : [c.id];
@@ -639,13 +671,13 @@ export function CasesTab({
       ))}
       {canEdit && (
         <td className="tc-row-actions">
-          {where.archived ? (
+          {!suiteOf(c.suite_id)?.can_edit ? null : where.archived ? (
             <>
-              <IconButton icon="history" label={`Khôi phục ${caseKey(c)}`} className="tip-left" onClick={() => void setArchived([c.id], false)} />
+              <IconButton icon="history" label={`Khôi phục ${caseKey(c)}`} className="tip-left" disabled={busy} onClick={() => void setArchived([c.id], false)} />
               {canDelete && <IconButton icon="remove" tone="danger" label={`Xoá vĩnh viễn ${caseKey(c)}`} className="tip-left" onClick={() => setDeleting([c])} />}
             </>
           ) : (
-            <IconButton icon="folder" label={`Lưu trữ ${caseKey(c)}`} className="tip-left" onClick={() => void setArchived([c.id], true)} />
+            <IconButton icon="folder" label={`Lưu trữ ${caseKey(c)}`} className="tip-left" disabled={busy} onClick={() => void setArchived([c.id], true)} />
           )}
         </td>
       )}
@@ -655,16 +687,17 @@ export function CasesTab({
   /** Enter keeps the line open for the next title; Esc leaves. A case made here is a draft. */
   const quickAdd = async () => {
     const title = addTitle.trim();
-    if (!adding || !title || busy) return;
-    setBusy(true);
+    if (!adding || !title || addingNow.current) return;
+    addingNow.current = true;
+    setAddTitle("");
     try {
       await api.post("/testcases", { suite_id: adding.suiteId, section_id: adding.sectionId, title });
-      setAddTitle("");
-      await refresh();
+      void refresh();
     } catch (e) {
+      setAddTitle(title);
       fail(e);
     } finally {
-      setBusy(false);
+      addingNow.current = false;
     }
   };
 
@@ -695,7 +728,7 @@ export function CasesTab({
   const scopeName = chosenSection ? chosenSection.path : suite ? suite.name : "Tất cả bộ";
 
   return (
-    <div className={`tc-shell${where.open !== null && !newCase ? " with-detail" : ""}`}>
+    <div className="tc-shell">
       <aside className="card tc-nav" aria-label="Bộ testcase và section">
         <div className="tc-nav-head">
           <strong>Bộ testcase</strong>
@@ -752,7 +785,8 @@ export function CasesTab({
                 canEdit={suite.can_edit && !suite.archived}
                 canSections={suite.can_edit && canSections && !suite.archived}
                 canDelete={suite.can_delete_sections && !suite.archived}
-                canDeleteCases={suite.can_delete_cases}
+                // A section holding cases is not deleted from here: its cases would go for good (30b §4).
+                canDeleteCases={false}
                 onChanged={() => refresh()}
                 onMoveCases={moveCases}
                 onCreateRun={project.can_manage ? (id) => setTestRun({ suite_id: suite.id, section_ids: [id] }) : undefined}
@@ -1071,8 +1105,16 @@ export function CasesTab({
           </EmptyState>
         ) : (
           <>
+            {cases.error && (
+              <p className="small bad tc-list-error" role="alert">
+                Không tải được danh sách với điều kiện đang chọn ({errorText(cases.error)}); bên dưới là danh sách trước đó.
+                <button className="link sm" onClick={() => void cases.mutate()}>
+                  Thử lại
+                </button>
+              </p>
+            )}
             <div className="table-wrap">
-              <table className="tc-table">
+              <table className={`tc-table${cases.error || cases.isLoading ? " stale" : ""}`}>
                 <thead>
                   <tr>
                     {canEdit && (
@@ -1107,7 +1149,7 @@ export function CasesTab({
                     return (
                       <tbody key={g.key} className="tc-group">
                         <tr className="tc-group-row" {...(mayAdd && suite ? dropOn(g.key, g.sectionId) : {})}>
-                          <th colSpan={colCount} scope="colgroup">
+                          <th colSpan={colCount} scope="rowgroup">
                             <span className="tc-group-head">
                               {canEdit && g.cases.length > 0 && (
                                 <input
@@ -1140,7 +1182,9 @@ export function CasesTab({
                         {!shut && !g.cases.length && adding?.key !== g.key && (
                           <tr className="tc-group-empty">
                             <td colSpan={colCount} className="small muted">
-                              Section trống, chưa có ca.
+                              {g.sectionId !== null && (holds_.get(g.sectionId) ?? 0) > 0
+                                ? "Ca của section này chưa được tải (danh sách dài hơn 500 ca): chọn section trên cây để xem."
+                                : "Section trống, chưa có ca."}
                             </td>
                           </tr>
                         )}
@@ -1151,12 +1195,11 @@ export function CasesTab({
                                 autoFocus
                                 value={addTitle}
                                 maxLength={500}
-                                disabled={busy}
                                 aria-label={`Tiêu đề ca mới trong ${g.label}`}
                                 placeholder="Tiêu đề ca mới. Enter để lưu và nhập tiếp, Esc để thôi"
                                 onChange={(e) => setAddTitle(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.key === "Enter") void quickAdd();
+                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) void quickAdd();
                                   if (e.key === "Escape") setAdding(null);
                                 }}
                               />
@@ -1196,11 +1239,7 @@ export function CasesTab({
             </div>
             <p className="small muted tc-foot">
               {all.length < list.total ? `Hiển thị ${all.length}/${list.total} ca; thanh tiến độ tính trên các ca đang hiện. ` : `${list.total} ca. `}
-              {all.length < list.total && limit < 500 && (
-                <button className="link sm" onClick={() => setLimit(500)}>
-                  Xem thêm
-                </button>
-              )}
+              {all.length < list.total && "Chọn một bộ hoặc section trên cây, hoặc lọc, để xem phần còn lại. "}
               {!inRun && !where.archived && "Kết quả là kết quả gần nhất của ca trên mọi test run; chọn một test run ở “Xem kết quả theo” để ghi kết quả."}
             </p>
           </>
@@ -1220,13 +1259,13 @@ export function CasesTab({
           approvalOn={approvalOn}
           canApprove={canApprove}
           onClose={() => {
-            setNewCase(null);
-            patch({ open: null });
+            if (newCase) setNewCase(null);
+            else patch({ open: null });
           }}
           onSaved={() => void refresh()}
           pane
           editSignal={editSignal}
-          onArchive={where.archived ? undefined : (c) => void setArchived([c.id], true)}
+          onArchive={(c) => void setArchived([c.id], true)}
           onDuplicated={where.archived ? undefined : (c) => patch({ open: c.id })}
           paneHead={
             <>
@@ -1246,6 +1285,7 @@ export function CasesTab({
                 inRun={inRun}
                 runName={runLooked ? `${runLooked.key} · ${runLooked.name}` : null}
                 result={openCase?.result ?? null}
+                listed={!!openCase}
                 mayRecord={project.can_run}
                 busy={busy}
                 statuses={statuses}
@@ -1391,11 +1431,14 @@ function ResultBar({
   inRun,
   runName,
   result,
+  listed,
   mayRecord,
   busy,
   statuses,
   onRecord,
 }: {
+  /** The case is among those listed: its result is known. */
+  listed: boolean;
   inRun: boolean;
   runName: string | null;
   result: TestCase["result"] | null;
@@ -1404,7 +1447,9 @@ function ResultBar({
   statuses: Parameters<typeof statusName>[1];
   onRecord: (status: string) => void;
 }) {
-  const hint = !inRun
+  const hint = !listed
+    ? "Ca không nằm trong danh sách đang lọc: bỏ lọc để xem và ghi kết quả."
+    : !inRun
     ? "Chọn một test run ở “Xem kết quả theo” để ghi kết quả."
     : !result
       ? "Ca này không thuộc test run đang xem."
@@ -1422,12 +1467,12 @@ function ResultBar({
             </span>
           </>
         ) : (
-          <span className="muted">{inRun ? "Không có trong test run này" : "Chưa có kết quả ở test run nào"}</span>
+          <span className="muted">{!listed ? "Kết quả: không rõ" : inRun ? "Không có trong test run này" : "Chưa có kết quả ở test run nào"}</span>
         )}
       </span>
       <span className="tc-result-actions" title={hint ?? undefined}>
         {RESULT_STATUSES.filter((s) => s !== "skipped").map((s) => (
-          <button key={s} type="button" className={s === "passed" ? "primary ink sm" : "sm"} disabled={!!hint || busy} onClick={() => onRecord(s)}>
+          <button key={s} type="button" className="sm" disabled={!!hint || busy} onClick={() => onRecord(s)}>
             {s === "passed" ? "Passed & tiếp" : statusName(s, statuses)} <kbd>{STATUS_KEYS[s]}</kbd>
           </button>
         ))}
