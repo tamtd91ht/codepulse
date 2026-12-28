@@ -3107,10 +3107,17 @@ def _documents_follow(
     be approved as a document is approved with it, and the newer file of an approved document
     takes its place, when whoever approves the import may approve the document too (the right,
     and not their own unless the dự án lets them); otherwise it waits for its approver as before.
-    A draft was not sent to anyone and stays one. The dự án is locked."""
+    Only a file of which something went in: one whose items were all left out was not approved
+    by anyone. A draft, or one sent back, is nobody's to approve and stays as it is. The dự án is
+    locked; the documents are read locked, as a return or a withdrawal locks them alone."""
     bp = row.business_project_id
     may = ds.may(principal, "docstudio.doc_approve", bp)
     alone = approval.settings_of(session, bp)[0]
+    went = [
+        i.get("source") or {}
+        for i in row.items or []
+        if i.get("decision") == "approve" and i.get("stage") == "applied"
+    ]
     taken = session.execute(
         select(BizSourceVersion, BizSource)
         .join(BizSource, BizSource.id == BizSourceVersion.source_id)
@@ -3122,23 +3129,35 @@ def _documents_follow(
         .order_by(BizSourceVersion.id)
     ).all()
     now = datetime.now(UTC)
+    holders: list[Any] | None = None
     for version, source in taken:
-        docs = shelf.standing(session, source.id)
+        name = kb.clean_text(source.name, kb.SOURCE_MAX)
+        if not any(s.get("version") == version.id or s.get("name") == name for s in went):
+            continue
+        docs = shelf.standing(session, source.id, lock=True)
         here = [d for d in docs if d.source_version_id == version.id]
         waiting = [d for d in here if d.status == "review"]
         fresh: list[BizDoc] = []
+        text: str | None = None
         for old in docs:
             if (
                 old.status != "approved"
                 or (old.source_version_id or 0) >= version.id
+                # One document of a kind at a time: another being written or waiting, of this
+                # file or of one before, is settled first by its own approver.
+                or any(d.kind == old.kind and d.status != "approved" for d in docs)
                 or any(d.kind == old.kind for d in here)
             ):
                 continue
-            text = session.scalar(
-                select(BizSourceVersion.text).where(BizSourceVersion.id == version.id)
-            )
+            if text is None:
+                text = (
+                    session.scalar(
+                        select(BizSourceVersion.text).where(BizSourceVersion.id == version.id)
+                    )
+                    or ""
+                )
             if not text:
-                continue
+                break
             doc = shelf.draft(
                 session,
                 source,
@@ -3150,27 +3169,29 @@ def _documents_follow(
                 base=old,
                 by=version.created_by,
             )
-            doc.base_version = row.applied_version
             doc.status = "review"
-            doc.submitted_by, doc.submitted_at = version.created_by, now
+            doc.submitted_at = now  # sent by nobody: it came with the import
             audit(
                 session,
                 principal.user_id,
-                "docstudio.doc.submit",
+                "docstudio.doc.follow",
                 f"biz_doc:{doc.id}",
                 business_project_id=bp,
                 kind=doc.kind,
                 source=source.id,
+                uploader=version.created_by,
                 import_id=row.id,
             )
             here.append(doc)
             fresh.append(doc)
         for doc in [*waiting, *fresh]:
             if may and (alone or not approval.own(doc, principal.user_id)):
-                doc.base_version = doc.base_version or row.applied_version
+                doc.base_version = row.applied_version
                 _approved(session, doc, principal.user_id, import_id=row.id)
             elif doc in fresh:
-                approval.waits(session, settings, doc, actor_id=principal.user_id)
+                if holders is None:
+                    holders = approval.holders(session, settings, bp, "docstudio.doc_approve")
+                approval.waits(session, settings, doc, actor_id=principal.user_id, may=holders)
 
 
 def _not_replaced(doc: BizDoc) -> None:

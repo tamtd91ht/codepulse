@@ -713,6 +713,7 @@ function ImportDrawer({
   const [filter, setFilter] = useState<"all" | "held" | Label>("all");
   const [registering, setRegistering] = useState<ImportDetail["documents"][number] | null>(null);
   const data = row.data;
+  const uploads = data?.documents ?? []; // absent from an answer of the API before 38 §12
   const active = Boolean(data && unfinished(data.status));
   const workOf = useStudioWork(project.id, active);
 
@@ -954,33 +955,50 @@ function ImportDrawer({
               )}
             </section>
           )}
-          {data.documents.length > 0 && data.status !== "discarded" && data.status !== "failed" && (
+          {uploads.length > 0 && data.status !== "discarded" && data.status !== "failed" && (
             <section aria-label="Tài liệu thành phẩm">
-              <h3>Tài liệu thành phẩm ({data.documents.filter((s) => s.documents.length).length}/{data.documents.length})</h3>
+              <h3>Tài liệu thành phẩm ({uploads.filter((s) => s.documents.length).length}/{uploads.length})</h3>
               <p className="small muted">
                 File là BRD, SRS, test case hay biên bản thì đưa vào kho tài liệu ở đây. Tài liệu đang chờ duyệt được duyệt cùng lúc khi lần import này được duyệt vào kho, nếu người duyệt có quyền duyệt tài liệu và không phải người tải file lên; nếu không thì tiếp tục chờ người duyệt tài liệu.
               </p>
-              <ul className="stack">
-                {data.documents.map((s) => (
-                  <li key={s.source_id} className="row-actions">
-                    <span>{s.name}</span>
-                    {s.documents.length ? (
-                      s.documents.map((d) => (
-                        <Pill key={d.id} tone={d.status === "approved" ? "good" : "info"}>
-                          {DOC_KIND[d.kind]} #{d.id} · {DOC_STATUS[d.status]?.text ?? d.status}
-                        </Pill>
-                      ))
-                    ) : (
-                      <span className="small muted">Chỉ là nguồn nghiệp vụ</span>
-                    )}
-                    {!s.documents.length && studioHolds(project, "docstudio.draft") && (
-                      <button type="button" className="ghost sm" disabled={busy} onClick={() => setRegistering(s)}>
-                        Thêm vào kho tài liệu
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>File</th>
+                      <th>Trong kho tài liệu</th>
+                      <th aria-label="Thao tác" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {uploads.map((s) => (
+                      <tr key={s.source_id}>
+                        <td>{s.name}</td>
+                        <td>
+                          {s.documents.length ? (
+                            s.documents.map((d) => (
+                              <Pill key={d.id} tone={DOC_STATUS[d.status]?.tone}>
+                                {DOC_KIND[d.kind]} #{d.id} · {DOC_STATUS[d.status]?.text ?? d.status}
+                              </Pill>
+                            ))
+                          ) : s.standing ? (
+                            <span className="small muted">Đã có bản duyệt #{s.standing}; bản mới của file sẽ thay nó khi được duyệt</span>
+                          ) : (
+                            <span className="small muted">Chỉ là nguồn nghiệp vụ</span>
+                          )}
+                        </td>
+                        <td>
+                          {!s.documents.length && !s.standing && s.current && studioHolds(project, "docstudio.draft") && (
+                            <button type="button" className="ghost sm" disabled={busy} aria-label={`Thêm ${s.name} vào kho tài liệu`} onClick={() => setRegistering(s)}>
+                              Thêm vào kho tài liệu
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               {registering && (
                 <RegisterDocument
                   projectId={project.id}
@@ -990,6 +1008,8 @@ function ImportDrawer({
                   onDone={() => {
                     setRegistering(null);
                     void row.mutate();
+                    void refreshSources(project.id);
+                    void mutateGlobal(`/docstudio/${project.id}/library/sources`);
                   }}
                 />
               )}

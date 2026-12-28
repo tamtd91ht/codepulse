@@ -163,6 +163,7 @@ def _taken(
     )
     db.add(version)
     db.flush()
+    row.items = went_in(version)
     doc = shelf.draft(
         db, source, version, "# BRD", kind="brd", title=None, scope=[], base=None, by=world.an.id
     )
@@ -170,6 +171,11 @@ def _taken(
     doc.submitted_by = world.an.id if status == "review" else None
     db.flush()
     return row, source, version, doc
+
+
+def went_in(version: BizSourceVersion) -> list[dict[str, Any]]:
+    """What an import holds of a file once approved: one item of it, put into the knowledge."""
+    return [{"decision": "approve", "stage": "applied", "source": {"version": version.id}}]
 
 
 def test_only_who_may_approve_the_document_approves_it_with_the_import(
@@ -205,6 +211,11 @@ def test_only_who_may_approve_the_document_approves_it_with_the_import(
     row, _, _, kept = _taken(db_session, world, bp, status="draft")
     follow(world.binh, row)
     assert kept.status == "draft"
+    # A file of which nothing was put into the knowledge was approved by nobody.
+    row, _, file, left = _taken(db_session, world, bp)
+    row.items = [{**went_in(file)[0], "decision": "skip"}]
+    follow(world.binh, row)
+    assert left.status == "review"
 
 
 def test_the_newer_file_of_an_approved_document_takes_its_place_with_its_import(
@@ -241,7 +252,7 @@ def test_the_newer_file_of_an_approved_document_takes_its_place_with_its_import(
     )
     db_session.add(again)
     db_session.flush()
-    second.import_id = again.id
+    second.import_id, again.items = again.id, went_in(second)
     _documents_follow(db_session, settings, binh, again)
     db_session.flush()
     (new,) = shelf.standing(db_session, source.id)
@@ -267,13 +278,37 @@ def test_the_newer_file_of_an_approved_document_takes_its_place_with_its_import(
     )
     db_session.add_all([third, last])
     db_session.flush()
-    third.import_id = last.id
+    third.import_id, last.items = last.id, went_in(third)
     give(db_session, world.an, {"docstudio.approve": "all"})
     _documents_follow(db_session, settings, load_principal(db_session, world.an.id, settings), last)
     db_session.flush()
     waiting = db_session.scalar(select(BizDoc).where(BizDoc.source_version_id == third.id))
     assert waiting is not None and waiting.status == "review"
     assert new.replaced_by is None  # what is approved holds until the new one is approved
+    # While that one waits, a still newer file makes no second document of the kind.
+    fourth = BizSourceVersion(
+        source_id=source.id,
+        number=4,
+        state="ready",
+        text="# BRD 4",
+        chars=7,
+        created_by=world.an.id,
+    )
+    more = BizImport(
+        business_project_id=bp,
+        status="applied",
+        input={},
+        applied_version=7,
+        requested_by=world.an.id,
+        requested_at=datetime.now(UTC),
+    )
+    db_session.add_all([fourth, more])
+    db_session.flush()
+    fourth.import_id, more.items = more.id, went_in(fourth)
+    _documents_follow(db_session, settings, binh, more)
+    db_session.flush()
+    assert db_session.scalar(select(BizDoc).where(BizDoc.source_version_id == fourth.id)) is None
+    assert waiting.status == "review" and new.replaced_by is None
 
 
 # -- #12: the file given is the file kept -------------------------------------------------------

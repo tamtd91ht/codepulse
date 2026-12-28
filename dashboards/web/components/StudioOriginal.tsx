@@ -79,12 +79,11 @@ export const OriginalText = memo(function OriginalText({ versionId, instead, fro
           )}
         </p>
       )}
-      {meta.file && !meta.original && (
-        <p className="small muted">
-          {meta.files_of
-            ? "Đây là một phần cắt ra từ tài liệu; file gốc nằm ở nguồn tài liệu đầy đủ."
-            : "Chỉ còn phần chữ trích từ file: file được tải lên trước khi hệ thống lưu bản gốc nên không còn hình và file gốc. Thay bản mới ở nguồn để có đủ."}
-        </p>
+      {meta.split_of ? (
+        <p className="small muted">Đây là một phần cắt ra từ tài liệu; file gốc nằm ở nguồn tài liệu đầy đủ.</p>
+      ) : (
+        meta.file &&
+        !meta.original && <p className="small muted">Chỉ còn phần chữ trích từ file: file được tải lên trước khi hệ thống lưu bản gốc nên không còn hình và file gốc. Thay bản mới ở nguồn để có đủ.</p>
       )}
       <div className={`studio-text ${plain ? "studio-body" : "studio-original"}`} role="region" aria-label="Nội dung bản gốc" tabIndex={0}>
         {plain ? text : <DocMarkdown text={withPictures(text ?? "", versionId)} offset={3} anchors={false} />}

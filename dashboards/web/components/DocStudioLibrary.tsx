@@ -349,9 +349,9 @@ export function ApprovedLibrary({
         <RegisterMany
           sources={addingAll}
           onClose={() => setAddingAll(null)}
-          onDone={(sent, failed) => {
+          onDone={(sent) => {
             setAddingAll(null);
-            setSaid(`Đã gửi duyệt ${sent} tài liệu; chúng hiện ở đây khi được duyệt.${failed.length ? ` Chưa thêm được: ${failed.join("; ")}` : ""}`);
+            setSaid(`Đã gửi duyệt ${sent} tài liệu; chúng hiện ở đây khi được duyệt.`);
             void sources.mutate();
             void docs.mutate();
           }}

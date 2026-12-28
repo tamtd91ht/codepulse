@@ -182,7 +182,7 @@ export interface ImportDetail extends ImportBrief {
   model: string | null;
   cost_usd: number | null;
   /** docs/specs/38 §12: its uploaded documents, each with the documents it is in the library. */
-  documents: { source_id: number; name: string; key: string | null; documents: { id: number; kind: DocKind; title: string; status: string }[] }[];
+  documents: { source_id: number; name: string; key: string | null; current: boolean; standing: number | null; documents: { id: number; kind: DocKind; title: string; status: string }[] }[];
 }
 
 export interface DocComment {

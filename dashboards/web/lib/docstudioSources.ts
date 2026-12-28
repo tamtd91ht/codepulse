@@ -45,6 +45,8 @@ export interface SourceMeta {
   sha256?: string;
   /** A part cut from a document: the version of the whole its files are with. */
   files_of?: number;
+  /** A part cut from a document (docs/specs/35 §12.6): the source it was cut from. */
+  split_of?: number;
   project_id?: number;
   repo?: string;
   ref?: string;

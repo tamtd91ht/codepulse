@@ -29,4 +29,11 @@ export const covers = (d: { imported: boolean; scope: string[] }, key: string) =
 
 /** The sources to add in one go, each with the kind its name suggests: shown, and changed by
  * the person before anything is sent. */
-export const proposed = <S extends { id: number; name: string }>(sources: S[]) => sources.map((s) => ({ ...s, kind: guessKind(s.name) as UploadKind | "", title: titleOf(s.name) }));
+export const proposed = <S extends { id: number; name: string }>(sources: S[]) => sources.map((s) => ({ ...s, kind: named(s.name) }));
+
+/** The kind a name says, or none: in a list sent in one go, a file whose name says nothing is
+ * left out until the person chooses. */
+function named(name: string): UploadKind | "" {
+  const kind = guessKind(name);
+  return kind !== "brd" || /(^|[^a-z])brd([^a-z]|$)/i.test(name) ? kind : "";
+}

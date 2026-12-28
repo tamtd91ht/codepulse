@@ -230,6 +230,9 @@ Bổ sung cho §11; chỗ nào khác §11 thì mục này thay.
   - chỉ khi người duyệt lần import có `docstudio.doc_approve` **và** không phải người tải file / gửi tài liệu (trừ khi dự án bật *tự duyệt*). Không đủ
     điều kiện thì tài liệu tiếp tục chờ người duyệt tài liệu như §5 (bản sửa đổi mới tạo thì báo cho họ). Bản **Nháp** không được duyệt theo.
   - Lần import ở Xem trước, Chờ duyệt, Lỗi, Đã huỷ, hoặc mới duyệt một phần gói: không tài liệu nào đổi trạng thái.
+  - Chỉ áp dụng cho file có **ít nhất một mục được đưa vào kho** ở lần import đó; file mà người duyệt bỏ hết mục thì tài liệu của nó vẫn chờ.
+  - Mỗi nguồn mỗi loại chỉ một tài liệu đang mở: nếu đã có bản nháp / chờ duyệt / bị trả lại cùng loại (của file này hay file trước) thì không tạo
+    bản sửa đổi mới; bản đó do người duyệt tài liệu xử lý trước. Bản sửa đổi tự tạo ghi audit `docstudio.doc.follow`, không có người gửi.
   - `ImportOut.documents`: các nguồn loại Tài liệu của lần import và tài liệu của từng nguồn.
 - **Thay bản mới** trên nguồn đã là tài liệu: kho tiếp tục giữ bản đã duyệt (`upload.newer` báo có bản mới) cho tới khi bản mới được duyệt.
 - **Độ phủ**: tài liệu tải lên chỉ phủ đúng nơi nó được gắn. Gắn ở **module** thì được đếm là tài liệu và theo loại, **không** tính là phủ từng chức năng

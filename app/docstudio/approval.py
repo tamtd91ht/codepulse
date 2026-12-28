@@ -85,10 +85,19 @@ def wrote(doc: BizDoc, user_id: int) -> None:
 
 
 def waits(
-    session: Session, settings: Settings, doc: BizDoc, *, actor_id: int | None, again: bool = False
+    session: Session,
+    settings: Settings,
+    doc: BizDoc,
+    *,
+    actor_id: int | None,
+    again: bool = False,
+    may: list[tuple[User, bool]] | None = None,
 ) -> None:
-    """The approver hears that a document waits for them."""
-    found = holders(session, settings, doc.business_project_id, "docstudio.doc_approve")
+    """The approver hears that a document waits for them. `may`: who holds the right, when the
+    caller tells about several documents and has asked once."""
+    found = may
+    if found is None:
+        found = holders(session, settings, doc.business_project_id, "docstudio.doc_approve")
     if not settings_of(session, doc.business_project_id)[0]:
         found = [(u, inside) for u, inside in found if not own(doc, u.id)]
     people = first(found)

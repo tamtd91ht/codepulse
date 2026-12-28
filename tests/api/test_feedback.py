@@ -551,7 +551,7 @@ def test_a_link_that_is_no_web_address_stores_nothing(
             "/api/v1/feedback", json={**REPORT, "links": ["https://x.vn/a", bad]}, headers=an
         )
         assert got.status_code == 422, bad
-        assert bad[:20] in got.text or "link" in got.text  # the line at fault is named
+        assert bad in str(got.json()["detail"])  # the link at fault is named
     assert len(client.get("/api/v1/feedback/mine", headers=an).json()) == before
 
 

@@ -141,43 +141,55 @@ export function RegisterMany({
 }: {
   sources: { id: number; name: string; key: string | null }[];
   onClose: () => void;
-  onDone: (sent: number, failed: string[]) => void;
+  /** `sent`: how many went to the approver; called once nothing is left to correct. */
+  onDone: (sent: number) => void;
 }) {
   const [rows, setRows] = useState(() => proposed(sources));
-  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<ReadonlyMap<number, string>>(new Map());
+  const [sent, setSent] = useState(0);
+  const [at, setAt] = useState<number | null>(null);
+  const busy = at !== null;
   const picked = rows.filter((r) => r.kind);
 
   async function save() {
-    setBusy(true);
-    const failed: string[] = [];
-    let sent = 0;
-    for (const r of picked) {
+    const wrong = new Map<number, string>();
+    let done = 0;
+    for (const [n, r] of picked.entries()) {
+      setAt(n + 1);
       try {
-        await api.post<DocDetail>(`/docstudio/sources/${r.id}/document`, { kind: r.kind, title: r.title, submit: true });
-        sent += 1;
+        await api.post<DocDetail>(`/docstudio/sources/${r.id}/document`, { kind: r.kind, submit: true });
+        done += 1;
       } catch (e) {
-        failed.push(`${r.name} (${said(e)})`);
+        wrong.set(r.id, said(e));
       }
     }
-    onDone(sent, failed);
+    if (!wrong.size) return onDone(sent + done);
+    // What failed stays here with its reason, to be corrected and sent again.
+    setSent(sent + done);
+    setRows((now) => now.filter((r) => wrong.has(r.id) || !r.kind));
+    setFailed(wrong);
+    setAt(null);
   }
 
   return (
-    <Modal title={`Thêm ${picked.length} file vào kho tài liệu`} onClose={onClose} busy={busy}
+    <Modal title="Thêm nhiều file vào kho tài liệu" onClose={() => (sent ? onDone(sent) : onClose())} busy={busy}
       footer={
         <>
-          <button type="button" className="ghost" disabled={busy} onClick={onClose}>
+          <button type="button" className="ghost" disabled={busy} onClick={() => (sent ? onDone(sent) : onClose())}>
             Đóng
           </button>
           <button type="button" className="primary" disabled={busy || !picked.length} onClick={() => void save()}>
-            Gửi duyệt {picked.length} tài liệu
+            {busy ? `Đang gửi ${at}/${picked.length}…` : `Gửi duyệt ${picked.length} tài liệu`}
           </button>
         </>
       }
     >
       <div className="stack">
+        {failed.size > 0 && (
+          <Message text={`Lỗi: chưa thêm được ${failed.size} file${sent ? `, đã gửi duyệt ${sent} file khác` : ""}. Lý do ghi ở từng dòng; sửa rồi gửi lại.`} onClose={() => setFailed(new Map())} />
+        )}
         <p className="small muted">
-          Xem lại loại của từng file trước khi gửi: loại được gợi ý từ tên file, bạn sửa được. File được giữ nguyên, nằm ở module / chức năng nguồn đang gắn, và hiện trong kho sau khi người duyệt tài liệu duyệt. Kho nghiệp vụ không đổi.
+          Xem lại loại của từng file trước khi gửi: loại chỉ được gợi ý khi tên file nói rõ, file khác để “Không thêm” cho tới khi bạn chọn. File được giữ nguyên, nằm ở module / chức năng nguồn đang gắn, và hiện trong kho sau khi người duyệt tài liệu duyệt. Kho nghiệp vụ không đổi.
         </p>
         <div className="table-wrap">
           <table>
@@ -190,7 +202,10 @@ export function RegisterMany({
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>{r.name}</td>
+                  <td>
+                    {r.name}
+                    {failed.has(r.id) && <div className="small error">{failed.get(r.id)}</div>}
+                  </td>
                   <td>
                     <select value={r.kind} disabled={busy} aria-label={`Loại tài liệu của ${r.name}`} onChange={(e) => setRows((now) => now.map((x) => (x.id === r.id ? { ...x, kind: e.target.value as UploadKind | "" } : x)))}>
                       <option value="">Không thêm</option>

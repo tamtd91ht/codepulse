@@ -28,8 +28,8 @@ test("an uploaded document at a module does not stand for the functions under it
 });
 
 test("adding many sources starts from the kind each name suggests", () => {
-  const rows = proposed([{ id: 1, name: "BRD-QuanLyTaiKhoan.docx" }, { id: 2, name: "SRS thanh toán.pdf" }]);
-  assert.deepEqual(rows.map((r) => [r.id, r.kind, r.title]), [[1, "brd", "BRD-QuanLyTaiKhoan"], [2, "srs", "SRS thanh toán"]]);
+  const rows = proposed([{ id: 1, name: "BRD-QuanLyTaiKhoan.docx" }, { id: 2, name: "SRS thanh toán.pdf" }, { id: 3, name: "BRD_Admin.docx" }, { id: 4, name: "Ghi chú họp.docx" }]);
+  assert.deepEqual(rows.map((r) => [r.id, r.kind]), [[1, "brd"], [2, "srs"], [3, "brd"], [4, ""]]); // a name that says nothing is left out
 });
 
 test("the title is the name without its extension", () => {
