@@ -608,7 +608,6 @@ function Triage({
   const release = status === "done" && (item.status !== "done" || touched("version") || touched("acceptedBy"));
   const changed = release || (["title", "area", "feature", "priority", "status", "note"] as const).some(touched);
   // Moving to Đã xong needs both (§12); a report finished earlier without them may stay so.
-  const missing = status === "done" && item.status !== "done" && (!version.trim() || !acceptedBy.trim());
   return (
     <section className="fbk-triage" aria-label="Phân loại và xử lý">
       <div className="eyebrow">Phân loại & xử lý</div>
@@ -668,7 +667,7 @@ function Triage({
         <button
           type="button"
           className="primary sm"
-          disabled={busy || !changed || missing}
+          disabled={busy || !changed}
           onClick={() =>
             onSave({
               ...(touched("area") ? { ai_area: area } : {}),

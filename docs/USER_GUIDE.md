@@ -177,7 +177,7 @@ agent code (hướng dẫn, bảng tóm tắt, từng mục với tác giả, ti
 chọn rồi dùng **Chuyển trạng thái ⌄** ở thanh chọn đầu danh sách (có ô ghi chú cho tác giả).
 Người gửi nhận thông báo trên chuông mỗi khi phản ánh của họ đổi trạng thái. Sau khi agent nâng
 cấp xong một gói, bấm icon ✓ cạnh gói đó trong **Lịch sử export** để chọn lại đúng các mục của gói,
-rồi chuyển sang **Đã xong**. Chuyển sang Đã xong cần ghi phiên bản phát hành và người nghiệm thu.
+rồi chuyển sang **Đã xong**. Khi chuyển sang Đã xong có thể ghi phiên bản phát hành và người nghiệm thu; bỏ trống thì phiên bản là 1.0, người nghiệm thu để trống.
 Khung chi tiết có **Phản ánh liên kết** để nối hai phản ánh (liên quan, trùng, phát sinh từ). Gói
 export có file đính kèm thì tải về là file `.zip`.
 

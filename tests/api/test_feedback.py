@@ -677,17 +677,28 @@ def test_questions_are_answered_and_kept_and_exported(
     assert "Câu hỏi đã được trả lời" in md and "QC mỗi sáng" in md
 
 
-def test_finishing_needs_the_release_and_it_can_be_reopened(
+def test_finishing_names_the_release_or_takes_the_default_and_it_can_be_reopened(
     client: TestClient, world: World, as_user: Any, db_session: Session
 ) -> None:
     an, binh, admin = as_user(world.an), as_user(world.binh), as_user(world.admin)
     item = _send(client, an)
     db_session.commit()
     one, many = f"/api/v1/feedback/{item['id']}", "/api/v1/feedback/status"
-    assert client.patch(one, json={"status": "done"}, headers=admin).status_code == 422
-    bad = client.post(many, json={"item_ids": [item["id"]], "status": "done"}, headers=admin)
-    assert bad.status_code == 422
-    db_session.rollback()
+    # Nothing has to be named: the release is then 1.0 and nobody accepted it, one or many.
+    blank = {"item_ids": [item["id"]], "status": "done", "done_version": " ", "note": ""}
+    for many_at_once in (False, True):
+        if many_at_once:
+            plain = client.post(many, json=blank, headers=admin)
+        else:
+            plain = client.patch(one, json={"status": "done"}, headers=admin)
+        assert plain.status_code == 200, plain.text
+        db_session.commit()
+        row = db_session.get(FeedbackItem, item["id"])
+        assert row is not None
+        db_session.refresh(row)
+        assert (row.status, row.done_version, row.accepted_by) == ("done", "1.0", None)
+        assert client.patch(one, json={"status": "accepted"}, headers=admin).status_code == 200
+        db_session.commit()
     done = client.patch(one, json=DONE, headers=admin)
     assert done.status_code == 200, done.text
     assert done.json()["done_version"] == "1.4" and done.json()["accepted_by"] == "QC Lan"

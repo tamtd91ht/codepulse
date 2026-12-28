@@ -10,8 +10,8 @@ import { ApiError } from "@/lib/api";
 import { type FeedbackRow, type FeedbackStatus, STATUS_LABEL, setFeedbackStatus } from "@/lib/feedback";
 
 /*
- * Confirm moving one or many reports (docs/specs/32 §7.3). "Đã xong" needs the release that has
- * the change and who accepted it (§12).
+ * Confirm moving one or many reports (docs/specs/32 §7.3). "Đã xong" may name the release that
+ * has the change and who accepted it (§12); left empty, the release is 1.0 and nobody is named.
  */
 
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
@@ -32,12 +32,12 @@ export function DoneFields({
   return (
     <div className="fbk-form-grid">
       <label className="adm-field">
-        <span className="small muted">Phiên bản phát hành *</span>
-        <input value={version} onChange={(e) => onVersion(e.target.value)} maxLength={200} placeholder="Ví dụ: 1.4 hoặc 25/12" required autoFocus={autoFocus} />
+        <span className="small muted">Phiên bản phát hành (tuỳ chọn)</span>
+        <input value={version} onChange={(e) => onVersion(e.target.value)} maxLength={200} placeholder="Bỏ trống: 1.0" autoFocus={autoFocus} />
       </label>
       <label className="adm-field">
-        <span className="small muted">Người nghiệm thu *</span>
-        <input value={acceptedBy} onChange={(e) => onAcceptedBy(e.target.value)} maxLength={200} required />
+        <span className="small muted">Người nghiệm thu (tuỳ chọn)</span>
+        <input value={acceptedBy} onChange={(e) => onAcceptedBy(e.target.value)} maxLength={200} />
       </label>
     </div>
   );
@@ -62,7 +62,6 @@ export function StatusDialog({
   const already = rows.filter((r) => r.status === status).length;
   const moved = rows.length - already;
   const finishing = status === "done";
-  const missing = finishing && (!version.trim() || !acceptedBy.trim());
   const go = async () => {
     setBusy(true);
     setError(null);
@@ -85,7 +84,7 @@ export function StatusDialog({
           <button type="button" className="ghost" onClick={onClose} disabled={busy}>
             Đóng
           </button>
-          <button type="button" className="primary ink" onClick={() => void go()} disabled={busy || moved === 0 || missing}>
+          <button type="button" className="primary ink" onClick={() => void go()} disabled={busy || moved === 0}>
             {busy ? "Đang chuyển…" : `Chuyển ${moved} phản ánh`}
           </button>
         </>

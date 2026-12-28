@@ -323,9 +323,10 @@ Mục chưa phân tích được vẫn export bằng nội dung gốc (ghi "chư
 - **Liên kết tay** (`feedback_relations`, quyền `feedback.manage`): liên quan · trùng với · phát
   sinh từ. Hai phản ánh chỉ có một liên kết (đặt lại là thay). `POST /feedback/{id}/relations`,
   `DELETE /feedback/relations/{id}`. Tác giả không thấy (là phản ánh của người khác).
-- **Đã xong** cần **phiên bản phát hành** và **người nghiệm thu** (`done_version`, `accepted_by`),
-  ở cả chuyển một, chuyển nhiều và form phân loại; thiếu → 422. Phản ánh đã xong từ trước giữ
-  nguyên. Rời "Đã xong" thì hai ô này được xoá.
+- **Đã xong** ghi **phiên bản phát hành** và **người nghiệm thu** (`done_version`, `accepted_by`),
+  ở cả chuyển một, chuyển nhiều và form phân loại. Cả hai **không bắt buộc** (28/12/2026): bỏ trống
+  thì phiên bản là `1.0`, người nghiệm thu để trống; ghi chú cũng không bắt buộc. Phản ánh đã xong
+  từ trước giữ nguyên. Rời "Đã xong" thì hai ô này được xoá.
 - **Mở lại**: `POST /feedback/{id}/reopen {reason ≥ 10 ký tự}`, tác giả hoặc người quản lý, chỉ từ
   "Đã xong" → "Đã nhận"; lý do, bản và người nghiệm thu cũ được nối vào ghi chú.
 - **Export kèm file**: gói có đính kèm tải về là `.zip`: `<gói>.md` + `files/<mã>/<n>-<tên>`; tổng

@@ -244,7 +244,7 @@ class EditIn(BaseModel):
     triage_note: str | None = Field(default=None, max_length=TRIAGE_NOTE_MAX)
     # Empty or null clears it: the author's title (or "Không có tiêu đề") shows again.
     ai_title: str | None = Field(default=None, max_length=analysis.TITLE_MAX)
-    # Needed to finish a report (§12).
+    # Said when a report is finished (§12); neither has to be.
     done_version: str | None = Field(default=None, max_length=200)
     accepted_by: str | None = Field(default=None, max_length=200)
 
@@ -444,19 +444,25 @@ def _links(raw: list[str]) -> list[str]:
         raise HTTPException(422, str(bad)) from None
 
 
+DONE_VERSION = "1.0"  # the release of a report finished without one being named (§12)
+
+
 def _finish(item: FeedbackItem, version: str | None, accepted: str | None) -> dict[str, str]:
-    """§12: a report is finished with the release that has it and who accepted it. One already
-    finished may have them corrected. Returns what changed, for the audit."""
+    """§12: a report is finished with the release that has it and who accepted it; neither has
+    to be given: the release is then `DONE_VERSION` and nobody is named. One already finished
+    may have them corrected. Returns what changed, for the audit."""
     version, accepted = (" ".join((v or "").split()) for v in (version, accepted))
-    if item.status != "done" and (not version or not accepted):
-        raise HTTPException(422, "chuyển sang Đã xong cần phiên bản phát hành và người nghiệm thu")
+    if item.status != "done" and not version:
+        version = DONE_VERSION
     was = (item.done_version, item.accepted_by)
     item.done_version = version or item.done_version
     item.accepted_by = accepted or item.accepted_by
     if was == (item.done_version, item.accepted_by):
         return {}
-    said = {"release": f"{item.done_version} / {item.accepted_by}"}
-    return {**said, "release_before": f"{was[0]} / {was[1]}"} if any(was) else said
+    said = {"release": f"{item.done_version or '-'} / {item.accepted_by or '-'}"}
+    if any(was):
+        return {**said, "release_before": f"{was[0] or '-'} / {was[1] or '-'}"}
+    return said
 
 
 def _unfinish(item: FeedbackItem) -> None:
