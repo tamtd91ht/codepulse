@@ -173,6 +173,12 @@ def test_archiving_hides_a_case_and_keeps_everything_of_it(
     assert {t["case_id"] for t in tests} == {c1, c2}
     _record(client, admin, run["id"], {c1: "failed"})
 
+    # A section never takes an archived case with it: it looks empty, and is not deleted.
+    kept_in = client.delete(f"{API}/testcases/sections/{m['a']['id']}", headers=admin)
+    assert kept_in.status_code == 409 and "đã lưu trữ" in kept_in.json()["detail"]
+    db_session.expire_all()
+    assert db_session.get(TestCase, c1) is not None
+
     # Back as it was: the same key, section and revision, with the results of its tests.
     back = _post(client, admin, "/testcases/archive", {"ids": [c1], "archived": False})
     assert back["changed"] == 1
@@ -229,7 +235,9 @@ def test_a_case_is_given_to_someone_refers_to_rules_and_is_listed_in_order(
     assert nobody["changed"] == 1
 
     # The order: sections in reading order (loose cases first), by priority, by key.
-    assert _keys(_get(client, admin, "/testcases", **scope)) == [c4, c1, c2, c3]
+    assert _keys(_get(client, admin, "/testcases", **scope, sort="section")) == [c4, c1, c2, c3]
+    # No order asked for: the one the list always had (as the cases were made).
+    assert _keys(_get(client, admin, "/testcases", **scope)) == [c1, c2, c3, c4]
     assert _keys(_get(client, admin, "/testcases", **scope, sort="priority")) == [c2, c3, c4, c1]
     assert _keys(_get(client, admin, "/testcases", **scope, sort="code")) == [c1, c2, c3, c4]
 

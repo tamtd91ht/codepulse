@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Icon } from "@/components/icons";
-import { CasesTab } from "@/components/TestcaseCases";
+import { CasesTab } from "@/components/TestcaseBoard";
 import { RegressionView } from "@/components/TestcaseImpact";
 import { TraceView } from "@/components/TestcaseLinks";
 import { TestcaseReports } from "@/components/TestcaseReports";

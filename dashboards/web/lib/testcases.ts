@@ -324,6 +324,14 @@ export interface TestCase {
   source: "manual" | "import" | "ai";
   /** §16: a source it was written from has changed. */
   needs_check?: boolean;
+  /** docs/specs/30b: whom it is given to, what it refers to, where it came from, whether it is
+   *  archived, and the result of its test (in the run looked at, or the last in any run). */
+  assigned_to?: number | null;
+  assignee?: Person | null;
+  refs?: string[];
+  origin?: "docstudio" | "import" | "ai" | "manual";
+  archived_at?: string | null;
+  result?: import("./testboard").CaseResultRef | null;
   revision: number;
   problems: string[];
   updated_at: string | null;

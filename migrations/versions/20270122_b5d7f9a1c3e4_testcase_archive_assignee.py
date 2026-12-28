@@ -23,9 +23,7 @@ def upgrade() -> None:
         "test_cases",
         sa.Column("refs", postgresql.JSONB(), server_default="[]", nullable=False),
     )
-    op.add_column(
-        "test_cases", sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True)
-    )
+    op.add_column("test_cases", sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("test_cases", sa.Column("archived_by", sa.Integer(), nullable=True))
     for column in ("assigned_to", "archived_by"):
         op.create_foreign_key(

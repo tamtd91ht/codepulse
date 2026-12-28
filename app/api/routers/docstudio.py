@@ -480,7 +480,11 @@ def _hand_changed(session: Session, rows: list[TestCase]) -> set[int]:
         revisions = kept.get(row.id) or []
         last = max((n for n, via, _ in revisions if via == "sync"), default=-1)
         left = next((s for n, via, s in revisions if n > last and via != "sync"), None)
-        if left is not None and content(left) != content(tc.snapshot(row)):
+        if left is None:
+            continue
+        # Only what the older snapshot knows: a field added since is not a change by hand.
+        now = tc.snapshot(row)
+        if content(left) != content({k: now.get(k) for k in left}):
             out.add(row.id)
     return out
 

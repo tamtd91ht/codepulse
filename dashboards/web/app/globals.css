@@ -25041,3 +25041,196 @@ button.studio-doc-name {
     justify-content: flex-start;
   }
 }
+
+/* ---- Tab "Testcase", three panes (docs/specs/30b §7) ---- */
+.tc-tree {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.tc-tree-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-field);
+  background: var(--surface);
+  color: var(--muted);
+}
+.tc-tree-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tc-tree-search input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+.tc-suites .tc-suites {
+  margin-top: 2px;
+}
+.tc-node-line {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.tc-node-line > .tc-node {
+  flex: 1;
+}
+.tc-suites button.tc-twist {
+  flex: none;
+  width: 20px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+.tc-suites button.tc-twist:disabled {
+  opacity: 1;
+  cursor: default;
+  background: transparent;
+}
+.tc-tree .tc-progress {
+  display: flex;
+  margin: 2px 8px 6px 28px;
+}
+.tc-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tc-progress .tr-bar {
+  flex: 1;
+  min-width: 72px;
+  max-width: 160px;
+  height: 6px;
+}
+.tc-progress-pct {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.tc-nav-foot {
+  display: grid;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.tc-nav-foot p {
+  margin: 0;
+}
+.tc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+button.tc-chip-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+}
+button.tc-chip-x:hover {
+  background: var(--surface-hover);
+}
+.tc-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tc-group-head .tc-progress {
+  margin-left: auto;
+}
+button.tc-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: auto;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-align: left;
+  white-space: normal;
+}
+.tc-group-empty td,
+.tc-group-foot td {
+  padding: 6px 10px 6px 34px;
+}
+.tc-group-foot td {
+  border-bottom: 1px solid var(--border);
+}
+.tc-quick-row td {
+  padding: 6px 10px 6px 34px;
+}
+.tc-quick-row input {
+  width: 100%;
+}
+.tc-labels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 220px;
+}
+.tag.tc-origin-docstudio {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.tag.tc-origin-ai {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.tc-case-row.current td {
+  background: var(--primary-soft);
+}
+.tc-case-row.current td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.tc-row-actions {
+  white-space: nowrap;
+}
+.tc-col-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tc-col-move {
+  display: inline-flex;
+}
+.tc-col-move .icon-btn {
+  width: 24px;
+  height: 24px;
+}

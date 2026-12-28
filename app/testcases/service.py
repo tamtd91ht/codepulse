@@ -17,8 +17,10 @@ from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, func, literal_column, or_, select
 from sqlalchemy.orm import Session
 
+from app.api.access import project_people
 from app.api.security import Principal
 from app.assistant.knowledge import fold
+from app.config import get_settings
 from app.models import (
     BusinessProject,
     Project,
@@ -650,6 +652,17 @@ def check_case(values: dict[str, Any], current: TestCase | None = None) -> None:
         raise FieldError(str(exc)) from None
 
 
+def _assignable(session: Session, person: User, projects: Iterable[int]) -> bool:
+    """A case is given to the people of a dự án of its suite, an admin or a "Quản lý tổng"
+    account: the same people a test of a run is given to."""
+    if person.manage_all:
+        return True
+    admins = {e.lower() for e in get_settings().admin_emails}
+    if (person.primary_email or "").lower() in admins:
+        return True
+    return person.id in project_people(session, projects)
+
+
 def check_refs(
     session: Session,
     suite: TestSuite,
@@ -685,6 +698,10 @@ def check_refs(
         if person is None or person.active is False:
             if not lenient:
                 raise FieldError("người được giao không còn trong hệ thống")
+            values["assigned_to"] = None
+        elif not _assignable(session, person, projects):
+            if not lenient:
+                raise FieldError("người được giao không thuộc dự án của bộ testcase")
             values["assigned_to"] = None
     if values.get("code_paths") and not lenient:
         # A "{repo}:" must be a repo of the suite's dự án; entries the case had stay.

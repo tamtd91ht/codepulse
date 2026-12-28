@@ -73,7 +73,9 @@ def tree(
         run = session.get(TestRun, run_id)
         if run is None or run.business_project_id != bp.id:
             raise HTTPException(404, "test run không thuộc dự án này")
-    got = board.tree(session, _project_suites(session, bp.id), run_id=run_id, archived=archived)
+    got = board.tree(
+        session, _project_suites(session, bp.id), bp_id=bp.id, run_id=run_id, archived=archived
+    )
     suites = [
         TreeSuite(
             id=s.id,

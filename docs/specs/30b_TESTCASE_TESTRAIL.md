@@ -46,6 +46,8 @@
 
 ## 4. Lưu trữ ca (BRD R9)
 
+Section còn ca đã lưu trữ thì không xoá được (409): phải khôi phục hoặc chuyển các ca đó đi trước. Ca chỉ giao được cho người của dự án (như test của run).
+
 - `archived_at`, `archived_by`. `POST /testcases/archive {ids, archived}`; quyền `tests.edit` như sửa hàng loạt.
 - Ca lưu trữ: không còn trong danh sách mặc định, số đếm, thẻ số liệu, độ phủ, báo cáo, baseline mới, run mới, xuất
   mặc định, sinh AI (mọi nơi đang bỏ ca Lỗi thời). Mã, section, nội dung, revision và kết quả giữ nguyên; test của nó
@@ -56,6 +58,8 @@
   ca nào (kể cả ca lưu trữ); còn ca thì dùng "Lưu trữ các ca".
 
 ## 5. Kết quả của một ca: đọc từ test, theo ngữ cảnh
+
+Kết quả chỉ đọc từ test run của dự án đang xem: bộ dùng chung với dự án khác không làm lộ run của dự án đó.
 
 Kết quả thuộc về test trong run, không thuộc về ca. Danh sách và cây đọc theo `run_id`:
 
@@ -81,6 +85,21 @@ Ba cột: cây Bộ → Section | danh sách ca nhóm theo Section, có thanh ti
 ("Thêm ca", "Lưu & thêm tiếp", "Ghi kết quả", "Passed & tiếp", "Gắn nhãn", "Giao cho", "Lưu trữ / Khôi phục", "Cột",
 "Sắp xếp", "Lọc"); giữ tiếng Anh cho Section, Test run, Passed / Failed / Blocked / Retest / Untested và tên Type.
 Chi tiết theo mục 4.2–4.8 và 5 của tài liệu nâng cấp.
+
+### 7.1 Đã có (2026-12-28)
+
+- Một cây "Tất cả bộ" → Bộ → Section, có số ca, ô tìm bộ / section (không dấu cũng được), thanh tiến độ của nơi đang xem; section của bộ đang xem sửa được ngay trên cây.
+- Danh sách nhóm theo section (đóng / mở, tick cả section, thanh tiến độ của section), section trống vẫn hiện khi không lọc; dòng "Thêm ca | Thêm section con" dưới mỗi section, thêm ca nhanh: Enter lưu và nhập tiếp, Esc thôi.
+- "Xem kết quả theo": kết quả gần nhất (mặc định) hoặc một test run đang mở; cột Kết quả, bộ lọc Kết quả và số đếm theo đúng ngữ cảnh đó.
+- Sắp xếp Section / Ưu tiên / Mã; lọc thêm Kết quả, Nguồn, Giao cho; chip cho từng điều kiện đang bật, "Xoá hết lọc".
+- "Cột": bật tắt và đổi thứ tự (Kết quả, Nhãn, Type, Ưu tiên, Người được giao, Trạng thái, Ước tính, Tham chiếu, Jira, Cách chạy, Cập nhật), nhớ theo trình duyệt.
+- Thanh hàng loạt: Gắn nhãn, Giao cho, Chuyển section, Lưu trữ (có xác nhận và Hoàn tác 10 giây), các thao tác cũ giữ nguyên. "Hiện ca đã lưu trữ": Khôi phục, và Xoá vĩnh viễn cho người có `tests.delete`.
+- Nơi đang xem, ca đang mở, sắp xếp, lọc và ngữ cảnh kết quả nằm trên URL (`section, case, ctx, sort, archived, f_*`).
+- Chữ "Thư mục" trên tab này đổi thành "Section".
+
+### 7.2 Chưa có
+
+Khung chi tiết ghim bên phải (ca vẫn mở trong hộp thoại), ghi kết quả ngay từ tab này, "Lưu & thêm tiếp", cảnh báo chưa lưu, bản nháp cục bộ, phím tắt, nhân bản từ giao diện.
 
 ## 8. Phân quyền
 

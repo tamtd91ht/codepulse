@@ -521,10 +521,15 @@ def _case_out(case: TestCase, paths: dict[int, str], shared: dict[int, TestShare
 
 
 def case_outs(
-    session: Session, cases: list[TestCase], *, run_id: int | None = None
+    session: Session,
+    cases: list[TestCase],
+    *,
+    bp_id: int | None = None,
+    run_id: int | None = None,
 ) -> list[CaseOut]:
-    """Cases as shown, with their section paths and shared steps read once for all. `run_id`:
-    the run their result is read from (30b §5); None: the result each last had in any run."""
+    """Cases as shown, with their section paths and shared steps read once for all. `bp_id`:
+    the dự án whose runs say their result (30b §5), none without it; `run_id`: the one run it
+    is read from, else the result each last had in any run of that dự án."""
     paths = content.section_paths(session, {c.suite_id for c in cases})
     shared = content.shared_map(
         session, [i for c in cases for i in content.shared_ids(c.steps_list)]
@@ -533,7 +538,7 @@ def case_outs(
     open_ids = origin.to_check(session, [c.id for c in cases])
     people = _people(session, {c.assigned_to for c in cases})
     studio = board.docstudio_ids(session, [c.id for c in cases])
-    last = board.results(session, cases, run_id)
+    last = board.results(session, cases, run_id, bp_id) if bp_id is not None else {}
     for row in out:
         row.needs_check = row.id in open_ids
         row.assignee = people.get(row.assigned_to or 0)
@@ -934,7 +939,7 @@ def list_cases(
     assigned_to: int | None = None,
     result: Annotated[str | None, Query(max_length=40)] = None,
     run_id: int | None = None,
-    sort: Sort = "section",
+    sort: Sort | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> CaseList:
@@ -994,7 +999,7 @@ def list_cases(
         if run is None or run.business_project_id != bp.id:
             raise HTTPException(404, "test run không thuộc dự án này")
     if result:
-        last = board.latest(scope, run_id)
+        last = board.latest(scope, run_id, bp.id)
         query = query.outerjoin(last, last.c.case_id == TestCase.id)
         if result == "untested" and run_id is None:
             query = query.where(last.c.status.is_(None))
@@ -1028,13 +1033,15 @@ def list_cases(
             except tc.FieldError as exc:
                 raise HTTPException(422, str(exc)) from None
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
-    rows = list(
-        session.scalars(
-            query.order_by(*board.order_by(session, scope, sort)).offset(offset).limit(limit)
-        )
+    # No `sort`: the order the list always had (older callers); the tab asks for one.
+    order = (
+        board.order_by(session, scope, sort)
+        if sort
+        else [TestCase.suite_id, TestCase.position, TestCase.id]
     )
+    rows = list(session.scalars(query.order_by(*order).offset(offset).limit(limit)))
     return CaseList(
-        items=case_outs(session, rows, run_id=run_id),
+        items=case_outs(session, rows, bp_id=bp.id, run_id=run_id),
         total=int(total),
         tags=tags,
         can_edit=tc.may_edit(principal, bp.id),
@@ -1292,6 +1299,14 @@ def delete_section(
     # No case is moved in between here and the delete.
     session.execute(select(TestSection.id).where(TestSection.id.in_(scope)).with_for_update())
     inside = select(TestCase.id).where(TestCase.section_id.in_(scope))
+    kept = session.scalar(
+        select(func.count()).select_from(inside.where(TestCase.archived_at.is_not(None)).subquery())
+    )
+    if kept:  # archived cases are not seen in the tree: they never go with a section (30b §4)
+        raise HTTPException(
+            409,
+            f"section còn {kept} ca đã lưu trữ: khôi phục hoặc chuyển chúng đi trước",
+        )
     if session.scalar(inside.limit(1)) is not None:  # its cases go with it
         _check_delete(session, principal, suite)
     sections, cases = tc.delete_section(session, section)

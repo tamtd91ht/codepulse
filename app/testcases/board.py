@@ -24,10 +24,11 @@ SORTS = ("section", "priority", "code")
 NOT_RUN = ""  # in the tally of one run: the case has no test in it
 
 
-def latest(suite_ids: list[int], run_id: int | None) -> Subquery:
+def latest(suite_ids: list[int], run_id: int | None, bp_id: int) -> Subquery:
     """One row a case: the test that says its result. `run_id` None: the test last given a
-    result, in any run; else its test in that run (the one last given a result when a case with
-    parameters has several), untested ones included."""
+    result, in any run of dự án `bp_id`; else its test in that run (the one last given a result
+    when a case with parameters has several), untested ones included. A suite shared with
+    another dự án never shows that one's runs."""
     mine = select(TestCase.id).where(TestCase.suite_id.in_(suite_ids or [0]))
     order = (TestRunTest.tested_at.desc().nulls_last(), TestRunTest.id.desc())
     found = select(
@@ -37,7 +38,10 @@ def latest(suite_ids: list[int], run_id: int | None) -> Subquery:
         TestRunTest.status.label("status"),
         TestRunTest.tested_at.label("tested_at"),
         func.row_number().over(partition_by=TestRunTest.case_id, order_by=order).label("n"),
-    ).where(TestRunTest.case_id.in_(mine))
+    ).where(
+        TestRunTest.case_id.in_(mine),
+        TestRunTest.run_id.in_(select(TestRun.id).where(TestRun.business_project_id == bp_id)),
+    )
     if run_id is None:
         found = found.where(TestRunTest.status != "untested")
     else:
@@ -62,12 +66,12 @@ def origin_is(origin: str) -> ColumnElement[bool]:
 
 
 def results(
-    session: Session, cases: list[TestCase], run_id: int | None
+    session: Session, cases: list[TestCase], run_id: int | None, bp_id: int
 ) -> dict[int, dict[str, Any]]:
     """{case id: its result} for the cases shown: status, the test, the run and when."""
     if not cases:
         return {}
-    got = latest(sorted({c.suite_id for c in cases}), run_id)
+    got = latest(sorted({c.suite_id for c in cases}), run_id, bp_id)
     rows = session.execute(
         select(got.c.case_id, got.c.test_id, got.c.run_id, got.c.status, got.c.tested_at, TestRun)
         .join(TestRun, TestRun.id == got.c.run_id)
@@ -116,7 +120,15 @@ def order_by(session: Session, suite_ids: list[int], sort: str) -> list[Any]:
         )
     }
     by_section = case(place, value=TestCase.section_id, else_=0) if place else TestCase.section_id
-    return [TestCase.suite_id, by_section, TestCase.position, TestCase.id]
+    # The suites as the tree lists them (by hand, then by name), not by id.
+    listed = session.scalars(
+        select(TestSuite.id)
+        .where(TestSuite.id.in_(suite_ids or [0]))
+        .order_by(TestSuite.position, TestSuite.name, TestSuite.id)
+    )
+    places = {i: n for n, i in enumerate(listed, start=1)}
+    by_suite = case(places, value=TestCase.suite_id, else_=0) if places else TestCase.suite_id
+    return [by_suite, by_section, TestCase.position, TestCase.id]
 
 
 @dataclass
@@ -137,11 +149,13 @@ class Tree:
     docstudio: int  # cases in use that came from DocStudio
 
 
-def tree(session: Session, suites: list[TestSuite], *, run_id: int | None, archived: bool) -> Tree:
+def tree(
+    session: Session, suites: list[TestSuite], *, bp_id: int, run_id: int | None, archived: bool
+) -> Tree:
     """The suites with their sections and how many cases each holds: in use (neither obsolete
     nor archived), or the archived ones. The tally is by the result of `latest`."""
     ids = [s.id for s in suites]
-    got = latest(ids, run_id)
+    got = latest(ids, run_id, bp_id)
     status = func.coalesce(got.c.status, "untested" if run_id is None else NOT_RUN)
     where: list[ColumnElement[bool]] = [TestCase.suite_id.in_(ids or [0])]
     if archived:
