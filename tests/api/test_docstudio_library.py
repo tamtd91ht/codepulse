@@ -164,6 +164,36 @@ def test_approved_sources_that_are_no_document_are_listed(
     assert got.content == b"# BRD"  # no file to give back
 
 
+def test_a_file_uploaded_again_stays_among_the_approved_sources(
+    client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
+) -> None:
+    """An old BRD is uploaded again for its pictures, as the screen asks: the new file waits to go
+    into the knowledge, and the BRD is still on the tree to be made a document (phản ánh #13)."""
+    source = BizSource(business_project_id=bp, place="common", type="doc", name="BRD cũ.docx")
+    db_session.add(source)
+    db_session.flush()
+    db_session.add(
+        BizSourceVersion(
+            source_id=source.id, number=1, state="ready", kb_version=3, text="# BRD", chars=5
+        )
+    )
+    db_session.commit()
+    an = as_user(world.an)
+    again = client.post(
+        f"{API}/sources/{source.id}/versions/upload",
+        params={"filename": "BRD cũ.docx"},
+        content=word("Sai 5 lần thì khoá"),
+        headers=an,
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["status"] == "new"  # the new file is not in the knowledge
+    (listed,) = client.get(f"{API}/{bp}/library/sources", headers=an).json()
+    assert listed["id"] == source.id and listed["kb_version"] == 3
+    made = client.post(f"{API}/sources/{source.id}/document", json={"kind": "brd"}, headers=an)
+    assert made.status_code == 201, made.text
+    assert client.get(f"{API}/{bp}/library/sources", headers=an).json() == []
+
+
 def test_an_upload_is_not_changed_here_and_covers_only_where_it_is_put(
     client: TestClient, world: World, as_user: Any, db_session: Session, bp: int
 ) -> None:

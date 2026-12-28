@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.audit import audit
@@ -205,8 +205,22 @@ def approved_sources(
     bp_id: int, principal: CurrentPrincipal, session: SessionDep
 ) -> list[Approved]:
     """The uploaded documents whose items were approved into the knowledge and that are not in the
-    library: they are shown there, to be given a kind and approved as documents."""
+    library: they are shown there, to be given a kind and approved as documents. A newer file
+    still waiting to go in (uploaded again for its pictures, say) does not take one off the list."""
     ds.project_for(session, principal, bp_id)
+    held = {
+        source_id: int(version or 0)
+        for source_id, version in session.execute(
+            select(BizSourceVersion.source_id, func.max(BizSourceVersion.kb_version))
+            .join(BizSource, BizSource.id == BizSourceVersion.source_id)
+            .where(
+                BizSource.business_project_id == bp_id,
+                BizSource.type == "doc",
+                BizSourceVersion.kb_version.is_not(None),
+            )
+            .group_by(BizSourceVersion.source_id)
+        )
+    }
     listed = set(
         session.scalars(
             select(BizSourceVersion.source_id)
@@ -220,14 +234,14 @@ def approved_sources(
             id=e.source.id,
             name=e.source.name,
             key=keys.get(e.source.node_id or 0),
-            kb_version=e.version.kb_version,
+            kb_version=e.version.kb_version or held.get(e.source.id),
             created_at=e.version.created_at,
         )
         for e in library.entries_of(
             session, BizSource.business_project_id == bp_id, BizSource.type == "doc"
         )
         if e.source.id not in listed
-        and e.status in (library.IN_KB, library.SPLIT)
+        and (e.status in (library.IN_KB, library.SPLIT) or e.source.id in held)
         and not (e.version.meta or {}).get("split_of")  # the whole stands for its parts
     ]
 
