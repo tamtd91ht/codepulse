@@ -2509,20 +2509,6 @@ def _acceptance_doc(
     keys = kb.by_key(items)
     wanted = {f["key"] for f in acceptance.functions_of(scoped)}
 
-    def covers(doc: BizDoc) -> bool:
-        mine = list(doc.scope or [])
-        if scope and doc.imported and not mine:
-            return False  # an upload without a place is about none (38 §11)
-        return (
-            not scope
-            or not mine
-            or any(
-                a == b or a.startswith(f"{b}/") or b.startswith(f"{a}/")
-                for a in scope
-                for b in mine
-            )
-        )
-
     approved = [
         d
         for d in session.scalars(
@@ -2536,7 +2522,7 @@ def _acceptance_doc(
             .order_by(BizDoc.id.desc())
             .limit(500)
         )
-        if covers(d)
+        if acceptance.rests_on(scope, list(d.scope or []), imported=d.imported)
     ]
     labels = {"brd": "BRD", "srs": "SRS", "testcases": "Test case"}
     basis = acceptance.Basis([(labels[d.kind], d.id, d.title) for d in approved[:20]])

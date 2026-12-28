@@ -237,6 +237,8 @@ Bổ sung cho §11; chỗ nào khác §11 thì mục này thay.
 - **Thay bản mới** trên nguồn đã là tài liệu: kho tiếp tục giữ bản đã duyệt (`upload.newer` báo có bản mới) cho tới khi bản mới được duyệt.
 - **Độ phủ**: tài liệu tải lên chỉ phủ đúng nơi nó được gắn. Gắn ở **module** thì được đếm là tài liệu và theo loại, **không** tính là phủ từng chức năng
   con (cây kho ghi "n tài liệu cấp module"); máy chủ (`trace.matrix`) và giao diện (`covers`) cùng một quy tắc. Tài liệu sinh từ kho không đổi.
+  **Biên bản nghiệm thu** (`acceptance.rests_on`) cũng vậy: biên bản cho một chức năng không lấy tài liệu tải lên gắn ở module làm cơ sở;
+  biên bản cho module lấy cả tài liệu gắn ở module và ở các chức năng của nó.
 - **Thêm tất cả vào kho tài liệu**: ở cây kho, một hộp liệt kê từng file đã duyệt vào kho nghiệp vụ kèm loại sẽ gán (sửa được, *Không thêm* để bỏ qua),
   rồi gửi duyệt từng file qua đúng API của nút đơn. Không tự backfill; kho nghiệp vụ không có phiên bản mới.
 - **File gốc** (#12): `meta.sha256` là SHA-256 của file đã tải lên, hiện cạnh nút *Tải file gốc*. Một tài liệu tối đa 10 MB: quá thì 413 nêu tên file,

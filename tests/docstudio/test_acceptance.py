@@ -46,3 +46,18 @@ def test_nothing_to_rest_on_is_said() -> None:
     )
     assert f"| Căn cứ | {acceptance.BLANK} |" in text and "| **Tổng** | 0 | 0 | 0 | 0 | 0 |" in text
     assert any("Chưa có BRD" in w for w in warnings)
+
+
+def test_an_upload_is_a_basis_only_where_it_hangs() -> None:
+    """38 §12: as in the library's coverage, a BRD uploaded at a module is the module's."""
+    fn, module = "tai-khoan/dang-nhap", "tai-khoan"
+    assert acceptance.rests_on([module], [module], imported=True)
+    assert acceptance.rests_on([module], [fn], imported=True)  # inside the report's module
+    assert not acceptance.rests_on([fn], [module], imported=True)
+    assert not acceptance.rests_on([fn], ["tai-khoan-khac"], imported=True)
+    assert not acceptance.rests_on([fn], [], imported=True)  # hung nowhere
+    assert acceptance.rests_on([], [], imported=True)  # the report about everything
+    # One generated from the module is about its functions too, as before.
+    assert acceptance.rests_on([fn], [module], imported=False)
+    assert acceptance.rests_on([fn], [], imported=False)
+    assert not acceptance.rests_on([fn], ["don-hang"], imported=False)

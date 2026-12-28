@@ -124,3 +124,18 @@ def body(
         )
     parts["ket_qua_kiem_thu"] = "\n".join(out)
     return templates.filled(template, parts).rstrip() + "\n", warnings
+
+
+def rests_on(scope: list[str], places: list[str], *, imported: bool) -> bool:
+    """Whether a report about `scope` rests on a document made for, or hung at, `places`.
+    A generated one is about everything inside its places, so it counts above and below. An
+    uploaded one is about the places it hangs at only (docs/specs/38 §12): hung at a module it
+    is no basis for a report about one function of the module, and without a place for none
+    but the report about everything."""
+    if not scope:
+        return True
+    if imported:
+        return any(b == a or b.startswith(f"{a}/") for a in scope for b in places)
+    return not places or any(
+        a == b or a.startswith(f"{b}/") or b.startswith(f"{a}/") for a in scope for b in places
+    )
