@@ -171,3 +171,29 @@ export function runKey(
 export function rerunStatuses(defs: { key: string; color: string; builtin: boolean }[] | null | undefined): string[] {
   return ["failed", "blocked", "retest", ...(defs ?? []).filter((d) => !d.builtin && (d.color === "bad" || d.color === "warn")).map((d) => d.key)];
 }
+
+/** An exploratory session as the screens read it: every field there. */
+export interface LiveSession {
+  started_at: string | null;
+  elapsed_s: number;
+  running: boolean;
+  notes: { at: string | null; offset_s: number | null; kind: string; text: string; user_id: number | null; user_name?: string | null }[];
+  /** How many of the notes an earlier result already took. */
+  taken: number;
+}
+
+/**
+ * The session of a test as the server sent it, or null when there is none. The server may send
+ * null, nothing, or (older builds) a bare `{}`; a session with a field missing is filled in, so
+ * no reader has to guard each field.
+ */
+export function liveSession(raw: unknown): LiveSession | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+  const notes = Array.isArray(s.notes) ? (s.notes.filter((n) => n && typeof n === "object") as LiveSession["notes"]) : [];
+  const started_at = typeof s.started_at === "string" && s.started_at ? s.started_at : null;
+  const elapsed_s = typeof s.elapsed_s === "number" && Number.isFinite(s.elapsed_s) ? Math.max(0, s.elapsed_s) : 0;
+  if (!started_at && !elapsed_s && !notes.length) return null;
+  const taken = typeof s.taken === "number" && s.taken > 0 ? Math.min(Math.floor(s.taken), notes.length) : 0;
+  return { started_at, elapsed_s, running: s.running === true && !!started_at, notes, taken };
+}

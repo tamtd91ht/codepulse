@@ -99,3 +99,29 @@ test("a rerun of what did not pass takes the project's own red and amber statuse
   assert.deepEqual(rerunStatuses(defs), ["failed", "blocked", "retest", "wontfix", "flaky"]);
   assert.deepEqual(rerunStatuses(null), ["failed", "blocked", "retest"]);
 });
+
+test("liveSession: no session is null whatever the server sent; a session has every field", async () => {
+  const { liveSession } = await import("../lib/testpick.ts");
+  // None: null, nothing, the bare {} of older servers, and things that are not a session.
+  for (const none of [null, undefined, {}, [], "x", 0, { notes: [] }, { running: true }, { elapsed_s: 0, notes: null }]) {
+    assert.equal(liveSession(none), null);
+  }
+  // With notes: read as is; what an earlier result took is kept, never above the notes.
+  const note = { at: null, offset_s: 3, kind: "bug", text: "lỗi", user_id: 1 };
+  assert.deepEqual(liveSession({ started_at: "2026-12-29T08:00:00+00:00", elapsed_s: 12, running: true, notes: [note], taken: 5 }), {
+    started_at: "2026-12-29T08:00:00+00:00",
+    elapsed_s: 12,
+    running: true,
+    notes: [note],
+    taken: 1,
+  });
+  // Started with fields missing: filled in, so `.notes.length` and the time are safe.
+  assert.deepEqual(liveSession({ started_at: "2026-12-29T08:00:00+00:00" }), {
+    started_at: "2026-12-29T08:00:00+00:00",
+    elapsed_s: 0,
+    running: false,
+    notes: [],
+    taken: 0,
+  });
+  assert.equal(liveSession({ elapsed_s: 40, notes: "x" }).notes.length, 0);
+});

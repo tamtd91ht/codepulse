@@ -80,7 +80,7 @@ def test_one_test_per_row_with_rendered_content(
     ]
     assert items[1]["title"] == "Đăng nhập 0902 [phone=0902, otp=222]"
     assert items[1]["params"] == {"phone": "0902", "otp": "222"}
-    assert items[3]["params"] == {} and items[3]["session"] == {}
+    assert items[3]["params"] == {} and items[3]["session"] is None
     detail = client.get(f"{API}/testcases/tests/{items[2]['id']}", headers=h).json()
     assert detail["param_row"] == 3 and detail["content"]["expected"] == "OTP 333 hợp lệ"
     assert detail["content"]["steps_list"][0]["content"] == "Nhập 0903"

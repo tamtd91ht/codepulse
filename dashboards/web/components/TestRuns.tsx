@@ -27,7 +27,7 @@ import {
   useStatuses,
 } from "@/components/TestRunParts";
 import { CasePicker, CommentModal, RerunModal, RunDonut } from "@/components/TestRunPick";
-import { needsComment, nextPending, runKey, workload } from "@/lib/testpick";
+import { liveSession, needsComment, nextPending, runKey, workload } from "@/lib/testpick";
 import { Alert, Card, Drawer, EmptyState, Loading, Segmented } from "@/components/ui";
 import { api, qs, useApi, useCanIn } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
@@ -1683,7 +1683,7 @@ function RecordForm({
     );
   };
   const [comment, setComment] = useState("");
-  const [version, setVersion] = useState(() => detail.results.find((x) => x.version)?.version ?? "");
+  const [version, setVersion] = useState(() => detail.results?.find((x) => x.version)?.version ?? "");
   const [elapsed, setElapsed] = useState("");
   const [defects, setDefects] = useState("");
   const [assign, setAssign] = useState<number | null>(detail.assigned_to?.id ?? null);
@@ -1692,9 +1692,11 @@ function RecordForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // §15.12: an exploratory session's notes (and its time) go into the result.
-  const sessionNotes = detail.session?.notes.length ?? 0;
+  // Read through liveSession: "no session" comes as null, nothing or a bare {}.
+  const ses = liveSession(detail.session);
+  const sessionNotes = ses ? ses.notes.length - ses.taken : 0;
   const [shownAt] = useState(() => Date.now());
-  const sessionTime = detail.session ? sessionElapsed(detail.session, shownAt) : 0;
+  const sessionTime = sessionElapsed(ses, shownAt);
   const assignChanged = assign !== (detail.assigned_to?.id ?? null);
   const stepsTouched = stepStatus.some(Boolean) || actual.some((a) => a.trim());
   const ready = (!!status || !!comment.trim() || assignChanged || stepsTouched || files.length > 0 || customTouched) && !uploading;
@@ -2000,7 +2002,7 @@ function History({
   /** After a bug was made from a failed step (docs/specs/31 §20.3). */
   onChanged?: () => void;
 }) {
-  const results = [...detail.results].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+  const results = [...(detail.results ?? [])].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return (
     <div className="tr-block">
       <h4>Lịch sử kết quả ({results.length})</h4>

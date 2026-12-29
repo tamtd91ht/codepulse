@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { Alert, Pill } from "@/components/ui";
 import { api } from "@/lib/api";
+import { liveSession, type LiveSession } from "@/lib/testpick";
 import {
   SESSION_NOTE_KINDS,
   SESSION_NOTE_LABEL,
@@ -27,15 +28,14 @@ import {
 const KIND_TONE: Record<SessionNoteKind, "bad" | "warn" | "info" | undefined> = { note: undefined, bug: "bad", question: "warn", idea: "info" };
 
 /** The server answers with the session, or with the test holding it. */
-function sessionOf(got: unknown): Session | null {
+function sessionOf(got: unknown): LiveSession | null {
   if (!got || typeof got !== "object") return null;
-  if ("notes" in got || "running" in got) return got as Session;
-  if ("session" in got) return ((got as { session?: Session | null }).session ?? null) as Session | null;
-  return null;
+  if ("session" in got) return liveSession((got as { session?: unknown }).session);
+  return liveSession(got);
 }
 
 export function ExploratorySession({ detail, readOnly, onChanged }: { detail: TestDetail; readOnly: boolean; onChanged: () => void }) {
-  const [local, setLocal] = useState<Session | null>(null);
+  const [local, setLocal] = useState<LiveSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [kind, setKind] = useState<SessionNoteKind>("note");
   const [text, setText] = useState("");
@@ -44,7 +44,7 @@ export function ExploratorySession({ detail, readOnly, onChanged }: { detail: Te
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => setLocal(null), [detail.session]);
-  const s = local ?? detail.session ?? null;
+  const s = local ?? liveSession(detail.session);
   const running = !!s?.running;
   useEffect(() => {
     if (!running) return;
@@ -56,7 +56,7 @@ export function ExploratorySession({ detail, readOnly, onChanged }: { detail: Te
   const elapsed = sessionElapsed(s, now);
   const timebox = detail.content.estimate_s ?? 0;
   const over = !!timebox && elapsed > timebox;
-  const started = !!s && (!!s.started_at || s.elapsed_s > 0 || s.notes.length > 0);
+  const started = !!s;
 
   const act = async (action: "start" | "pause" | "resume") => {
     setBusy(true);

@@ -285,8 +285,9 @@ class TestOut(BaseModel):
     # §15.15 G13: the parameter row (from 1) and its values; null / {} for a plain case.
     param_row: int | None = None
     params: dict[str, Any] = Field(default_factory=dict)
-    # §15.12 G8: the exploratory session ({} when none).
-    session: dict[str, Any] = Field(default_factory=dict)
+    # §15.12 G8: the exploratory session; null when the test has none (never a bare {}: a
+    # reader that sees a session may count on its fields).
+    session: dict[str, Any] | None = None
 
 
 class TestsOut(BaseModel):
@@ -651,7 +652,7 @@ def _test_outs(
             failed_step=facts.get(t.id, (None, None))[1],
             param_row=t.param_row,
             params=dict(t.params or {}),
-            session=dict(t.session or {}),
+            session=dict(t.session) if t.session else None,
         )
         for t in tests
     ]
