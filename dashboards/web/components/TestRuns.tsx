@@ -26,6 +26,8 @@ import {
   useSetupLists,
   useStatuses,
 } from "@/components/TestRunParts";
+import { CasePicker, CommentModal, RerunModal, RunDonut } from "@/components/TestRunPick";
+import { needsComment, nextPending, workload } from "@/lib/testpick";
 import { Alert, Card, Drawer, EmptyState, Loading, Segmented } from "@/components/ui";
 import { api, qs, useApi, useCanIn } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
@@ -114,7 +116,16 @@ export function CreateRunModal({ projectId, initial, onClose, onCreated }: Creat
   useEffect(() => {
     if (baseline) setPick((p) => ({ ...p, mode: p.mode === "preset" ? "all" : p.mode, suite: baseline.suite_id, sections: p.suite === baseline.suite_id ? p.sections : [] }));
   }, [baseline]);
-  const selection = fromBaseline && !baseline ? null : selectionOf(pick, initial as Selection | undefined);
+  // docs/specs/30b §12.2: without a preset or a baseline the cases are ticked one by one.
+  const byTick = !preset && !fromBaseline;
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const selection = byTick
+    ? ticked.size
+      ? ({ case_ids: [...ticked] } as Selection)
+      : null
+    : fromBaseline && !baseline
+      ? null
+      : selectionOf(pick, initial as Selection | undefined);
 
   const submit = async () => {
     if (!selection) return;
@@ -143,14 +154,14 @@ export function CreateRunModal({ projectId, initial, onClose, onCreated }: Creat
       title="Tạo test run"
       onClose={onClose}
       busy={busy}
-      width={640}
+      width={byTick ? 1040 : 640}
       footer={
         <>
           <button type="button" onClick={onClose} disabled={busy}>
             Huỷ
           </button>
           <button type="button" className="primary" onClick={() => void submit()} disabled={busy || !selection}>
-            {busy ? "Đang tạo…" : "Tạo test run"}
+            {busy ? "Đang tạo…" : byTick && ticked.size ? `Tạo test run (${ticked.size} ca)` : "Tạo test run"}
           </button>
         </>
       }
@@ -208,8 +219,15 @@ export function CreateRunModal({ projectId, initial, onClose, onCreated }: Creat
             <span className="small muted">Nội dung test lấy từ bản chụp của baseline và không đổi theo testcase hiện tại, kể cả khi run đang mở.</span>
           </label>
         )}
-        {(!fromBaseline || baseline) && (
-          <SelectionPicker projectId={projectId} pick={pick} onChange={setPick} initial={initial as Selection | undefined} fixedSuite={fromBaseline ? baseline?.suite_id : undefined} />
+        {byTick ? (
+          <div className="adm-field">
+            <span className="small muted">Testcase của run: tick từng ca, cả section hoặc cả bộ. Tập ca được chốt lúc tạo; ca thêm vào bộ sau đó không tự vào run.</span>
+            <CasePicker projectId={projectId} picked={ticked} onChange={setTicked} />
+          </div>
+        ) : (
+          (!fromBaseline || baseline) && (
+            <SelectionPicker projectId={projectId} pick={pick} onChange={setPick} initial={initial as Selection | undefined} fixedSuite={fromBaseline ? baseline?.suite_id : undefined} />
+          )
         )}
       </div>
     </Modal>
@@ -291,7 +309,12 @@ function AddCasesModal({ run, onClose, onSaved }: { run: RunOut; onClose: () => 
   const [pick, setPick] = useState(() => initialPick(null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const selection = selectionOf(pick, null);
+  // A run from a baseline takes more cases of that baseline only: the older picker knows how.
+  const frozen = !!run.baseline_id || run.source === "baseline";
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const inRun = useApi<TestList>(frozen ? null : `/testcases/runs/${run.id}/tests`);
+  const have = useMemo(() => new Set((inRun.data?.items ?? []).flatMap((t) => (t.case_id != null ? [t.case_id] : []))), [inRun.data]);
+  const selection = frozen ? selectionOf(pick, null) : ticked.size ? ({ case_ids: [...ticked] } as Selection) : null;
   const submit = async () => {
     if (!selection) return;
     setBusy(true);
@@ -309,7 +332,7 @@ function AddCasesModal({ run, onClose, onSaved }: { run: RunOut; onClose: () => 
       title={`Thêm testcase vào ${run.key}`}
       onClose={onClose}
       busy={busy}
-      width={600}
+      width={frozen ? 600 : 1040}
       footer={
         <>
           <button type="button" onClick={onClose} disabled={busy}>
@@ -323,8 +346,14 @@ function AddCasesModal({ run, onClose, onSaved }: { run: RunOut; onClose: () => 
     >
       <div className="adm-form">
         {error && <Alert tone="error">{error}</Alert>}
-        <p className="small muted">Testcase đã có trong run được bỏ qua.</p>
-        <SelectionPicker projectId={run.business_project_id} pick={pick} onChange={setPick} />
+        {frozen ? (
+          <>
+            <p className="small muted">Testcase đã có trong run được bỏ qua.</p>
+            <SelectionPicker projectId={run.business_project_id} pick={pick} onChange={setPick} />
+          </>
+        ) : (
+          <CasePicker projectId={run.business_project_id} picked={ticked} onChange={setTicked} exclude={have} />
+        )}
       </div>
     </Modal>
   );
@@ -347,7 +376,44 @@ export function RunsTab({
   const runs = useApi<RunOut[]>(`/testcases/runs?business_project_id=${projectId}&state=${state}`, { keepPreviousData: true });
   const plans = useApi<PlanOut[]>(`/testcases/plans?business_project_id=${projectId}&state=${state}`, { keepPreviousData: true });
   const [creating, setCreating] = useState<"run" | "plan" | "ci" | null>(null);
-  const single = (runs.data ?? []).filter((r) => r.plan_id == null);
+  // docs/specs/30b §12.1: find a run by name / key, milestone, assignee and when it was made.
+  const { milestones, people } = useSetupLists(projectId);
+  const [search, setSearch] = useState("");
+  const [milestone, setMilestone] = useState<number | null>(null);
+  const [assignee, setAssignee] = useState<number | null>(null);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [closing, setClosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const needle = search.trim().toLowerCase();
+  const filtered = !!(needle || milestone || assignee || from || to);
+  const single = (runs.data ?? []).filter(
+    (r) =>
+      r.plan_id == null &&
+      (!needle || `${r.key} ${r.name}`.toLowerCase().includes(needle)) &&
+      (!milestone || r.milestone_id === milestone) &&
+      (!assignee || r.assigned_to?.id === assignee) &&
+      (!from || (r.created_at ?? "").slice(0, 10) >= from) &&
+      (!to || (r.created_at ?? "").slice(0, 10) <= to),
+  );
+  const chosen = single.filter((r) => selected.has(r.id));
+  const untested = chosen.reduce((sum, r) => sum + (r.counts.untested ?? 0), 0);
+  const closeChosen = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/testcases/runs/close", { business_project_id: projectId, run_ids: chosen.map((r) => r.id) });
+      setSelected(new Set());
+      setClosing(false);
+      void runs.mutate();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="tr-tab">
@@ -355,7 +421,10 @@ export function RunsTab({
         <Segmented
           label="Trạng thái"
           value={state}
-          onChange={setState}
+          onChange={(v) => {
+            setState(v);
+            setSelected(new Set());
+          }}
           options={[
             { value: "open", label: "Đang mở" },
             { value: "completed", label: "Đã đóng" },
@@ -376,9 +445,58 @@ export function RunsTab({
           </>
         )}
       </div>
+      <div className="tr-filter-row">
+        <label className="filter tr-search">
+          <span className="small muted">Tìm</span>
+          <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Tên hoặc mã R…" />
+        </label>
+        <label className="filter">
+          <span className="small muted">Milestone</span>
+          <MilestoneSelect value={milestone} onChange={setMilestone} milestones={milestones.data} />
+        </label>
+        <label className="filter">
+          <span className="small muted">Người được giao</span>
+          <PersonSelect value={assignee} onChange={setAssignee} people={people.data} empty="Mọi người" />
+        </label>
+        <label className="filter">
+          <span className="small muted">Tạo từ ngày</span>
+          <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label className="filter">
+          <span className="small muted">đến ngày</span>
+          <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        {filtered && (
+          <button
+            type="button"
+            className="sm ghost"
+            onClick={() => {
+              setSearch("");
+              setMilestone(null);
+              setAssignee(null);
+              setFrom("");
+              setTo("");
+            }}
+          >
+            Xoá lọc
+          </button>
+        )}
+      </div>
+      {chosen.length > 0 && (
+        <div className="bulk-bar" role="region" aria-label="Thao tác hàng loạt">
+          <strong className="small">Đã chọn {chosen.length} run</strong>
+          <button type="button" className="sm" onClick={() => setClosing(true)} disabled={busy}>
+            <Icon name="checkCircle" size={14} /> Đóng run
+          </button>
+          <span className="spacer" />
+          <button type="button" className="sm ghost" onClick={() => setSelected(new Set())}>
+            Bỏ chọn
+          </button>
+        </div>
+      )}
       {!runs.data || !plans.data ? (
         <Loading error={runs.error ?? plans.error} rows={5} />
-      ) : !single.length && !plans.data.length ? (
+      ) : !single.length && !plans.data.length && !filtered ? (
         <EmptyState icon="clipboardCheck" title={state === "open" ? "Chưa có test run nào đang mở" : "Chưa có test run nào đã đóng"}>
           {state === "open" && canEdit
             ? "Tạo test run từ một bộ, thư mục, bộ lọc, hoặc từ danh sách Cần test lại; test plan gom nhiều run theo cấu hình."
@@ -415,14 +533,42 @@ export function RunsTab({
             {single.length ? (
               <ul className="tr-list">
                 {single.map((r) => (
-                  <RunRow key={r.id} run={r} onOpen={onOpenRun} />
+                  <RunRow
+                    key={r.id}
+                    run={r}
+                    onOpen={onOpenRun}
+                    select={
+                      canEdit && state === "open"
+                        ? {
+                            on: selected.has(r.id),
+                            set: (on) => {
+                              const next = new Set(selected);
+                              if (on) next.add(r.id);
+                              else next.delete(r.id);
+                              setSelected(next);
+                            },
+                          }
+                        : undefined
+                    }
+                  />
                 ))}
               </ul>
             ) : (
-              <p className="small muted">Không có run lẻ nào.</p>
+              <p className="small muted">{filtered ? "Không có run nào khớp bộ lọc." : "Không có run lẻ nào."}</p>
             )}
           </Card>
         </>
+      )}
+      {closing && (
+        <ConfirmModal title={`Đóng ${chosen.length} test run?`} confirmLabel={`Đóng ${chosen.length} run`} busy={busy} error={error} onClose={() => (setClosing(false), setError(null))} onConfirm={() => void closeChosen()}>
+          Run đã đóng thì không ghi thêm kết quả, không thêm / bớt testcase, và không mở lại được. Nội dung testcase được chốt như lúc đóng.
+          <p>{chosen.map((r) => `${r.key} ${r.name}`).join("; ")}</p>
+          {untested > 0 && (
+            <p>
+              <strong>Còn {untested} test chưa chạy trong các run này.</strong>
+            </p>
+          )}
+        </ConfirmModal>
       )}
       {creating === "run" && (
         <CreateRunModal
@@ -466,21 +612,54 @@ export function RunsTab({
 
 /* ---------------- One run ---------------- */
 
-type Dialog = "edit" | "add" | "close" | "delete" | "remove" | null;
+type Dialog = "edit" | "add" | "close" | "delete" | "remove" | "rerun" | null;
 
-export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: number; projectId: number; onBack: () => void; onOpenPlan?: (id: number) => void }) {
+/** Others record results in the same run: what they wrote shows up without a reload. */
+const LIVE_MS = 10_000;
+
+export function RunView({
+  runId,
+  projectId,
+  onBack,
+  onOpenPlan,
+  onOpenRun,
+}: {
+  runId: number;
+  projectId: number;
+  onBack: () => void;
+  onOpenPlan?: (id: number) => void;
+  onOpenRun?: (id: number) => void;
+}) {
   const { data: me } = useApi<Me>("/auth/me");
   const mayExport = useCanIn("tests.export", projectId);
-  const run = useApi<RunOut>(`/testcases/runs/${runId}`);
+  const [live, setLive] = useState(true);
+  const run = useApi<RunOut>(`/testcases/runs/${runId}`, { refreshInterval: live ? LIVE_MS : 0 });
   const { people } = useSetupLists(projectId);
   const { defs: statuses } = useStatuses(projectId);
-  const [status, setStatus] = useState<TestStatus | "">("");
+  const [status, setStatus] = useState<string>("");
   const [assignee, setAssignee] = useState<number | null>(null);
   const [search, setSearch] = useState("");
-  const q = useDeferredValue(search.trim());
-  const tests = useApi<TestList>(`/testcases/runs/${runId}/tests${qs({ status, assigned_to: assignee, q })}`, { keepPreviousData: true });
+  const q = useDeferredValue(search.trim().toLowerCase());
+  // Every test of the run, filtered here: the ring and the workload count them all.
+  const tests = useApi<TestList>(`/testcases/runs/${runId}/tests`, { keepPreviousData: true, refreshInterval: live ? LIVE_MS : 0 });
+  const closedAt = run.data?.completed_at;
+  useEffect(() => setLive(!closedAt), [closedAt]);
+  const shownTests = useMemo(
+    () =>
+      (tests.data?.items ?? []).filter(
+        (t) =>
+          (!status || (status === "needs_retest" ? !!(t as TestOut & { needs_retest?: boolean }).needs_retest : t.status === status)) &&
+          (assignee === null || t.assigned_to?.id === assignee) &&
+          (!q || `${t.key} ${t.case_key ?? ""} ${t.title} ${t.section ?? ""}`.toLowerCase().includes(q)),
+      ),
+    [tests.data, status, assignee, q],
+  );
+  const loads = useMemo(() => workload(tests.data?.items ?? []), [tests.data]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [open, setOpen] = useState<number | null>(null);
+  // A status asked from the list for a test that must say why: the drawer opens with it chosen.
+  const [want, setWant] = useState<ResultStatus | null>(null);
+  const [bulkWant, setBulkWant] = useState<ResultStatus | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -490,7 +669,7 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
   // Grouped by thư mục, in the order the server lists them; the drawer walks the same order.
   const groups = useMemo(() => {
     const out: { section: string; items: TestOut[] }[] = [];
-    for (const t of tests.data?.items ?? []) {
+    for (const t of shownTests) {
       const section = t.section || "Không thư mục";
       const last = out[out.length - 1];
       const found = last?.section === section ? last : out.find((g) => g.section === section);
@@ -498,8 +677,9 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
       else out.push({ section, items: [t] });
     }
     return out;
-  }, [tests.data]);
+  }, [shownTests]);
   const order = useMemo(() => groups.flatMap((g) => g.items.map((t) => t.id)), [groups]);
+  const shownOrder = useMemo(() => groups.flatMap((g) => g.items.map((t) => ({ id: t.id, status: t.status }))), [groups]);
 
   useEffect(() => {
     // Drop selections that the filters hid.
@@ -542,12 +722,28 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
     }
   };
 
-  const quick = (t: TestOut, s: ResultStatus) => void act(() => api.post(`/testcases/tests/${t.id}/results`, { status: s }));
-  const bulk = (body: { status?: ResultStatus; assigned_to?: number | null }) =>
-    void act(() => api.post(`/testcases/runs/${r.id}/results`, { test_ids: [...selected], ...body }), () => setSelected(new Set()));
+  const quick = (t: TestOut, s: ResultStatus) => {
+    if (needsComment(s)) {
+      // Failed and Blocked say why (30b §12.3): the form opens with the status chosen.
+      setWant(s);
+      setOpen(t.id);
+      return;
+    }
+    void act(() => api.post(`/testcases/tests/${t.id}/results`, { status: s }));
+  };
+  const bulk = (body: { status?: ResultStatus; assigned_to?: number | null; comment?: string }) => {
+    if (needsComment(body.status) && !body.comment) {
+      setBulkWant(body.status ?? null);
+      return;
+    }
+    void act(
+      () => api.post(`/testcases/runs/${r.id}/results`, { test_ids: [...selected], ...body }),
+      () => (setSelected(new Set()), setBulkWant(null)),
+    );
+  };
 
   const startHere = () => {
-    const first = (tests.data?.items ?? []).find((t) => t.status === "untested" && canRecord(t)) ?? tests.data?.items[0];
+    const first = shownTests.find((t) => (t.status === "untested" || t.status === "retest") && canRecord(t)) ?? shownTests[0];
     if (first) setOpen(first.id);
   };
 
@@ -575,7 +771,7 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
             </>
           )}
           {!completed && anyRecord && (
-            <button type="button" className="sm primary ink" onClick={startHere} disabled={!tests.data?.items.length}>
+            <button type="button" className="sm primary ink" onClick={startHere} disabled={!shownTests.length}>
               <Icon name="clipboardCheck" size={14} /> Chạy test
             </button>
           )}
@@ -585,13 +781,21 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
                 ? [
                     {
                       icon: "download" as const,
-                      label: "Xuất Excel",
+                      label: "Xuất kết quả (Excel)",
                       run: () => {
                         window.location.href = `/api/v1/testcases/runs/${r.id}/export`;
                       },
                     },
+                    {
+                      icon: "download" as const,
+                      label: "Xuất kết quả (CSV)",
+                      run: () => {
+                        window.location.href = `/api/v1/testcases/runs/${r.id}/export?format=csv`;
+                      },
+                    },
                   ]
                 : []),
+              ...(r.can_edit ? [{ icon: "sync" as const, label: "Chạy lại…", run: () => setDialog("rerun") }] : []),
               ...(editable ? [{ icon: "checkCircle" as const, label: "Đóng run", run: () => setDialog("close") }] : []),
               ...((r.can_delete ?? r.can_edit) ? [{ icon: "remove" as const, label: "Xoá run", danger: true, run: () => setDialog("delete") }] : []),
             ]}
@@ -621,6 +825,18 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
         <span>{r.assigned_to ? `Giao: ${r.assigned_to.name}` : "Chưa giao"}</span>
         {refsText(r.refs) && <span>Jira: {refsText(r.refs)}</span>}
         <span>Nguồn: {SOURCE_LABEL[r.source] ?? r.source}</span>
+        {typeof r.source_meta?.rerun_of === "number" && (
+          <span>
+            Chạy lại từ{" "}
+            {onOpenRun ? (
+              <button type="button" className="link" onClick={() => onOpenRun(r.source_meta!.rerun_of as number)}>
+                {String(r.source_meta.rerun_of_key ?? `R${r.source_meta.rerun_of}`)}
+              </button>
+            ) : (
+              String(r.source_meta.rerun_of_key ?? `R${r.source_meta.rerun_of}`)
+            )}
+          </span>
+        )}
         <span>
           Tạo {dateTimeMin(r.created_at)}
           {r.created_by ? ` bởi ${r.created_by.name}` : ""}
@@ -628,7 +844,22 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
       </div>
       {r.description && <p className="small tr-desc">{r.description}</p>}
       <div className="card tr-summary">
-        <StatusBar counts={r.counts} statuses={statuses} />
+        <RunDonut counts={r.counts} statuses={statuses} active={status} onPick={setStatus} />
+        {loads.length > 0 && (loads.length > 1 || loads[0].id !== null) && (
+          <ul className="trd-load small" aria-label="Khối lượng theo người được giao">
+            {loads.map((l) => (
+              <li key={l.id ?? 0}>
+                <button type="button" className="link" disabled={l.id === null} onClick={() => setAssignee(assignee === l.id ? null : l.id)} title={l.id === null ? undefined : "Lọc theo người này"}>
+                  {l.name}
+                </button>{" "}
+                <strong>
+                  {l.done}/{l.total}
+                </strong>{" "}
+                <span className="muted">đã chạy</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {(!!r.elapsed_total_s || !!r.remaining_estimate_s || r.assigned_only) && (
           <p className="small muted tr-item-meta">
             {!!r.elapsed_total_s && <span>Đã chạy {durationText(r.elapsed_total_s)}</span>}
@@ -645,7 +876,7 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
       <div className="toolbar filters">
         <label className="filter">
           <span className="small muted">Trạng thái</span>
-          <select value={status} onChange={(e) => setStatus(e.target.value as TestStatus | "")}>
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">Tất cả</option>
             {[...statuses.filter((s) => s.key !== "untested"), ...statuses.filter((s) => s.key === "untested")]
               .filter((s) => !s.archived || (r.counts[s.key] ?? 0) > 0)
@@ -716,7 +947,7 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
       <div className="card tr-tests-card">
         {!tests.data ? (
           <Loading error={tests.error} rows={6} />
-        ) : !tests.data.items.length ? (
+        ) : !shownTests.length ? (
           <EmptyState icon="search" title={status || assignee || q ? "Không có test nào khớp bộ lọc" : "Run chưa có test nào"}>
             {editable && !status && !assignee && !q ? "Bấm “Thêm testcase” để đưa testcase vào run." : undefined}
           </EmptyState>
@@ -772,9 +1003,12 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
             </table>
           </div>
         )}
-        {tests.data && tests.data.total > tests.data.items.length && (
+        {tests.data && shownTests.length > 0 && tests.data.items.length > shownTests.length && (
           <p className="small muted">
-            Hiện {tests.data.items.length} / {tests.data.total} test.
+            Hiện {shownTests.length} / {tests.data.items.length} test.{" "}
+            <button type="button" className="link" onClick={() => (setStatus(""), setAssignee(null), setSearch(""))}>
+              Bỏ lọc
+            </button>
           </p>
         )}
       </div>
@@ -784,9 +1018,32 @@ export function RunView({ runId, projectId, onBack, onOpenPlan }: { runId: numbe
           order={order}
           people={people.data}
           statuses={statuses}
-          onNavigate={setOpen}
-          onClose={() => setOpen(null)}
+          onNavigate={(id) => (setWant(null), setOpen(id))}
+          onClose={() => (setWant(null), setOpen(null))}
           onChanged={refresh}
+          nextOf={(id) => nextPending(shownOrder, id)}
+          initialStatus={want}
+        />
+      )}
+      {bulkWant && (
+        <CommentModal
+          title={`Ghi ${TEST_STATUS_LABEL[bulkWant]} cho ${selected.size} test`}
+          status={bulkWant}
+          busy={busy}
+          error={error}
+          onClose={() => setBulkWant(null)}
+          onSave={(comment) => bulk({ status: bulkWant, comment })}
+        />
+      )}
+      {dialog === "rerun" && (
+        <RerunModal
+          run={r}
+          onClose={() => setDialog(null)}
+          onCreated={(made) => {
+            setDialog(null);
+            if (onOpenRun) onOpenRun(made.id);
+            else onBack();
+          }}
         />
       )}
       {dialog === "edit" && (
@@ -1010,6 +1267,8 @@ export function TestDrawer({
   onNavigate,
   onClose,
   onChanged,
+  nextOf,
+  initialStatus,
 }: {
   testId: number;
   order: number[];
@@ -1018,7 +1277,13 @@ export function TestDrawer({
   onNavigate: (id: number) => void;
   onClose: () => void;
   onChanged: () => void;
+  /** "& tiếp" goes to the next test Untested or Retest as shown (30b §12.3); else the next one. */
+  nextOf?: (id: number) => number | null;
+  /** A status chosen before the drawer opened (Failed / Blocked from the list). */
+  initialStatus?: ResultStatus | null;
 }) {
+  const [allDone, setAllDone] = useState(false);
+  useEffect(() => setAllDone(false), [testId]);
   const detail = useApi<TestDetail>(`/testcases/tests/${testId}`);
   const { data: me } = useApi<Me>("/auth/me");
   const at = order.indexOf(testId);
@@ -1095,8 +1360,10 @@ export function TestDrawer({
       {help && (
         <div className="card tr-summary" role="region" aria-label="Phím tắt">
           <dl className="tr-keys small">
-            <dt>P / F / B / R / S</dt>
-            <dd>Chọn Passed / Failed / Blocked / Retest / Skipped</dd>
+            <dt>P</dt>
+            <dd>Passed & tiếp: ghi Passed rồi sang test chưa chạy kế tiếp</dd>
+            <dt>F / B / R / S</dt>
+            <dd>Chọn Failed / Blocked / Retest / Skipped (Failed, Blocked: con trỏ vào ô nhận xét)</dd>
             <dt>Ctrl + Enter</dt>
             <dd>Lưu và sang test sau (khi đang ở ô nhập)</dd>
             <dt>J / → · K / ←</dt>
@@ -1168,11 +1435,19 @@ export function TestDrawer({
           )}
           <TextBlock label="Dữ liệu test" text={d.content.test_data} />
           <TextBlock label="Ghi chú" text={d.content.notes} />
-          <RecordForm key={d.id} detail={d} steps={stepMode ? steps : []} readOnly={readOnly} people={people} statuses={statuses} pick={pick} fields={recordFields} fieldsKnown={!!resultFields.data} onSaved={(goNext) => {
+          {allDone && (
+            <Alert tone="success" onClose={() => setAllDone(false)}>
+              Đã chạy hết test trong phạm vi đang lọc.
+            </Alert>
+          )}
+          <RecordForm key={d.id} detail={d} steps={stepMode ? steps : []} readOnly={readOnly} people={people} statuses={statuses} pick={pick} fields={recordFields} fieldsKnown={!!resultFields.data} initialStatus={initialStatus ?? null} onSaved={(goNext) => {
             void detail.mutate();
             onChanged();
-            if (goNext && next !== null) onNavigate(next);
-          }} hasNext={next !== null} />
+            if (!goNext) return;
+            const target = nextOf ? nextOf(d.id) : next;
+            if (target !== null) onNavigate(target);
+            else if (nextOf) setAllDone(true);
+          }} hasNext={nextOf ? true : next !== null} />
           <JiraBugPanel detail={d} onChanged={() => (void detail.mutate(), onChanged())} />
           <History detail={d} statuses={statuses} fields={resultFields.data} people={people} onChanged={() => (void detail.mutate(), onChanged())} />
         </div>
@@ -1192,6 +1467,7 @@ function RecordForm({
   hasNext,
   fields,
   fieldsKnown,
+  initialStatus,
 }: {
   detail: TestDetail;
   steps: StepView[];
@@ -1205,8 +1481,14 @@ function RecordForm({
   fields: TestField[];
   /** The fields came back (an older server has none: `custom` is not sent). */
   fieldsKnown: boolean;
+  initialStatus?: ResultStatus | null;
 }) {
-  const [status, setStatus] = useState<ResultStatus | null>(null);
+  const [status, setStatus] = useState<ResultStatus | null>(initialStatus ?? null);
+  const commentBox = useRef<HTMLTextAreaElement>(null);
+  const passNext = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (needsComment(initialStatus)) commentBox.current?.focus();
+  }, [initialStatus]);
   const [custom, setCustom] = useState<CustomValues>({});
   const [customTouched, setCustomTouched] = useState(false);
   const [invalid, setInvalid] = useState<Set<string>>(new Set());
@@ -1226,7 +1508,12 @@ function RecordForm({
   useEffect(() => {
     // The drawer's P / F / B / R / S keys set the status (toggling like the buttons).
     if (!pick) return;
-    pick.current = (s) => setStatus((cur) => (cur === s ? null : s));
+    pick.current = (s) => {
+      // P runs on: Passed, saved, next test. The others are chosen; two of them say why.
+      if (s === "passed") return passNext.current();
+      setStatus((cur) => (cur === s ? null : s));
+      if (needsComment(s)) commentBox.current?.focus();
+    };
     return () => {
       pick.current = null;
     };
@@ -1288,7 +1575,19 @@ function RecordForm({
     }
   };
 
-  const save = async (goNext: boolean) => {
+  const chosen = status;
+  useEffect(() => {
+    passNext.current = () => {
+      if (!busy && !uploading) void save(true, "passed");
+    };
+  });
+  const save = async (goNext: boolean, forced?: ResultStatus) => {
+    const status = forced ?? chosen;
+    if (needsComment(status) && !comment.trim()) {
+      setError(`Chưa lưu: ${TEST_STATUS_LABEL[status as ResultStatus]} cần nhận xét (sai ở đâu, hoặc vì sao không chạy được).`);
+      commentBox.current?.focus();
+      return;
+    }
     // §15.8: required result fields only when a status is chosen; formats always.
     const missing = status ? fields.filter((f) => f.required && f.type !== "checkbox" && isEmptyValue(custom[f.key])) : [];
     const wrong = customProblems(
@@ -1412,9 +1711,11 @@ function RecordForm({
             </p>
           )}
           <label className="adm-field">
-            <span className="small muted">Bình luận</span>
+            <span className="small muted">Nhận xét{needsComment(status) ? " (bắt buộc với Failed và Blocked)" : ""}</span>
             <textarea
+              ref={commentBox}
               rows={3}
+              aria-required={needsComment(status)}
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               onPaste={(e) => {
@@ -1504,6 +1805,9 @@ function RecordForm({
                 Chỉ lưu
               </button>
             )}
+            <button type="button" onClick={() => void save(true, "passed")} disabled={busy || !!uploading} aria-keyshortcuts="P" title="Ghi Passed rồi sang test chưa chạy kế tiếp (phím P)">
+              <Icon name="check" size={14} /> Passed & tiếp
+            </button>
             {/* Saving moves on to the next test (user 2026-11-12): no closing and reopening. */}
             <button type="button" className="primary" onClick={() => void save(hasNext)} disabled={busy || !ready}>
               {busy ? "Đang lưu…" : hasNext ? "Lưu & sang test sau" : "Lưu kết quả"}

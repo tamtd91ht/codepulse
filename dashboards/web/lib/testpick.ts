@@ -1,0 +1,146 @@
+/* Choosing the cases of a test run by ticking them (docs/specs/30b §12.2): which cases a node of
+ * the tree holds, its three-state tick, the time the choice is estimated to take. No imports that
+ * need a browser: tests/testpick.test.mjs reads it. */
+
+export interface PickCase {
+  id: number;
+  suite_id: number;
+  section_id?: number | null;
+  estimate_s?: number | null;
+}
+
+export interface PickSection {
+  id: number;
+  parent_id: number | null;
+}
+
+/** A node of the tree: a suite, or one of its sections (with those below). */
+export interface PickNode {
+  suite: number;
+  section?: number | null;
+}
+
+/** `id` and every section below it. */
+export function sectionsUnder(sections: PickSection[], id: number): Set<number> {
+  const out = new Set<number>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const s of sections) {
+      if (s.parent_id !== null && out.has(s.parent_id) && !out.has(s.id)) {
+        out.add(s.id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/** The cases a node holds, in the order given. */
+export function casesOf<T extends PickCase>(cases: T[], node: PickNode | null, sections: PickSection[]): T[] {
+  if (!node) return cases;
+  const inSuite = cases.filter((c) => c.suite_id === node.suite);
+  if (node.section == null) return inSuite;
+  const under = sectionsUnder(sections, node.section);
+  return inSuite.filter((c) => c.section_id != null && under.has(c.section_id));
+}
+
+export type Tick = "all" | "some" | "none";
+
+export function tick(ids: number[], picked: ReadonlySet<number>): Tick {
+  if (!ids.length) return "none";
+  const n = ids.reduce((sum, id) => sum + (picked.has(id) ? 1 : 0), 0);
+  return n === 0 ? "none" : n === ids.length ? "all" : "some";
+}
+
+/** Tick (or untick) every one of `ids`; the rest of the choice stays. */
+export function setAll(picked: ReadonlySet<number>, ids: number[], on: boolean): Set<number> {
+  const out = new Set(picked);
+  for (const id of ids) {
+    if (on) out.add(id);
+    else out.delete(id);
+  }
+  return out;
+}
+
+/** Seconds the chosen cases are estimated to take, and how many of them have no estimate. */
+export function estimateOf(cases: PickCase[], picked: ReadonlySet<number>): { seconds: number; unknown: number } {
+  let seconds = 0;
+  let unknown = 0;
+  for (const c of cases) {
+    if (!picked.has(c.id)) continue;
+    if (c.estimate_s) seconds += c.estimate_s;
+    else unknown += 1;
+  }
+  return { seconds, unknown };
+}
+
+/** Tests by status, with `total`. */
+export type Tally = { total: number; untested?: number; retest?: number } & Record<string, number | undefined>;
+
+/* ---- docs/specs/30b §12: progress and pass rate apart, the ring, running on ---- */
+
+/** "Tiến độ": tests run to an end (not Untested, not Retest) of all the tests. */
+export function progressPct(c: Tally | null | undefined): number {
+  if (!c || !c.total) return 0;
+  const waiting = (c.untested ?? 0) + (c.retest ?? 0);
+  return Math.round(((c.total - waiting) / c.total) * 100);
+}
+
+export interface Arc {
+  key: string;
+  n: number;
+  /** Share of the whole, 0..1, and where it starts. */
+  share: number;
+  from: number;
+}
+
+/** The ring's parts in `keys` order (then any other key the counts carry); empty ones left out. */
+export function arcs(counts: Tally | null | undefined, keys: string[]): Arc[] {
+  const total = counts?.total ?? 0;
+  if (!counts || !total) return [];
+  const all = [...keys, ...Object.keys(counts).filter((k) => k !== "total" && !keys.includes(k))];
+  const out: Arc[] = [];
+  let from = 0;
+  for (const key of all) {
+    const n = Number(counts[key] ?? 0);
+    if (!n) continue;
+    out.push({ key, n, share: n / total, from });
+    from += n / total;
+  }
+  return out;
+}
+
+/** The test to run after `after`, in the order shown: the next one Untested or Retest, looking
+ *  on from `after` and then from the top; null when none is left. */
+export function nextPending(order: { id: number; status: string }[], after: number): number | null {
+  const at = order.findIndex((t) => t.id === after);
+  const waiting = (t: { id: number; status: string }) => t.id !== after && (t.status === "untested" || t.status === "retest");
+  return (order.slice(at + 1).find(waiting) ?? order.slice(0, Math.max(at, 0)).find(waiting))?.id ?? null;
+}
+
+export interface Load {
+  id: number | null;
+  name: string;
+  total: number;
+  /** Run to an end (as progressPct counts). */
+  done: number;
+}
+
+/** Tests by who they are given to, the busiest first; "Chưa giao" last. */
+export function workload(tests: { status: string; assigned_to?: { id: number; name: string } | null }[]): Load[] {
+  const by = new Map<number | null, Load>();
+  for (const t of tests) {
+    const id = t.assigned_to?.id ?? null;
+    const row = by.get(id) ?? { id, name: t.assigned_to?.name ?? "Chưa giao", total: 0, done: 0 };
+    row.total += 1;
+    if (t.status !== "untested" && t.status !== "retest") row.done += 1;
+    by.set(id, row);
+  }
+  return [...by.values()].sort((a, b) => Number(a.id === null) - Number(b.id === null) || b.total - a.total || a.name.localeCompare(b.name));
+}
+
+/** Failed and Blocked say why (30b §12.3). */
+export function needsComment(status: string | null | undefined): boolean {
+  return status === "failed" || status === "blocked";
+}

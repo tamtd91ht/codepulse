@@ -28,6 +28,7 @@ import {
   type TestStatus,
 } from "@/lib/testruns";
 import { dateTimeMin } from "@/lib/format";
+import { progressPct } from "@/lib/testpick";
 
 /* Shared pieces of the test run screens (docs/specs/30 §13.6): status colours, progress bars, the case picker. */
 
@@ -63,7 +64,7 @@ function barStatuses(counts: Counts, statuses?: StatusDef[] | null): StatusDef[]
 export function StatusBar({ counts, compact, statuses }: { counts: Counts; compact?: boolean; statuses?: StatusDef[] | null }) {
   const total = counts.total || 0;
   const shown = barStatuses(counts, statuses);
-  const label = `${passedPct(counts)}% passed; ${shown.map((s) => `${statusName(s.key, shown)} ${counts[s.key] ?? 0}`).join(", ")}`;
+  const label = `Tiến độ ${progressPct(counts)}%, tỉ lệ đạt ${passedPct(counts)}%; ${shown.map((s) => `${statusName(s.key, shown)} ${counts[s.key] ?? 0}`).join(", ")}`;
   return (
     <div className={`tr-progress${compact ? " compact" : ""}`}>
       <div className="tr-bar" role="img" aria-label={label} title={label}>
@@ -74,8 +75,9 @@ export function StatusBar({ counts, compact, statuses }: { counts: Counts; compa
           })}
       </div>
       {compact ? (
-        <span className="tr-pct small">
-          <strong>{passedPct(counts)}%</strong> <span className="muted">passed · {total} test</span>
+        <span className="tr-pct small" title="Tiến độ = (Passed + Failed + Blocked) ÷ tổng; Tỉ lệ đạt = Passed ÷ tổng">
+          <span className="muted">Tiến độ</span> <strong>{progressPct(counts)}%</strong> <span className="muted">· Đạt</span> <strong>{passedPct(counts)}%</strong>{" "}
+          <span className="muted">· {total} test</span>
         </span>
       ) : (
         <ul className="tr-legend small">
@@ -89,7 +91,7 @@ export function StatusBar({ counts, compact, statuses }: { counts: Counts; compa
               </li>
             ))}
           <li className="muted">
-            <strong>{passedPct(counts)}%</strong> passed / {total} test
+            Tiến độ <strong>{progressPct(counts)}%</strong> · Tỉ lệ đạt <strong>{passedPct(counts)}%</strong> / {total} test
           </li>
         </ul>
       )}
@@ -413,9 +415,10 @@ export function ConfirmModal({
 }
 
 /** One run in a list: key, name, where it belongs, progress. */
-export function RunRow({ run, onOpen }: { run: RunOut; onOpen: (id: number) => void }) {
+export function RunRow({ run, onOpen, select }: { run: RunOut; onOpen: (id: number) => void; select?: { on: boolean; set: (on: boolean) => void } }) {
   return (
     <li className="tr-item">
+      {select && <input type="checkbox" className="tr-item-check" aria-label={`Chọn ${run.key}`} checked={select.on} onChange={(e) => select.set(e.target.checked)} />}
       <div className="tr-item-main">
         <div className="tr-item-title">
           <span className="tr-key">{run.key}</span>

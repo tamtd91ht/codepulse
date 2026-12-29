@@ -29,6 +29,8 @@ import { ImportWizard, exportCases } from "@/components/TestcaseImport";
 import { CASE_DRAG_TYPE, SectionOptions, SectionTree } from "@/components/TestcaseSections";
 import { BoardColumns, BoardTree, ProgressBar } from "@/components/TestcaseTree";
 import { StatusPill as ResultPill, useStatuses } from "@/components/TestRunParts";
+import { CommentModal } from "@/components/TestRunPick";
+import { needsComment } from "@/lib/testpick";
 import { CreateRunModal } from "@/components/TestRuns";
 import { shortcutBlocked } from "@/components/tasks/shortcutEvents";
 import { EmptyState, Loading, Message, Pill } from "@/components/ui";
@@ -57,7 +59,7 @@ import {
   tallyOf,
   writeWhere,
 } from "@/lib/testboard";
-import { RESULT_STATUSES, type RunOut, STATUS_KEYS, type TestProjectSettings, statusName } from "@/lib/testruns";
+import { RESULT_STATUSES, type ResultStatus, type RunOut, STATUS_KEYS, type TestProjectSettings, statusName } from "@/lib/testruns";
 import {
   AI_ACTIVE,
   type AiRun,
@@ -220,6 +222,9 @@ export function CasesTab({
   const [archiving, setArchiving] = useState<TestCase[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Failed / Blocked asked from this tab: the comment is asked first (30b §12.3).
+  const [why, setWhy] = useState<ResultStatus | null>(null);
+  const [whyError, setWhyError] = useState<string | null>(null);
   const [dropOver, setDropOver] = useState<string | null>(null);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState<{ key: string; suiteId: number; sectionId: number | null } | null>(null);
@@ -490,19 +495,26 @@ export function CasesTab({
   };
   const openCase = where.open !== null ? all.find((c) => c.id === where.open) : undefined;
   /** A result for the open case, in the run looked at (30b §5); "passed" goes on to the next. */
-  const record = async (status: string) => {
+  const record = async (status: string, comment?: string) => {
     const test = openCase?.result;
     if (!inRun || !test || busy) return;
+    if (needsComment(status) && !comment) {
+      setWhyError(null);
+      setWhy(status as ResultStatus);
+      return;
+    }
     setBusy(true);
     try {
       const at = where.open;
       const next = neighbour(shownIds, at, 1);
-      await api.post(`/testcases/tests/${test.test_id}/results`, { status });
+      await api.post(`/testcases/tests/${test.test_id}/results`, { status, ...(comment ? { comment } : {}) });
+      setWhy(null);
       await Promise.all([cases.mutate(), tree.mutate()]);
       // On to the next, unless the reader moved meanwhile.
       if (status === "passed" && next !== null) setWhere((w) => (w.open === at ? { ...w, open: next } : w));
     } catch (e) {
-      fail(e);
+      if (comment) setWhyError(e instanceof Error ? e.message : String(e));
+      else fail(e);
     } finally {
       setBusy(false);
     }
@@ -1450,6 +1462,16 @@ export function CasesTab({
         />
       )}
       {modal === "share" && suite && <ShareModal suite={suite} projects={projects} onClose={() => setModal(null)} onSaved={() => void refresh()} />}
+      {why && openCase && (
+        <CommentModal
+          title={`Ghi ${statusName(why)} cho ${openCase.key ?? `C${openCase.id}`}`}
+          status={why}
+          busy={busy}
+          error={whyError}
+          onClose={() => setWhy(null)}
+          onSave={(comment) => void record(why, comment)}
+        />
+      )}
       {modal === "import" && (
         <ImportWizard
           projectId={project.id}

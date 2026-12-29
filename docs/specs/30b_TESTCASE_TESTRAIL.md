@@ -233,3 +233,48 @@ Sheet".
 
 "Tạo baseline sau khi import" (BRD 7.5), đính kèm, nhập nhiều tab một lần trong trình 4 bước (dùng cách cũ).
 
+
+## 12. Giai đoạn 3: Test run (2026-12-29)
+
+Phần lớn màn Test run đã có từ spec 30 (§13–§15): tạo run, ghi kết quả từng test / hàng loạt, đóng run chốt nội dung,
+plan, cấu hình, baseline, CI. Mục này chỉ ghi phần thêm theo phản ánh #14 (mục 4.11–4.13 của tài liệu nâng cấp).
+
+### 12.1 Danh sách run
+
+- Mỗi run hiện hai con số riêng: **Tiến độ** = (tổng − Untested − Retest) ÷ tổng; **Tỉ lệ đạt** = Passed ÷ tổng.
+- Lọc ngay trên trang theo tên / mã, milestone, người được giao, khoảng ngày tạo (lọc ở trình duyệt, áp cho run lẻ).
+- Người quản lý test run tick nhiều run đang mở rồi **Đóng run**: `POST /testcases/runs/close`
+  `{business_project_id, run_ids (≤ 100)}`, một giao dịch, run đã đóng bỏ qua, trả `{changed}`. Hộp xác nhận nêu tên
+  các run và số test còn Untested.
+
+### 12.2 Tạo run, thêm ca, chạy lại
+
+- Tạo run và "Thêm testcase" chọn ca bằng **tick đích danh**: cây Bộ / Section có ô tick 3 trạng thái, danh sách ca có
+  tìm, lọc Ưu tiên / Type; mặc định chỉ liệt kê ca Đã duyệt, có ô "Cả ca chưa duyệt". Gửi lên là `selection.case_ids`,
+  nên tập ca chốt lúc tạo. Luôn hiện "Đã chọn n ca" và tổng ước tính.
+- Giữ nguyên các đường tạo run có sẵn mà không qua tick: từ baseline, từ "Cần test lại", từ plan (cấu hình), từ CI,
+  từ các ca đã chọn ở tab Testcase. API `selection` vẫn nhận bộ / section / bộ lọc (plan và tích hợp đang dùng); tập ca
+  vẫn được chốt lúc tạo, không có lựa chọn động.
+- **Chạy lại**: `POST /testcases/runs/{id}/rerun {scope: all | unfinished, name?}` tạo run mới tên "«tên» (Rerun)",
+  cùng milestone, tham chiếu, người được giao, cấu hình, baseline và plan (khi plan còn mở); mọi test Untested; run cũ
+  không đổi. `unfinished` chỉ lấy ca có test đang Failed / Blocked / Retest. `source_meta.rerun_of` ghi run gốc. Ca đã
+  lưu trữ, lỗi thời hoặc đã xoá không sang run mới. Ca có bảng tham số sang đủ mọi dòng.
+
+### 12.3 Màn chạy run
+
+- Vành khuyên theo trạng thái với số lượng và phần trăm, hai chỉ số, khối lượng theo người được giao; bấm một trạng
+  thái (hoặc một người) để lọc danh sách. Mọi test của run được tải một lần và lọc ở trình duyệt.
+- **Passed & tiếp** (nút, phím `P`): ghi Passed rồi sang test Untested / Retest kế tiếp theo thứ tự đang hiển thị (hết
+  thì quay lên đầu); không còn thì báo "Đã chạy hết test trong phạm vi đang lọc". `F / B / R / S` chọn trạng thái;
+  `J / K` test sau / trước; Ctrl+Enter lưu và sang tiếp.
+- **Failed và Blocked cần nhận xét**: giao diện không lưu khi thiếu (form của run, ghi nhanh trên dòng, ghi hàng loạt,
+  và khung kết quả ở tab Testcase đều hỏi nhận xét). Máy chủ **không** bắt buộc: BRD R10 ghi comment là tuỳ chọn, và
+  kết quả từ CI / API không có người gõ nhận xét.
+- Run đang mở tự tải lại mỗi 10 giây (run và danh sách test), nên kết quả người khác ghi hiện ra không cần tải lại.
+- Xuất kết quả: Excel như trước và CSV (`GET /testcases/runs/{id}/export?format=csv`, UTF-8 có BOM, ô bắt đầu bằng
+  `= + - @` được vô hiệu).
+
+### 12.4 Chưa có
+
+Bấm giờ khi chạy, nút tạo issue Jira từ form (đã có khung bug Jira riêng), gom run của plan ngay trong danh sách run
+(run của plan vẫn nằm trong trang plan), lọc danh sách run ở máy chủ, đẩy kết quả tức thời (đang là hỏi lại 10 giây).

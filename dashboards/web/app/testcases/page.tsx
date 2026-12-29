@@ -158,7 +158,7 @@ export default function TestcasesPage() {
         <EmptyState icon="inbox" title="Bạn chưa xem được dự án nào" />
       ) : where.tab === "runs" ? (
         where.run ? (
-          <RunView key={where.run} runId={where.run} projectId={project.id} onBack={() => go({ run: null })} onOpenPlan={(id) => go({ run: null, plan: id })} />
+          <RunView key={where.run} runId={where.run} projectId={project.id} onBack={() => go({ run: null })} onOpenPlan={(id) => go({ run: null, plan: id })} onOpenRun={(id) => go({ run: id, plan: null })} />
         ) : where.plan ? (
           <PlanView key={where.plan} planId={where.plan} projectId={project.id} onBack={() => go({ plan: null })} onOpenRun={(id) => go({ run: id })} />
         ) : (
