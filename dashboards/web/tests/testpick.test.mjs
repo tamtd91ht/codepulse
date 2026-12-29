@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { arcs, casesOf, estimateOf, needsComment, nextPending, progressPct, sectionsUnder, setAll, tick, workload } from "../lib/testpick.ts";
+import { arcs, casesOf, estimateOf, needsComment, nextPending, progressPct, rerunStatuses, runKey, sectionsUnder, setAll, tick, workload } from "../lib/testpick.ts";
 
 const sections = [
   { id: 1, parent_id: null },
@@ -69,4 +69,30 @@ test("workload by who the tests are given to; Failed and Blocked say why", () =>
   const rows = workload([{ status: "passed", assigned_to: an }, { status: "retest", assigned_to: an }, { status: "untested" }]);
   assert.deepEqual(rows, [{ id: 1, name: "An", total: 2, done: 1 }, { id: null, name: "Chưa giao", total: 1, done: 0 }]);
   assert.deepEqual(["passed", "failed", "blocked", "retest"].map(needsComment), [false, true, true, false]);
+});
+
+test("keys of the test drawer: P records once however long it is held; typing is left alone", () => {
+  const keys = { passed: "P", failed: "F", blocked: "B", retest: "R", skipped: "S" };
+  const free = { record: true, typing: false };
+  assert.deepEqual(runKey({ key: "p" }, free, keys), { kind: "status", status: "passed" });
+  assert.deepEqual(runKey({ key: "F" }, free, keys), { kind: "status", status: "failed" });
+  assert.equal(runKey({ key: "p", repeat: true }, free, keys), null);
+  assert.deepEqual(runKey({ key: "j", repeat: true }, free, keys), { kind: "next" });
+  assert.deepEqual(runKey({ key: "ArrowLeft" }, free, keys), { kind: "prev" });
+  assert.deepEqual(runKey({ key: "?" }, free, keys), { kind: "help" });
+  assert.equal(runKey({ key: "p" }, { record: true, typing: true }, keys), null);
+  assert.equal(runKey({ key: "p" }, { record: false, typing: false }, keys), null);
+  assert.equal(runKey({ key: "p", ctrlKey: true }, free, keys), null);
+  assert.equal(runKey({ key: "x" }, free, keys), null);
+});
+
+test("a rerun of what did not pass takes the project's own red and amber statuses too", () => {
+  const defs = [
+    { key: "failed", color: "bad", builtin: true },
+    { key: "wontfix", color: "bad", builtin: false },
+    { key: "flaky", color: "warn", builtin: false },
+    { key: "ok_notes", color: "good", builtin: false },
+  ];
+  assert.deepEqual(rerunStatuses(defs), ["failed", "blocked", "retest", "wontfix", "flaky"]);
+  assert.deepEqual(rerunStatuses(null), ["failed", "blocked", "retest"]);
 });

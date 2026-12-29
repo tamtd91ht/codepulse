@@ -144,3 +144,28 @@ export function workload(tests: { status: string; assigned_to?: { id: number; na
 export function needsComment(status: string | null | undefined): boolean {
   return status === "failed" || status === "blocked";
 }
+
+/** What a key does in the drawer of a test (30b §12.3). `null`: not ours. A key held down
+ *  records nothing more (one press, one result); J / K may repeat. */
+export type RunKey = { kind: "next" } | { kind: "prev" } | { kind: "help" } | { kind: "status"; status: string };
+
+export function runKey(
+  e: { key: string; repeat?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean },
+  can: { record: boolean; typing: boolean },
+  statusKeys: Record<string, string>,
+): RunKey | null {
+  if (e.altKey || e.ctrlKey || e.metaKey || can.typing) return null;
+  const key = e.key.toLowerCase();
+  if (key === "arrowright" || key === "j") return { kind: "next" };
+  if (key === "arrowleft" || key === "k") return { kind: "prev" };
+  if (e.key === "?") return { kind: "help" };
+  const status = Object.entries(statusKeys).find(([, k]) => k.toLowerCase() === key)?.[0];
+  if (!status || !can.record || e.repeat) return null;
+  return { kind: "status", status };
+}
+
+/** The statuses "chỉ test chưa đạt" takes when a run is run again: Failed, Blocked, Retest and
+ *  the dự án's own red / amber ones (as the server picks them). */
+export function rerunStatuses(defs: { key: string; color: string; builtin: boolean }[] | null | undefined): string[] {
+  return ["failed", "blocked", "retest", ...(defs ?? []).filter((d) => !d.builtin && (d.color === "bad" || d.color === "warn")).map((d) => d.key)];
+}

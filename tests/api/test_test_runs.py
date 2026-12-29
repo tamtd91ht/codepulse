@@ -973,3 +973,66 @@ def test_closing_several_runs_at_once_and_the_csv(
     assert lines[0].split(",")[:4] == ["Test", "Testcase", "Thư mục", "Tiêu đề"]
     assert test["key"] in lines[1] and f"C{t['login'].id}" in lines[1]
     assert "'=1+1" in lines[1] and "OMX-3" in lines[1]
+
+
+@pytest.mark.integration
+def test_rerun_of_a_plan_run_and_of_a_baseline_run(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = _bp(world)
+    t = _tree(db_session, bp)
+    db_session.commit()
+    admin = as_user(world.admin)
+    milestone = client.post(
+        f"{API}/testcases/milestones",
+        json={"business_project_id": bp, "name": "Sprint 9"},
+        headers=admin,
+    ).json()
+    made = client.post(
+        f"{API}/testcases/plans",
+        json={
+            "business_project_id": bp,
+            "name": "Release 9",
+            "milestone_id": milestone["id"],
+            "entries": [{"selection": {"case_ids": [t["login"].id, t["logout"].id]}}],
+        },
+        headers=admin,
+    )
+    assert made.status_code == 201, made.text
+    plan = made.json()
+    [first] = plan["runs"]
+    # While the plan is open the rerun is one of its runs, on its milestone.
+    again = client.post(f"{API}/testcases/runs/{first['id']}/rerun", json={}, headers=admin)
+    assert again.status_code == 201, again.text
+    assert again.json()["plan_id"] == plan["id"] and again.json()["source"] == "plan"
+    assert again.json()["milestone_id"] == milestone["id"] and again.json()["counts"]["total"] == 2
+    # A closed plan takes no new run: the rerun stands alone.
+    closed = client.post(f"{API}/testcases/plans/{plan['id']}/close", headers=admin)
+    assert closed.status_code == 200, closed.text
+    alone = client.post(f"{API}/testcases/runs/{first['id']}/rerun", json={}, headers=admin)
+    assert alone.status_code == 201, alone.text
+    assert alone.json()["plan_id"] is None and alone.json()["completed_at"] is None
+
+    base = client.post(
+        f"{API}/testcases/baselines",
+        json={"suite_id": t["suite"].id, "name": "Release 9.0"},
+        headers=admin,
+    )
+    assert base.status_code == 201, base.text
+    frozen = _run(client, admin, bp, baseline_id=base.json()["id"], selection={})
+    size = frozen["counts"]["total"]
+    assert frozen["source"] == "baseline" and size >= 2
+    same = client.post(f"{API}/testcases/runs/{frozen['id']}/rerun", json={}, headers=admin)
+    assert same.status_code == 201, same.text
+    assert (
+        same.json()["baseline_id"] == base.json()["id"] and same.json()["counts"]["total"] == size
+    )
+    # The baseline still lists a case archived since; it is not run again.
+    gone = db_session.get(TestCase, t["login"].id)
+    assert gone is not None
+    gone.archived_at = datetime.now(UTC)
+    db_session.commit()
+    less = client.post(f"{API}/testcases/runs/{frozen['id']}/rerun", json={}, headers=admin)
+    assert less.status_code == 201, less.text
+    assert less.json()["counts"]["total"] == size - 1
+    assert less.json()["source_meta"]["rerun_left_out"] == 1

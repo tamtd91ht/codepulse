@@ -57,6 +57,7 @@ StepStatus = Literal["untested", "passed", "failed", "blocked", "retest", "skipp
 NAME_MAX = 200
 CLOSE_MAX = 100  # runs closed in one request
 RERUN_STATUSES = ("failed", "blocked", "retest")
+RERUN_COLORS = ("bad", "warn")  # custom statuses a rerun of "what did not pass" takes too
 DESC_MAX = 10_000
 CLOSED_RUN = "test run đã đóng, không sửa hay ghi kết quả được nữa"
 CLOSED_PLAN = "test plan đã đóng"
@@ -1406,7 +1407,13 @@ def rerun(
         TestRunTest.run_id == old.id, TestRunTest.case_id.is_not(None)
     )
     if body.scope == "unfinished":
-        query = query.where(TestRunTest.status.in_(RERUN_STATUSES))
+        # With the dự án's own statuses that read as not passed (red or amber ones).
+        own = [
+            s.key
+            for s in tst.custom_rows(session, old.business_project_id)
+            if s.color in RERUN_COLORS
+        ]
+        query = query.where(TestRunTest.status.in_([*RERUN_STATUSES, *own]))
     case_ids = sorted({int(i) for i in session.scalars(query) if i is not None})
     if not case_ids:
         raise HTTPException(

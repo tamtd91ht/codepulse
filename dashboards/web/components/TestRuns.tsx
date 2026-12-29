@@ -27,7 +27,7 @@ import {
   useStatuses,
 } from "@/components/TestRunParts";
 import { CasePicker, CommentModal, RerunModal, RunDonut } from "@/components/TestRunPick";
-import { needsComment, nextPending, workload } from "@/lib/testpick";
+import { needsComment, nextPending, runKey, workload } from "@/lib/testpick";
 import { Alert, Card, Drawer, EmptyState, Loading, Segmented } from "@/components/ui";
 import { api, qs, useApi, useCanIn } from "@/lib/api";
 import { dateTimeMin } from "@/lib/format";
@@ -673,7 +673,8 @@ export function RunView({
   // The run (small) is asked every 10 s; the list only when its counts moved, or once a minute.
   const tests = useApi<TestList>(`/testcases/runs/${runId}/tests`, { keepPreviousData: true, refreshInterval: live ? LIST_MS : 0 });
   const closedAt = run.data?.completed_at;
-  useEffect(() => setLive(!closedAt), [closedAt]);
+  const runGone = run.error?.status === 404;
+  useEffect(() => setLive(!closedAt && !runGone), [closedAt, runGone]);
   const countsSig = run.data ? JSON.stringify(run.data.counts) : "";
   const seenSig = useRef("");
   const reloadTests = tests.mutate;
@@ -755,7 +756,9 @@ export function RunView({
     void run.mutate();
   };
 
-  if (run.error?.status === 404)
+  // Deleted while it was open: the screen stays (a result being typed can still be copied).
+  const deleted = run.error?.status === 404;
+  if (deleted && !run.data)
     return (
       <EmptyState icon="alert" title="Không tìm thấy test run">
         <button type="button" className="link" onClick={onBack}>
@@ -942,7 +945,8 @@ export function RunView({
           {error}
         </Alert>
       )}
-      {(run.error || tests.error) && tests.data && (
+      {deleted && <Alert tone="error">Test run này vừa bị xoá: không ghi thêm kết quả được nữa. Nội dung đang gõ dở vẫn còn trên màn hình để chép lại.</Alert>}
+      {!deleted && (run.error || tests.error) && tests.data && (
         <Alert tone="warning">
           Không tải lại được số liệu mới ({(run.error ?? tests.error)?.message}): màn hình đang hiện số liệu cũ.{" "}
           <button type="button" className="link" onClick={refresh}>
@@ -1135,6 +1139,7 @@ export function RunView({
       {dialog === "rerun" && (
         <RerunModal
           run={r}
+          statuses={statuses}
           onClose={() => setDialog(null)}
           onCreated={(made) => {
             setDialog(null);
@@ -1424,18 +1429,15 @@ export function TestDrawer({
 
   useEffect(() => {
     // Shortcuts (§15 G6) work while the focus is not in a text field.
-    const byKey = Object.fromEntries(Object.entries(STATUS_KEYS).map(([s, k]) => [k.toLowerCase(), s]));
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
       const el = e.target as HTMLElement | null;
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
-      const key = e.key.toLowerCase();
-      // A key held down records nothing more: one press, one result.
-      if (e.repeat && byKey[key]) return;
-      if ((key === "arrowright" || key === "j") && next !== null) onNavigate(next);
-      else if ((key === "arrowleft" || key === "k") && prev !== null) onNavigate(prev);
-      else if (e.key === "?") setHelp((h) => !h);
-      else if (byKey[key] && !readOnly && pick.current) pick.current(byKey[key]);
+      const typing = !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+      const act = runKey(e, { record: !readOnly, typing }, STATUS_KEYS);
+      if (!act) return;
+      if (act.kind === "next" && next !== null) onNavigate(next);
+      else if (act.kind === "prev" && prev !== null) onNavigate(prev);
+      else if (act.kind === "help") setHelp((h) => !h);
+      else if (act.kind === "status" && pick.current) pick.current(act.status as ResultStatus);
       else return;
       e.preventDefault();
     };

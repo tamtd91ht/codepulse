@@ -13,7 +13,7 @@ import { Alert, Loading } from "@/components/ui";
 import { type ApiError, api, useApi } from "@/lib/api";
 import type { TcTree } from "@/lib/testboard";
 import { CASE_TYPES, type CaseList, PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type TestCase, TYPE_LABEL } from "@/lib/testcases";
-import { type PickNode, type Tick, arcs, casesOf, estimateOf, progressPct, setAll, tick } from "@/lib/testpick";
+import { type PickNode, type Tick, arcs, casesOf, estimateOf, progressPct, rerunStatuses, setAll, tick } from "@/lib/testpick";
 import { type Counts, type ResultStatus, type RunOut, type StatusDef, durationText, errorText, passedPct, statusClass, statusName } from "@/lib/testruns";
 
 const PAGE = 500;
@@ -64,19 +64,19 @@ export const CasePicker = memo(function CasePicker({
   const tree = useApi<TcTree>(`/testcases/tree?business_project_id=${projectId}`);
   const base = `/testcases?business_project_id=${projectId}&limit=${PAGE}&sort=section${anyStatus ? "" : "&status=approved"}&_=${opened}`;
   const pages = useSWRInfinite<CaseList, ApiError>(
-    (index, previous: CaseList | null) => (index >= PAGES_MAX || (index > 0 && (!previous || previous.items.length < PAGE)) ? null : `${base}&offset=${index * PAGE}`),
+    (index) => (index >= PAGES_MAX ? null : `${base}&offset=${index * PAGE}`),
     (path: string) => api.get<CaseList>(path),
-    { revalidateFirstPage: false, revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: (e: ApiError) => !e.status || e.status >= 500 },
+    { parallel: true, revalidateFirstPage: false, revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: (e: ApiError) => !e.status || e.status >= 500 },
   );
   const { data, size, setSize, isValidating, error } = pages;
+  // The first page says how many there are; the rest are asked for together.
+  const total = data?.[0]?.total ?? 0;
+  const wanted = Math.max(1, Math.min(PAGES_MAX, Math.ceil(total / PAGE)));
   useEffect(() => {
-    // Every page, one after the other: a tick on a suite must mean all of its cases.
-    const last = data?.[data.length - 1];
-    if (data && data.length === size && last && last.items.length === PAGE && size < PAGES_MAX) void setSize(size + 1);
-  }, [data, size, setSize]);
-  const lastPage = data?.[data.length - 1];
+    if (data && size !== wanted) void setSize(wanted);
+  }, [data, size, wanted, setSize]);
   // Until every page is in, a tick on a suite would take only part of it: ticks wait.
-  const loading = !data || isValidating || (!!lastPage && lastPage.items.length === PAGE && data.length < PAGES_MAX);
+  const loading = !data || isValidating || data.length < wanted;
   const cases = useMemo(() => {
     const seen = new Set<number>();
     const out: TestCase[] = [];
@@ -88,7 +88,7 @@ export const CasePicker = memo(function CasePicker({
       }
     return out;
   }, [data]);
-  const cut = !!data && data.length >= PAGES_MAX && data[data.length - 1].items.length === PAGE;
+  const cut = total > PAGE * PAGES_MAX;
   const free = useMemo(() => (exclude?.size ? cases.filter((c) => !exclude.has(c.id)) : cases), [cases, exclude]);
   const sectionsOf = useMemo(() => new Map((tree.data?.suites ?? []).map((s) => [s.id, s.sections])), [tree.data]);
   // The ids under every node, worked out once per list (not per node per render).
@@ -208,7 +208,7 @@ export const CasePicker = memo(function CasePicker({
             </label>
           </div>
           {loading && <p className="small muted">Đang tải testcase… ({cases.length}). Ô tick theo bộ / section dùng được khi tải xong.</p>}
-          {cut && <Alert tone="info">Dự án có từ {PAGE * PAGES_MAX} testcase trở lên: chỉ {PAGE * PAGES_MAX} ca đầu được liệt kê. Một test run có tối đa 5.000 test.</Alert>}
+          {cut && <Alert tone="info">Dự án có {total} testcase: chỉ {PAGE * PAGES_MAX} ca đầu được liệt kê. Một test run có tối đa 5.000 test.</Alert>}
           {!shown.length && !loading ? (
             <p className="small muted trp-empty">
               {cases.length
@@ -404,9 +404,11 @@ export function CommentModal({
 }
 
 /** Run again: a new run of the same cases, or of those not passed. */
-export function RerunModal({ run, onClose, onCreated }: { run: RunOut; onClose: () => void; onCreated: (run: RunOut) => void }) {
+export function RerunModal({ run, statuses, onClose, onCreated }: { run: RunOut; statuses?: StatusDef[] | null; onClose: () => void; onCreated: (run: RunOut) => void }) {
   const c = run.counts;
-  const open = (c.failed ?? 0) + (c.blocked ?? 0) + (c.retest ?? 0);
+  const taken = rerunStatuses(statuses);
+  const open = taken.reduce((sum, key) => sum + (c[key] ?? 0), 0);
+  const names = taken.filter((key) => key === "failed" || key === "blocked" || key === "retest" || (c[key] ?? 0) > 0).map((key) => statusName(key, statuses));
   const [scope, setScope] = useState<"all" | "unfinished">("all");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -447,7 +449,7 @@ export function RerunModal({ run, onClose, onCreated }: { run: RunOut; onClose: 
           <input type="radio" name="rerun-scope" checked={scope === "all"} onChange={() => setScope("all")} /> Tất cả ({c.total} test)
         </label>
         <label className="tr-inline">
-          <input type="radio" name="rerun-scope" checked={scope === "unfinished"} disabled={!open} onChange={() => setScope("unfinished")} /> Chỉ test Failed, Blocked, Retest ({open} test)
+          <input type="radio" name="rerun-scope" checked={scope === "unfinished"} disabled={!open} onChange={() => setScope("unfinished")} /> Chỉ test {names.join(", ")} ({open} test)
         </label>
       </fieldset>
       <p className="small muted">Testcase đã lưu trữ, lỗi thời hoặc đã xoá không được đưa sang run mới.</p>

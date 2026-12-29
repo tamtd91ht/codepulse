@@ -281,6 +281,10 @@ phút), và vành khuyên đếm trên chính danh sách đang hiện. Danh sác
 tiết và "& tiếp" vẫn đi hết mọi test). Lọc ngày tạo so theo giờ của người xem. Run chạy lại ghi số ca của run gốc
 không sang được (`source_meta.rerun_left_out`).
 
+Thêm (2026-12-29): "chỉ test chưa đạt" khi chạy lại lấy cả trạng thái tuỳ biến màu đỏ / vàng của dự án (`bad`,
+`warn`), ngoài Failed / Blocked / Retest. Trang chọn ca hỏi các trang 500 ca cùng lúc sau trang đầu. Run bị xoá khi
+đang mở: màn hình giữ nguyên kèm thông báo, nội dung đang gõ không mất.
+
 ### 12.4 Chưa có
 
 Bấm giờ khi chạy, nút tạo issue Jira từ form (đã có khung bug Jira riêng), gom run của plan ngay trong danh sách run
