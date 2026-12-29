@@ -25318,3 +25318,137 @@ button.tc-group-toggle {
 .tc-table.stale {
   opacity: 0.6;
 }
+
+/* ---- Testcase: the four-step import (docs/specs/30b §11) ---- */
+.tci-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 14px;
+  padding: 0 0 12px;
+  list-style: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 13px;
+}
+.tci-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tci-steps li.on {
+  color: var(--text);
+  font-weight: 600;
+}
+.tci-steps li.past {
+  color: var(--text-2);
+}
+.tci-step-n {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  font-size: 11px;
+}
+.tci-steps li.on .tci-step-n {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tci-drop {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+}
+.tci-drop.over {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+.tci-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.tci-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.tci-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.tci-grow {
+  flex: 1;
+}
+.tci-end {
+  align-self: end;
+}
+.tci-block {
+  display: block;
+}
+.tci-shapes,
+.tci-words {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.tci-shape {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.tci-shape.on {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+.tci-sample,
+.tci-map,
+.tci-preview {
+  max-height: 46vh;
+  overflow: auto;
+}
+.tci-sample td,
+.tci-sample th {
+  white-space: nowrap;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tci-map tr.loose td {
+  background: var(--warn-soft);
+}
+.tci-map select {
+  width: 100%;
+}
+.tci-preview tr.off td {
+  opacity: 0.55;
+}
+.tci-sum {
+  margin: 0;
+}
+.tci-done {
+  display: grid;
+  gap: 12px;
+}
+.tc-export-note {
+  display: block;
+  padding: 6px 10px 2px;
+}
+@media (max-width: 760px) {
+  .tci-grid,
+  .tci-grid.three {
+    grid-template-columns: 1fr;
+  }
+}
+

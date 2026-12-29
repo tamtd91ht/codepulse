@@ -206,7 +206,25 @@ ca đã sửa sau khi import, đã có kết quả, hoặc đã nằm trong mộ
 vô hiệu hoá (CSV: thêm `'`; Excel: ô kiểu chữ). `GET /testcases/export` cũ giữ nguyên; bản xuất chuẩn thêm cột Tham
 chiếu. `GET /testcases/import/template?format=omicx-steps | omicx-text`: file mẫu.
 
-### 11.7 Chưa có
+### 11.7 Giao diện (2026-12-29)
+
+Nút Import trên cây mở trình 4 bước (hộp thoại rộng, thanh bước, Quay lại ở mọi bước, hỏi lại khi bỏ dở):
+
+1. **Tải file**: kéo thả hoặc chọn `.csv` / `.xlsx`, hoặc link Google Sheet; bộ đích (có sẵn hoặc mới); "Import vào"
+   (theo cột Section, hoặc một section); nạp cấu hình `.json`; giới hạn và file mẫu OMICX hai dạng.
+2. **Định dạng file**: sheet, bảng mã, dấu phân cách (đổi thì đọc lại), dòng tiêu đề, dạng Steps / Text (có nhãn
+   "Nhận diện từ file" và cảnh báo khi chọn lệch), 5 dòng đầu.
+3. **Ghép cột**: mỗi cột một trường hoặc "Không dùng"; cột chưa ghép tô vàng; thiếu Tiêu đề thì không sang bước 4;
+   giá trị Ưu tiên / Type lạ; chính sách ca trùng; lưu cấu hình `.json` (theo tên cột, BRD R18).
+4. **Xem trước & Import**: tổng kết, bảng có ô tick và nhãn hành động, "Chỉ hiện ca lỗi", "Bỏ chọn n ca lỗi"; nút
+   Import khoá khi còn ca lỗi được tick hoặc không còn ca hợp lệ. Xong: kết quả, "Xem các ca vừa import", tải báo
+   cáo `.csv`, "Hoàn tác lần import".
+
+Menu Xuất thêm mẫu OMICX (CSV / Excel, Steps / Text) cho các ca đã tick, nếu không thì các ca đang hiện sau lọc, nếu
+không thì bộ / section đang xem. Hộp thoại nhập cũ còn ở "Nhập nhiều sheet một lần (cách cũ)" và "Nhập lại từ Google
+Sheet".
+
+### 11.8 Chưa có
 
 "Tạo baseline sau khi import" (BRD 7.5), đính kèm, nhập nhiều tab một lần trong trình 4 bước (dùng cách cũ).
 

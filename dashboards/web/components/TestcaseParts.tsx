@@ -86,7 +86,17 @@ function Lines({ text }: { text: string | null | undefined }) {
 }
 
 /** "Xuất ▾": Excel, CSV, TestRail CSV of the suite (or of every suite). */
-export function ExportMenu({ href }: { href: (format: "xlsx" | "csv" | "testrail") => string }) {
+export function ExportMenu({
+  href,
+  more,
+  note,
+}: {
+  href: (format: "xlsx" | "csv" | "testrail") => string;
+  /** Formats the page asks for itself (the OMICX sheet, docs/specs/30b §11.6). */
+  more?: { label: string; run: () => void }[];
+  /** What these export when it is not the whole place ("3 ca đã chọn"). */
+  note?: string;
+}) {
   const box = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const away = (e: MouseEvent | KeyboardEvent) => {
@@ -112,6 +122,25 @@ export function ExportMenu({ href }: { href: (format: "xlsx" | "csv" | "testrail
         <Icon name="download" size={14} /> Xuất <Icon name="chevronDown" size={12} />
       </summary>
       <div className="llm-acc-menu" role="menu">
+        {more && more.length > 0 && (
+          <>
+            {note && <span className="small muted tc-export-note">{note}</span>}
+            {more.map((m) => (
+              <button
+                key={m.label}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  if (box.current) box.current.open = false;
+                  m.run();
+                }}
+              >
+                <Icon name="download" size={14} /> {m.label}
+              </button>
+            ))}
+            <span className="small muted tc-export-note">Cả bộ đang xem, định dạng cũ</span>
+          </>
+        )}
         {items.map(([label, f]) => (
           <a
             key={f}

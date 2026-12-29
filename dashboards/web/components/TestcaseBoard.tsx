@@ -25,6 +25,7 @@ import { BulkSelect, CoverageStrip, DeleteCases, DeleteSuite, Select } from "@/c
 import { GenerateFromIssue, askLinks } from "@/components/TestcaseLinks";
 import { useFields, usePeople } from "@/components/TestFields";
 import { CaseDrawer, ExportMenu, ImportModal, PriorityPill, ShareModal, StatusPill, SuiteModal, errorText } from "@/components/TestcaseParts";
+import { ImportWizard, exportCases } from "@/components/TestcaseImport";
 import { CASE_DRAG_TYPE, SectionOptions, SectionTree } from "@/components/TestcaseSections";
 import { BoardColumns, BoardTree, ProgressBar } from "@/components/TestcaseTree";
 import { StatusPill as ResultPill, useStatuses } from "@/components/TestRunParts";
@@ -208,7 +209,7 @@ export function CasesTab({
   const canApprove = project.can_approve ?? project.can_manage;
 
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [modal, setModal] = useState<null | "suite" | "rename" | "share" | "import" | "generate" | "audit" | "delete" | "replace" | "bulkops" | "feature">(null);
+  const [modal, setModal] = useState<null | "suite" | "rename" | "share" | "import" | "import-old" | "generate" | "audit" | "delete" | "replace" | "bulkops" | "feature">(null);
   const [newCase, setNewCase] = useState<{ sectionId: number | null } | null>(null);
   const [bulkEdit, setBulkEdit] = useState<BulkEditKind | null>(null);
   const [note, setNote] = useState<UndoNote | null>(null);
@@ -400,6 +401,28 @@ export function CasesTab({
   const filtering = chips.length > 0 || term.trim() !== "" || (!!fieldFilter.key && fieldFilter.value !== "");
   const mayExport = useCanIn("tests.export", project.id);
   const exportHref = (fmt: string) => `/api/v1/testcases/export?business_project_id=${project.id}${suite ? `&suite_id=${suite.id}` : ""}&format=${fmt}`;
+  // The OMICX sheet (30b §11.6): the ticked cases, else what a filter leaves, else the place.
+  const exportScope = picked.size
+    ? { ids: [...picked] }
+    : filtering
+      ? { ids: all.map((c) => c.id) }
+      : { ...(suite ? { suite_id: suite.id } : {}), ...(suite && where.section ? { section_id: where.section } : {}) };
+  const omicxNote = picked.size
+    ? `Mẫu OMICX · ${picked.size} ca đã chọn`
+    : filtering
+      ? `Mẫu OMICX · ${all.length} ca đang hiện${list && all.length < list.total ? ` (chưa tải hết ${list.total})` : ""}`
+      : `Mẫu OMICX · ${where.section && suite ? "section đang xem" : suite ? "bộ đang xem" : "mọi bộ"}`;
+  const omicx = (
+    [
+      ["CSV, dạng Steps", "omicx", "steps"],
+      ["CSV, dạng Text", "omicx", "text"],
+      ["Excel, dạng Steps", "omicx-xlsx", "steps"],
+      ["Excel, dạng Text", "omicx-xlsx", "text"],
+    ] as const
+  ).map(([label, format, shape]) => ({
+    label,
+    run: () => void exportCases({ business_project_id: project.id, ...exportScope, format, shape }).catch(fail),
+  }));
   const treeSuite = tree.data?.suites.find((s) => s.id === suiteId);
   const chosenSection = where.section !== null ? treeSuite?.sections.find((s) => s.id === where.section) : undefined;
   const milestoneName = (id: number | null | undefined) => {
@@ -556,7 +579,7 @@ export function CasesTab({
         ...(suite.total && project.can_manage ? [{ icon: "clipboardCheck" as const, label: "Tạo test run cho bộ", run: () => setTestRun({ suite_id: suite.id }) }] : []),
         ...(suite.can_edit_suite ? [{ icon: "edit" as const, label: "Đổi tên bộ", run: () => setModal("rename") }] : []),
         ...(suite.can_edit_suite ? [{ icon: "link" as const, label: "Dự án dùng chung", run: () => setModal("share") }] : []),
-        ...(suite.can_edit && canImport && suite.source_url ? [{ icon: "sync" as const, label: "Nhập lại từ Google Sheet", run: () => setModal("import") }] : []),
+        ...(suite.can_edit && canImport && suite.source_url ? [{ icon: "sync" as const, label: "Nhập lại từ Google Sheet", run: () => setModal("import-old") }] : []),
         ...(suite.can_edit && canAi && suite.total ? [{ icon: "sparkle" as const, label: "Rà soát bằng AI", run: () => setModal("audit") }] : []),
         ...(suite.can_edit && canAi && suite.total ? [{ icon: "link" as const, label: "Gợi ý Jira / vùng code bằng AI", run: () => void suggestLinks(suite.id) }] : []),
         ...(suite.can_edit && canAi && suite.total > 1 ? [{ icon: "sparkle" as const, label: "Tìm trùng lặp bằng AI", run: () => void findDuplicates(suite.id) }] : []),
@@ -877,7 +900,7 @@ export function CasesTab({
           <div className="tc-actions">
             <BoardColumns value={cols} onChange={keepCols} />
             <ColumnChooser fields={suiteFields} value={columnKeys} onChange={setColumnKeys} />
-            {mayExport && <ExportMenu href={exportHref} />}
+            {mayExport && <ExportMenu href={exportHref} more={omicx} note={omicxNote} />}
             {suite?.can_edit && canAi && !where.archived && (
               <button className="sm" onClick={() => setModal("generate")}>
                 <Icon name="sparkle" size={14} /> Sinh bằng AI
@@ -1424,6 +1447,21 @@ export function CasesTab({
       )}
       {modal === "share" && suite && <ShareModal suite={suite} projects={projects} onClose={() => setModal(null)} onSaved={() => void refresh()} />}
       {modal === "import" && (
+        <ImportWizard
+          projectId={project.id}
+          suites={suiteList.filter((s) => s.can_edit && !s.archived)}
+          initialSuite={suite && suite.can_edit && !suite.archived ? suite.id : null}
+          initialSection={where.section}
+          onClose={() => setModal(null)}
+          onImported={() => void refresh()}
+          onSee={(done) => {
+            setModal(null);
+            pick(done.suite_id, null);
+          }}
+          onOld={() => setModal("import-old")}
+        />
+      )}
+      {modal === "import-old" && (
         <ImportModal projectId={project.id} suites={suiteList.filter((s) => s.can_edit)} initialUrl={suite?.source_url ?? undefined} onClose={() => setModal(null)} onDone={imported} />
       )}
       {(modal === "generate" || modal === "audit") && suite && (
