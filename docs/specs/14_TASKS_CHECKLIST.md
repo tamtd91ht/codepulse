@@ -224,7 +224,7 @@ từ kho; tick AI ở từng bước thì chạy như trước.
 ## Phase 16 – Testcase kiểu TestRail (30b) – phản ánh #14, người dùng yêu cầu 2026-12-28
 
 - [x] 16.1 Máy chủ giai đoạn 1: lưu trữ / khôi phục ca, giao cho, tham chiếu, nguồn, kết quả của ca đọc từ test theo ngữ cảnh, cây Bộ → Section của dự án, sắp xếp và lọc mới, nhân bản (30b §3–§6)
-- [ ] 16.2 Giao diện giai đoạn 1: tab Testcase 3 cột (30b §7)
-- [ ] 16.3 Giai đoạn 2: import 4 bước, xuất mẫu OMICX 18 cột
+- [x] 16.2 Giao diện giai đoạn 1: tab Testcase 3 cột (30b §7)
+- [x] 16.3 Giai đoạn 2: import 4 bước, xuất mẫu OMICX 18 cột
 - [ ] 16.4 Giai đoạn 3: test run (tạo bằng chọn đích danh, màn chạy, đóng hàng loạt, chạy lại, xuất kết quả)
 

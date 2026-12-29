@@ -55,6 +55,8 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 ResultStatus = Annotated[str, Field(min_length=1, max_length=40)]
 StepStatus = Literal["untested", "passed", "failed", "blocked", "retest", "skipped"]
 NAME_MAX = 200
+CLOSE_MAX = 100  # runs closed in one request
+RERUN_STATUSES = ("failed", "blocked", "retest")
 DESC_MAX = 10_000
 CLOSED_RUN = "test run đã đóng, không sửa hay ghi kết quả được nữa"
 CLOSED_PLAN = "test plan đã đóng"
@@ -362,6 +364,18 @@ class BulkResultIn(BaseModel):
 
 class Changed(BaseModel):
     changed: int
+
+
+class RerunIn(BaseModel):
+    """docs/specs/30b §12.2: `unfinished` takes the tests now Failed, Blocked or Retest only."""
+
+    scope: Literal["all", "unfinished"] = "all"
+    name: str | None = Field(default=None, max_length=NAME_MAX)
+
+
+class CloseRunsIn(BaseModel):
+    business_project_id: int
+    run_ids: list[int] = Field(min_length=1, max_length=CLOSE_MAX)
 
 
 class CaseResult(BaseModel):
@@ -1330,6 +1344,106 @@ def close_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> 
     return _run_outs(session, principal, [run])[0]
 
 
+@router.post("/testcases/runs/close", response_model=Changed)
+@busy_as_409(BUSY)
+def close_runs(body: CloseRunsIn, principal: CurrentPrincipal, session: SessionDep) -> Changed:
+    """Close several open runs of one dự án at once (docs/specs/30b §12.1); a run already closed
+    is left as it is. All of them, or none."""
+    bp = tc.project_for(session, principal, body.business_project_id)
+    _edit(principal, bp.id)
+    short_lock_wait(session)
+    ids = sorted(set(body.run_ids))
+    runs = list(
+        session.scalars(
+            select(TestRun)
+            .where(TestRun.id.in_(ids), TestRun.business_project_id == bp.id)
+            .order_by(TestRun.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    if len(runs) != len(ids):
+        raise HTTPException(422, "có test run không thuộc dự án này")
+    now = _now()
+    closed = [r for r in runs if r.completed_at is None]
+    for run in closed:
+        rs.close_run(session, run, now)
+        audit(session, principal.user_id, "testrun.close", f"test_run:{run.id}", bulk=len(ids))
+        tc_events.run_closed(session, run)
+    session.commit()
+    return Changed(changed=len(closed))
+
+
+@router.post("/testcases/runs/{run_id:int}/rerun", response_model=RunOut, status_code=201)
+def rerun(
+    run_id: int,
+    body: RerunIn,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> RunOut:
+    """A new run of the same cases, every test untested; the old run stays as it is (docs/specs/
+    30b §12.2, BRD R22). It keeps the milestone, the references, the assignee, the configuration,
+    the baseline, and the plan while that plan is open. A case since archived, made obsolete or
+    deleted is left out."""
+    old = _run_for(session, principal, run_id, edit=True)
+    query = select(TestRunTest.case_id).where(
+        TestRunTest.run_id == old.id, TestRunTest.case_id.is_not(None)
+    )
+    if body.scope == "unfinished":
+        query = query.where(TestRunTest.status.in_(RERUN_STATUSES))
+    case_ids = sorted({int(i) for i in session.scalars(query) if i is not None})
+    if not case_ids:
+        raise HTTPException(
+            422,
+            "không có test Failed, Blocked hay Retest nào để chạy lại"
+            if body.scope == "unfinished"
+            else "test run không còn testcase nào để chạy lại",
+        )
+    baseline = None
+    if rs.is_frozen(old):
+        if old.baseline_id is None:
+            raise HTTPException(409, "baseline của test run đã bị xoá, không chạy lại được")
+        baseline = rs.baseline_for_project(session, old.business_project_id, old.baseline_id)
+    plan = session.get(TestPlan, old.plan_id) if old.plan_id is not None else None
+    if plan is not None and plan.completed_at is not None:
+        plan = None
+    suffix = " (Rerun)"
+    run = _new_run(
+        session,
+        principal,
+        old.business_project_id,
+        SelectionIn(case_ids=case_ids),
+        name=body.name or old.name[: NAME_MAX - len(suffix)] + suffix,
+        today=_today(settings),
+        description=old.description,
+        milestone_id=old.milestone_id,
+        assigned_to=old.assigned_to,
+        refs=list(old.refs or []),
+        plan=plan,
+        configs=(list(old.config_ids or []), old.config),
+        baseline=baseline,
+    )
+    run.source_meta = {
+        **(run.source_meta or {}),
+        "rerun_of": old.id,
+        "rerun_of_key": content.key("run", old.id),
+        "rerun_scope": body.scope,
+    }
+    audit(
+        session,
+        principal.user_id,
+        "testrun.create",
+        f"test_run:{run.id}",
+        tests=rs.run_size(session, run.id),
+        source=run.source,
+        rerun_of=old.id,
+        scope=body.scope,
+    )
+    session.commit()
+    return _run_outs(session, principal, [run])[0]
+
+
 @router.delete("/testcases/runs/{run_id:int}", status_code=204)
 @busy_as_409(BUSY)
 def delete_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> None:
@@ -1570,7 +1684,12 @@ def bulk_results(
 
 
 @router.get("/testcases/runs/{run_id:int}/export")
-def export_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) -> Response:
+def export_run(
+    run_id: int,
+    principal: CurrentPrincipal,
+    session: SessionDep,
+    format: Literal["xlsx", "csv"] = "xlsx",
+) -> Response:
     run = _run_for(session, principal, run_id)
     tc.guard_export(principal, [run.business_project_id])
     tests = list(
@@ -1618,6 +1737,17 @@ def export_run(run_id: int, principal: CurrentPrincipal, session: SessionDep) ->
                 t.latest_comment or "",
                 ", ".join(t.defects),
             ]
+        )
+    if format == "csv":
+        safe = "".join(ch for ch in f"{out.key} {run.name}" if ch.isalnum() or ch in " -_")
+        return Response(
+            rs.write_csv(rows),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": 'attachment; filename="test-run.csv"; '
+                f"filename*=UTF-8''{quote(safe.strip() or 'test-run')}.csv",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
     c = out.counts
     header = [

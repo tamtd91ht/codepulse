@@ -14,6 +14,7 @@ product).
 Permissions are decided by the router (`docs.view` / `docs.edit` / `content.may_record`).
 """
 
+import csv
 import io
 import itertools
 import re
@@ -962,6 +963,22 @@ EXPORT_HEADERS = (
     "Bình luận",
     "Defects",
 )
+
+
+def write_csv(rows: list[list[str]]) -> bytes:
+    """The same rows as text: UTF-8 with a BOM (Excel reads the accents), no cell a spreadsheet
+    would run as a formula."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(EXPORT_HEADERS)
+    for row in rows:
+        w.writerow(
+            [
+                "'" + cell if cell[:1] in ("=", "+", "-", "@", "\t", "\r") else cell
+                for cell in (CONTROL.sub("", str(c)) for c in row)
+            ]
+        )
+    return b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8")
 
 
 def write_xlsx(run_name: str, header: list[tuple[str, str]], rows: list[list[str]]) -> bytes:

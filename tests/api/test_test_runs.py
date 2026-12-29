@@ -853,3 +853,114 @@ def test_bulk_results_custom_fields_without_a_query_per_test(
         return sum("FROM test_cases" in s for s in seen)
 
     assert case_reads(every) == case_reads(one)
+
+
+# -- docs/specs/30b §12: rerun, closing several runs, the results as CSV ---------------------
+
+
+@pytest.mark.integration
+def test_rerun_makes_a_new_untested_run_and_leaves_the_old_one(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = _bp(world)
+    t = _tree(db_session, bp)
+    db_session.commit()
+    admin, an = as_user(world.admin), as_user(world.an)
+    picked = [t["login"].id, t["logout"].id, t["google"].id]
+    old = _run(client, admin, bp, name="Sprint 1", refs=["OMX-7"], selection={"case_ids": picked})
+    login, logout, google = _tests(client, admin, old["id"])["items"]
+    for test, status in ((login, "passed"), (logout, "failed"), (google, "retest")):
+        got = client.post(
+            f"{API}/testcases/tests/{test['id']}/results",
+            json={"status": status, "comment": "ghi"},
+            headers=admin,
+        )
+        assert got.status_code == 201, got.text
+    # A case added to the suite after the run was made is not in the run, nor in its rerun.
+    late = TestCase(suite_id=t["suite"].id, section_id=t["auth"].id, title="Thêm sau", position=9)
+    db_session.add(late)
+    db_session.commit()
+    assert len(_tests(client, admin, old["id"])["items"]) == 3
+
+    url = f"{API}/testcases/runs/{old['id']}/rerun"
+    assert client.post(url, json={}, headers=an).status_code == 403
+    got = client.post(url, json={}, headers=admin)
+    assert got.status_code == 201, got.text
+    new = got.json()
+    assert new["id"] != old["id"] and new["name"] == "Sprint 1 (Rerun)" and new["refs"] == ["OMX-7"]
+    assert new["source_meta"]["rerun_of"] == old["id"]
+    assert new["counts"]["total"] == 3 and new["counts"]["untested"] == 3
+    again = _tests(client, admin, new["id"])["items"]
+    assert [x["case_id"] for x in again] == picked
+    assert not {x["id"] for x in again} & {login["id"], logout["id"], google["id"]}
+
+    part = client.post(url, json={"scope": "unfinished"}, headers=admin)
+    assert part.status_code == 201, part.text
+    assert [x["case_id"] for x in _tests(client, admin, part.json()["id"])["items"]] == [
+        t["logout"].id,
+        t["google"].id,
+    ]
+    # The old run keeps its results.
+    kept = client.get(f"{API}/testcases/runs/{old['id']}", headers=admin).json()["counts"]
+    assert (kept["passed"], kept["failed"], kept["retest"]) == (1, 1, 1)
+    # Nothing unfinished in a run all untested.
+    none = client.post(
+        f"{API}/testcases/runs/{new['id']}/rerun", json={"scope": "unfinished"}, headers=admin
+    )
+    assert none.status_code == 422
+
+
+@pytest.mark.integration
+def test_closing_several_runs_at_once_and_the_csv(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = _bp(world)
+    t = _tree(db_session, bp)
+    db_session.commit()
+    admin, an = as_user(world.admin), as_user(world.an)
+    runs = [
+        _run(client, admin, bp, name=f"Run {i}", selection={"case_ids": [t["login"].id]})
+        for i in range(3)
+    ]
+    ids = [r["id"] for r in runs]
+    test = _tests(client, admin, ids[0])["items"][0]
+    done = client.post(
+        f"{API}/testcases/tests/{test['id']}/results",
+        json={"status": "failed", "comment": "=1+1", "defects": ["OMX-3"]},
+        headers=admin,
+    )
+    assert done.status_code == 201, done.text
+
+    url = f"{API}/testcases/runs/close"
+    body = {"business_project_id": bp, "run_ids": ids}
+    assert client.post(url, json=body, headers=an).status_code == 403
+    assert (
+        client.post(url, json={**body, "run_ids": [*ids, 10**9]}, headers=admin).status_code == 422
+    )
+    still = client.get(
+        f"{API}/testcases/runs", params={"business_project_id": bp, "state": "open"}, headers=admin
+    )
+    assert {r["id"] for r in still.json()} >= set(ids)
+    got = client.post(url, json=body, headers=admin)
+    assert got.status_code == 200 and got.json() == {"changed": 3}, got.text
+    closed = client.get(
+        f"{API}/testcases/runs",
+        params={"business_project_id": bp, "state": "completed"},
+        headers=admin,
+    )
+    assert {r["id"] for r in closed.json()} >= set(ids)
+    assert client.post(url, json=body, headers=admin).json() == {"changed": 0}
+    # A closed run takes no result, asked of the API directly.
+    refused = client.post(
+        f"{API}/testcases/tests/{test['id']}/results", json={"status": "passed"}, headers=admin
+    )
+    assert refused.status_code == 409
+
+    out = client.get(
+        f"{API}/testcases/runs/{ids[0]}/export", params={"format": "csv"}, headers=admin
+    )
+    assert out.status_code == 200 and out.content[:3] == b"\xef\xbb\xbf"
+    lines = out.content.decode("utf-8-sig").splitlines()
+    assert lines[0].split(",")[:4] == ["Test", "Testcase", "Thư mục", "Tiêu đề"]
+    assert test["key"] in lines[1] and f"C{t['login'].id}" in lines[1]
+    assert "'=1+1" in lines[1] and "OMX-3" in lines[1]
