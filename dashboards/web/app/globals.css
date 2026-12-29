@@ -25485,15 +25485,20 @@ button.tc-group-toggle {
   gap: 6px;
   padding: 4px 6px;
   border: 0;
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius-sm);
   background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
+  height: auto;
+  min-height: 28px;
+  justify-content: flex-start;
   white-space: nowrap;
+  cursor: pointer;
+}
+.trp-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: pointer;
 }
 .trp-node.strong {
   font-weight: 600;
@@ -25501,11 +25506,6 @@ button.tc-group-toggle {
 .trp-node:hover,
 .trp-node.on {
   background: var(--surface-2);
-}
-.trp-node:focus-visible,
-.trd-key:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 .trp-list {
   min-width: 0;
@@ -25570,10 +25570,12 @@ button.tc-group-toggle {
 .trd-ring .st-retest {
   stroke: var(--st-retest);
 }
-.trd-ring .st-untested,
-.trd-ring [class^="st-c-"],
-.trd-ring .st-skipped {
+.trd-ring .st-untested {
   stroke: var(--st-untested);
+}
+.trd-ring .st-skipped,
+.trd-ring [class*="st-c-"] {
+  stroke: var(--st-c, var(--st-untested));
 }
 .trd-big {
   fill: var(--text);

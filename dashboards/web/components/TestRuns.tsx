@@ -222,7 +222,12 @@ export function CreateRunModal({ projectId, initial, onClose, onCreated }: Creat
         {byTick ? (
           <div className="adm-field">
             <span className="small muted">Testcase của run: tick từng ca, cả section hoặc cả bộ. Tập ca được chốt lúc tạo; ca thêm vào bộ sau đó không tự vào run.</span>
-            <CasePicker projectId={projectId} picked={ticked} onChange={setTicked} />
+            <CasePicker
+              projectId={projectId}
+              picked={ticked}
+              onChange={setTicked}
+              initial={initial?.suite_id ? { suite: initial.suite_id, section: initial.section_ids?.[0] ?? null } : undefined}
+            />
           </div>
         ) : (
           (!fromBaseline || baseline) && (
@@ -314,7 +319,8 @@ function AddCasesModal({ run, onClose, onSaved }: { run: RunOut; onClose: () => 
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const inRun = useApi<TestList>(frozen ? null : `/testcases/runs/${run.id}/tests`);
   const have = useMemo(() => new Set((inRun.data?.items ?? []).flatMap((t) => (t.case_id != null ? [t.case_id] : []))), [inRun.data]);
-  const selection = frozen ? selectionOf(pick, null) : ticked.size ? ({ case_ids: [...ticked] } as Selection) : null;
+  const fresh = [...ticked].filter((id) => !have.has(id));
+  const selection = frozen ? selectionOf(pick, null) : fresh.length ? ({ case_ids: fresh } as Selection) : null;
   const submit = async () => {
     if (!selection) return;
     setBusy(true);
@@ -648,7 +654,7 @@ export function RunView({
     () =>
       (tests.data?.items ?? []).filter(
         (t) =>
-          (!status || (status === "needs_retest" ? !!(t as TestOut & { needs_retest?: boolean }).needs_retest : t.status === status)) &&
+          (!status || (status === "needs_retest" ? !!t.needs_retest : t.status === status)) &&
           (assignee === null || t.assigned_to?.id === assignee) &&
           (!q || `${t.key} ${t.case_key ?? ""} ${t.title} ${t.section ?? ""}`.toLowerCase().includes(q)),
       ),
@@ -660,6 +666,8 @@ export function RunView({
   // A status asked from the list for a test that must say why: the drawer opens with it chosen.
   const [want, setWant] = useState<ResultStatus | null>(null);
   const [bulkWant, setBulkWant] = useState<ResultStatus | null>(null);
+  // Tests recorded since the list was last read: "& tiếp" never comes back to them.
+  const recorded = useRef<Set<number>>(new Set());
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -683,7 +691,10 @@ export function RunView({
 
   useEffect(() => {
     // Drop selections that the filters hid.
-    setSelected((s) => new Set([...s].filter((id) => order.includes(id))));
+    const shown = new Set(order);
+    setSelected((s) => ([...s].every((id) => shown.has(id)) ? s : new Set([...s].filter((id) => shown.has(id)))));
+    // The list is fresh again: nothing recorded is unknown to it.
+    recorded.current = new Set();
   }, [order]);
 
   const refresh = () => {
@@ -733,6 +744,7 @@ export function RunView({
   };
   const bulk = (body: { status?: ResultStatus; assigned_to?: number | null; comment?: string }) => {
     if (needsComment(body.status) && !body.comment) {
+      setError(null);
       setBulkWant(body.status ?? null);
       return;
     }
@@ -849,7 +861,7 @@ export function RunView({
           <ul className="trd-load small" aria-label="Khối lượng theo người được giao">
             {loads.map((l) => (
               <li key={l.id ?? 0}>
-                <button type="button" className="link" disabled={l.id === null} onClick={() => setAssignee(assignee === l.id ? null : l.id)} title={l.id === null ? undefined : "Lọc theo người này"}>
+                <button type="button" className="link" disabled={l.id === null} aria-pressed={l.id !== null && assignee === l.id} onClick={() => setAssignee(assignee === l.id ? null : l.id)} title={l.id === null ? undefined : "Lọc theo người này"}>
                   {l.name}
                 </button>{" "}
                 <strong>
@@ -1021,7 +1033,15 @@ export function RunView({
           onNavigate={(id) => (setWant(null), setOpen(id))}
           onClose={() => (setWant(null), setOpen(null))}
           onChanged={refresh}
-          nextOf={(id) => nextPending(shownOrder, id)}
+          nextOf={(id) => {
+            recorded.current.add(id);
+            // Those the viewer may record, and not the ones just recorded.
+            const may = new Set(shownTests.filter(canRecord).map((t) => t.id));
+            return nextPending(
+              shownOrder.filter((t) => t.id === id || (may.has(t.id) && !recorded.current.has(t.id))),
+              id,
+            );
+          }}
           initialStatus={want}
         />
       )}
@@ -1286,9 +1306,13 @@ export function TestDrawer({
   useEffect(() => setAllDone(false), [testId]);
   const detail = useApi<TestDetail>(`/testcases/tests/${testId}`);
   const { data: me } = useApi<Me>("/auth/me");
-  const at = order.indexOf(testId);
-  const prev = at > 0 ? order[at - 1] : null;
-  const next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
+  // A test recorded under a status filter leaves the list: prev / next go on from where it was.
+  const found = order.indexOf(testId);
+  const lastAt = useRef(0);
+  if (found >= 0) lastAt.current = found;
+  const at = found;
+  const prev = found >= 0 ? (found > 0 ? order[found - 1] : null) : (order[lastAt.current - 1] ?? null);
+  const next = found >= 0 ? (found < order.length - 1 ? order[found + 1] : null) : (order[lastAt.current] ?? null);
   // The record form hands its status setter here, for the P / F / B / R / S keys.
   const pick = useRef<((s: ResultStatus) => void) | null>(null);
   const [help, setHelp] = useState(false);
@@ -1314,6 +1338,8 @@ export function TestDrawer({
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
       const key = e.key.toLowerCase();
+      // A key held down records nothing more: one press, one result.
+      if (e.repeat && byKey[key]) return;
       if ((key === "arrowright" || key === "j") && next !== null) onNavigate(next);
       else if ((key === "arrowleft" || key === "k") && prev !== null) onNavigate(prev);
       else if (e.key === "?") setHelp((h) => !h);

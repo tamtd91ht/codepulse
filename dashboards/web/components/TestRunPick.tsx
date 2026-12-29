@@ -4,7 +4,7 @@
  * three-state ticks on the left, the cases on the right), the ring of results, and the small
  * dialogs for a result that needs a comment and for running a run again. */
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import useSWRInfinite from "swr/infinite";
 
 import { Modal } from "@/components/CriteriaParts";
@@ -30,7 +30,6 @@ function TickBox({ state, label, onChange, disabled }: { state: Tick; label: str
       ref={ref}
       type="checkbox"
       aria-label={label}
-      aria-checked={state === "some" ? "mixed" : state === "all"}
       checked={state === "all"}
       disabled={disabled}
       onChange={(e) => onChange(e.target.checked)}
@@ -40,29 +39,34 @@ function TickBox({ state, label, onChange, disabled }: { state: Tick; label: str
 
 /** Tick cases one by one, by section or by suite. The cases ticked are the run's: nothing is
  *  taken "by filter" later. `exclude`: cases already in the run (shown ticked and locked). */
-export function CasePicker({
+export const CasePicker = memo(function CasePicker({
   projectId,
   picked,
   onChange,
   exclude,
+  initial,
 }: {
   projectId: number;
   picked: ReadonlySet<number>;
   onChange: (next: Set<number>) => void;
   exclude?: ReadonlySet<number>;
+  /** The suite / section the picker was opened for: shown, and ticked once its cases are in. */
+  initial?: PickNode;
 }) {
   const [anyStatus, setAnyStatus] = useState(false);
-  const [node, setNode] = useState<PickNode | null>(null);
+  const [node, setNode] = useState<PickNode | null>(initial ?? null);
+  // Read anew each time the picker opens: a case approved or archived since is seen.
+  const [opened] = useState(() => Date.now());
   const [search, setSearch] = useState("");
   const q = useDeferredValue(search.trim().toLowerCase());
   const [priority, setPriority] = useState("");
   const [type, setType] = useState("");
   const tree = useApi<TcTree>(`/testcases/tree?business_project_id=${projectId}`);
-  const base = `/testcases?business_project_id=${projectId}&limit=${PAGE}&sort=section${anyStatus ? "" : "&status=approved"}`;
+  const base = `/testcases?business_project_id=${projectId}&limit=${PAGE}&sort=section${anyStatus ? "" : "&status=approved"}&_=${opened}`;
   const pages = useSWRInfinite<CaseList, ApiError>(
     (index, previous: CaseList | null) => (index >= PAGES_MAX || (index > 0 && (!previous || previous.items.length < PAGE)) ? null : `${base}&offset=${index * PAGE}`),
     (path: string) => api.get<CaseList>(path),
-    { revalidateFirstPage: false, revalidateOnFocus: false },
+    { revalidateFirstPage: false, revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: (e: ApiError) => !e.status || e.status >= 500 },
   );
   const { data, size, setSize, isValidating, error } = pages;
   useEffect(() => {
@@ -70,7 +74,9 @@ export function CasePicker({
     const last = data?.[data.length - 1];
     if (data && data.length === size && last && last.items.length === PAGE && size < PAGES_MAX) void setSize(size + 1);
   }, [data, size, setSize]);
-  const loading = !data || (isValidating && data.length < size);
+  const lastPage = data?.[data.length - 1];
+  // Until every page is in, a tick on a suite would take only part of it: ticks wait.
+  const loading = !data || isValidating || (!!lastPage && lastPage.items.length === PAGE && data.length < PAGES_MAX);
   const cases = useMemo(() => {
     const seen = new Set<number>();
     const out: TestCase[] = [];
@@ -85,7 +91,43 @@ export function CasePicker({
   const cut = !!data && data.length >= PAGES_MAX && data[data.length - 1].items.length === PAGE;
   const free = useMemo(() => (exclude?.size ? cases.filter((c) => !exclude.has(c.id)) : cases), [cases, exclude]);
   const sectionsOf = useMemo(() => new Map((tree.data?.suites ?? []).map((s) => [s.id, s.sections])), [tree.data]);
-  const idsOf = (n: PickNode) => casesOf(free, n, sectionsOf.get(n.suite) ?? []).map((c) => c.id);
+  // The ids under every node, worked out once per list (not per node per render).
+  const under = useMemo(() => {
+    const bySuite = new Map<number, number[]>();
+    const bySection = new Map<number, number[]>();
+    const into = (map: Map<number, number[]>, key: number, id: number) => {
+      const list = map.get(key);
+      if (list) list.push(id);
+      else map.set(key, [id]);
+    };
+    for (const c of free) {
+      into(bySuite, c.suite_id, c.id);
+      if (c.section_id != null) into(bySection, c.section_id, c.id);
+    }
+    for (const s of tree.data?.suites ?? []) {
+      // Deepest first: a section hands its cases up to its parent.
+      for (const sec of [...s.sections].sort((a, b) => b.depth - a.depth)) {
+        const own = bySection.get(sec.id) ?? [];
+        if (sec.parent_id != null && own.length) bySection.set(sec.parent_id, [...(bySection.get(sec.parent_id) ?? []), ...own]);
+      }
+    }
+    return { bySuite, bySection };
+  }, [free, tree.data]);
+  const idsOf = (n: PickNode) => (n.section == null ? under.bySuite.get(n.suite) : under.bySection.get(n.section)) ?? [];
+  // Opened for a suite / section: its cases are ticked once, when all of them are listed.
+  const seeded = useRef(!initial);
+  useEffect(() => {
+    if (seeded.current || loading || !tree.data) return;
+    seeded.current = true;
+    const ids = idsOf(initial!);
+    if (ids.length) onChange(setAll(picked, ids, true));
+  });
+  // A tick on a case no longer listed (the "chưa duyệt" box cleared) does not stay unseen.
+  useEffect(() => {
+    if (loading || !picked.size) return;
+    const listed = new Set(cases.map((c) => c.id));
+    if ([...picked].some((id) => !listed.has(id))) onChange(new Set([...picked].filter((id) => listed.has(id))));
+  }, [loading, cases, picked, onChange]);
   const inNode = useMemo(() => casesOf(cases, node, node ? (sectionsOf.get(node.suite) ?? []) : []), [cases, node, sectionsOf]);
   const shown = useMemo(
     () => inNode.filter((c) => (!priority || c.priority === priority) && (!type || c.type === type) && (!q || `${c.key ?? ""} ${c.title} ${c.section ?? ""}`.toLowerCase().includes(q))),
@@ -105,13 +147,14 @@ export function CasePicker({
       </Alert>
     );
   if (!tree.data || !data) return <Loading rows={6} />;
+  const wait = loading;
 
   return (
     <div className="trp">
       <div className="trp-cols">
         <div className="trp-tree" role="group" aria-label="Bộ testcase và section">
           <button type="button" className={`trp-node${node === null ? " on" : ""}`} aria-pressed={node === null} onClick={() => setNode(null)}>
-            Tất cả bộ <span className="muted">({cases.length})</span>
+            Tất cả bộ <span className="muted">({free.length})</span>
           </button>
           {tree.data.suites
             .filter((s) => !s.archived)
@@ -120,9 +163,9 @@ export function CasePicker({
               return (
                 <div key={s.id}>
                   <div className="trp-row">
-                    <TickBox state={tick(ids, picked)} label={`Chọn cả bộ ${s.name}`} disabled={!ids.length} onChange={(on) => onChange(setAll(picked, ids, on))} />
+                    <TickBox state={tick(ids, picked)} label={`Chọn cả bộ ${s.name}`} disabled={wait || !ids.length} onChange={(on) => onChange(setAll(picked, ids, on))} />
                     <button type="button" className={`trp-node strong${isNode({ suite: s.id }) ? " on" : ""}`} aria-pressed={isNode({ suite: s.id })} onClick={() => setNode({ suite: s.id })}>
-                      <Icon name="folder" size={13} /> {s.name} <span className="muted">({ids.length})</span>
+                      <Icon name="folder" size={13} /> <span className="trp-name">{s.name}</span> <span className="muted">({ids.length})</span>
                     </button>
                   </div>
                   {s.sections.map((sec) => {
@@ -130,9 +173,9 @@ export function CasePicker({
                     const secIds = idsOf(here);
                     return (
                       <div key={sec.id} className="trp-row" style={{ paddingLeft: `${(sec.depth + 1) * 16}px` }}>
-                        <TickBox state={tick(secIds, picked)} label={`Chọn section ${sec.path}`} disabled={!secIds.length} onChange={(on) => onChange(setAll(picked, secIds, on))} />
+                        <TickBox state={tick(secIds, picked)} label={`Chọn section ${sec.path}`} disabled={wait || !secIds.length} onChange={(on) => onChange(setAll(picked, secIds, on))} />
                         <button type="button" className={`trp-node${isNode(here) ? " on" : ""}`} aria-pressed={isNode(here)} onClick={() => setNode(here)} title={sec.path}>
-                          {sec.name} <span className="muted">({secIds.length})</span>
+                          <span className="trp-name">{sec.name}</span> <span className="muted">({secIds.length})</span>
                         </button>
                       </div>
                     );
@@ -164,8 +207,8 @@ export function CasePicker({
               <input type="checkbox" checked={anyStatus} onChange={(e) => setAnyStatus(e.target.checked)} /> Cả ca chưa duyệt
             </label>
           </div>
-          {loading && <p className="small muted">Đang tải testcase… ({cases.length})</p>}
-          {cut && <Alert tone="info">Dự án có hơn {PAGE * PAGES_MAX} testcase: chỉ {PAGE * PAGES_MAX} ca đầu được liệt kê. Một test run có tối đa 5.000 test.</Alert>}
+          {loading && <p className="small muted">Đang tải testcase… ({cases.length}). Ô tick theo bộ / section dùng được khi tải xong.</p>}
+          {cut && <Alert tone="info">Dự án có từ {PAGE * PAGES_MAX} testcase trở lên: chỉ {PAGE * PAGES_MAX} ca đầu được liệt kê. Một test run có tối đa 5.000 test.</Alert>}
           {!shown.length && !loading ? (
             <p className="small muted trp-empty">
               {cases.length
@@ -180,7 +223,7 @@ export function CasePicker({
                 <thead>
                   <tr>
                     <th className="tc-check">
-                      <TickBox state={tick(shownFree, picked)} label="Chọn mọi ca đang hiện" disabled={!shownFree.length} onChange={(on) => onChange(setAll(picked, shownFree, on))} />
+                      <TickBox state={tick(shownFree, picked)} label="Chọn mọi ca đang hiện" disabled={wait || !shownFree.length} onChange={(on) => onChange(setAll(picked, shownFree, on))} />
                     </th>
                     <th>Mã</th>
                     <th>Tiêu đề</th>
@@ -223,15 +266,17 @@ export function CasePicker({
           )}
         </div>
       </div>
-      <p className="trp-count small" role="status">
-        <strong>Đã chọn {picked.size} ca</strong>
-        {picked.size > 0 && (
-          <span className="muted">
-            {" "}
-            · ước tính {est.seconds ? durationText(est.seconds) : "chưa có"}
-            {est.unknown > 0 && est.seconds > 0 ? ` (${est.unknown} ca chưa có ước tính)` : ""}
-          </span>
-        )}
+      <p className="trp-count small">
+        <span role="status">
+          <strong>Đã chọn {picked.size} ca</strong>
+          {picked.size > 0 && (
+            <span className="muted">
+              {" "}
+              · ước tính {est.seconds ? durationText(est.seconds) : "chưa có"}
+              {est.unknown > 0 && est.seconds > 0 ? ` (${est.unknown} ca chưa có ước tính)` : ""}
+            </span>
+          )}
+        </span>
         {picked.size > 0 && (
           <button type="button" className="link" onClick={() => onChange(new Set())}>
             Bỏ chọn hết
@@ -240,7 +285,7 @@ export function CasePicker({
       </p>
     </div>
   );
-}
+});
 
 const RING = ["passed", "failed", "blocked", "retest", "skipped"];
 const R = 42;
@@ -289,7 +334,7 @@ export function RunDonut({
         <dl className="trd-nums">
           <div>
             <dt>Tiến độ</dt>
-            <dd title="(Passed + Failed + Blocked) ÷ tổng số test; Retest và Untested chưa tính là đã chạy">{progressPct(counts)}%</dd>
+            <dd title="(tổng − Chưa test − Retest) ÷ tổng số test">{progressPct(counts)}%</dd>
           </div>
           <div>
             <dt>Tỉ lệ đạt</dt>

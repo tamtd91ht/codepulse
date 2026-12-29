@@ -75,7 +75,7 @@ export function StatusBar({ counts, compact, statuses }: { counts: Counts; compa
           })}
       </div>
       {compact ? (
-        <span className="tr-pct small" title="Tiến độ = (Passed + Failed + Blocked) ÷ tổng; Tỉ lệ đạt = Passed ÷ tổng">
+        <span className="tr-pct small" title="Tiến độ = (tổng − Chưa test − Retest) ÷ tổng; Tỉ lệ đạt = Passed ÷ tổng">
           <span className="muted">Tiến độ</span> <strong>{progressPct(counts)}%</strong> <span className="muted">· Đạt</span> <strong>{passedPct(counts)}%</strong>{" "}
           <span className="muted">· {total} test</span>
         </span>

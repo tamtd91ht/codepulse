@@ -190,6 +190,8 @@ export function clockText(s: number): string {
 }
 
 export interface TestOut {
+  /** §15 G3: failed, and every bug of it closed. */
+  needs_retest?: boolean;
   id: number;
   key: string;
   run_id: number;
