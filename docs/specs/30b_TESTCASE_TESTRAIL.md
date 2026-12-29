@@ -144,3 +144,69 @@ Giữ mô hình `tests.*` đang có: xem `tests.view`; tạo / sửa / gắn nh�
 Phân quyền (dùng `tests.*`); mở lại / xoá run; sửa run sau khi tạo (đang cho thêm / bớt ca ở run mở); đặt lại
 Untested; định dạng xuất kết quả; thông báo khi được giao; giới hạn import; đính kèm của run; defect sang Jira và
 chạy automation; định dạng Estimate; ca trùng theo Title; chuyển dữ liệu từ TestRail.
+
+## 11. Giai đoạn 2: import 4 bước và mẫu OMICX (2026-12-29)
+
+Nâng cấp tại chỗ: `POST /testcases/import` cũ (nhiều tab một lần, luôn cập nhật) giữ nguyên; trình 4 bước dùng hai
+endpoint mới. Giới hạn hiện trên màn hình: 10 MB, 2.000 dòng, 30 cột một sheet.
+
+### 11.1 Mẫu OMICX 18 cột
+
+`ID, Section, References, Attachments, Title, Preconditions, Created By, Created On, Priority, Steps, Expected Result,
+Steps (Step), Steps (Expected Result), Suite, Suite ID, Type, Updated By, Updated On` (BRD §5.1; cùng danh sách với
+bản xuất test case của DocStudio, có test giữ hai bên khớp nhau).
+
+- Tự ghép: ID, Section, References, Title, Preconditions, Priority, Steps, Expected Result, Steps (Step),
+  Steps (Expected Result), Type. Bảy cột còn lại (Attachments, Created By / On, Suite, Suite ID, Updated By / On) là
+  cột **biết và bỏ qua**: không hiện là "chưa ghép".
+- References: mã dạng ticket (`ABC-12`) vào Jira, phần còn lại (`R8`, `AC1`) vào Tham chiếu. Xuất thì gộp cả hai.
+  Giới hạn: mã quy tắc viết kiểu `BR-12` bị coi là ticket.
+- Hai dạng (BRD R4): **Steps** mỗi bước một dòng, dòng đầu của ca mang các cột chung; **Text** mỗi ca một dòng, các
+  bước đánh số trong cột Steps. Ca khác dạng được chuyển khi xuất, không bị bỏ.
+
+### 11.2 Đọc file
+
+`POST /testcases/import/read-file` thêm `encoding` (utf-8, utf-16, cp1258, cp1252, latin-1) và `delimiter`
+(`,` `;` tab `|`); không truyền thì tự nhận (UTF-8 có hoặc không có BOM trước, UTF-16 theo BOM, rồi Windows-1258).
+Trả thêm `encoding`, `delimiter`, `left_out` (cột biết và bỏ qua), `max_rows`, `max_bytes`.
+
+### 11.3 Xem trước: `POST /testcases/import/preview` (không ghi gì)
+
+Thân: `{business_project_id, file_name, source_url, sheet}`; `sheet` = tab đã đọc (`name, header_row, mapping, rows`)
+cùng `suite_id` (hoặc `suite_name` để tạo bộ mới), `section_id` (mọi ca vào section đó, bỏ qua cột Section: BRD R16),
+`template` (`steps` / `text`; bỏ trống: theo từng ca), `duplicates`, `words`, `skip_rows`, `status`.
+
+- Mỗi ca một dòng: dòng trong file, tiêu đề, section, hành động (`new`, `update`, `same`, `skip`, `error`), lỗi, mã ca
+  trùng, số bước. Tổng theo hành động, section sẽ tạo, số dòng bước bị bỏ khi nhập dạng Text (BRD R14), các giá trị
+  Ưu tiên / Type lạ.
+- Ca trùng (BRD R15): cùng mã `C…` hoặc mã gốc; không có mã thì cùng tiêu đề trong cùng section (không phân biệt
+  dấu, hoa thường). `duplicates`: `update` (mặc định, giữ mã và lịch sử), `skip`, `create`.
+- Lỗi (BRD R5): thiếu tiêu đề, thiếu các bước, thiếu kết quả mong đợi; trùng một ca đã lưu trữ. Với ca cập nhật, cột
+  file không có thì tính theo nội dung ca đang có.
+- Giá trị Ưu tiên / Type không nhận ra: liệt kê ở `unknown`; người dùng chọn giá trị tương ứng (`words`), không chọn
+  thì Trung bình / Other. Không phải lỗi.
+
+### 11.4 Chạy: `POST /testcases/import/run`
+
+Cùng thân. Còn một ca lỗi không nằm trong `skip_rows` thì từ chối cả lần import (BRD R17). Một giao dịch: lỗi giữa
+chừng không ghi gì. Ca mới: Nguồn Import, trạng thái Nháp (`status = approved` cần `tests.approve`). Ghi nhật ký
+`testcase.import` (file, số mới, số cập nhật, số section).
+
+### 11.5 Hoàn tác lần import
+
+Mỗi lần import là một `test_bulk_ops` loại `import` (migration `c6e8a0b2d4f5`: thêm cột `extra`, thêm loại). Hoàn tác
+bằng `POST /testcases/bulk-ops/{id}/undo` trong 24 giờ, bởi người import hoặc người quản lý test: ca đã cập nhật về
+bản trước, ca mới bị gỡ, section (và bộ) do lần import tạo ra bị gỡ khi không còn gì bên trong. Bỏ qua và nêu lý do:
+ca đã sửa sau khi import, đã có kết quả, hoặc đã nằm trong một test run. Mã của ca bị gỡ không cấp lại.
+
+### 11.6 Xuất: `POST /testcases/export`
+
+`{business_project_id, ids | suite_id, section_id, format, shape}`; `format`: `omicx` (CSV, UTF-8 có BOM),
+`omicx-xlsx`, và các định dạng cũ. `ids`: các ca đã tick hoặc đang hiện (tối đa 5.000). Ô bắt đầu bằng `= + - @` được
+vô hiệu hoá (CSV: thêm `'`; Excel: ô kiểu chữ). `GET /testcases/export` cũ giữ nguyên; bản xuất chuẩn thêm cột Tham
+chiếu. `GET /testcases/import/template?format=omicx-steps | omicx-text`: file mẫu.
+
+### 11.7 Chưa có
+
+"Tạo baseline sau khi import" (BRD 7.5), đính kèm, nhập nhiều tab một lần trong trình 4 bước (dùng cách cũ).
+

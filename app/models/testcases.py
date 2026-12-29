@@ -640,7 +640,7 @@ FIELD_TYPES = (
     "url",
 )
 REVIEW_DECISIONS = ("submit", "approve", "reject")
-BULK_KINDS = ("edit", "move", "copy", "replace", "duplicates")
+BULK_KINDS = ("edit", "move", "copy", "replace", "duplicates", "import")
 
 
 class TestField(TimestampMixin, Base):
@@ -714,6 +714,8 @@ class TestBulkOp(Base):
     # {case id: the revision number it had before} for changed cases.
     before: Mapped[dict[str, int]] = mapped_column(JSONB, server_default="{}", default=dict)
     created_ids: Mapped[list[int]] = mapped_column(JSONB, server_default="[]", default=list)
+    # An import (30b §11.5): {"sections": [ids it made], "suite_id": the suite it made, "file"}.
+    extra: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

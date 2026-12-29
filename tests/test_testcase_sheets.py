@@ -75,7 +75,7 @@ def test_header_found_below_a_title_and_columns_guessed() -> None:
         ("Template", "template"),
         ("Type", "type"),
         ("Estimate", "estimate"),
-        ("References", "jira_keys"),
+        ("References", "refs"),
         ("Milestone", "milestone"),
         ("Steps (Step)", "step_content"),
         ("Steps (Expected Result)", "step_expected"),
@@ -486,3 +486,129 @@ def test_bdd_charter_and_params_round_trip() -> None:
     ]
     got = sheets.to_cases(rows, 0, {"title": 0, "params": 1})
     assert got.cases == [] and got.skipped == 2
+
+
+# -- the OMICX sheet and the four-step import (docs/specs/30b §11) ---------------------------------
+
+
+def test_the_omicx_sheet_has_the_columns_docstudio_writes() -> None:
+    from app.docstudio import exports
+
+    assert sheets.OMICX_COLUMNS == exports.TEMPLATE_COLUMNS and len(sheets.OMICX_COLUMNS) == 18
+
+
+def test_every_column_of_the_omicx_sheet_is_matched_or_knowingly_left_out() -> None:
+    s = sheets.guess(sheets.Sheet("x", [list(sheets.OMICX_COLUMNS), ["C1"] + [""] * 17]))
+    assert s.header_row == 0
+    assert s.mapping == {
+        "case_id": 0,
+        "section": 1,
+        "refs": 2,
+        "title": 4,
+        "preconditions": 5,
+        "priority": 8,
+        "steps": 9,
+        "expected": 10,
+        "step_content": 11,
+        "step_expected": 12,
+        "type": 15,
+    }
+    rest = [h for i, h in enumerate(sheets.OMICX_COLUMNS) if i not in s.mapping.values()]
+    assert rest and all(sheets.left_out(h) for h in rest)
+    assert not sheets.left_out("Cột lạ của tôi")
+
+
+@pytest.mark.parametrize("shape", ["steps", "text"])
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_the_omicx_sheet_comes_back_as_it_went_out(shape: str, fmt: str) -> None:
+    by_steps = _case(template="steps", steps_list=STEPS, section_id=2, priority="critical")
+    by_steps.refs, by_steps.jira_keys = ["R8", "AC1"], ["OMX-7"]
+    by_text = _case(steps="1. Mở\n2. Bấm", expected="1. Thấy form\n2. Vào", type="security")
+    by_text.id, by_text.title = 2, "=1+1 không phải công thức"
+    data = sheets.write_omicx([("Auth", [by_steps, by_text])], CTX, shape=shape, fmt=fmt)
+    if fmt == "csv":
+        assert data.startswith(b"\xef\xbb\xbf")  # a BOM: Excel reads the accents
+        assert b"'=1+1" in data  # never a formula
+    [back] = (sheets.read_csv if fmt == "csv" else sheets.read_xlsx)(data)
+    sheets.guess(back)
+    assert back.rows[0] == list(sheets.OMICX_COLUMNS)
+    got = sheets.to_cases(back.rows, back.header_row, back.mapping, template=shape)
+    assert not got.bad and not got.unknown and len(got.cases) == 2
+    first, second = got.cases
+    assert first["case_id"] == 1 and first["section"] == "Auth > Web"
+    assert first["refs"] == ["R8", "AC1"] and first["jira_keys"] == ["OMX-7"]
+    assert first["priority"] == "critical" and second["type"] == "security"
+    assert second["title"] == "=1+1 không phải công thức"
+    if shape == "steps":
+        assert first["template"] == "steps" and first["steps_list"] == STEPS
+        assert [s["content"] for s in second["steps_list"]] == ["Mở", "Bấm"]
+        assert [s["expected"] for s in second["steps_list"]] == ["Thấy form", "Vào"]
+    else:
+        assert first["template"] == "text" and "Nhập email" in first["steps"]
+        assert second["steps"] == "1. Mở\n2. Bấm"
+
+
+def test_a_csv_is_read_with_or_without_a_bom_and_in_the_encoding_chosen() -> None:
+    text = "Tiêu đề;Kết quả mong đợi\nĐăng nhập bằng mật khẩu đúng;Vào được trang chủ\n"
+    for data in (text.encode("utf-8"), text.encode("utf-8-sig"), text.encode("utf-16")):
+        [got] = sheets.read_csv(data)
+        assert got.rows[1] == ["Đăng nhập bằng mật khẩu đúng", "Vào được trang chủ"]
+        assert got.delimiter == ";" and got.encoding in ("utf-8", "utf-16")
+    old = "Tên;Giá\nCà phê;Tô\n".encode("cp1258")  # a file saved by an old Excel
+    [auto] = sheets.read_csv(old)
+    assert auto.encoding == "cp1258" and auto.rows[1] == ["Cà phê", "Tô"]
+    [forced] = sheets.read_csv(text.encode("utf-8"), delimiter=",")
+    assert len(forced.rows[0]) == 1  # the wrong separator shows at once
+    with pytest.raises(sheets.SheetError):
+        sheets.read_csv(old, encoding="utf-8")
+    with pytest.raises(sheets.SheetError):
+        sheets.read_csv(old, encoding="koi8-r")
+
+
+def test_both_layouts_give_the_same_cases_and_steps() -> None:
+    head = ["ID", "Title", "Steps", "Expected Result", "Steps (Step)", "Steps (Expected Result)"]
+    a_row_a_step = [
+        head,
+        ["", "Đăng nhập", "", "", "1. Mở trang", "Hiện form"],
+        ["", "", "", "", "2. Nhập mật khẩu", ""],
+        ["", "", "", "", "3. Bấm Đăng nhập", "Vào trang chủ"],
+        ["", "Đăng xuất", "", "", "1. Bấm Đăng xuất", "Về trang đăng nhập"],
+    ]
+    steps = "1. Mở trang\n2. Nhập mật khẩu\n3. Bấm Đăng nhập"
+    a_row_a_case = [
+        head,
+        ["", "Đăng nhập", steps, "Vào trang chủ", "", ""],
+        ["", "Đăng xuất", "1. Bấm Đăng xuất", "Về trang đăng nhập", "", ""],
+    ]
+    for rows in (a_row_a_step, a_row_a_case):
+        mapping = sheets.guess(sheets.Sheet("x", rows)).mapping
+        got = sheets.to_cases(rows, 0, mapping, template="steps")
+        assert [c["title"] for c in got.cases] == ["Đăng nhập", "Đăng xuất"]
+        assert [len(c["steps_list"]) for c in got.cases] == [3, 1]
+        assert got.cases[0]["steps_list"][0]["content"] == "Mở trang"
+    assert got.rows == [2, 3]
+    # BRD R14: as text, the step rows that follow a case are left out and counted.
+    mapping = sheets.guess(sheets.Sheet("x", a_row_a_step)).mapping
+    text = sheets.to_cases(a_row_a_step, 0, mapping, template="text")
+    assert text.dropped_steps == 2 and text.rows == [2, 5]
+    assert text.cases[0]["template"] == "text" and text.cases[0]["steps"] == "Mở trang"
+
+
+def test_rows_left_out_say_why_and_unknown_words_are_listed() -> None:
+    rows = [
+        ["Title", "Priority", "Type", "Expected Result"],
+        ["Một", "P0", "Chức năng", "ok"],
+        ["", "High", "", "không có tiêu đề"],
+        ["Hai", "Gấp lắm", "Kiểu lạ", "ok"],
+        ["Ba", "", "", "ok"],
+    ]
+    mapping = {"title": 0, "priority": 1, "type": 2, "expected": 3}
+    got = sheets.to_cases(rows, 0, mapping)
+    assert got.bad == [(3, "thiếu tiêu đề")] and got.rows == [2, 4, 5]
+    assert got.unknown == {"priority": ["Gấp lắm"], "type": ["Kiểu lạ"]}
+    assert [c["priority"] for c in got.cases] == ["critical", "medium", "medium"]
+    chosen = sheets.to_cases(
+        rows, 0, mapping, words={"priority": {"gấp lắm": "high"}, "type": {"Kiểu lạ": "smoke"}}
+    )
+    assert not chosen.unknown
+    assert chosen.cases[1]["priority"] == "high" and chosen.cases[1]["type"] == "smoke"

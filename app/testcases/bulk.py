@@ -32,6 +32,7 @@ from app.models import (
     TestMilestone,
     TestResult,
     TestRunTest,
+    TestSection,
     TestSuite,
 )
 from app.testcases import approval, content
@@ -1065,13 +1066,19 @@ def undo(session: Session, principal: Principal, op_id: int) -> Undone:
     before = {int(k): int(v) for k, v in (op.before or {}).items()}
     skipped: list[Skip] = []
     restored = _restore_all(session, principal, before, skipped)
+    imported = op.kind == "import"
     deleted = _delete_copies(
         session,
         principal,
         list(op.created_ids or []),
         skipped,
         own=op.user_id == principal.user_id,
+        what="ca import" if imported else "bản sao",
+        in_runs=imported,
     )
+    if imported:
+        session.flush()
+        _drop_import_places(session, dict(op.extra or {}))
     op.undone_at = datetime.now(UTC)
     audit(
         session,
@@ -1188,11 +1195,46 @@ def _restore(
     return None
 
 
+def _drop_import_places(session: Session, extra: dict[str, Any]) -> None:
+    """The sections (and the suite) an import made, where nothing is left in them."""
+    ids = [int(i) for i in extra.get("sections") or [] if isinstance(i, int)]
+    left = {s.id: s for s in session.scalars(select(TestSection).where(TestSection.id.in_(ids)))}
+    while left:
+        used = set(
+            session.scalars(select(TestCase.section_id).where(TestCase.section_id.in_(left)))
+        ) | set(
+            session.scalars(select(TestSection.parent_id).where(TestSection.parent_id.in_(left)))
+        )
+        empty = [i for i in left if i not in used]
+        if not empty:
+            break
+        for i in empty:
+            session.delete(left.pop(i))
+        session.flush()
+    made = extra.get("suite_id")
+    suite = session.get(TestSuite, made) if isinstance(made, int) else None
+    if suite is None:
+        return
+    held = session.scalar(
+        select(TestCase.id).where(TestCase.suite_id == suite.id).limit(1)
+    ) or session.scalar(select(TestSection.id).where(TestSection.suite_id == suite.id).limit(1))
+    if held is None:
+        session.delete(suite)
+
+
 def _delete_copies(
-    session: Session, principal: Principal, ids: list[int], skipped: list[Skip], *, own: bool
+    session: Session,
+    principal: Principal,
+    ids: list[int],
+    skipped: list[Skip],
+    *,
+    own: bool,
+    what: str = "bản sao",
+    in_runs: bool = False,
 ) -> int:
-    """Delete the copies an op made, but not those with a result or changed since (revision
-    over 1); someone else's copies (a manager undoing) also need tests.delete there."""
+    """Delete the cases an op made (copies, or an import's: `what`), but not those with a result
+    or changed since (revision over 1), nor, with `in_runs`, those a test run holds; someone
+    else's (a manager undoing) also need tests.delete there."""
     if not ids:
         return 0
     cases = list(
@@ -1215,12 +1257,24 @@ def _delete_copies(
     }
     editable = {i: tc.may_edit_suite(session, principal, s) for i, s in suites.items()}
     deletable = {i: own or approval.may_delete_suite(principal, s) for i, s in suites.items()}
+    held = (
+        set(session.scalars(select(TestRunTest.case_id).where(TestRunTest.case_id.in_(ids))))
+        if in_runs
+        else set()
+    )
     gone: list[TestCase] = []
     for case in cases:
         if case.id in tested:
-            skipped.append(Skip(case.id, "bản sao đã có kết quả test"))
+            skipped.append(Skip(case.id, f"{what} đã có kết quả test"))
+        elif case.id in held:
+            skipped.append(Skip(case.id, f"{what} đã nằm trong một test run"))
         elif case.revision > 1:
-            skipped.append(Skip(case.id, "đã sửa sau khi sao chép"))
+            skipped.append(
+                Skip(
+                    case.id,
+                    "đã sửa sau khi sao chép" if what == "bản sao" else "đã sửa sau khi import",
+                )
+            )
         elif not editable.get(case.suite_id):
             skipped.append(Skip(case.id, "bạn không có quyền sửa bộ testcase này"))
         elif not deletable.get(case.suite_id):

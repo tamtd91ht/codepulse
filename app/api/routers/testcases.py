@@ -83,6 +83,8 @@ if set(get_args(CaseType)) != set(CASE_TYPES):  # a type added in one place only
 JIRA_DAYS = 90
 REGRESSION_DAYS = 14
 MAX_IMPORT_CELL = 20_000
+IMPORT_MAX_ROWS = sheets.MAX_ROWS
+IMPORT_MAX_BYTES = sheets.MAX_FILE_BYTES
 MAX_IMPORT_CELLS = 300_000  # of one import, every tab together
 MAX_IMPORT_CHARS = 20_000_000
 
@@ -368,6 +370,10 @@ class SheetOut(BaseModel):
     mapping: dict[str, int]
     rows: list[list[str]]
     total: int
+    # docs/specs/30b §11: columns an import knowingly reads nothing from; how a .csv was read.
+    left_out: list[int] = Field(default_factory=list)
+    encoding: str | None = None
+    delimiter: str | None = None
 
 
 class ReadOut(BaseModel):
@@ -375,6 +381,8 @@ class ReadOut(BaseModel):
     source_url: str | None
     sheets: list[SheetOut]
     fields: dict[str, str]
+    max_rows: int = IMPORT_MAX_ROWS
+    max_bytes: int = IMPORT_MAX_BYTES
 
 
 class ImportSheet(BaseModel):
@@ -1407,6 +1415,13 @@ def _read_out(
                 mapping=s.mapping,
                 rows=s.rows,
                 total=max(0, len(s.rows) - s.header_row - 1),
+                left_out=[
+                    i
+                    for i, cell in enumerate(s.rows[s.header_row] if s.header_row >= 0 else [])
+                    if cell and sheets.left_out(cell)
+                ],
+                encoding=s.encoding,
+                delimiter=s.delimiter,
             )
             for s in (sheets.guess(s, custom) for s in found)
         ],
@@ -1438,8 +1453,11 @@ async def read_file(
     session: SessionDep,
     business_project_id: int,
     filename: Annotated[str, Query(min_length=1, max_length=255)],
+    encoding: Annotated[str | None, Query(max_length=20)] = None,
+    delimiter: Annotated[str | None, Query(max_length=1)] = None,
 ) -> ReadOut:
-    """The tabs of an uploaded .xlsx / .csv (raw bytes as the body). Nothing kept."""
+    """The tabs of an uploaded .xlsx / .csv (raw bytes as the body). Nothing kept. `encoding`
+    / `delimiter`: how to read a .csv when what was found is wrong (30b §11.2)."""
     await run_in_threadpool(
         lambda: tc.project_for(session, principal, business_project_id, need="tests.import")
     )
@@ -1460,7 +1478,7 @@ async def read_file(
 
     def convert() -> ReadOut:
         try:
-            found = sheets.read_file(name, bytes(data))
+            found = sheets.read_file(name, bytes(data), encoding=encoding, delimiter=delimiter)
         except sheets.SheetError as exc:
             raise HTTPException(422, str(exc)) from None
         return _read_out(name.rsplit(".", 1)[0], None, found, custom)
@@ -1732,10 +1750,13 @@ def export(
 
 @router.get("/testcases/import/template")
 def import_template(
-    principal: CurrentPrincipal, format: Literal["xlsx", "testrail"] = "xlsx"
+    principal: CurrentPrincipal,
+    format: Literal["xlsx", "testrail", "omicx-steps", "omicx-text"] = "xlsx",
 ) -> Response:
-    """A sample file to fill in and import: our columns (.xlsx) or TestRail's CSV."""
-    return _file(sheets.template_file(format), "Testcase mau", format)
+    """A sample file to fill in and import: our columns (.xlsx), TestRail's CSV, or the OMICX
+    sheet's 18 columns in either shape (30b §11)."""
+    kind = "csv" if format.startswith("omicx") else format
+    return _file(sheets.template_file(format), "Testcase mau", kind)
 
 
 # -- merge requests --------------------------------------------------------------------------------

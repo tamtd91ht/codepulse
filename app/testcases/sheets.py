@@ -52,6 +52,7 @@ MAP_FIELDS = (
     "test_data",
     "kind",
     "tags",
+    "refs",
     "jira_keys",
     "notes",
     "automation",
@@ -80,6 +81,7 @@ FIELD_LABEL = {
     "test_data": "Dữ liệu test",
     "kind": "Loại",
     "tags": "Nhãn",
+    "refs": "Tham chiếu (mã quy tắc, ticket)",
     "jira_keys": "Jira",
     "notes": "Ghi chú",
     "automation": "Test tự động",
@@ -120,7 +122,7 @@ _TESTRAIL_FIELD = dict(
             "type",
             "priority",
             "estimate",
-            "jira_keys",
+            "refs",
             "milestone",
             "preconditions",
             "steps",
@@ -132,6 +134,39 @@ _TESTRAIL_FIELD = dict(
     )
 )
 TESTRAIL_PRIORITY = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low"}
+# The OMICX test case sheet (BRD §5.1, docs/specs/30b §11): the same 18 columns DocStudio writes
+# (docstudio.exports.TEMPLATE_COLUMNS). "steps": a step a row; "text": a case a row.
+OMICX_COLUMNS = (
+    "ID",
+    "Section",
+    "References",
+    "Attachments",
+    "Title",
+    "Preconditions",
+    "Created By",
+    "Created On",
+    "Priority",
+    "Steps",
+    "Expected Result",
+    "Steps (Step)",
+    "Steps (Expected Result)",
+    "Suite",
+    "Suite ID",
+    "Type",
+    "Updated By",
+    "Updated On",
+)
+OMICX_WIDTHS = (10, 24, 14, 10, 48, 40, 16, 18, 10, 40, 40, 48, 48, 18, 9, 14, 16, 18)
+# Columns of that sheet an import reads nothing from (known, so not shown as "chưa ghép").
+_OMICX_ONLY = (
+    "Attachments",
+    "Created By",
+    "Created On",
+    "Suite",
+    "Suite ID",
+    "Updated By",
+    "Updated On",
+)
 
 # Columns of our own export that are not fields (docs/specs/30 §5): skipped on import.
 _EXPORT_ONLY = ("Bộ testcase", "Lý do cần test lại")
@@ -169,7 +204,8 @@ _RULES: tuple[tuple[re.Pattern[str], str | None], ...] = tuple(
         (r"vung code|code ?paths?|duong dan code|file code", "code_paths"),
         (r"tu dong|automat|^auto\b|manual", "kind"),
         (r"nhan|tag|label|^loai|type", "tags"),
-        (r"jira|story|issue|ticket|yeu cau|requirement|^references?$|^refs?$", "jira_keys"),
+        (r"^references?$|^refs?$|^tham chieu", "refs"),
+        (r"jira|story|issue|ticket|yeu cau|requirement", "jira_keys"),
         (r"ghi chu|note|comment|chu thich", "notes"),
         (
             r"chuc nang|module|man hinh|nhom|hang muc|feature|function|category|tinh nang|menu"
@@ -195,6 +231,9 @@ class Sheet:
     rows: list[list[str]]
     header_row: int = -1  # -1: no header row found, every row is data
     mapping: dict[str, int] = field(default_factory=dict)
+    # A .csv: how it was read (docs/specs/30b §11.2); None for a workbook.
+    encoding: str | None = None
+    delimiter: str | None = None
 
 
 # -- reading ---------------------------------------------------------------------------------------
@@ -253,18 +292,47 @@ def read_xlsx(data: bytes) -> list[Sheet]:
     return out
 
 
-def read_csv(data: bytes, name: str = "CSV") -> list[Sheet]:
-    for encoding in ("utf-8-sig", "cp1258", "latin-1"):
+ENCODINGS = ("utf-8", "utf-16", "cp1258", "cp1252", "latin-1")
+DELIMITERS = (",", ";", "\t", "|")
+
+
+def read_csv(
+    data: bytes, name: str = "CSV", *, encoding: str | None = None, delimiter: str | None = None
+) -> list[Sheet]:
+    """`encoding` / `delimiter`: as chosen by the reader of the file; None: found from the
+    bytes (UTF-8 with or without a BOM first, then UTF-16 by its BOM, then Windows-1258)."""
+    if encoding is not None and encoding not in ENCODINGS:
+        raise SheetError("bảng mã không được hỗ trợ")
+    if delimiter is not None and delimiter not in DELIMITERS:
+        raise SheetError("dấu phân cách không được hỗ trợ")
+    text, used = "", encoding or "utf-8"
+    bom16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    tries = (
+        (encoding,) if encoding else (("utf-16",) if bom16 else ()) + ("utf-8", "cp1258", "latin-1")
+    )
+    for candidate in tries:
         try:
-            text = data.decode(encoding)
+            text = data.decode("utf-8-sig" if candidate == "utf-8" else candidate)
+            used = candidate
             break
         except UnicodeDecodeError:
             continue
-    sample = text[:5000]
-    try:
-        dialect: Any = csv.Sniffer().sniff(sample, delimiters=",;\t")
-    except csv.Error:
-        dialect = csv.excel
+    else:
+        raise SheetError(f"file không đọc được bằng bảng mã {encoding}: chọn bảng mã khác")
+    text = text.lstrip("\ufeff")
+    dialect: Any
+    if delimiter is not None:
+
+        class _Chosen(csv.excel):
+            pass
+
+        _Chosen.delimiter = delimiter
+        dialect = _Chosen
+    else:
+        try:
+            dialect = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|")
+        except csv.Error:
+            dialect = csv.excel
     rows = []
     try:
         for i, row in enumerate(csv.reader(io.StringIO(text), dialect)):
@@ -274,7 +342,9 @@ def read_csv(data: bytes, name: str = "CSV") -> list[Sheet]:
     except csv.Error as exc:
         raise SheetError(f"file CSV không đọc được ({exc})") from None
     rows = _trim(rows)
-    return [Sheet(name=name[:200], rows=rows)] if rows else []
+    if not rows:
+        return []
+    return [Sheet(name=name[:200], rows=rows, encoding=used, delimiter=str(dialect.delimiter))]
 
 
 def _unguard(text: str) -> str:
@@ -282,14 +352,18 @@ def _unguard(text: str) -> str:
     return text[1:] if text[:1] == "'" and text[1:2] in ("=", "+", "-", "@") else text
 
 
-def read_file(name: str, data: bytes) -> list[Sheet]:
+def read_file(
+    name: str, data: bytes, *, encoding: str | None = None, delimiter: str | None = None
+) -> list[Sheet]:
     if len(data) > MAX_FILE_BYTES:
         raise SheetError(f"file lớn hơn {MAX_FILE_BYTES // (1024 * 1024)} MB")
     lower = name.lower()
     if lower.endswith(".xlsx"):
         return read_xlsx(data)
     if lower.endswith((".csv", ".tsv", ".txt")):
-        return read_csv(data, name.rsplit(".", 1)[0] or "CSV")
+        return read_csv(
+            data, name.rsplit(".", 1)[0] or "CSV", encoding=encoding, delimiter=delimiter
+        )
     raise SheetError("chỉ nhận file .xlsx, .csv hoặc link Google Sheets")
 
 
@@ -330,7 +404,10 @@ _EXACT: dict[str, str | None] = {
 }
 _EXACT |= {fold(label): name for label, name in _TESTRAIL_FIELD.items()}
 _EXACT |= {fold("Mã"): "code", fold("Chức năng"): "section"}  # our exports before §13
-_EXACT |= {fold(label): None for label in (*_EXPORT_ONLY, FIELD_LABEL["status"], *RUN_COLUMNS)}
+_EXACT |= {
+    fold(label): None
+    for label in (*_EXPORT_ONLY, *_OMICX_ONLY, FIELD_LABEL["status"], *RUN_COLUMNS)
+}
 
 
 def field_of(header: str) -> str | None:
@@ -345,6 +422,19 @@ def field_of(header: str) -> str | None:
         if pattern.search(h):
             return name
     return None
+
+
+def left_out(header: str) -> bool:
+    """A column an import knowingly reads nothing from (a run's columns, who made the case,
+    "STT"): told apart from a column nothing was found for."""
+    exact = fold(" ".join(header.split()))
+    if exact in _EXACT:
+        return _EXACT[exact] is None
+    h = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9#\- ]+", " ", fold(header)).strip())
+    for pattern, name in _RULES:
+        if h and pattern.search(h):
+            return name is None
+    return False
 
 
 def _mapping(row: list[str], custom: dict[str, str] | None = None) -> dict[str, int]:
@@ -408,6 +498,14 @@ def priority_of(value: str) -> str:
         if pattern.search(v):
             return name
     return "medium"
+
+
+def priority_known(value: str) -> bool:
+    """`value` names one of the four priorities (in either language, or P0 to P4)."""
+    v = fold(value).strip()
+    return any(p.search(v) for p, _ in _PRIORITY) or bool(
+        re.search(r"medium|trung binh|normal|binh thuong|p2|^vua", v)
+    )
 
 
 def kind_of(value: str) -> str:
@@ -505,18 +603,56 @@ class Mapped:
 
     cases: list[dict[str, Any]]
     skipped: int = 0  # rows with content but no title
+    # docs/specs/30b §11: the sheet row (1 = the first) each case starts at, the rows left out
+    # and why, the step rows a "text" import drops, and the Priority / Type words not known.
+    rows: list[int] = field(default_factory=list)
+    bad: list[tuple[int, str]] = field(default_factory=list)
+    dropped_steps: int = 0
+    unknown: dict[str, list[str]] = field(default_factory=dict)
 
 
-def to_cases(rows: list[list[str]], header_row: int, mapping: dict[str, int]) -> Mapped:
+_STEP_NO = re.compile(r"^\s*(\d{1,3})[.)]\s+")
+
+
+def _unnumbered(steps: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Step rows written "1. …", "2. …" (the OMICX sheet) without their numbers."""
+    for i, step in enumerate(steps, start=1):
+        m = _STEP_NO.match(step.get("content") or "")
+        if m is None or int(m.group(1)) != i:
+            return steps
+    return [{**s, "content": _STEP_NO.sub("", s["content"], count=1)} for s in steps]
+
+
+def to_cases(
+    rows: list[list[str]],
+    header_row: int,
+    mapping: dict[str, int],
+    *,
+    template: str | None = None,
+    words: dict[str, dict[str, str]] | None = None,
+) -> Mapped:
     """Case values of the data rows. An empty section takes the one above (merged cells) unless
     the sheet is an export (a Template column, or C<id> keys in its ID column); a row naming
     only a section is a group row; a row with only step columns adds a step to the case above
-    (TestRail)."""
+    (TestRail). `template` "steps" / "text": every case is written that way (BRD R4, R14: a
+    "text" import leaves the following step rows out and counts them); `words`: what the reader
+    chose for a Priority / Type word the sheet uses ({"priority": {"p0": "critical"}})."""
     if "title" not in mapping:
         raise SheetError("chưa chọn cột Tiêu đề")
     out = Mapped(cases=[])
     section = ""
-    pending: list[tuple[dict[str, Any], list[dict[str, str]], str]] = []
+    pending: list[tuple[dict[str, Any], list[dict[str, str]], str, int]] = []
+    words = {k: {fold(a).strip(): b for a, b in v.items()} for k, v in (words or {}).items()}
+
+    def word(kind: str, raw: str) -> str | None:
+        """The value chosen for `raw`, or None; an unknown one is noted once."""
+        chosen = words.get(kind, {}).get(fold(raw).strip())
+        if chosen:
+            return chosen
+        seen = out.unknown.setdefault(kind, [])
+        if raw not in seen and len(seen) < 50:
+            seen.append(raw)
+        return None
 
     def get(row: list[str], name: str) -> str:
         i = mapping.get(name)
@@ -526,14 +662,17 @@ def to_cases(rows: list[list[str]], header_row: int, mapping: dict[str, int]) ->
         content.case_id_of(get(r, "case_id")) is not None for r in rows[header_row + 1 :]
     )
     used = set(mapping.values())
-    for row in rows[header_row + 1 :]:
+    for at, row in enumerate(rows[header_row + 1 :], start=header_row + 2):
         if not any(c.strip() for c in row):
             continue
         sec = get(row, "section")
         title = get(row, "title")
         step = (get(row, "step_content"), get(row, "step_expected"))
         if not title and pending and any(step) and not get(row, "case_id"):
-            pending[-1][1].append({"content": step[0], "expected": step[1]})
+            if template == "text":
+                out.dropped_steps += 1
+            else:
+                pending[-1][1].append({"content": step[0], "expected": step[1]})
             continue
         others = [c for i, c in enumerate(row) if c.strip() and i in used]
         if not title:
@@ -543,6 +682,7 @@ def to_cases(rows: list[list[str]], header_row: int, mapping: dict[str, int]) ->
                 section = row[lone].strip()[: tc.SECTION_MAX]  # a merged group title row
             else:
                 out.skipped += 1
+                out.bad.append((at, "thiếu tiêu đề"))
             continue
         if sec or machine:
             section = sec
@@ -574,10 +714,24 @@ def to_cases(rows: list[list[str]], header_row: int, mapping: dict[str, int]) ->
                 values[name] = get(row, name)
         if "params" in mapping:
             values["params"] = params_of(get(row, "params"))
+        if "refs" in mapping:
+            # "References": ticket keys (ABC-12) are Jira, the rest are rule codes (R8, AC1).
+            raw = get(row, "refs")
+            keys = tc.jira_keys(f"{values.get('jira_keys') or ''} {raw}")
+            values["jira_keys"] = keys
+            values["refs"] = [
+                r for r in re.split(r"[,;\n]", raw) if r.strip() and r.strip().upper() not in keys
+            ]
         if "priority" in mapping:
-            values["priority"] = priority_of(get(row, "priority"))
+            raw = get(row, "priority")
+            values["priority"] = (
+                priority_of(raw)
+                if not raw or priority_known(raw)
+                else word("priority", raw) or "medium"
+            )
         if "type" in mapping and get(row, "type"):
-            values["type"] = type_of(get(row, "type")) or "other"
+            raw = get(row, "type")
+            values["type"] = type_of(raw) or word("type", raw) or "other"
         if "estimate" in mapping:
             values["estimate_s"] = content.parse_estimate(get(row, "estimate"))
         if "milestone" in mapping:
@@ -607,11 +761,19 @@ def to_cases(rows: list[list[str]], header_row: int, mapping: dict[str, int]) ->
         if custom_raw:
             values["custom_raw"] = custom_raw  # §15.8: read by the import (fields.coerce)
         steps = [{"content": step[0], "expected": step[1]}] if any(step) else []
-        pending.append((values, steps, get(row, "template")))
+        pending.append((values, steps, get(row, "template"), at))
 
-    for values, steps, template in pending:
-        chosen = template_of(template) if template else None
-        if steps:
+    for values, steps, named, at in pending:
+        chosen = template or (template_of(named) if named else None)
+        steps = _unnumbered(steps)
+        if steps and template == "text":
+            # The case's own row held a step: its text, as the "text" sheet would have it.
+            if not values.get("steps"):
+                values["steps"] = steps[0]["content"]
+            if not values.get("expected"):
+                values["expected"] = steps[0]["expected"]
+            values["template"] = "text"
+        elif steps:
             values["template"] = "steps"
             values["steps_list"] = steps
             for name in ("steps", "expected"):
@@ -640,10 +802,12 @@ def to_cases(rows: list[list[str]], header_row: int, mapping: dict[str, int]) ->
         }
         try:
             cleaned = tc.clean(values)
-        except tc.FieldError:
+        except tc.FieldError as exc:
             out.skipped += 1
+            out.bad.append((at, str(exc)))
             continue
         out.cases.append({**cleaned, **extras})
+        out.rows.append(at)
     return out
 
 
@@ -665,6 +829,7 @@ EXPORT_FIELDS = (
     "milestone",
     "kind",
     "tags",
+    "refs",
     "jira_keys",
     "status",
     "notes",
@@ -690,6 +855,7 @@ _WIDTHS = {
     "milestone": 16,
     "kind": 11,
     "tags": 16,
+    "refs": 14,
     "jira_keys": 14,
     "status": 11,
     "notes": 24,
@@ -929,7 +1095,7 @@ def write_testrail(groups: list[tuple[str, list[Any]]], ctx: Context | None = No
                 content.TYPE_LABEL.get(case.type or "functional", ""),
                 TESTRAIL_PRIORITY.get(case.priority, "Medium"),
                 content.format_estimate(case.estimate_s) or "",
-                ", ".join(case.jira_keys or []),
+                ", ".join([*(getattr(case, "refs", None) or []), *(case.jira_keys or [])]),
                 ctx.milestones.get(case.milestone_id, "") if case.milestone_id else "",
                 case.preconditions or "",
                 "" if steps else case.steps or "",
@@ -947,6 +1113,106 @@ def write_testrail(groups: list[tuple[str, list[Any]]], ctx: Context | None = No
                     ]
                 )
     return buf.getvalue().encode("utf-8-sig")
+
+
+def omicx_rows(
+    groups: list[tuple[str, list[Any]]], ctx: Context | None = None, shape: str = "steps"
+) -> list[list[str]]:
+    """The OMICX sheet's rows (no header). "steps": a case's first row names it and holds its
+    first step, each next step is a row of its own; "text": a case is one row, its steps
+    numbered in Steps (BRD R4: a case of the other shape is converted, not left out)."""
+    ctx = ctx or Context()
+    out: list[list[str]] = []
+    for name, cases in groups:
+        for case in cases:
+            if case.template == "steps":
+                steps = [
+                    {
+                        "content": str(s.get("content") or ""),
+                        "expected": str(s.get("expected") or ""),
+                    }
+                    for s in ctx.steps(case)
+                ]
+            elif case.template in ("bdd", "exploratory"):
+                steps = [{"content": case.bdd or case.charter or "", "expected": ""}]
+            else:
+                steps = content.steps_from_text(case.steps, case.expected) or (
+                    [{"content": case.steps or "", "expected": case.expected or ""}]
+                    if (case.steps or case.expected)
+                    else []
+                )
+            head = [""] * len(OMICX_COLUMNS)
+            head[0] = content.key("case", case.id) or ""
+            head[1] = ctx.section(case)
+            head[2] = ", ".join([*(getattr(case, "refs", None) or []), *(case.jira_keys or [])])
+            head[4] = case.title
+            head[5] = case.preconditions or ""
+            head[6] = ctx.people.get(getattr(case, "created_by", None) or 0, "")
+            head[7] = _when(getattr(case, "created_at", None))
+            head[8] = TESTRAIL_PRIORITY.get(case.priority, "Medium")
+            head[13] = name
+            head[14] = f"S{case.suite_id}" if getattr(case, "suite_id", None) else ""
+            head[15] = content.TYPE_LABEL.get(case.type or "functional", "")
+            head[16] = ctx.people.get(getattr(case, "updated_by", None) or 0, "")
+            head[17] = _when(getattr(case, "updated_at", None))
+            if shape == "text":
+                if case.template == "steps":
+                    head[9], head[10] = render_steps(steps)
+                else:
+                    head[9] = case.steps or case.bdd or case.charter or ""
+                    head[10] = case.expected or ""
+                out.append(head)
+                continue
+            for i, step in enumerate(steps or [{"content": "", "expected": ""}]):
+                row = head if i == 0 else [""] * len(OMICX_COLUMNS)
+                row[11], row[12] = step["content"], step["expected"]
+                out.append(row)
+    return out
+
+
+def _when(value: Any) -> str:
+    return value.strftime("%Y-%m-%d %H:%M") if hasattr(value, "strftime") else ""
+
+
+def write_omicx(
+    groups: list[tuple[str, list[Any]]],
+    ctx: Context | None = None,
+    *,
+    shape: str = "steps",
+    fmt: str = "csv",
+) -> bytes:
+    """The OMICX sheet as a .csv (UTF-8 with a BOM) or an .xlsx; no cell runs as a formula."""
+    lines = omicx_rows(groups, ctx, shape)
+    if fmt == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(OMICX_COLUMNS)
+        w.writerows([_safe(v) for v in line] for line in lines)
+        return buf.getvalue().encode("utf-8-sig")
+    from openpyxl import Workbook
+    from openpyxl.cell.cell import TYPE_STRING
+    from openpyxl.styles import Alignment, Font
+    from openpyxl.utils import get_column_letter
+
+    book = Workbook()
+    ws = book.active
+    if ws is None:
+        raise RuntimeError("workbook without a sheet")
+    ws.title = "Sheet1"
+    for r, line in enumerate([list(OMICX_COLUMNS), *lines], start=1):
+        for col, value in enumerate(line, start=1):
+            cell = ws.cell(r, col)
+            cell.value = tc.CONTROL.sub("", value)
+            cell.data_type = TYPE_STRING  # text, never a formula
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
+            if r == 1:
+                cell.font = Font(bold=True)
+    for i, width in enumerate(OMICX_WIDTHS, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = width
+    ws.freeze_panes = "A2"
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
 
 
 def template_file(fmt: str) -> bytes:
@@ -993,4 +1259,6 @@ def template_file(fmt: str) -> bytes:
     ]
     if fmt == "testrail":
         return write_testrail([("Testcase", samples)], ctx)
+    if fmt in ("omicx-steps", "omicx-text"):
+        return write_omicx([("Testcase", samples)], ctx, shape=fmt[6:], fmt="csv")
     return write_xlsx([("Testcase", samples)], None, ctx)

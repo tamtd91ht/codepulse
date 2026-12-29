@@ -92,6 +92,7 @@ from app.api.routers import (
     test_bulk,
     test_ci,
     test_fields,
+    test_imports,
     test_links,
     test_reports,
     test_runs,
@@ -206,6 +207,7 @@ for api_router in (
     test_fields.router,
     test_board.router,
     test_bulk.router,
+    test_imports.router,
     test_approval.router,
     # §15.12-§15.14, before testcases: /testcases/baselines, /audit, /import/feature...
     test_baselines.router,
