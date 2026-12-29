@@ -1366,8 +1366,22 @@ def close_runs(body: CloseRunsIn, principal: CurrentPrincipal, session: SessionD
         raise HTTPException(422, "có test run không thuộc dự án này")
     now = _now()
     closed = [r for r in runs if r.completed_at is None]
+    # Closing keeps every test's content: a bounded amount of it in one request.
+    size = int(
+        session.scalar(
+            select(func.count(TestRunTest.id)).where(
+                TestRunTest.run_id.in_([r.id for r in closed] or [0])
+            )
+        )
+        or 0
+    )
+    if size > rs.PLAN_TESTS_MAX:
+        raise HTTPException(
+            422, f"các run đã chọn có {size} test, quá {rs.PLAN_TESTS_MAX}: đóng ít run hơn mỗi lần"
+        )
     for run in closed:
         rs.close_run(session, run, now)
+        session.flush()
         audit(session, principal.user_id, "testrun.close", f"test_run:{run.id}", bulk=len(ids))
         tc_events.run_closed(session, run)
     session.commit()
@@ -1375,6 +1389,7 @@ def close_runs(body: CloseRunsIn, principal: CurrentPrincipal, session: SessionD
 
 
 @router.post("/testcases/runs/{run_id:int}/rerun", response_model=RunOut, status_code=201)
+@busy_as_409(BUSY)
 def rerun(
     run_id: int,
     body: RerunIn,
@@ -1405,20 +1420,47 @@ def rerun(
         if old.baseline_id is None:
             raise HTTPException(409, "baseline của test run đã bị xoá, không chạy lại được")
         baseline = rs.baseline_for_project(session, old.business_project_id, old.baseline_id)
-    plan = session.get(TestPlan, old.plan_id) if old.plan_id is not None else None
-    if plan is not None and plan.completed_at is not None:
-        plan = None
+        # The baseline still lists a case archived or made obsolete since: not run again.
+        case_ids = sorted(
+            session.scalars(
+                select(TestCase.id).where(
+                    TestCase.id.in_(case_ids),
+                    TestCase.status != "obsolete",
+                    TestCase.archived_at.is_(None),
+                )
+            )
+        )
+        if not case_ids:
+            raise HTTPException(422, "test run không còn testcase nào để chạy lại")
+    plan = None
+    if old.plan_id is not None:
+        # Held while the run is made: the plan is not closed under it (close_plan locks it).
+        short_lock_wait(session)
+        plan = _lock(session, TestPlan, old.plan_id, read=True)
+        if plan is not None and plan.completed_at is not None:
+            plan = None
+    if plan is not None:
+        in_plan = session.scalar(select(func.count(TestRun.id)).where(TestRun.plan_id == plan.id))
+        if int(in_plan or 0) >= rs.PLAN_RUNS_MAX:
+            raise HTTPException(422, f"một test plan có tối đa {rs.PLAN_RUNS_MAX} test run")
+    # The assignee stays while still someone of the dự án (as creating a run asks).
+    assignee = old.assigned_to
+    if assignee is not None:
+        still = session.execute(
+            _assignable(session, settings, old.business_project_id).where(User.id == assignee)
+        ).first()
+        assignee = assignee if still else None
     suffix = " (Rerun)"
     run = _new_run(
         session,
         principal,
         old.business_project_id,
         SelectionIn(case_ids=case_ids),
-        name=body.name or old.name[: NAME_MAX - len(suffix)] + suffix,
+        name=rs.line(body.name) or old.name[: NAME_MAX - len(suffix)] + suffix,
         today=_today(settings),
         description=old.description,
-        milestone_id=old.milestone_id,
-        assigned_to=old.assigned_to,
+        milestone_id=plan.milestone_id if plan is not None else old.milestone_id,
+        assigned_to=assignee,
         refs=list(old.refs or []),
         plan=plan,
         configs=(list(old.config_ids or []), old.config),
@@ -2008,6 +2050,7 @@ def close_plan(plan_id: int, principal: CurrentPrincipal, session: SessionDep) -
     for run in session.scalars(
         select(TestRun)
         .where(TestRun.plan_id == plan.id, TestRun.completed_at.is_(None))
+        .order_by(TestRun.id)
         .with_for_update()
     ):
         rs.close_run(session, run, now)

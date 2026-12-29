@@ -258,7 +258,9 @@ plan, cấu hình, baseline, CI. Mục này chỉ ghi phần thêm theo phản �
 - **Chạy lại**: `POST /testcases/runs/{id}/rerun {scope: all | unfinished, name?}` tạo run mới tên "«tên» (Rerun)",
   cùng milestone, tham chiếu, người được giao, cấu hình, baseline và plan (khi plan còn mở); mọi test Untested; run cũ
   không đổi. `unfinished` chỉ lấy ca có test đang Failed / Blocked / Retest. `source_meta.rerun_of` ghi run gốc. Ca đã
-  lưu trữ, lỗi thời hoặc đã xoá không sang run mới. Ca có bảng tham số sang đủ mọi dòng.
+  lưu trữ, lỗi thời hoặc đã xoá không sang run mới (kể cả run từ baseline). Ca có bảng tham số sang đủ mọi dòng.
+  Người được giao chỉ giữ khi còn thuộc dự án; run trong plan lấy milestone của plan, và bị từ chối (422) khi plan đã
+  đủ 50 run. Đóng hàng loạt bị từ chối khi các run đã chọn có quá 20.000 test.
 
 ### 12.3 Màn chạy run
 
