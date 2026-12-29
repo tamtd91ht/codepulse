@@ -974,7 +974,9 @@ def write_csv(rows: list[list[str]]) -> bytes:
     for row in rows:
         w.writerow(
             [
-                "'" + cell if cell.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r") else cell
+                "'" + cell
+                if cell[:1] in ("\t", "\r") or cell.lstrip()[:1] in ("=", "+", "-", "@")
+                else cell
                 for cell in (CONTROL.sub("", str(c)) for c in row)
             ]
         )

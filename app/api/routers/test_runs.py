@@ -1402,7 +1402,9 @@ def rerun(
     30b §12.2, BRD R22). It keeps the milestone, the references, the assignee, the configuration,
     the baseline, and the plan while that plan is open. A case since archived, made obsolete or
     deleted is left out."""
+    short_lock_wait(session)
     old = _run_for(session, principal, run_id, edit=True)
+    scope = [TestRunTest.run_id == old.id]
     query = select(TestRunTest.case_id).where(
         TestRunTest.run_id == old.id, TestRunTest.case_id.is_not(None)
     )
@@ -1413,8 +1415,18 @@ def rerun(
             for s in tst.custom_rows(session, old.business_project_id)
             if s.color in RERUN_COLORS
         ]
-        query = query.where(TestRunTest.status.in_([*RERUN_STATUSES, *own]))
+        scope.append(TestRunTest.status.in_([*RERUN_STATUSES, *own]))
+        query = query.where(scope[-1])
     case_ids = sorted({int(i) for i in session.scalars(query) if i is not None})
+    # Tests of cases deleted since (they keep the case's key in what they show).
+    deleted = int(
+        session.scalar(
+            select(func.count(func.distinct(TestRunTest.snapshot["case_key"].astext))).where(
+                *scope, TestRunTest.case_id.is_(None)
+            )
+        )
+        or 0
+    )
     if not case_ids:
         raise HTTPException(
             422,
@@ -1442,10 +1454,12 @@ def rerun(
             raise HTTPException(422, "test run không còn testcase nào để chạy lại")
     plan = None
     if old.plan_id is not None:
-        # Held while the run is made: the plan is not closed under it (close_plan locks it).
-        short_lock_wait(session)
-        plan = _lock(session, TestPlan, old.plan_id, read=True)
-        if plan is not None and plan.completed_at is not None:
+        # Held while the run is made: the plan is not closed under it, and two reruns at once
+        # count its runs one after the other.
+        plan = _lock(session, TestPlan, old.plan_id)
+        if plan is None:  # deleted meanwhile, and the run with it
+            raise HTTPException(404, "test run không tồn tại")
+        if plan.completed_at is not None:
             plan = None
     if plan is not None:
         in_plan = session.scalar(select(func.count(TestRun.id)).where(TestRun.plan_id == plan.id))
@@ -1482,7 +1496,7 @@ def rerun(
             )
         )
     )
-    left_out = len(asked - came)
+    left_out = len(asked - came) + deleted
     run.source_meta = {
         **(run.source_meta or {}),
         "rerun_of": old.id,
@@ -2073,6 +2087,7 @@ def close_plan(plan_id: int, principal: CurrentPrincipal, session: SessionDep) -
         .with_for_update()
     ):
         rs.close_run(session, run, now)
+        session.flush()
     plan.completed_at = now
     audit(session, principal.user_id, "testplan.close", f"test_plan:{plan.id}")
     tc_events.plan_closed(session, plan)  # docs/specs/30 §15: webhook plan.closed
