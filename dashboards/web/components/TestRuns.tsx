@@ -56,6 +56,7 @@ import {
   sessionElapsed,
   statusClass,
   type Attachment,
+  type Counts,
   type PlanOut,
   type ResultStatus,
   type RunOut,
@@ -391,6 +392,7 @@ export function RunsTab({
   const [to, setTo] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [closing, setClosing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const needle = search.trim().toLowerCase();
@@ -401,8 +403,8 @@ export function RunsTab({
       (!needle || `${r.key} ${r.name}`.toLowerCase().includes(needle)) &&
       (!milestone || r.milestone_id === milestone) &&
       (!assignee || r.assigned_to?.id === assignee) &&
-      (!from || (r.created_at ?? "").slice(0, 10) >= from) &&
-      (!to || (r.created_at ?? "").slice(0, 10) <= to),
+      (!from || localDay(r.created_at) >= from) &&
+      (!to || localDay(r.created_at) <= to),
   );
   const chosen = single.filter((r) => selected.has(r.id));
   const untested = chosen.reduce((sum, r) => sum + (r.counts.untested ?? 0), 0);
@@ -410,7 +412,8 @@ export function RunsTab({
     setBusy(true);
     setError(null);
     try {
-      await api.post("/testcases/runs/close", { business_project_id: projectId, run_ids: chosen.map((r) => r.id) });
+      const done = await api.post<{ changed: number }>("/testcases/runs/close", { business_project_id: projectId, run_ids: chosen.map((r) => r.id) });
+      setNotice(done.changed === chosen.length ? `Đã đóng ${done.changed} run.` : `Đã đóng ${done.changed} run; ${chosen.length - done.changed} run đã được đóng từ trước.`);
       setSelected(new Set());
       setClosing(false);
       void runs.mutate();
@@ -488,9 +491,16 @@ export function RunsTab({
           </button>
         )}
       </div>
+      {notice && (
+        <Alert tone="success" onClose={() => setNotice(null)}>
+          {notice}
+        </Alert>
+      )}
       {chosen.length > 0 && (
         <div className="bulk-bar" role="region" aria-label="Thao tác hàng loạt">
-          <strong className="small">Đã chọn {chosen.length} run</strong>
+          <strong className="small">
+            Đã chọn {chosen.length} run{selected.size > chosen.length ? ` (${selected.size - chosen.length} run khác đang bị bộ lọc ẩn, không tính)` : ""}
+          </strong>
           <button type="button" className="sm" onClick={() => setClosing(true)} disabled={busy}>
             <Icon name="checkCircle" size={14} /> Đóng run
           </button>
@@ -544,7 +554,7 @@ export function RunsTab({
                     run={r}
                     onOpen={onOpenRun}
                     select={
-                      canEdit && state === "open"
+                      canEdit && state === "open" && r.can_edit
                         ? {
                             on: selected.has(r.id),
                             set: (on) => {
@@ -620,6 +630,19 @@ export function RunsTab({
 
 type Dialog = "edit" | "add" | "close" | "delete" | "remove" | "rerun" | null;
 
+/** "2026-12-29" of a moment, in the reader's own time zone (as the list shows it). */
+function localDay(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+}
+
+/** Rows drawn at once; a longer run shows more on demand. */
+const ROWS_STEP = 300;
+/** The whole list is read again this often at most; sooner when the run's counts change. */
+const LIST_MS = 60_000;
+
 /** Others record results in the same run: what they wrote shows up without a reload. */
 const LIVE_MS = 10_000;
 
@@ -647,9 +670,28 @@ export function RunView({
   const [search, setSearch] = useState("");
   const q = useDeferredValue(search.trim().toLowerCase());
   // Every test of the run, filtered here: the ring and the workload count them all.
-  const tests = useApi<TestList>(`/testcases/runs/${runId}/tests`, { keepPreviousData: true, refreshInterval: live ? LIVE_MS : 0 });
+  // The run (small) is asked every 10 s; the list only when its counts moved, or once a minute.
+  const tests = useApi<TestList>(`/testcases/runs/${runId}/tests`, { keepPreviousData: true, refreshInterval: live ? LIST_MS : 0 });
   const closedAt = run.data?.completed_at;
   useEffect(() => setLive(!closedAt), [closedAt]);
+  const countsSig = run.data ? JSON.stringify(run.data.counts) : "";
+  const seenSig = useRef("");
+  const reloadTests = tests.mutate;
+  useEffect(() => {
+    if (!countsSig) return;
+    if (seenSig.current && seenSig.current !== countsSig) void reloadTests();
+    seenSig.current = countsSig;
+  }, [countsSig, reloadTests]);
+  // The ring counts the tests of the list shown under it, so the two never disagree.
+  const listCounts = useMemo(() => {
+    const items = tests.data?.items;
+    if (!items) return null;
+    const out: Counts = { untested: 0, passed: 0, failed: 0, blocked: 0, retest: 0, skipped: 0, total: items.length };
+    for (const t of items) out[t.status] = (out[t.status] ?? 0) + 1;
+    return out;
+  }, [tests.data]);
+  const [rows, setRows] = useState(ROWS_STEP);
+  useEffect(() => setRows(ROWS_STEP), [status, assignee, q]);
   const shownTests = useMemo(
     () =>
       (tests.data?.items ?? []).filter(
@@ -686,6 +728,17 @@ export function RunView({
     }
     return out;
   }, [shownTests]);
+  // Only the first rows are drawn; the drawer and "& tiếp" still walk every test.
+  const drawn = useMemo(() => {
+    let left = rows;
+    const out: typeof groups = [];
+    for (const g of groups) {
+      if (left <= 0) break;
+      out.push(g.items.length <= left ? g : { section: g.section, items: g.items.slice(0, left) });
+      left -= g.items.length;
+    }
+    return out;
+  }, [groups, rows]);
   const order = useMemo(() => groups.flatMap((g) => g.items.map((t) => t.id)), [groups]);
   const shownOrder = useMemo(() => groups.flatMap((g) => g.items.map((t) => ({ id: t.id, status: t.status }))), [groups]);
 
@@ -717,6 +770,7 @@ export function RunView({
   const canRecord = (t: TestOut) => !completed && (recordAll || (!!me && (t.assigned_to?.id === me.id || r.assigned_to?.id === me.id)));
   const anyRecord = !completed && (recordAll || (tests.data?.items ?? []).some(canRecord));
   const mine = !!me && assignee === me.id;
+  const counts = listCounts ?? r.counts;
   const editable = r.can_edit && !completed;
 
   const act = async (fn: () => Promise<unknown>, after?: () => void) => {
@@ -815,6 +869,9 @@ export function RunView({
         </div>
       </div>
       <div className="small muted tr-item-meta tr-view-meta">
+        {typeof r.source_meta?.rerun_left_out === "number" && r.source_meta.rerun_left_out > 0 && (
+          <span title="Testcase đã lưu trữ, lỗi thời, đã xoá hoặc bộ không còn dùng chung">{r.source_meta.rerun_left_out} ca của run gốc không sang được</span>
+        )}
         {r.plan_id && (
           <span>
             Plan:{" "}
@@ -856,7 +913,7 @@ export function RunView({
       </div>
       {r.description && <p className="small tr-desc">{r.description}</p>}
       <div className="card tr-summary">
-        <RunDonut counts={r.counts} statuses={statuses} active={status} onPick={setStatus} />
+        <RunDonut counts={counts} statuses={statuses} active={status} onPick={setStatus} />
         {loads.length > 0 && (loads.length > 1 || loads[0].id !== null) && (
           <ul className="trd-load small" aria-label="Khối lượng theo người được giao">
             {loads.map((l) => (
@@ -885,16 +942,24 @@ export function RunView({
           {error}
         </Alert>
       )}
+      {(run.error || tests.error) && tests.data && (
+        <Alert tone="warning">
+          Không tải lại được số liệu mới ({(run.error ?? tests.error)?.message}): màn hình đang hiện số liệu cũ.{" "}
+          <button type="button" className="link" onClick={refresh}>
+            Thử lại
+          </button>
+        </Alert>
+      )}
       <div className="toolbar filters">
         <label className="filter">
           <span className="small muted">Trạng thái</span>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">Tất cả</option>
             {[...statuses.filter((s) => s.key !== "untested"), ...statuses.filter((s) => s.key === "untested")]
-              .filter((s) => !s.archived || (r.counts[s.key] ?? 0) > 0)
+              .filter((s) => !s.archived || (counts[s.key] ?? 0) > 0)
               .map((s) => (
                 <option key={s.key} value={s.key}>
-                  {s.name} ({r.counts[s.key] ?? 0})
+                  {s.name} ({counts[s.key] ?? 0})
                 </option>
               ))}
             {!r.completed_at && <option value="needs_retest">Cần retest (bug đã đóng)</option>}
@@ -989,7 +1054,7 @@ export function RunView({
                 </tr>
               </thead>
               <tbody>
-                {groups.map((g) => (
+                {drawn.map((g) => (
                   <GroupRows
                     bp={projectId}
                     key={g.section}
@@ -1014,6 +1079,18 @@ export function RunView({
               </tbody>
             </table>
           </div>
+        )}
+        {shownTests.length > rows && (
+          <p className="small muted">
+            Đang hiện {rows} / {shownTests.length} test.{" "}
+            <button type="button" className="link" onClick={() => setRows(rows + ROWS_STEP)}>
+              Hiện thêm {Math.min(ROWS_STEP, shownTests.length - rows)}
+            </button>{" "}
+            ·{" "}
+            <button type="button" className="link" onClick={() => setRows(shownTests.length)}>
+              Hiện tất cả
+            </button>
+          </p>
         )}
         {tests.data && shownTests.length > 0 && tests.data.items.length > shownTests.length && (
           <p className="small muted">
@@ -1304,6 +1381,9 @@ export function TestDrawer({
 }) {
   const [allDone, setAllDone] = useState(false);
   useEffect(() => setAllDone(false), [testId]);
+  // "& tiếp" by keyboard unmounts the button that had the focus: it comes back into the drawer.
+  const body = useRef<HTMLDivElement>(null);
+  const shownId = useRef<number | null>(null);
   const detail = useApi<TestDetail>(`/testcases/tests/${testId}`);
   const { data: me } = useApi<Me>("/auth/me");
   // A test recorded under a status filter leaves the list: prev / next go on from where it was.
@@ -1320,6 +1400,18 @@ export function TestDrawer({
   const [assignError, setAssignError] = useState<string | null>(null);
 
   const d = detail.data?.id === testId ? detail.data : undefined;
+  const shownNow = d?.id ?? null;
+  useEffect(() => {
+    if (shownNow === null || shownId.current === shownNow) return;
+    const first = shownId.current === null;
+    shownId.current = shownNow;
+    if (first) return; // the drawer places the focus when it opens
+    const frame = requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || !body.current?.closest("aside")?.contains(at)) body.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shownNow]);
   const steps = d ? stepsOf(d) : [];
   // A BDD test runs its step lines one by one when the server sends them (§15.12).
   const stepMode = (d?.content.template === "steps" || d?.content.template === "bdd") && steps.length > 0;
@@ -1403,7 +1495,7 @@ export function TestDrawer({
       {!d ? (
         <Loading error={detail.error} rows={8} />
       ) : (
-        <div className="tr-exec">
+        <div className="tr-exec" ref={body} tabIndex={-1}>
           <div className="tc-view-pills">
             <StatusPill status={d.status} statuses={statuses} title={latest?.failed_step ? `Lỗi ở bước ${latest.failed_step}` : undefined} />
             {d.content.case_key && <span className="pill">{d.content.case_key}</span>}
@@ -1513,7 +1605,10 @@ function RecordForm({
   const commentBox = useRef<HTMLTextAreaElement>(null);
   const passNext = useRef<() => void>(() => {});
   useEffect(() => {
-    if (needsComment(initialStatus)) commentBox.current?.focus();
+    // After the drawer has placed its own focus.
+    if (!needsComment(initialStatus)) return;
+    const frame = requestAnimationFrame(() => commentBox.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [initialStatus]);
   const [custom, setCustom] = useState<CustomValues>({});
   const [customTouched, setCustomTouched] = useState(false);

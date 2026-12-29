@@ -25661,3 +25661,8 @@ button.tc-group-toggle {
     max-height: 24vh;
   }
 }
+
+/* The run drawer's body takes the focus after "& tiếp" (keys go on working): no ring on it. */
+.tr-exec:focus {
+  outline: none;
+}

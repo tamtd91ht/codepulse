@@ -276,6 +276,11 @@ plan, cấu hình, baseline, CI. Mục này chỉ ghi phần thêm theo phản �
 - Xuất kết quả: Excel như trước và CSV (`GET /testcases/runs/{id}/export?format=csv`, UTF-8 có BOM, ô bắt đầu bằng
   `= + - @` được vô hiệu).
 
+Sau review (2026-12-29): run chỉ được hỏi lại mỗi 10 giây; danh sách test tải lại khi số đếm của run đổi (hoặc mỗi
+phút), và vành khuyên đếm trên chính danh sách đang hiện. Danh sách vẽ 300 dòng một lần, có "Hiện thêm" (khung chi
+tiết và "& tiếp" vẫn đi hết mọi test). Lọc ngày tạo so theo giờ của người xem. Run chạy lại ghi số ca của run gốc
+không sang được (`source_meta.rerun_left_out`).
+
 ### 12.4 Chưa có
 
 Bấm giờ khi chạy, nút tạo issue Jira từ form (đã có khung bug Jira riêng), gom run của plan ngay trong danh sách run

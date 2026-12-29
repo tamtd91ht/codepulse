@@ -903,6 +903,15 @@ def test_rerun_makes_a_new_untested_run_and_leaves_the_old_one(
     # The old run keeps its results.
     kept = client.get(f"{API}/testcases/runs/{old['id']}", headers=admin).json()["counts"]
     assert (kept["passed"], kept["failed"], kept["retest"]) == (1, 1, 1)
+    # A case archived since stays out of the next rerun, and the run says how many did.
+    archived = db_session.get(TestCase, t["google"].id)
+    assert archived is not None
+    archived.archived_at = datetime.now(UTC)
+    db_session.commit()
+    less = client.post(url, json={"name": "   "}, headers=admin)
+    assert less.status_code == 201, less.text
+    assert less.json()["name"] == "Sprint 1 (Rerun)" and less.json()["counts"]["total"] == 2
+    assert less.json()["source_meta"]["rerun_left_out"] == 1
     # Nothing unfinished in a run all untested.
     none = client.post(
         f"{API}/testcases/runs/{new['id']}/rerun", json={"scope": "unfinished"}, headers=admin

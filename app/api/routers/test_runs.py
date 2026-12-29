@@ -1415,6 +1415,7 @@ def rerun(
             if body.scope == "unfinished"
             else "test run không còn testcase nào để chạy lại",
         )
+    asked = set(case_ids)
     baseline = None
     if rs.is_frozen(old):
         if old.baseline_id is None:
@@ -1466,11 +1467,21 @@ def rerun(
         configs=(list(old.config_ids or []), old.config),
         baseline=baseline,
     )
+    # Cases asked for that did not come across (archived, obsolete, deleted, suite unshared).
+    came = set(
+        session.scalars(
+            select(TestRunTest.case_id).where(
+                TestRunTest.run_id == run.id, TestRunTest.case_id.is_not(None)
+            )
+        )
+    )
+    left_out = len(asked - came)
     run.source_meta = {
         **(run.source_meta or {}),
         "rerun_of": old.id,
         "rerun_of_key": content.key("run", old.id),
         "rerun_scope": body.scope,
+        **({"rerun_left_out": left_out} if left_out else {}),
     }
     audit(
         session,
@@ -1481,6 +1492,7 @@ def rerun(
         source=run.source,
         rerun_of=old.id,
         scope=body.scope,
+        left_out=left_out or None,
     )
     session.commit()
     return _run_outs(session, principal, [run])[0]
