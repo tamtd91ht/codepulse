@@ -199,6 +199,11 @@ bằng `POST /testcases/bulk-ops/{id}/undo` trong 24 giờ, bởi người impor
 bản trước, ca mới bị gỡ, section (và bộ) do lần import tạo ra bị gỡ khi không còn gì bên trong. Bỏ qua và nêu lý do:
 ca đã sửa sau khi import, đã có kết quả, hoặc đã nằm trong một test run. Mã của ca bị gỡ không cấp lại.
 
+Sau review (2026-12-29): section và bộ do lần import tạo được khoá trước khi xét, nên ca người khác vừa đặt vào
+không bị gỡ theo; bộ chỉ bị gỡ khi trống và chưa dùng chung với dự án khác; mã gốc mà lần import đặt cho ca cũng được
+trả lại; nhật ký ghi section / bộ đã gỡ. Khi chạy, các ca của bộ được khoá (sửa cùng lúc phải chờ). Người chỉ có
+`tests.import` mà không có `tests.edit` không hoàn tác được (các ca bị bỏ qua kèm lý do).
+
 ### 11.6 Xuất: `POST /testcases/export`
 
 `{business_project_id, ids | suite_id, section_id, format, shape}`; `format`: `omicx` (CSV, UTF-8 có BOM),

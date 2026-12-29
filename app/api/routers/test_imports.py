@@ -47,6 +47,8 @@ SessionDep = Annotated[Session, Depends(get_session)]
 Action = Literal["new", "update", "same", "skip", "error"]
 ROWS_SHOWN = sheets.MAX_ROWS
 EXPORT_MAX = 5000
+MAPPING_MAX = len(sheets.MAP_FIELDS) + sheets.MAX_COLS
+WORDS_MAX = 200
 
 
 class SheetIn(BaseModel):
@@ -170,6 +172,8 @@ def _check(sheet: SheetIn) -> None:
         len(c) > MAX_IMPORT_CELL for r in sheet.rows for c in r
     ):
         raise HTTPException(422, "bảng tính quá lớn")
+    if len(sheet.mapping) > MAPPING_MAX or any(len(v) > WORDS_MAX for v in sheet.words.values()):
+        raise HTTPException(422, "cấu hình ghép cột quá lớn")
     for kind, chosen in sheet.words.items():
         allowed = PRIORITIES if kind == "priority" else content.TYPE_LABEL
         if kind not in ("priority", "type") or any(v not in allowed for v in chosen.values()):
@@ -201,17 +205,22 @@ def _plan(
         root = session.get(TestSection, sheet.section_id)
         if suite is None or root is None or root.suite_id != suite.id:
             raise HTTPException(422, "section đích không thuộc bộ testcase đã chọn")
-    existing = (
-        list(
-            session.scalars(
-                select(TestCase)
-                .where(TestCase.suite_id == suite.id)
-                .order_by(TestCase.position, TestCase.id)
+    existing: list[TestCase] = []
+    milestone_ids: dict[str, int] = {}
+    if suite is not None:
+        query = select(TestCase).where(TestCase.suite_id == suite.id)
+        if lock:
+            # For the import itself: an edit saved meanwhile waits, or has been seen.
+            query = query.order_by(TestCase.id).with_for_update()
+        existing = sorted(session.scalars(query), key=lambda c: (c.position, c.id))
+        milestone_ids = {
+            fold(name): ms_id
+            for ms_id, name in session.execute(
+                select(TestMilestone.id, TestMilestone.name)
+                .where(TestMilestone.business_project_id.in_(tc.projects_of(session, suite)))
+                .order_by(TestMilestone.id)
             )
-        )
-        if suite
-        else []
-    )
+        }
     paths = content.section_paths(session, [suite.id]) if suite else {}
     known = {_parts(p) for p in paths.values()}
     root_path = paths.get(root.id, root.name) if root else None
@@ -262,16 +271,28 @@ def _plan(
             custom=custom,
             code=code,
         )
-        if match is not None and match.archived_at is not None:
-            row.action, row.errors = "error", ["trùng một ca đã lưu trữ: khôi phục ca đó trước"]
-        elif match is not None and sheet.duplicates == "skip":
+        if match is not None and sheet.duplicates == "skip":
             row.action = "skip"
+        elif match is not None and sheet.duplicates == "update" and match.archived_at is not None:
+            row.action, row.errors = "error", ["trùng một ca đã lưu trữ: khôi phục ca đó trước"]
         elif match is not None and sheet.duplicates == "update":
             moved = path is not None and _parts(path) != _parts(
                 paths.get(match.section_id or 0, "")
             )
+            # As the import will see it: its code and milestone count too.
+            recoded = bool(code) and code != match.code
+            wanted_ms = milestone_ids.get(fold(milestone)) if milestone else None
+            dated = (
+                milestone is not None
+                and (wanted_ms is not None or not milestone)
+                and wanted_ms != match.milestone_id
+            )
             differs = (
-                moved or bool(custom) or any(getattr(match, k) != v for k, v in values.items())
+                moved
+                or recoded
+                or dated
+                or bool(custom)
+                or any(getattr(match, k) != v for k, v in values.items())
             )
             row.action = "update" if differs else "same"
         if row.action in ("new", "update"):
@@ -314,7 +335,7 @@ def preview(body: ImportIn, principal: CurrentPrincipal, session: SessionDep) ->
     can_approve = (
         approval.may_approve_suite(session, principal, plan.suite)
         if plan.suite
-        else tc.may_manage(principal, bp.id)
+        else approval.may_approve(principal, bp.id)
     )
     return PreviewOut(
         rows=[
@@ -554,7 +575,8 @@ def export(body: ExportIn, principal: CurrentPrincipal, session: SessionDep) -> 
             if section is None or section.suite_id not in suites:
                 raise HTTPException(404, "section không thuộc dự án này")
             query = query.where(TestCase.section_id.in_(tc.section_scope(session, section)))
-    cases = list(session.scalars(query.order_by(TestCase.suite_id, TestCase.position, TestCase.id)))
+    ordered = query.order_by(TestCase.suite_id, TestCase.position, TestCase.id)
+    cases = list(session.scalars(ordered.limit(EXPORT_MAX + 1)))
     if len(cases) > EXPORT_MAX:
         raise HTTPException(413, f"quá {EXPORT_MAX} ca: xuất theo từng bộ")
     by_suite: dict[int, list[TestCase]] = {}

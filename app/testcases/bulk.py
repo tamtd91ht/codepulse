@@ -34,6 +34,7 @@ from app.models import (
     TestRunTest,
     TestSection,
     TestSuite,
+    TestSuiteLink,
 )
 from app.testcases import approval, content
 from app.testcases import events as tc_events
@@ -1065,8 +1066,8 @@ def undo(session: Session, principal: Principal, op_id: int) -> Undone:
         raise HTTPException(409, "chỉ hoàn tác được trong 24 giờ")
     before = {int(k): int(v) for k, v in (op.before or {}).items()}
     skipped: list[Skip] = []
-    restored = _restore_all(session, principal, before, skipped)
     imported = op.kind == "import"
+    restored = _restore_all(session, principal, before, skipped, code_back=imported)
     deleted = _delete_copies(
         session,
         principal,
@@ -1076,9 +1077,10 @@ def undo(session: Session, principal: Principal, op_id: int) -> Undone:
         what="ca import" if imported else "bản sao",
         in_runs=imported,
     )
+    dropped: dict[str, Any] = {}
     if imported:
         session.flush()
-        _drop_import_places(session, dict(op.extra or {}))
+        dropped = _drop_import_places(session, dict(op.extra or {}))
     op.undone_at = datetime.now(UTC)
     audit(
         session,
@@ -1088,13 +1090,20 @@ def undo(session: Session, principal: Principal, op_id: int) -> Undone:
         restored=restored,
         deleted=deleted,
         skipped=len(skipped),
+        **dropped,
     )
     return Undone(restored=restored, deleted=deleted, skipped=skipped)
 
 
 def _restore_all(
-    session: Session, principal: Principal, before: dict[int, int], skipped: list[Skip]
+    session: Session,
+    principal: Principal,
+    before: dict[int, int],
+    skipped: list[Skip],
+    *,
+    code_back: bool = False,
 ) -> int:
+    """`code_back`: an import also set the sheet's code of a case; it goes back too."""
     if not before:
         return 0
     cases = {
@@ -1135,6 +1144,10 @@ def _restore_all(
             skipped.append(Skip(case_id, "không còn bản trước trong lịch sử"))
             continue
         reason = _restore(session, principal, case, snap, suites, editable, statuses)
+        if not reason and code_back and "code" in snap and snap["code"] != case.code:
+            old = snap["code"]
+            if old is None or not tc.code_taken(session, case.suite_id, str(old), case.id):
+                case.code = str(old) if old is not None else None
         if reason:
             skipped.append(Skip(case_id, reason))
         else:
@@ -1195,10 +1208,21 @@ def _restore(
     return None
 
 
-def _drop_import_places(session: Session, extra: dict[str, Any]) -> None:
-    """The sections (and the suite) an import made, where nothing is left in them."""
+def _drop_import_places(session: Session, extra: dict[str, Any]) -> dict[str, Any]:
+    """The sections (and the suite) an import made, where nothing is left in them; returns what
+    went, for the audit. Each row is locked before it is looked into: a case being put there
+    by someone else at this moment is seen, and its section stays (the delete would cascade)."""
     ids = [int(i) for i in extra.get("sections") or [] if isinstance(i, int)]
-    left = {s.id: s for s in session.scalars(select(TestSection).where(TestSection.id.in_(ids)))}
+    left = {
+        s.id: s
+        for s in session.scalars(
+            select(TestSection)
+            .where(TestSection.id.in_(ids))
+            .order_by(TestSection.id)
+            .with_for_update()
+        )
+    }
+    gone: list[int] = []
     while left:
         used = set(
             session.scalars(select(TestCase.section_id).where(TestCase.section_id.in_(left)))
@@ -1210,16 +1234,25 @@ def _drop_import_places(session: Session, extra: dict[str, Any]) -> None:
             break
         for i in empty:
             session.delete(left.pop(i))
+            gone.append(i)
         session.flush()
+    out: dict[str, Any] = {"sections_dropped": gone} if gone else {}
     made = extra.get("suite_id")
-    suite = session.get(TestSuite, made) if isinstance(made, int) else None
+    suite = session.get(TestSuite, made, with_for_update=True) if isinstance(made, int) else None
     if suite is None:
-        return
-    held = session.scalar(
-        select(TestCase.id).where(TestCase.suite_id == suite.id).limit(1)
-    ) or session.scalar(select(TestSection.id).where(TestSection.suite_id == suite.id).limit(1))
+        return out
+    # The suite goes only as the import left it: nothing in it, shared with no other dự án.
+    held = (
+        session.scalar(select(TestCase.id).where(TestCase.suite_id == suite.id).limit(1))
+        or session.scalar(select(TestSection.id).where(TestSection.suite_id == suite.id).limit(1))
+        or session.scalar(
+            select(TestSuiteLink.suite_id).where(TestSuiteLink.suite_id == suite.id).limit(1)
+        )
+    )
     if held is None:
         session.delete(suite)
+        out["suite_dropped"] = suite.id
+    return out
 
 
 def _delete_copies(

@@ -765,7 +765,8 @@ def to_cases(
 
     for values, steps, named, at in pending:
         chosen = template or (template_of(named) if named else None)
-        steps = _unnumbered(steps)
+        if template is not None:  # the four-step import; the older one keeps steps as written
+            steps = _unnumbered(steps)
         if steps and template == "text":
             # The case's own row held a step: its text, as the "text" sheet would have it.
             if not values.get("steps"):
