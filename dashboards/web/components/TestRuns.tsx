@@ -120,6 +120,9 @@ export function CreateRunModal({ projectId, initial, onClose, onCreated }: Creat
   // docs/specs/30b §12.2: without a preset or a baseline the cases are ticked one by one.
   const byTick = !preset && !fromBaseline;
   const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const atSuite = initial?.suite_id ?? null;
+  const atSection = initial?.section_ids?.[0] ?? null;
+  const opensAt = useMemo(() => (atSuite ? { suite: atSuite, section: atSection } : undefined), [atSuite, atSection]);
   const selection = byTick
     ? ticked.size
       ? ({ case_ids: [...ticked] } as Selection)
@@ -220,20 +223,15 @@ export function CreateRunModal({ projectId, initial, onClose, onCreated }: Creat
             <span className="small muted">Nội dung test lấy từ bản chụp của baseline và không đổi theo testcase hiện tại, kể cả khi run đang mở.</span>
           </label>
         )}
-        {byTick ? (
-          <div className="adm-field">
+        {!preset && (
+          // Kept mounted while "Từ baseline" is looked at: coming back finds the ticks as they were.
+          <div className="adm-field" hidden={!byTick}>
             <span className="small muted">Testcase của run: tick từng ca, cả section hoặc cả bộ. Tập ca được chốt lúc tạo; ca thêm vào bộ sau đó không tự vào run.</span>
-            <CasePicker
-              projectId={projectId}
-              picked={ticked}
-              onChange={setTicked}
-              initial={initial?.suite_id ? { suite: initial.suite_id, section: initial.section_ids?.[0] ?? null } : undefined}
-            />
+            <CasePicker projectId={projectId} picked={ticked} onChange={setTicked} initial={opensAt} />
           </div>
-        ) : (
-          (!fromBaseline || baseline) && (
-            <SelectionPicker projectId={projectId} pick={pick} onChange={setPick} initial={initial as Selection | undefined} fixedSuite={fromBaseline ? baseline?.suite_id : undefined} />
-          )
+        )}
+        {!byTick && (!fromBaseline || baseline) && (
+          <SelectionPicker projectId={projectId} pick={pick} onChange={setPick} initial={initial as Selection | undefined} fixedSuite={fromBaseline ? baseline?.suite_id : undefined} />
         )}
       </div>
     </Modal>
@@ -677,10 +675,12 @@ export function RunView({
   useEffect(() => setLive(!closedAt && !runGone), [closedAt, runGone]);
   const countsSig = run.data ? JSON.stringify(run.data.counts) : "";
   const seenSig = useRef("");
+  const ownReload = useRef(false);
   const reloadTests = tests.mutate;
   useEffect(() => {
     if (!countsSig) return;
-    if (seenSig.current && seenSig.current !== countsSig) void reloadTests();
+    if (seenSig.current && seenSig.current !== countsSig && !ownReload.current) void reloadTests();
+    ownReload.current = false;
     seenSig.current = countsSig;
   }, [countsSig, reloadTests]);
   // The ring counts the tests of the list shown under it, so the two never disagree.
@@ -732,10 +732,10 @@ export function RunView({
   // Only the first rows are drawn; the drawer and "& tiếp" still walk every test.
   const drawn = useMemo(() => {
     let left = rows;
-    const out: typeof groups = [];
+    const out: { section: string; items: TestOut[]; total: number }[] = [];
     for (const g of groups) {
       if (left <= 0) break;
-      out.push(g.items.length <= left ? g : { section: g.section, items: g.items.slice(0, left) });
+      out.push({ section: g.section, items: g.items.length <= left ? g.items : g.items.slice(0, left), total: g.items.length });
       left -= g.items.length;
     }
     return out;
@@ -752,6 +752,7 @@ export function RunView({
   }, [order]);
 
   const refresh = () => {
+    ownReload.current = true; // the list is read here: the counts moving need not read it again
     void tests.mutate();
     void run.mutate();
   };
@@ -771,10 +772,10 @@ export function RunView({
   // §15 G6: the server says who records any test ("chỉ người được giao" narrows it to managers).
   const recordAll = r.can_record_all ?? r.can_edit;
   const canRecord = (t: TestOut) => !completed && (recordAll || (!!me && (t.assigned_to?.id === me.id || r.assigned_to?.id === me.id)));
-  const anyRecord = !completed && (recordAll || (tests.data?.items ?? []).some(canRecord));
+  const anyRecord = !completed && !deleted && (recordAll || (tests.data?.items ?? []).some(canRecord));
   const mine = !!me && assignee === me.id;
   const counts = listCounts ?? r.counts;
-  const editable = r.can_edit && !completed;
+  const editable = r.can_edit && !completed && !deleted;
 
   const act = async (fn: () => Promise<unknown>, after?: () => void) => {
     setBusy(true);
@@ -816,7 +817,8 @@ export function RunView({
     if (first) setOpen(first.id);
   };
 
-  const allIds = order;
+  // "Select all" takes the rows on screen the viewer may record, never tests not drawn.
+  const allIds = drawn.flatMap((g) => g.items.filter(canRecord).map((t) => t.id));
   const allChecked = allIds.length > 0 && allIds.every((id) => selected.has(id));
 
   return (
@@ -1063,6 +1065,7 @@ export function RunView({
                     bp={projectId}
                     key={g.section}
                     section={g.section}
+                    total={g.total}
                     items={g.items}
                     cols={anyRecord ? 9 : 7}
                     anyRecord={anyRecord}
@@ -1234,6 +1237,7 @@ export function RunView({
 
 function GroupRows({
   section,
+  total,
   items,
   cols,
   anyRecord,
@@ -1247,6 +1251,8 @@ function GroupRows({
   bp,
 }: {
   section: string;
+  /** Tests of the section; `items` may be the first of them only. */
+  total: number;
   items: TestOut[];
   cols: number;
   anyRecord: boolean;
@@ -1263,7 +1269,7 @@ function GroupRows({
     <>
       <tr className="tr-group">
         <th colSpan={cols} scope="colgroup">
-          <Icon name="folder" size={13} /> {section} <span className="muted">({items.length})</span>
+          <Icon name="folder" size={13} /> {section} <span className="muted">({items.length < total ? `${items.length} / ${total}` : total})</span>
         </th>
       </tr>
       {items.map((t) => {
@@ -1431,6 +1437,9 @@ export function TestDrawer({
     // Shortcuts (§15 G6) work while the focus is not in a text field.
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
+      // A dialog opened over the drawer keeps its keys to itself.
+      const drawer = body.current?.closest("aside");
+      if (drawer && el && el !== document.body && !drawer.contains(el)) return;
       const typing = !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
       const act = runKey(e, { record: !readOnly, typing }, STATUS_KEYS);
       if (!act) return;

@@ -73,8 +73,9 @@ export const CasePicker = memo(function CasePicker({
   const total = data?.[0]?.total ?? 0;
   const wanted = Math.max(1, Math.min(PAGES_MAX, Math.ceil(total / PAGE)));
   useEffect(() => {
-    if (data && size !== wanted) void setSize(wanted);
-  }, [data, size, wanted, setSize]);
+    // Not while the list is changing: `total` would be that of the list before.
+    if (data && !isValidating && size !== wanted) void setSize(wanted);
+  }, [data, isValidating, size, wanted, setSize]);
   // Until every page is in, a tick on a suite would take only part of it: ticks wait.
   const loading = !data || isValidating || data.length < wanted;
   const cases = useMemo(() => {
