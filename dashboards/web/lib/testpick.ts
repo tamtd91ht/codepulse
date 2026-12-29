@@ -113,10 +113,12 @@ export function arcs(counts: Tally | null | undefined, keys: string[]): Arc[] {
 
 /** The test to run after `after`, in the order shown: the next one Untested or Retest, looking
  *  on from `after` and then from the top; null when none is left. */
-export function nextPending(order: { id: number; status: string }[], after: number): number | null {
-  const at = order.findIndex((t) => t.id === after);
+export function nextPending(order: { id: number; status: string }[], after: number, was?: number): number | null {
+  // `was`: where `after` stood before it left the list (a status filter): on from there.
+  const found = order.findIndex((t) => t.id === after);
+  const at = found >= 0 ? found : Math.min(Math.max((was ?? 0) - 1, -1), order.length - 1);
   const waiting = (t: { id: number; status: string }) => t.id !== after && (t.status === "untested" || t.status === "retest");
-  return (order.slice(at + 1).find(waiting) ?? order.slice(0, Math.max(at, 0)).find(waiting))?.id ?? null;
+  return (order.slice(at + 1).find(waiting) ?? order.slice(0, at + 1).find(waiting))?.id ?? null;
 }
 
 export interface Load {

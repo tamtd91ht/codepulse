@@ -61,6 +61,9 @@ test("running on goes to the next test Untested or Retest, as shown, then from t
   assert.equal(nextPending([{ id: 1, status: "untested" }], 1), null);
   // The test recorded left the list (a status filter): on from the top.
   assert.equal(nextPending(order, 99), 1);
+  // ...or on from where it stood: it was third, so what is third now comes first.
+  assert.equal(nextPending([{ id: 1, status: "untested" }, { id: 2, status: "untested" }, { id: 4, status: "untested" }], 3, 2), 4);
+  assert.equal(nextPending([{ id: 1, status: "untested" }, { id: 2, status: "passed" }], 3, 2), 1);
   assert.equal(nextPending(order.map((t) => ({ ...t, status: "passed" })), 2), null);
 });
 

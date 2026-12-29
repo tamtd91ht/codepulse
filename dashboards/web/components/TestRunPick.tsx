@@ -5,7 +5,8 @@
  * dialogs for a result that needs a comment and for running a run again. */
 
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import useSWRInfinite from "swr/infinite";
+import { useSWRConfig } from "swr";
+import useSWRInfinite, { unstable_serialize } from "swr/infinite";
 
 import { Modal } from "@/components/CriteriaParts";
 import { Icon } from "@/components/icons";
@@ -69,6 +70,18 @@ export const CasePicker = memo(function CasePicker({
     { parallel: true, revalidateFirstPage: false, revalidateOnFocus: false, keepPreviousData: true, shouldRetryOnError: (e: ApiError) => !e.status || e.status >= 500 },
   );
   const { data, size, setSize, isValidating, error } = pages;
+  // The lists read for this opening are dropped when it closes (each opening reads anew).
+  const { cache } = useSWRConfig();
+  useEffect(
+    () => () => {
+      for (const status of ["", "&status=approved"]) {
+        const root = `/testcases?business_project_id=${projectId}&limit=${PAGE}&sort=section${status}&_=${opened}`;
+        cache.delete(unstable_serialize(() => `${root}&offset=0`));
+        for (let i = 0; i < PAGES_MAX; i += 1) cache.delete(`${root}&offset=${i * PAGE}`);
+      }
+    },
+    [cache, projectId, opened],
+  );
   // The first page says how many there are; the rest are asked for together.
   const total = data?.[0]?.total ?? 0;
   const wanted = Math.max(1, Math.min(PAGES_MAX, Math.ceil(total / PAGE)));
@@ -450,10 +463,12 @@ export function RerunModal({ run, statuses, onClose, onCreated }: { run: RunOut;
           <input type="radio" name="rerun-scope" checked={scope === "all"} onChange={() => setScope("all")} /> Tất cả ({c.total} test)
         </label>
         <label className="tr-inline">
-          <input type="radio" name="rerun-scope" checked={scope === "unfinished"} disabled={!open} onChange={() => setScope("unfinished")} /> Chỉ test {names.join(", ")} ({open} test)
+          <input type="radio" name="rerun-scope" checked={scope === "unfinished"} disabled={!open} onChange={() => setScope("unfinished")} /> Chỉ test {names.join(", ")} (khoảng {open} test)
         </label>
       </fieldset>
-      <p className="small muted">Testcase đã lưu trữ, lỗi thời hoặc đã xoá không được đưa sang run mới.</p>
+      <p className="small muted">
+        Testcase đã lưu trữ, lỗi thời hoặc đã xoá không được đưa sang run mới. Ca có bảng tham số sang đủ mọi dòng, nên số test của run mới có thể khác con số trên.
+      </p>
     </Modal>
   );
 }

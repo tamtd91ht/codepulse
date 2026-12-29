@@ -711,6 +711,7 @@ export function RunView({
   const [bulkWant, setBulkWant] = useState<ResultStatus | null>(null);
   // Tests recorded since the list was last read: "& tiếp" never comes back to them.
   const recorded = useRef<Set<number>>(new Set());
+  const stoodAt = useRef(0);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1114,17 +1115,23 @@ export function RunView({
           order={order}
           people={people.data}
           statuses={statuses}
-          onNavigate={(id) => (setWant(null), setOpen(id))}
+          onNavigate={(id) => {
+            const at = shownOrder.findIndex((t) => t.id === id);
+            if (at >= 0) stoodAt.current = at;
+            setWant(null);
+            setOpen(id);
+          }}
           onClose={() => (setWant(null), setOpen(null))}
           onChanged={refresh}
           nextOf={(id) => {
             recorded.current.add(id);
             // Those the viewer may record, and not the ones just recorded.
             const may = new Set(shownTests.filter(canRecord).map((t) => t.id));
-            return nextPending(
-              shownOrder.filter((t) => t.id === id || (may.has(t.id) && !recorded.current.has(t.id))),
-              id,
-            );
+            const walk = shownOrder.filter((t) => t.id === id || (may.has(t.id) && !recorded.current.has(t.id)));
+            const at = walk.findIndex((t) => t.id === id);
+            if (at >= 0) stoodAt.current = at;
+            // Gone from a filtered list: on from where it stood, not from the top.
+            return nextPending(walk, id, stoodAt.current);
           }}
           initialStatus={want}
         />

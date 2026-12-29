@@ -14,7 +14,16 @@ from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, TestCase, TestField, TestRunTest, TestSection, TestSuite, User
+from app.models import (
+    AuditLog,
+    TestCase,
+    TestField,
+    TestRunTest,
+    TestSection,
+    TestStatus,
+    TestSuite,
+    User,
+)
 from app.testcases import runs as rs
 from tests.api.conftest import World, grant
 
@@ -1036,3 +1045,90 @@ def test_rerun_of_a_plan_run_and_of_a_baseline_run(
     assert less.status_code == 201, less.text
     assert less.json()["counts"]["total"] == size - 1
     assert less.json()["source_meta"]["rerun_left_out"] == 1
+
+
+@pytest.mark.integration
+def test_rerun_takes_own_failing_statuses_and_drops_an_assignee_who_left(
+    client: TestClient, world: World, as_user: Any, db_session: Session
+) -> None:
+    bp = _bp(world)
+    t = _tree(db_session, bp)
+    db_session.add_all(
+        [
+            TestStatus(business_project_id=bp, key="wontfix", name="Không sửa", color="bad"),
+            TestStatus(business_project_id=bp, key="ok_notes", name="Đạt có ghi chú", color="good"),
+        ]
+    )
+    db_session.commit()
+    admin = as_user(world.admin)
+    picked = [t["login"].id, t["logout"].id, t["google"].id]
+    old = _run(
+        client, admin, bp, name="Giao An", assigned_to=world.an.id, selection={"case_ids": picked}
+    )
+    login, logout, _google = _tests(client, admin, old["id"])["items"]
+    for test, status in ((login, "wontfix"), (logout, "ok_notes")):
+        got = client.post(
+            f"{API}/testcases/tests/{test['id']}/results", json={"status": status}, headers=admin
+        )
+        assert got.status_code == 201, got.text
+    url = f"{API}/testcases/runs/{old['id']}/rerun"
+    # The red status of the dự án is "not passed"; the green one and Untested are not.
+    part = client.post(url, json={"scope": "unfinished"}, headers=admin)
+    assert part.status_code == 201, part.text
+    assert [x["case_id"] for x in _tests(client, admin, part.json()["id"])["items"]] == [
+        t["login"].id
+    ]
+    assert part.json()["assigned_to"]["id"] == world.an.id
+    # Who the run was given to is no longer active: the rerun is given to nobody.
+    left = db_session.get(User, world.an.id)
+    assert left is not None
+    left.active = False
+    db_session.commit()
+    again = client.post(url, json={}, headers=admin)
+    assert again.status_code == 201, again.text
+    assert again.json()["assigned_to"] is None and again.json()["counts"]["total"] == 3
+
+
+@pytest.mark.integration
+def test_rerun_stops_at_the_plan_limit_and_bulk_close_at_its_size(
+    client: TestClient,
+    world: World,
+    as_user: Any,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bp = _bp(world)
+    t = _tree(db_session, bp)
+    db_session.commit()
+    admin = as_user(world.admin)
+    made = client.post(
+        f"{API}/testcases/plans",
+        json={
+            "business_project_id": bp,
+            "name": "Đầy",
+            "entries": [{"selection": {"case_ids": [t["login"].id]}}],
+        },
+        headers=admin,
+    )
+    assert made.status_code == 201, made.text
+    [in_plan] = made.json()["runs"]
+    monkeypatch.setattr(rs, "PLAN_RUNS_MAX", 1)
+    full = client.post(f"{API}/testcases/runs/{in_plan['id']}/rerun", json={}, headers=admin)
+    assert full.status_code == 422 and "tối đa 1 test run" in full.text
+    listed = client.get(f"{API}/testcases/plans/{made.json()['id']}", headers=admin).json()
+    assert len(listed["runs"]) == 1
+
+    ids = [
+        _run(client, admin, bp, name=f"Lẻ {i}", selection={"case_ids": [t["logout"].id]})["id"]
+        for i in range(2)
+    ]
+    monkeypatch.setattr(rs, "PLAN_TESTS_MAX", 1)
+    url = f"{API}/testcases/runs/close"
+    big = client.post(url, json={"business_project_id": bp, "run_ids": ids}, headers=admin)
+    assert big.status_code == 422, big.text
+    # Refused whole: both are still open, and one alone closes.
+    for run_id in ids:
+        got = client.get(f"{API}/testcases/runs/{run_id}", headers=admin).json()
+        assert got["completed_at"] is None
+    one = client.post(url, json={"business_project_id": bp, "run_ids": ids[:1]}, headers=admin)
+    assert one.status_code == 200 and one.json() == {"changed": 1}
