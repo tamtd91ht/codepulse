@@ -16,6 +16,8 @@ from tests.api.conftest import World
 
 API = "/api/v1"
 HEAD = list(sheets.OMICX_COLUMNS)
+# "Steps (Step)" is written Steps_Step.
+_AT = {"_".join(h.replace("(", "").replace(")", "").split()): i for i, h in enumerate(HEAD)}
 
 
 def _bp(world: World) -> int:
@@ -39,7 +41,7 @@ def _get(client: TestClient, h: dict[str, str], path: str, **params: Any) -> Any
 def _line(**cells: str) -> list[str]:
     row = [""] * len(HEAD)
     for name, value in cells.items():
-        row[HEAD.index(name.replace("_", " "))] = value
+        row[_AT[name]] = value
     return row
 
 
