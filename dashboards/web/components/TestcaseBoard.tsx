@@ -350,6 +350,8 @@ export function CasesTab({
     return (cases.data ?? []).flatMap((p) => p.items).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
   }, [cases.data]);
   const loadingMore = cases.isValidating && cases.size > (cases.data?.length ?? 0);
+  // More to load: the last page came full (the total of the first page may be out of date).
+  const hasMore = (cases.data?.at(-1)?.items.length ?? 0) >= PAGE;
   // The columns that fit while the detail is read beside the list (30b §7.4): the less
   // important ones step aside instead of the table scrolling sideways.
   const tableBox = useRef<HTMLDivElement>(null);
@@ -406,7 +408,9 @@ export function CasesTab({
     ? { ids: [...picked] }
     : filtering
       ? { ids: all.map((c) => c.id) }
-      : { ...(suite ? { suite_id: suite.id } : {}), ...(suite && where.section ? { section_id: where.section } : {}) };
+      : where.archived
+        ? { ids: all.map((c) => c.id) }
+        : { ...(suite ? { suite_id: suite.id } : {}), ...(suite && where.section ? { section_id: where.section } : {}) };
   const omicxNote = picked.size
     ? `Mẫu OMICX · ${picked.size} ca đã chọn`
     : filtering
@@ -1300,9 +1304,9 @@ export function CasesTab({
             </div>
             <p className="small muted tc-foot">
               {all.length < list.total ? `Hiển thị ${all.length}/${list.total} ca; thanh tiến độ của section tính trên các ca đang hiện. ` : `${list.total} ca. `}
-              {all.length < list.total && (
+              {hasMore && (
                 <button className="link sm" disabled={loadingMore} onClick={() => void cases.setSize((cases.data?.length ?? 0) + 1)}>
-                  {loadingMore ? "Đang tải…" : `Tải thêm ${Math.min(PAGE, list.total - all.length)} ca`}
+                  {loadingMore ? "Đang tải…" : `Tải thêm ${Math.max(1, Math.min(PAGE, list.total - all.length))} ca`}
                 </button>
               )}{" "}
               {seenCols.length < cols.length && `${cols.length - seenCols.length} cột tạm ẩn khi đang mở chi tiết. `}
@@ -1451,7 +1455,7 @@ export function CasesTab({
           projectId={project.id}
           suites={suiteList.filter((s) => s.can_edit && !s.archived)}
           initialSuite={suite && suite.can_edit && !suite.archived ? suite.id : null}
-          initialSection={where.section}
+          initialSection={suite && suite.can_edit && !suite.archived ? where.section : null}
           onClose={() => setModal(null)}
           onImported={() => void refresh()}
           onSee={(done) => {

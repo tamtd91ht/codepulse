@@ -128,6 +128,13 @@ export function ImportWizard({
   const [status, setStatus] = useState<"draft" | "approved">("draft");
   const [done, setDone] = useState<ImportDone | null>(null);
   const [undone, setUndone] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  // Import can be pressed only once step 4 has been on screen a moment (a double click on "Tiếp").
+  const [armed, setArmed] = useState(false);
+  const asked = useRef(0);
+  // What was last read: going back to step 1 and on again does not read it anew.
+  const readOf = useRef<File | string | null>(null);
 
   const sections = useApi<Section[]>(suiteId !== "new" ? `/testcases/sections?suite_id=${suiteId}` : null);
   const sheet = read?.sheets[tab];
@@ -154,7 +161,11 @@ export function ImportWizard({
     setShape(keepShape ?? saved?.shape ?? shapeOf(next));
     setEncoding(s.encoding ?? "");
     setDelimiter(s.delimiter ?? "");
+    asked.current += 1;
+    setLoading(false);
     setPreview(null);
+    setPreviewError(null);
+    setSeenWords(Object.fromEntries(Object.entries(saved?.words ?? {}).map(([k, v]) => [k, Object.keys(v)])));
     setSkipped(new Set());
   };
 
@@ -170,10 +181,7 @@ export function ImportWizard({
       } else {
         take(await api.post<ReadFile>("/testcases/import/read", { business_project_id: projectId, url: url.trim() }), 0);
       }
-      if (saved && !how) {
-        setDuplicates(saved.duplicates);
-        setWords(saved.words);
-      }
+      readOf.current = file ?? url.trim();
       return true;
     } catch (e) {
       setError(errorText(e));
@@ -204,10 +212,9 @@ export function ImportWizard({
 
   // Steps 3 and 4 show what the server says of the sheet as it is now mapped: asked again
   // (after a short wait) whenever what it depends on changes. Nothing is written.
-  const asked = useRef(0);
   const wantsPreview = step >= 2 && !done && !!sheet && "title" in mapping;
   useEffect(() => {
-    if (!wantsPreview) return;
+    if (!wantsPreview) return void setLoading(false);
     const mine = ++asked.current;
     setLoading(true);
     const t = setTimeout(async () => {
@@ -215,7 +222,7 @@ export function ImportWizard({
         const got = await api.post<Preview>("/testcases/import/preview", body(new Set()));
         if (mine !== asked.current) return;
         setPreview(got);
-        setError(null);
+        setPreviewError(null);
         setSeenWords((had) => {
           const next = { ...had };
           for (const [kind, list] of Object.entries(got.unknown)) next[kind] = [...new Set([...(had[kind] ?? []), ...list])];
@@ -226,21 +233,38 @@ export function ImportWizard({
       } catch (e) {
         if (mine === asked.current) {
           setPreview(null);
-          setError(errorText(e));
+          setPreviewError(errorText(e));
         }
       } finally {
         if (mine === asked.current) setLoading(false);
       }
     }, 250);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(t);
+      asked.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsPreview, sheet, header, mapping, shape, duplicates, words, suiteId, suiteName, target]);
+  }, [wantsPreview, sheet, header, mapping, shape, duplicates, words, suiteId, suiteName, target, retry]);
+  useEffect(() => {
+    setArmed(false);
+    if (step !== 3) return;
+    const t = setTimeout(() => setArmed(true), 400);
+    return () => clearTimeout(t);
+  }, [step]);
+  // The section chosen is one of the suite chosen; "Đã duyệt" only for who may approve.
+  useEffect(() => {
+    if (target && sections.data && !sections.data.some((s) => String(s.id) === target)) setTarget("");
+  }, [target, sections.data]);
+  useEffect(() => {
+    if (preview && !preview.can_approve && status !== "draft") setStatus("draft");
+  }, [preview, status]);
 
   const next = async () => {
     setError(null);
     if (step === 0) {
       if (!file && !url.trim()) return setError("Chọn file để import, hoặc dán link Google Sheet.");
       if (suiteId === "new" && target) setTarget("");
+      if (read && readOf.current === (file ?? url.trim())) return setStep(1);
       if (await readSource()) setStep(1);
       return;
     }
@@ -289,6 +313,8 @@ export function ImportWizard({
   const loadSaved = async (f: File) => {
     const got = parseMappingFile(await f.text());
     if (!got) return setError("File cấu hình không đúng: cần file .json đã lưu từ bước Ghép cột.");
+    const allowed: Record<string, readonly string[]> = { priority: PRIORITIES, type: CASE_TYPES };
+    got.words = Object.fromEntries(Object.entries(got.words).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).filter(([, to]) => allowed[k]?.includes(to)))]));
     setError(null);
     setSaved(got);
     setSavedName(f.name);
@@ -325,7 +351,7 @@ export function ImportWizard({
   };
   const leave = () => {
     if (busy) return;
-    if (!done && step > 0 && !window.confirm("Bỏ lần import đang làm dở? Chưa có gì được ghi vào hệ thống.")) return;
+    if (!done && (step > 0 || file || url.trim() || saved) && !window.confirm("Bỏ lần import đang làm dở? Chưa có gì được ghi vào hệ thống.")) return;
     onClose();
   };
 
@@ -370,11 +396,11 @@ export function ImportWizard({
               </button>
             )}
             {step < 3 ? (
-              <button className="primary" onClick={() => void next()} disabled={busy}>
+              <button key="next" className="primary" onClick={() => void next()} disabled={busy}>
                 {busy ? "Đang đọc…" : "Tiếp"}
               </button>
             ) : (
-              <button className="primary" onClick={() => void run()} disabled={busy || loading || !!lock} title={lock ?? undefined}>
+              <button key="run" className="primary" onClick={() => void run()} disabled={busy || loading || !armed || !!lock} title={lock ?? undefined}>
                 {busy ? "Đang import…" : `Import ${sums.new + sums.update + sums.same} ca`}
               </button>
             )}
@@ -393,6 +419,14 @@ export function ImportWizard({
         </ol>
       )}
       {error && <Alert tone="error">{error}</Alert>}
+      {previewError && !done && step >= 2 && (
+        <Alert tone="error">
+          Không xem trước được: {previewError}{" "}
+          <button className="link sm" onClick={() => setRetry((n) => n + 1)}>
+            Thử lại
+          </button>
+        </Alert>
+      )}
 
       {done ? (
         <div className="tci-done">
@@ -560,7 +594,14 @@ export function ImportWizard({
             )}
             <label className="adm-field">
               <span className="small muted">Dòng tiêu đề (dữ liệu bắt đầu ngay dòng sau)</span>
-              <select value={header} onChange={(e) => setHeader(Number(e.target.value))}>
+              <select
+                value={header}
+                onChange={(e) => {
+                  const at = Number(e.target.value);
+                  setHeader(at);
+                  if (saved && at >= 0) setMapping(applyMappingFile(saved, sheet.rows[at] ?? [], mapping, Object.keys(fields)));
+                }}
+              >
                 <option value={-1}>Không có dòng tiêu đề</option>
                 {sheet.rows.slice(0, 10).map((r, i) => (
                   <option key={i} value={i}>
@@ -587,7 +628,7 @@ export function ImportWizard({
               </label>
             ))}
             {shape !== found && (
-              <p className="small warn">
+              <p className="small tci-warn">
                 <Icon name="alert" size={12} /> File có vẻ ở dạng {found === "steps" ? "Steps" : "Text"}.{" "}
                 {shape === "text" ? "Nhập dạng Text thì các dòng bước nối tiếp bị bỏ; số dòng bị bỏ hiện ở bước 4." : "Nhập dạng Steps thì ô Steps được tách thành từng bước theo số thứ tự."}
               </p>
@@ -622,7 +663,7 @@ export function ImportWizard({
       ) : step === 2 && sheet ? (
         <div className="adm-form">
           <p className="small muted">
-            Cột được ghép theo tên. {loose.length > 0 ? <strong className="warn">{loose.length} cột chưa ghép (tô vàng): chọn trường, hoặc để “Không dùng”.</strong> : "Mọi cột đã được ghép hoặc là cột hệ thống biết và bỏ qua."}
+            Cột được ghép theo tên. {loose.length > 0 ? <strong className="tci-warn">{loose.length} cột chưa ghép (tô vàng): chọn trường, hoặc để “Không dùng”.</strong> : "Mọi cột đã được ghép hoặc là cột hệ thống biết và bỏ qua."}
           </p>
           <div className="table-wrap tci-map">
             <table>
@@ -663,7 +704,12 @@ export function ImportWizard({
               {seenWords[kind].map((word) => (
                 <label key={word} className="filter">
                   <span className="small">“{word}”</span>
-                  <select value={words[kind]?.[word] ?? ""} onChange={(e) => setWords({ ...words, [kind]: { ...(words[kind] ?? {}), [word]: e.target.value } })}>
+                  <select value={words[kind]?.[word] ?? ""} onChange={(e) => {
+                      const of = { ...(words[kind] ?? {}) };
+                      if (e.target.value) of[word] = e.target.value;
+                      else delete of[word];
+                      setWords({ ...words, [kind]: of });
+                    }}>
                     <option value="">{kind === "priority" ? "Trung bình (mặc định)" : "Other (mặc định)"}</option>
                     {(kind === "priority" ? PRIORITIES.map((p) => [p, PRIORITY_LABEL[p]] as const) : CASE_TYPES.map((t) => [t, TYPE_LABEL[t]] as const)).map(([v, l]) => (
                       <option key={v} value={v}>
@@ -696,9 +742,11 @@ export function ImportWizard({
       ) : step === 3 ? (
         <div className="adm-form">
           {!preview ? (
-            <p className="loading-line" role="status">
-              <span className="spinner" aria-hidden="true" /> Đang xem trước…
-            </p>
+            previewError ? null : (
+              <p className="loading-line" role="status">
+                <span className="spinner" aria-hidden="true" /> Đang xem trước…
+              </p>
+            )
           ) : (
             <>
               <p className="tci-sum" role="status">
@@ -710,12 +758,14 @@ export function ImportWizard({
                 {preview.dropped_steps > 0 && ` · bỏ ${preview.dropped_steps} dòng bước (nhập dạng Text)`}
                 {loading && <span className="small muted"> · đang cập nhật…</span>}
               </p>
-              {lock && errorRows.length > 0 && (
+              {lock && (
                 <Alert tone="warning">
                   {lock}{" "}
-                  <button className="link sm" onClick={() => setSkipped(new Set([...skipped, ...errorRows.map((r) => r.row)]))}>
-                    Bỏ chọn {errorRows.length} ca lỗi
-                  </button>
+                  {errorRows.some((r) => !skipped.has(r.row)) && (
+                    <button className="link sm" onClick={() => setSkipped(new Set([...skipped, ...errorRows.map((r) => r.row)]))}>
+                      Bỏ chọn {errorRows.length} ca lỗi
+                    </button>
+                  )}
                 </Alert>
               )}
               <div className="tci-row">

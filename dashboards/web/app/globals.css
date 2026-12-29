@@ -25328,7 +25328,7 @@ button.tc-group-toggle {
   padding: 0 0 12px;
   list-style: none;
   border-bottom: 1px solid var(--border);
-  color: var(--text-3);
+  color: var(--muted);
   font-size: 13px;
 }
 .tci-steps li {
@@ -25436,6 +25436,9 @@ button.tc-group-toggle {
 }
 .tci-sum {
   margin: 0;
+}
+.tci-warn {
+  color: var(--warn);
 }
 .tci-done {
   display: grid;
