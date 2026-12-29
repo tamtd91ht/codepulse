@@ -1,6 +1,7 @@
 "use client";
 
 import { type DragEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import useSWRInfinite from "swr/infinite";
 
 import { Modal } from "@/components/CriteriaParts";
 import { Icon, IconButton, type IconName } from "@/components/icons";
@@ -31,7 +32,7 @@ import { CreateRunModal } from "@/components/TestRuns";
 import { shortcutBlocked } from "@/components/tasks/shortcutEvents";
 import { EmptyState, Loading, Message, Pill } from "@/components/ui";
 import { useUndo } from "@/components/UndoToast";
-import { api, useApi, useCanIn } from "@/lib/api";
+import { type ApiError, api, useApi, useCanIn } from "@/lib/api";
 import {
   type BoardWhere,
   type CaseOrigin,
@@ -47,6 +48,7 @@ import {
   type TcTree,
   activeFilters,
   clearFilters,
+  fitColumns,
   listQuery,
   neighbour,
   readColumns,
@@ -150,7 +152,6 @@ export function CasesTab({
   useEffect(() => {
     if (suiteId !== null && suites.data && !suites.data.some((x) => x.id === suiteId)) onSuite(null);
   }, [suiteId, suites.data, onSuite]);
-  const limit = PAGE;
   // §15.8: one custom field filter (f.<key>=<value>) and the custom columns shown.
   const [fieldFilter, setFieldFilter] = useState<{ key: string; value: string }>({ key: "", value: "" });
   const [columnKeys, setColumnKeys] = useFieldColumns(project.id);
@@ -166,7 +167,13 @@ export function CasesTab({
   };
 
   const fieldQuery = fieldFilter.key && fieldFilter.value !== "" ? `&${new URLSearchParams({ [`f.${fieldFilter.key}`]: fieldFilter.value })}` : "";
-  const cases = useApi<CaseList>(`/testcases?${listQuery(project.id, suiteId, where, limit)}${fieldQuery}`, { keepPreviousData: true });
+  // The list comes 500 cases at a time; "Tải thêm" asks for the next 500 (docs/specs/30b §7.4).
+  const listBase = `/testcases?${listQuery(project.id, suiteId, where, PAGE)}${fieldQuery}`;
+  const cases = useSWRInfinite<CaseList, ApiError>(
+    (index, previous: CaseList | null) => (index > 0 && (!previous || previous.items.length < PAGE) ? null : `${listBase}&offset=${index * PAGE}`),
+    (path: string) => api.get<CaseList>(path),
+    { keepPreviousData: true, revalidateFirstPage: false, shouldRetryOnError: (e: ApiError) => !e.status || e.status >= 500 },
+  );
   const tree = useApi<TcTree>(`/testcases/tree?business_project_id=${project.id}${where.run ? `&run_id=${where.run}` : ""}${where.archived ? "&archived=true" : ""}`, {
     keepPreviousData: true,
   });
@@ -335,8 +342,28 @@ export function CasesTab({
   };
   const [fromIssue, setFromIssue] = useState<{ key: string; title: string | null } | null>(null);
 
-  const list = cases.data;
-  const all = useMemo(() => list?.items ?? [], [list]);
+  const list = cases.data?.[0];
+  const all = useMemo(() => {
+    // A case that moved between two pages while they loaded is listed once.
+    const seen = new Set<number>();
+    return (cases.data ?? []).flatMap((p) => p.items).filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  }, [cases.data]);
+  const loadingMore = cases.isValidating && cases.size > (cases.data?.length ?? 0);
+  // The columns that fit while the detail is read beside the list (30b §7.4): the less
+  // important ones step aside instead of the table scrolling sideways.
+  const tableBox = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(99);
+  const paneOpen = where.open !== null;
+  const hasRows = all.length > 0;
+  useEffect(() => {
+    const el = tableBox.current;
+    if (!el || !paneOpen || typeof ResizeObserver === "undefined") return void setRoom(99);
+    const measure = () => setRoom(Math.max(1, Math.floor((el.clientWidth - 380) / 104)));
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [paneOpen, hasRows]);
   // §15.12: the AI rewrites the ticked cases as BDD or as steps (proposals reviewed in the run drawer).
   const convert = async (direction: ConvertDirection) => {
     const chosen = all.filter((c) => picked.has(c.id));
@@ -560,7 +587,8 @@ export function CasesTab({
     }
     setPicked(next);
   };
-  const labelsShown = cols.includes("labels");
+  const seenCols = useMemo(() => fitColumns(cols, room), [cols, room]);
+  const labelsShown = seenCols.includes("labels");
   const cell = (c: TestCase, key: ColumnKey): ReactNode => {
     switch (key) {
       case "result":
@@ -609,7 +637,7 @@ export function CasesTab({
         return c.updated_at ? new Date(c.updated_at).toLocaleDateString("vi-VN") : "—";
     }
   };
-  const colCount = 2 + (canEdit ? 1 : 0) + cols.length + shownFields.length + (canEdit ? 1 : 0);
+  const colCount = 2 + (canEdit ? 1 : 0) + seenCols.length + shownFields.length + (canEdit ? 1 : 0);
   const row = (c: TestCase) => (
     <tr
       key={c.id}
@@ -659,7 +687,7 @@ export function CasesTab({
           )}
         </div>
       </td>
-      {cols.map((k) => (
+      {seenCols.map((k) => (
         <td key={k} className="small tc-nowrap">
           {cell(c, k)}
         </td>
@@ -891,7 +919,17 @@ export function CasesTab({
           </label>
           <label className="filter search">
             <span className="small muted">Tìm</span>
-            <input ref={searchBox} value={term} onChange={(e) => setTerm(e.target.value)} placeholder="C123, tiêu đề, bước, mã quy tắc, nhãn… (không dấu cũng được)" />
+            <input
+              ref={searchBox}
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              onKeyDown={(e) => {
+                // "C123" then Enter: straight to that case, when it is listed.
+                const code = /^c(\d{1,12})$/i.exec(term.trim());
+                const hit = e.key === "Enter" && code ? all.find((c) => c.id === Number(code[1])) : undefined;
+                if (hit) patch({ open: hit.id });
+              }}
+              placeholder="C123, tiêu đề, bước, mã quy tắc, nhãn… (không dấu cũng được)" />
           </label>
           <Select label="Type" value={where.type} onChange={(v) => patch({ type: v })} options={CASE_TYPES.map((t) => [t, TYPE_LABEL[t]])} all="Mọi type" />
           <Select label="Ưu tiên" value={where.priority} onChange={(v) => patch({ priority: v })} options={PRIORITIES.map((p) => [p, PRIORITY_LABEL[p]])} all="Mọi mức" />
@@ -1113,7 +1151,7 @@ export function CasesTab({
                 </button>
               </p>
             )}
-            <div className="table-wrap">
+            <div className="table-wrap" ref={tableBox}>
               <table className={`tc-table${cases.error || cases.isLoading ? " stale" : ""}`}>
                 <thead>
                   <tr>
@@ -1129,7 +1167,7 @@ export function CasesTab({
                     )}
                     <th scope="col">Mã</th>
                     <th scope="col">Tiêu đề</th>
-                    {cols.map((k) => (
+                    {seenCols.map((k) => (
                       <th key={k} scope="col">
                         {COLUMNS.find((c) => c.key === k)?.label}
                       </th>
@@ -1238,8 +1276,13 @@ export function CasesTab({
               </table>
             </div>
             <p className="small muted tc-foot">
-              {all.length < list.total ? `Hiển thị ${all.length}/${list.total} ca; thanh tiến độ tính trên các ca đang hiện. ` : `${list.total} ca. `}
-              {all.length < list.total && "Chọn một bộ hoặc section trên cây, hoặc lọc, để xem phần còn lại. "}
+              {all.length < list.total ? `Hiển thị ${all.length}/${list.total} ca; thanh tiến độ của section tính trên các ca đang hiện. ` : `${list.total} ca. `}
+              {all.length < list.total && (
+                <button className="link sm" disabled={loadingMore} onClick={() => void cases.setSize((cases.data?.length ?? 0) + 1)}>
+                  {loadingMore ? "Đang tải…" : `Tải thêm ${Math.min(PAGE, list.total - all.length)} ca`}
+                </button>
+              )}{" "}
+              {seenCols.length < cols.length && `${cols.length - seenCols.length} cột tạm ẩn khi đang mở chi tiết. `}
               {!inRun && !where.archived && "Kết quả là kết quả gần nhất của ca trên mọi test run; chọn một test run ở “Xem kết quả theo” để ghi kết quả."}
             </p>
           </>

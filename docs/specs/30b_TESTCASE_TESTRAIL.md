@@ -113,9 +113,17 @@ Chi tiết theo mục 4.2–4.8 và 5 của tài liệu nâng cấp.
 - Danh sách tối đa 500 ca một lần: section có ca chưa được tải ghi rõ "chưa được tải", không ghi "trống". Chưa có phân trang.
 - Lỗi tải danh sách sau lần đầu hiện ngay trên bảng kèm "Thử lại".
 
+### 7.4 Đóng giai đoạn 1 (2026-12-29)
+
+- Danh sách tải 500 ca một lần; "Tải thêm n ca" ở chân bảng tải 500 ca kế (`offset`), không giới hạn số lần.
+- Đang mở khung chi tiết: các cột phụ tự ẩn theo thứ tự ưu tiên (Cập nhật, Cách chạy, Jira, Ước tính, Tham chiếu, Trạng thái, Người được giao, Type, Ưu tiên, Nhãn; Kết quả ẩn sau cùng) để bảng không cuộn ngang; chân bảng ghi số cột đang tạm ẩn. Đóng khung thì hiện lại.
+- "Lưu & thêm tiếp" giữ Section, Template, Type và Ưu tiên cho ca kế.
+- Gõ `C123` vào ô tìm rồi Enter: mở thẳng ca đó khi nó có trong danh sách.
+- Bảng phím tắt (`?`) có nhóm "Tab Testcase".
+
 ### 7.3 Chưa có
 
-Bảng trợ giúp phím tắt (`?`), ghi kết quả hàng loạt từ tab này (làm ở màn test run, giai đoạn 3), bình luận và tệp đính kèm khi ghi kết quả từ khung (mở test trong tab Test run để ghi đủ).
+Dựng danh sách theo vùng nhìn thấy (5.000 ca), kéo đổi độ rộng cột trái / phải, ghi kết quả hàng loạt từ tab này (làm ở màn test run, giai đoạn 3), bình luận và tệp đính kèm khi ghi kết quả từ khung (mở test trong tab Test run để ghi đủ).
 
 ## 8. Phân quyền
 

@@ -40,6 +40,19 @@ export const CASE_SHORTCUTS: TaskShortcut[] = [
   { keys: ["Alt ↑ ↓"], label: "Đổi thứ tự ca" },
 ];
 
+/** The Testcase tab's keys (TestcaseBoard, docs/specs/30b §7.2). */
+export const TESTCASE_SHORTCUTS: TaskShortcut[] = [
+  { keys: ["J"], label: "Ca kế tiếp (↓ khi đang mở một ca)" },
+  { keys: ["K"], label: "Ca trước (↑ khi đang mở một ca)" },
+  { keys: ["Esc"], label: "Đóng khung chi tiết" },
+  { keys: ["/"], label: "Vào ô tìm; gõ C123 rồi Enter để mở ca đó" },
+  { keys: ["N"], label: "Ca mới trong section đang xem" },
+  { keys: ["E"], label: "Sửa ca đang mở" },
+  { keys: ["X"], label: "Tick ca đang mở" },
+  { keys: ["P"], label: "Passed & tiếp (F Failed, B Blocked, R Retest, S Skipped), khi đang xem một test run" },
+  { keys: ["Ctrl", "Enter"], label: "Lưu ca đang soạn" },
+];
+
 export const TASK_SHORTCUTS: TaskShortcut[] = [
   { keys: ["E"], label: "Sửa mô tả" },
   { keys: ["A"], label: "Chọn người làm" },

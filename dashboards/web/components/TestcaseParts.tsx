@@ -894,8 +894,8 @@ export function CaseDrawer({
         setRecovered(false);
         onSaved(got);
         if (more) {
-          // "Lưu & thêm tiếp": the same section and template, an empty case.
-          const next = { ...toDraft(undefined, draft.section_id ? Number(draft.section_id) : null), template: draft.template };
+          // "Lưu & thêm tiếp": the same section, template, type and priority, an empty case.
+          const next = { ...toDraft(undefined, draft.section_id ? Number(draft.section_id) : null), template: draft.template, type: draft.type, priority: draft.priority };
           const live = applicableFields(fields.data, suite.id, null);
           const fresh = { ...next, custom: defaultValues(live) };
           clean.current = JSON.stringify(fresh);
