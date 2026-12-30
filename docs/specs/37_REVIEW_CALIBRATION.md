@@ -190,3 +190,15 @@ Hướng đi do đề xuất 25/12 nêu và người dùng yêu cầu làm. Agen
 - **Giới hạn**: một finding bị từ chối tối đa 3 lần, tính cả khiếu nại gửi mới; sau đó trao đổi trực tiếp với lead.
 - AI so sánh với khiếu nại khác thì ghi ở `comparison`, chỉ người duyệt thấy; câu nào trong lý do,
   lý do mức và luận điểm vẫn nhắc tới khiếu nại khác thì bị bỏ khi trả cho người khiếu nại.
+
+**Đưa kết quả tới chỗ người gửi nhìn** (người dùng 2026-12-30; task 15.7):
+
+- **Trang review**: dưới mỗi finding có khối kết quả của khiếu nại gần nhất không bị rút (`GET /disputes?pending=false&review_id=`): quyết định, lý do, *Cần bổ sung*,
+  lần xem cuối, độ tin cậy, nút *Bổ sung dẫn chứng*. Thông báo duyệt khiếu nại dẫn tới đây. Hết 3 lượt thì nói rõ và ẩn form khiếu nại.
+- **Khiếu nại của tôi**: bộ lọc *Bị từ chối, còn bổ sung được* kèm số lượng.
+- **Từ chối hàng loạt** nhận `needed_evidence` chung cho các khiếu nại đã chọn.
+- **Chưa có AI phân tích** thì nói rõ là chưa có độ tin cậy.
+- Trang thành viên: khiếu nại được *hạ mức* có nhãn riêng (trước đây hiện "Chờ duyệt").
+
+Quyết định của người dùng (2026-12-30): AI **không** tự phân tích khi có khiếu nại mới, chỉ chạy khi người có quyền yêu cầu; dẫn chứng chỉ là chữ và **link**, không
+đính kèm file; **không** lưu kết quả AI của các lần phân tích trước.

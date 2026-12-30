@@ -14,6 +14,27 @@ export function pendingText(d: { ai_status?: string | null; ai_verdict?: string 
   if (d.ai_status === "done")
     return d.ai_verdict === "dispute_holds"
       ? "AI thấy khiếu nại có lý; đang chờ người duyệt quyết định."
-      : "Chưa được chấp nhận: xem nhận xét của AI ở cột Lý do. Người duyệt chưa quyết định.";
+      : "Chưa được chấp nhận: xem nhận xét của AI ở trang Khiếu nại. Người duyệt chưa quyết định.";
   return "Chưa có nhận xét nào: khiếu nại đang chờ người duyệt xem.";
 }
+
+export const NO_AI_YET =
+  "Chưa có đánh giá của AI nên chưa có độ tin cậy. AI chỉ phân tích khi người có quyền yêu cầu.";
+
+/** One's own rejected dispute that more evidence puts back in the queue. */
+export const needsEvidence = (d: { decision: string | null; can_add_evidence?: boolean }): boolean =>
+  d.decision === "rejected" && !!d.can_add_evidence;
+
+/** One's own rejected dispute of a finding still open that will not be looked at again. */
+export const noRoundsLeft = (d: { decision: string | null; finding_status?: string | null; rounds_left?: number }): boolean =>
+  d.decision === "rejected" && d.finding_status === "open" && !d.rounds_left;
+
+/** The dispute that tells how a finding stands: its latest one not withdrawn (`list`: newest
+ * first, as the API returns it). A withdrawn one decided nothing. */
+export const standingDispute = <T extends { finding_id: number | null; decision: string | null }>(
+  list: T[] | undefined,
+  findingId: number,
+): T | undefined => list?.find((d) => d.finding_id === findingId && d.decision !== "withdrawn");
+
+/** How a dispute was decided, in the words of a log line ("chấp nhận bởi An"). */
+export const DECIDED: Record<string, string> = { accepted: "chấp nhận", rejected: "từ chối", lowered: "hạ mức" };

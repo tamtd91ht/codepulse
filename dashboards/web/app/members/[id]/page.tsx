@@ -13,6 +13,7 @@ import { MemberEvaluation } from "@/components/MemberEvaluation";
 import { ReviewResults } from "@/components/ReviewResults";
 import { Alert, Avatar, Card, ChartTip, EmptyState, Expander, Loading, PageHeader, Pill, SeverityBadge, StatStrip, StripStat } from "@/components/ui";
 import { ApiError, api, qs, useApi } from "@/lib/api";
+import { DECIDED } from "@/lib/disputes";
 import { CATEGORY_LABEL, dateTime, weekLabel } from "@/lib/format";
 import type {
   BoardFinding,
@@ -46,6 +47,12 @@ function DisputeState({ d }: { d: Dispute }) {
         Từ chối
       </Pill>
     );
+  if (d.decision === "lowered")
+    return (
+      <Pill tone="good" icon="check" title="Lead hạ mức: finding vẫn mở, tính điểm theo mức mới">
+        Hạ mức{d.severity_before && d.severity_after ? `: ${d.severity_before} → ${d.severity_after}` : ""}
+      </Pill>
+    );
   if (d.decision === "withdrawn")
     return <Pill title="Người gửi đã rút: finding trở lại trạng thái mở">Đã rút</Pill>;
   return <Pill tone="warn">Chờ duyệt</Pill>;
@@ -58,6 +65,7 @@ function DisputeLog({ userId }: { userId: number }) {
   const pending = data?.filter((d) => d.decision === null).length ?? 0;
   const accepted = data?.filter((d) => d.decision === "accepted").length ?? 0;
   const rejected = data?.filter((d) => d.decision === "rejected").length ?? 0;
+  const lowered = data?.filter((d) => d.decision === "lowered").length ?? 0;
   const withdrawn = data?.filter((d) => d.decision === "withdrawn").length ?? 0;
   return (
     <Card
@@ -65,7 +73,7 @@ function DisputeLog({ userId }: { userId: number }) {
       title="Khiếu nại"
       subtitle={
         data && data.length
-          ? `${data.length >= DISPUTE_CAP ? `${DISPUTE_CAP}+` : data.length} khiếu nại bạn được xem · ${accepted} chấp nhận · ${rejected} từ chối · ${pending} chờ duyệt${withdrawn ? ` · ${withdrawn} đã rút` : ""}`
+          ? `${data.length >= DISPUTE_CAP ? `${DISPUTE_CAP}+` : data.length} khiếu nại bạn được xem · ${accepted} chấp nhận${lowered ? ` · ${lowered} hạ mức` : ""} · ${rejected} từ chối · ${pending} chờ duyệt${withdrawn ? ` · ${withdrawn} đã rút` : ""}`
           : undefined
       }
     >
@@ -108,7 +116,7 @@ function DisputeItem({ d }: { d: Dispute }) {
     <li>
       {d.finding_severity ? <SeverityBadge severity={d.finding_severity} /> : null}
       <div className="body">
-        {d.review_id ? <Link href={`/reviews/${d.review_id}`}>{d.finding_title ?? "Finding"}</Link> : (d.finding_title ?? "Finding đã xoá")}{" "}
+        {d.review_id ? <Link href={`/reviews/${d.review_id}#finding-${d.finding_id}`}>{d.finding_title ?? "Finding"}</Link> : (d.finding_title ?? "Finding đã xoá")}{" "}
         <DisputeState d={d} />
         {d.reason && <p className="small" style={{ margin: "4px 0", whiteSpace: "pre-wrap" }}>&ldquo;{d.reason}&rdquo;</p>}
         <div className="meta">
@@ -129,7 +137,7 @@ function DisputeItem({ d }: { d: Dispute }) {
               ·{" "}
               {d.decision === "withdrawn"
                 ? `đã rút ${dateTime(d.decided_at)}`
-                : `${d.decision === "accepted" ? "chấp nhận" : "từ chối"} bởi ${d.decided_by_name ?? "—"} ${dateTime(d.decided_at)}`}
+                : `${DECIDED[d.decision] ?? d.decision} bởi ${d.decided_by_name ?? "—"} ${dateTime(d.decided_at)}`}
             </>
           )}
         </div>

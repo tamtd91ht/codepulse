@@ -3,31 +3,27 @@
 import Link from "next/link";
 import { useState } from "react";
 
-import { CLOSED_AS } from "@/components/FindingClose";
 import { REVIEW_MENU, ReviewTabs } from "@/components/ReviewTabs";
 import { Alert, Card, EmptyState, Loading, Message, PageHeader, Pill, Segmented, SeverityBadge } from "@/components/ui";
-import { AddEvidence, DisputeHistory, OwnDisputeActions } from "@/components/DisputeOwn";
+import { AiVerdictLine, Outcome, Waiting } from "@/components/DisputeOutcome";
+import { DisputeHistory } from "@/components/DisputeOwn";
 import { mutate as mutateAll } from "swr";
 
 import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
-import { CONFIDENCE_NOTE, confidenceLevel, pendingText } from "@/lib/disputes";
+import { CONFIDENCE_NOTE, NO_AI_YET, needsEvidence } from "@/lib/disputes";
 import { date, dateTime } from "@/lib/format";
-import type { Dispute, DisputeAiDetail, DisputeAiVerdict, Me, Severity } from "@/lib/types";
+import type { Dispute, DisputeAiDetail, Me, Severity } from "@/lib/types";
 
 /** A rejection says why (feedback #5; the server refuses fewer characters). */
 const REJECT_NOTE_MIN = 10;
 
-type Status = "pending" | "all";
+/** needs: one's own rejected ones that may still be answered with evidence. */
+type Status = "pending" | "needs" | "all";
 /** team: what you decide or oversee; mine: what you raised yourself. */
 type Scope = "team" | "mine";
 
-/** The finding now, in words the developer reads (its status after the decision). */
-const FINDING_NOW: Record<string, string> = {
-  open: "Finding vẫn mở, vẫn tính điểm",
-  disputed: "Finding đang chờ duyệt khiếu nại",
-  ...Object.fromEntries(Object.entries(CLOSED_AS).map(([k, v]) => [k, `Finding đã đóng: ${v.toLowerCase()}`])),
-};
-
+/** One decision for several disputes; `needed`: the evidence that would change a rejection. */
+type Bulk = { decision: "accepted" | "rejected"; note: string; needed: string };
 type Decision = "accepted" | "rejected" | "lowered";
 const BELOW: Record<string, ("high" | "medium" | "low")[]> = {
   critical: ["high", "medium", "low"],
@@ -47,20 +43,27 @@ export default function DisputesPage() {
   // reviews (review.view wider than "own") gets "Trong dự án"; otherwise one's own list only.
   const isLead = can(me, "dispute.decide");
   const oversees = isLead || canBeyondOwn(me, "review.view");
-  const [status, setStatus] = useState<Status>("pending");
+  const [statusChoice, setStatus] = useState<Status>("pending");
   const [scopeChoice, setScope] = useState<Scope>("team");
   const scope: Scope = oversees ? scopeChoice : "mine";
   const mine = scope === "mine";
+  const status: Status = statusChoice === "needs" && !mine ? "pending" : statusChoice;
   const { data, error, mutate } = useApi<Dispute[]>(me ? `/disputes?pending=${status === "pending"}&mine=${mine}` : null, {
     // Poll while an AI analysis is queued or running.
     refreshInterval: (latest) =>
       latest?.some((d) => d.ai_status === "queued" || d.ai_status === "running") ? 4000 : 0,
   });
+  // How many of one's own were rejected and wait for evidence: they are not in the pending list.
+  // The same request as "Tất cả" of one's own, so opening that list sends nothing new.
+  const { data: ownAll } = useApi<Dispute[]>(me && mine ? "/disputes?pending=false&mine=true" : null);
+  const needs = ownAll?.filter(needsEvidence).length ?? 0;
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   // Several analyses asked for at once (docs/specs/36 §3): the lead's own choice to spend.
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [sending, setSending] = useState(false);
+  // One decision being written for the picked ones.
+  const [bulk, setBulk] = useState<Bulk | null>(null);
   // The decision being written: the lead may add an answer the developer will read.
   const [deciding, setDeciding] = useState<{ id: number; decision: Decision; note: string; needed: string; severity: string; seen: string | null } | null>(null);
 
@@ -105,15 +108,8 @@ export default function DisputesPage() {
     }
   }
 
-  async function decideMany(list: Dispute[], decision: "accepted" | "rejected") {
+  async function decideMany(list: Dispute[], { decision, note, needed }: Bulk) {
     const what = decision === "accepted" ? "Chấp nhận" : "Từ chối";
-    const needs = decision === "rejected" ? ` (bắt buộc, ít nhất ${REJECT_NOTE_MIN} ký tự)` : " (có thể để trống)";
-    let note = "";
-    do {
-      const typed = window.prompt(`${what} ${list.length} khiếu nại đã chọn. Lý do gửi cho từng người khiếu nại${needs}:`, note);
-      if (typed === null) return;
-      note = typed;
-    } while (decision === "rejected" && note.trim().length < REJECT_NOTE_MIN);
     setSending(true);
     try {
       const out: { decided: number[]; failed: { id: number; error: string }[] } = { decided: [], failed: [] };
@@ -124,6 +120,7 @@ export default function DisputesPage() {
           const got = await api.post<typeof out>("/disputes/decide", {
             decision,
             note: note.trim() || null,
+            needed_evidence: decision === "rejected" ? needed.trim() || null : null,
             items: part.map((d) => ({ id: d.id, seen_edited_at: d.reason_edited_at ?? null })),
           });
           out.decided.push(...got.decided);
@@ -142,6 +139,7 @@ export default function DisputesPage() {
           ? `Đã ${what.toLowerCase()} ${out.decided.length} khiếu nại; điểm đã được tính lại.`
           : `Đã ${what.toLowerCase()} ${out.decided.length} khiếu nại, ${out.failed.length} không duyệt được (${why}).`,
       );
+      setBulk(null);
       setPicked(new Set());
       await mutate();
     } catch (e) {
@@ -201,7 +199,7 @@ export default function DisputesPage() {
   }
 
   // "Cần duyệt" lists others' disputes; your own are under "Của tôi".
-  const rows = (data ?? []).filter((d) => mine || d.raised_by !== me?.id);
+  const rows = (data ?? []).filter((d) => (mine || d.raised_by !== me?.id) && (status !== "needs" || needsEvidence(d)));
   const pickable = status === "pending" ? rows.filter((d) => d.can_ai_check || d.can_decide) : [];
   const chosen = pickable.filter((d) => picked.has(d.id));
   const forAi = chosen.filter((d) => d.can_ai_check);
@@ -239,6 +237,7 @@ export default function DisputesPage() {
               onChange={setStatus}
               options={[
                 { value: "pending", label: "Đang chờ duyệt" },
+                ...(mine ? [{ value: "needs" as const, label: `Bị từ chối, còn bổ sung được${ownAll ? ` (${needs})` : ""}` }] : []),
                 { value: "all", label: "Tất cả" },
               ]}
             />
@@ -261,8 +260,9 @@ export default function DisputesPage() {
         <Card>
           <EmptyState
             icon="scale"
-            title={status === "pending" ? "Không có khiếu nại nào đang chờ" : mine ? "Bạn chưa gửi khiếu nại nào" : "Chưa có khiếu nại nào"}
+            title={status === "pending" ? "Không có khiếu nại nào đang chờ" : status === "needs" ? "Không có khiếu nại nào cần bổ sung dẫn chứng" : mine ? "Bạn chưa gửi khiếu nại nào" : "Chưa có khiếu nại nào"}
           >
+            {mine && status === "pending" && needs > 0 && `${needs} khiếu nại bị từ chối còn bổ sung dẫn chứng được. `}
             {mine && status === "pending" && "Chọn Tất cả để xem cả các khiếu nại đã được duyệt."}
           </EmptyState>
         </Card>
@@ -303,16 +303,27 @@ export default function DisputesPage() {
               )}
               {forDecision.length > 0 && (
                 <>
-                  <button className="sm" disabled={sending} onClick={() => decideMany(forDecision, "accepted")}>
+                  <button className="sm" disabled={sending} onClick={() => setBulk({ decision: "accepted", note: "", needed: "" })}>
                     Chấp nhận {forDecision.length}
                   </button>
-                  <button className="sm" disabled={sending} onClick={() => decideMany(forDecision, "rejected")}>
+                  <button className="sm" disabled={sending} onClick={() => setBulk({ decision: "rejected", note: "", needed: "" })}>
                     Từ chối {forDecision.length}
                   </button>
                   <span className="muted small">Một quyết định, một lý do cho các khiếu nại đã chọn; hạ mức thì duyệt từng cái.</span>
                 </>
               )}
             </div>
+          )}
+          {bulk && forDecision.length > 0 && (
+            <BulkForm
+              key={bulk.decision}
+              bulk={bulk}
+              count={forDecision.length}
+              busy={sending}
+              onChange={setBulk}
+              onCancel={() => setBulk(null)}
+              onSend={() => void decideMany(forDecision, bulk)}
+            />
           )}
           <div className="table-wrap">
             <table>
@@ -554,6 +565,58 @@ export default function DisputesPage() {
   );
 }
 
+/** One answer sent to the raiser of each picked dispute. */
+function BulkForm(props: {
+  bulk: Bulk;
+  count: number;
+  busy: boolean;
+  onChange: (next: Bulk) => void;
+  onCancel: () => void;
+  onSend: () => void;
+}) {
+  const { bulk, count, busy, onChange, onCancel, onSend } = props;
+  const rejects = bulk.decision === "rejected";
+  const short = rejects && bulk.note.trim().length < REJECT_NOTE_MIN;
+  return (
+    <form
+      style={{ display: "grid", gap: 6, maxWidth: 640, padding: "0 12px 12px" }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!short) onSend();
+      }}
+    >
+      <label className="adm-field">
+        <span className="small muted">
+          {rejects
+            ? `Từ chối ${count} khiếu nại: lý do gửi cho từng người (bắt buộc, ít nhất ${REJECT_NOTE_MIN} ký tự)`
+            : `Chấp nhận ${count} khiếu nại (finding sai, bỏ khỏi điểm): phản hồi cho từng người (tuỳ chọn)`}
+        </span>
+        <textarea rows={3} maxLength={2000} required={rejects} autoFocus value={bulk.note} onChange={(e) => onChange({ ...bulk, note: e.target.value })} />
+      </label>
+      {rejects && (
+        <label className="adm-field">
+          <span className="small muted">Cần bổ sung dẫn chứng gì để được xét lại (nên ghi)</span>
+          <textarea
+            rows={2}
+            maxLength={1000}
+            value={bulk.needed}
+            onChange={(e) => onChange({ ...bulk, needed: e.target.value })}
+            placeholder="Vd. chỉ ra dòng code kiểm tra đầu vào, hoặc mã ADR…"
+          />
+        </label>
+      )}
+      <span style={{ display: "flex", gap: 6 }}>
+        <button type="submit" className="primary sm" disabled={busy || short}>
+          {busy ? "Đang gửi…" : rejects ? `Xác nhận từ chối ${count}` : `Xác nhận chấp nhận ${count}`}
+        </button>
+        <button type="button" className="ghost sm" disabled={busy} onClick={onCancel}>
+          Huỷ
+        </button>
+      </span>
+    </form>
+  );
+}
+
 function tally(list: Dispute[]) {
   return {
     total: list.length,
@@ -562,39 +625,6 @@ function tally(list: Dispute[]) {
     rejected: list.filter((d) => d.decision === "rejected").length,
     withdrawn: list.filter((d) => d.decision === "withdrawn").length,
   };
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const startOfDay = (t: Date) => new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime();
-
-/** Pending: how long, who decides it (for its raiser), and the raiser's own actions. */
-function Waiting({ d, own, onChanged }: { d: Dispute; own: boolean; onChanged: (message: string) => Promise<void> }) {
-  // Calendar days, not 24-hour periods: sent at 23:00 yesterday is "1 ngày" this morning.
-  const days = d.created_at ? Math.round((startOfDay(new Date()) - startOfDay(new Date(d.created_at))) / DAY_MS) : null;
-  return (
-    <div style={{ display: "grid", gap: 6 }}>
-      <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <Pill tone="warn">Chờ lead duyệt</Pill>
-        {days !== null && <span className="muted small">{days < 1 ? "gửi hôm nay" : `đã chờ ${days} ngày`}</span>}
-      </span>
-      {(d.deciders?.length ?? 0) > 0 && (
-        <span className="muted small">Người duyệt được: {d.deciders!.join(", ")}</span>
-      )}
-      {own && <span className="small">{pendingText(d)}</span>}
-      <Reviewed d={d} />
-      <OwnDisputeActions d={d} onChanged={onChanged} />
-    </div>
-  );
-}
-
-/** The latest look at it, or that nobody looked yet (docs/specs/37 §10). */
-function Reviewed({ d }: { d: Dispute }) {
-  const last = d.last_review;
-  return (
-    <span className="muted small">
-      {last ? `Xem xét lần cuối: ${dateTime(last.at)} · ${last.by === "ai" ? "AI" : (last.name ?? "người duyệt")}` : "Chưa được xem xét lần nào"}
-    </span>
-  );
 }
 
 /** Earlier disputes of this finding (a new one after a rejection): their outcome and answer. */
@@ -611,62 +641,6 @@ function Earlier({ d }: { d: Dispute }) {
     </ul>
   );
 }
-
-/** A decided dispute: the decision, who and when, their answer, and the finding now. */
-function Outcome({ d, own, onChanged }: { d: Dispute; own: boolean; onChanged: (message: string) => Promise<void> }) {
-  if (d.decision === "withdrawn")
-    return (
-      <div style={{ display: "grid", gap: 4 }}>
-        <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <Pill icon="history">Đã rút</Pill>
-          <span className="muted small">
-            {d.decided_at ? date(d.decided_at) : ""}
-            {d.decided_by_name ? ` · ${d.decided_by_name}` : ""}
-          </span>
-        </span>
-        <span className="muted small">Người gửi đã rút; finding trở lại trạng thái mở.</span>
-      </div>
-    );
-  const accepted = d.decision === "accepted";
-  const lowered = d.decision === "lowered";
-  return (
-    <div style={{ display: "grid", gap: 4 }}>
-      <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <Pill tone={accepted || lowered ? "good" : "bad"} icon={accepted || lowered ? "check" : "close"}>
-          {accepted ? "Chấp nhận" : lowered ? `Hạ mức: ${d.severity_before} → ${d.severity_after}` : "Từ chối"}
-        </Pill>
-        <span className="muted small">
-          {d.decided_at ? date(d.decided_at) : ""}
-          {d.decided_by_name ? ` · ${d.decided_by_name}` : ""}
-        </span>
-      </span>
-      {d.decision_note && (
-        <blockquote className="small" style={{ margin: 0, paddingLeft: 8, borderLeft: "2px solid var(--border)", whiteSpace: "pre-wrap" }}>
-          {d.decision_note}
-        </blockquote>
-      )}
-      {d.decision === "rejected" && !d.decision_note && <span className="small">Người duyệt chưa ghi lý do.</span>}
-      {d.decision === "rejected" && (d.needed_evidence || own) && (
-        <span className="small">
-          <strong>Cần bổ sung:</strong> {d.needed_evidence ?? "người duyệt chưa nêu dẫn chứng cụ thể."}
-        </span>
-      )}
-      <Reviewed d={d} />
-      {own && <AddEvidence d={d} onChanged={onChanged} />}
-      <span className="muted small">
-        {accepted ? "Không tính vào điểm; điểm đã được tính lại." : null}
-        {lowered ? "Tính điểm theo mức mới; " : null}
-        {!accepted && d.finding_status ? (FINDING_NOW[d.finding_status] ?? d.finding_status) : null}
-      </span>
-    </div>
-  );
-}
-
-const VERDICT: Record<DisputeAiVerdict, { label: string; tone: "good" | "bad" | "warn" }> = {
-  finding_holds: { label: "AI: finding đúng", tone: "bad" },
-  dispute_holds: { label: "AI: khiếu nại có lý", tone: "good" },
-  unclear: { label: "AI: chưa đủ để kết luận", tone: "warn" },
-};
 
 // A commit the reason names: a link, or a sha of 8+ hex characters with a digit and a letter.
 const CITES_COMMIT = /\/-\/commit\/[0-9a-f]{7,40}|(?<![\w/.-])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,40}(?![\w/-])/i;
@@ -776,7 +750,12 @@ function AiDetail({ detail, current, own }: { detail: DisputeAiDetail; current: 
 }
 
 function AiAnalysis({ d, own }: { d: Dispute; own: boolean }) {
-  if (!d.ai_status) return null;
+  if (!d.ai_status)
+    return own && d.decision !== "withdrawn" ? (
+      <div className="muted small" style={{ marginTop: 8 }}>
+        {NO_AI_YET}
+      </div>
+    ) : null;
   const box = { marginTop: 8, padding: "8px 10px", borderRadius: 8, background: "var(--surface-2)" } as const;
   if (d.ai_status === "queued" || d.ai_status === "running")
     return (
@@ -790,17 +769,10 @@ function AiAnalysis({ d, own }: { d: Dispute; own: boolean }) {
         <Pill tone="bad">AI chưa phân tích được</Pill> <span className="muted">{d.ai_reason}</span>
       </div>
     );
-  const v = d.ai_verdict ? VERDICT[d.ai_verdict] : null;
   return (
     <div className="small" style={{ ...box, display: "grid", gap: 4 }} role="status">
       <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-        {v && <Pill tone={v.tone}>{v.label}</Pill>}
-        {/* "Not enough to conclude" has no side to be confident about: the number would mislead. */}
-        {d.ai_confidence != null && d.ai_verdict !== "unclear" && (
-          <span className="muted" title={`${Math.round(d.ai_confidence * 100)}%. ${CONFIDENCE_NOTE}`}>
-            độ tin cậy {confidenceLevel(d.ai_confidence)}
-          </span>
-        )}
+        <AiVerdictLine d={d} own={own} />
         {d.ai_evidence && <code>{d.ai_evidence}</code>}
       </span>
       {d.ai_reason && <span>{d.ai_reason}</span>}

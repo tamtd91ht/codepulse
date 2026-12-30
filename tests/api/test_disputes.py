@@ -443,3 +443,32 @@ def test_evidence_puts_a_rejected_dispute_back_in_the_queue_a_few_times(
     assert client.post(f"{url}/evidence", json=more, headers=an).status_code == 409
     db_session.rollback()
     assert dispute(client, world, an).status_code == 409
+
+
+def test_a_bulk_rejection_says_what_is_missing_and_the_review_shows_it(
+    client: TestClient, world: World, as_user: Any
+) -> None:
+    an, lead = as_user(world.an), as_user(world.lead)
+    made = dispute(client, world, an)
+    assert made.status_code == 201, made.text
+    done = client.post(
+        "/api/v1/disputes/decide",
+        headers=lead,
+        json={
+            "decision": "rejected",
+            "note": "Chưa thấy chỗ nào kiểm tra đầu vào.",
+            "needed_evidence": "Chỉ ra dòng kiểm tra đầu vào",
+            "items": [{"id": made.json()["id"]}],
+        },
+    )
+    assert done.json()["decided"] == [made.json()["id"]], done.text
+    # Where the notification leads: the review's page reads the outcome of its findings.
+    url = f"/api/v1/disputes?pending=false&review_id={world.an_review.id}"
+    (own,) = client.get(url, headers=an).json()
+    assert own["finding_id"] == world.an_finding.id and own["decision"] == "rejected"
+    assert own["needed_evidence"] == "Chỉ ra dòng kiểm tra đầu vào"
+    assert own["can_add_evidence"] and own["rounds_left"] == 2
+    (seen,) = client.get(url, headers=lead).json()
+    assert not seen["can_add_evidence"]  # the raiser's only
+    other = f"/api/v1/disputes?pending=false&review_id={world.an_review.id + 100_000}"
+    assert client.get(other, headers=an).json() == []

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
 
 import { ReviewCriteriaCard } from "@/components/CriteriaScores";
+import { FindingDisputeNote } from "@/components/DisputeOutcome";
 import { CloseActions, ClosureNote } from "@/components/FindingClose";
 import { Icon } from "@/components/icons";
 import { authorLabel } from "@/components/LinkReviewAuthor";
@@ -15,7 +16,8 @@ import { MrImpactCard } from "@/components/TestcaseImpact";
 import { Alert, Avatar, Card, EmptyState, ExternalLink, IdChip, Loading, PageHeader, Pill, SeverityBadge } from "@/components/ui";
 import { ApiError, api, can, canIn, useApi } from "@/lib/api";
 import { CATEGORY_LABEL, TRIGGER_LABEL, VERDICT_LABEL, date, num } from "@/lib/format";
-import type { Finding, FindingClosure, Me, MrJira, Repo, ReviewDetail, StaticBasis } from "@/lib/types";
+import { noRoundsLeft, standingDispute } from "@/lib/disputes";
+import type { Dispute, Finding, FindingClosure, Me, MrJira, Repo, ReviewDetail, StaticBasis } from "@/lib/types";
 
 const STATUS_LABEL: Record<string, string> = {
   open: "Đang mở",
@@ -62,7 +64,7 @@ const LOWER_THAN: Record<string, ("high" | "medium" | "low")[]> = {
   medium: ["low"],
 };
 
-function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Promise<unknown> }) {
+function DisputeForm({ finding, again, onDone }: { finding: Finding; again: boolean; onDone: () => Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [kind, setKind] = useState<DisputeKind>("not_a_bug");
@@ -82,7 +84,7 @@ function DisputeForm({ finding, onDone }: { finding: Finding; onDone: () => Prom
   if (!open)
     return (
       <button className="sm" onClick={() => setOpen(true)} style={{ marginTop: 10 }} ref={opener}>
-        Khiếu nại
+        {again ? "Gửi khiếu nại mới" : "Khiếu nại"}
       </button>
     );
   return (
@@ -423,6 +425,8 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
   const closures = useApi<FindingClosure[]>(`/reviews/${id}/closures`, {
     refreshInterval: (latest) => (latest?.some((c) => c.status === "checking") ? 5000 : 0),
   });
+  // How the findings' disputes were decided: a decision's notification leads here.
+  const disputes = useApi<Dispute[]>(review?.findings.length ? `/disputes?pending=false&review_id=${id}` : null);
   // The knowledge line links to the repo's knowledge page; the detail only names the repo, so look its id up.
   const repos = useApi<Repo[]>(review?.basis?.knowledge ? "/repos" : null);
   const repoId = repos.data?.find((r) => r.path_with_namespace === review?.project)?.id ?? null;
@@ -758,7 +762,17 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
         {review.findings.length === 0 && (
           <EmptyState icon="checkCircle" tone="good" title="Không phát hiện vấn đề nào" />
         )}
+        {disputes.error && !disputes.data && (
+          <Alert tone="error">
+            Chưa tải được kết quả khiếu nại: {disputes.error.message}{" "}
+            <button type="button" className="sm" onClick={() => void disputes.mutate()}>
+              Thử lại
+            </button>
+          </Alert>
+        )}
         {review.findings.map((f) => {
+          const dispute = standingDispute(disputes.data, f.id);
+          const ownDispute = !!dispute && dispute.raised_by === me?.id;
           const status = f.status ?? "open";
           // Newest first: the latest closing (or request) of this finding.
           const closure = closures.data?.find((c) => c.finding_id === f.id);
@@ -816,8 +830,11 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
                 canSettle={holds("finding.close_manual") || holds("finding.close_decide")}
                 onDone={() => Promise.all([mutate(), closures.mutate()])}
               />
-              {isAuthor && status === "open" && !["pending", "checking", "proposed"].includes(closure?.status ?? "") && (
-                <DisputeForm finding={f} onDone={() => mutate()} />
+              {dispute && (
+                <FindingDisputeNote d={dispute} own={ownDispute} onChanged={() => Promise.all([mutate(), closures.mutate(), disputes.mutate()])} />
+              )}
+              {isAuthor && status === "open" && !["pending", "checking", "proposed"].includes(closure?.status ?? "") && !(ownDispute && noRoundsLeft(dispute)) && (
+                <DisputeForm finding={f} again={ownDispute} onDone={() => Promise.all([mutate(), disputes.mutate()])} />
               )}
             </article>
           );

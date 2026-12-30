@@ -327,10 +327,12 @@ def list_disputes(
     pending: bool = True,
     user_id: int | None = None,
     mine: bool = False,
+    review_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """Your own disputes, plus those of the people you lead (all for admins). `user_id`: only
     the disputes that person raised (their member page's log), among those you may see.
-    `mine`: only the ones you raised (a lead's own, apart from those they decide)."""
+    `mine`: only the ones you raised (a lead's own, apart from those they decide).
+    `review_id`: only those of one review's findings (the outcome shown on its page)."""
     query = select(FindingDispute).order_by(FindingDispute.id.desc())
     if pending:
         query = query.where(FindingDispute.decision.is_(None))
@@ -338,6 +340,12 @@ def list_disputes(
         query = query.where(FindingDispute.raised_by == user_id)
     if mine:
         query = query.where(FindingDispute.raised_by == principal.user_id)
+    if review_id is not None:
+        query = query.where(
+            FindingDispute.finding_id.in_(
+                select(ReviewFinding.id).where(ReviewFinding.review_id == review_id)
+            )
+        )
     # In SQL, before the limit (`review.view`): your own; those of the people you lead on
     # reviews of dự án you see; every one in a dự án you manage.
     if (allowed := work_scope(principal, "review.view")) is not None:
@@ -956,6 +964,8 @@ class DecideManyIn(BaseModel):
     # Not `lowered`: a new severity is chosen finding by finding.
     decision: Literal["accepted", "rejected"]
     note: str | None = Field(default=None, max_length=2000)
+    # With a rejection: the evidence that would change it, told to each raiser.
+    needed_evidence: str | None = Field(default=None, max_length=1000)
     items: list[DecideOne] = Field(min_length=1, max_length=50)
 
 
@@ -981,7 +991,12 @@ def decide_many(
     decided: list[int] = []
     failed: list[dict[str, Any]] = []
     for item in {i.id: i for i in body.items}.values():
-        one = DecisionIn(decision=body.decision, note=body.note, seen_edited_at=item.seen_edited_at)
+        one = DecisionIn(
+            decision=body.decision,
+            note=body.note,
+            needed_evidence=body.needed_evidence,
+            seen_edited_at=item.seen_edited_at,
+        )
         try:
             decide(item.id, one, principal, session, settings)
         except HTTPException as exc:
