@@ -470,5 +470,6 @@ def test_a_bulk_rejection_says_what_is_missing_and_the_review_shows_it(
     assert own["can_add_evidence"] and own["rounds_left"] == 2
     (seen,) = client.get(url, headers=lead).json()
     assert not seen["can_add_evidence"]  # the raiser's only
+    assert client.get(url, headers=as_user(world.outsider)).json() == []
     other = f"/api/v1/disputes?pending=false&review_id={world.an_review.id + 100_000}"
     assert client.get(other, headers=an).json() == []

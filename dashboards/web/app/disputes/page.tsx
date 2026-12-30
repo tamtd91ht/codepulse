@@ -10,7 +10,7 @@ import { DisputeHistory } from "@/components/DisputeOwn";
 import { mutate as mutateAll } from "swr";
 
 import { ApiError, api, can, canBeyondOwn, useApi } from "@/lib/api";
-import { CONFIDENCE_NOTE, NO_AI_YET, needsEvidence } from "@/lib/disputes";
+import { CONFIDENCE_NOTE, NO_AI_YET, type Seen, editedSince, needsEvidence, seenNow } from "@/lib/disputes";
 import { date, dateTime } from "@/lib/format";
 import type { Dispute, DisputeAiDetail, Me, Severity } from "@/lib/types";
 
@@ -22,8 +22,10 @@ type Status = "pending" | "needs" | "all";
 /** team: what you decide or oversee; mine: what you raised yourself. */
 type Scope = "team" | "mine";
 
-/** One decision for several disputes; `needed`: the evidence that would change a rejection. */
-type Bulk = { decision: "accepted" | "rejected"; note: string; needed: string };
+/** One decision for several disputes; `needed`: the evidence that would change a rejection;
+ * `seen`: when each argument was last edited as the decider read it (the list refreshes while
+ * they write: a later edit must not be decided unread). */
+type Bulk = { decision: "accepted" | "rejected"; note: string; needed: string; seen: Seen };
 type Decision = "accepted" | "rejected" | "lowered";
 const BELOW: Record<string, ("high" | "medium" | "low")[]> = {
   critical: ["high", "medium", "low"],
@@ -108,7 +110,7 @@ export default function DisputesPage() {
     }
   }
 
-  async function decideMany(list: Dispute[], { decision, note, needed }: Bulk) {
+  async function decideMany(list: Dispute[], { decision, note, needed, seen }: Bulk) {
     const what = decision === "accepted" ? "Chấp nhận" : "Từ chối";
     setSending(true);
     try {
@@ -121,7 +123,7 @@ export default function DisputesPage() {
             decision,
             note: note.trim() || null,
             needed_evidence: decision === "rejected" ? needed.trim() || null : null,
-            items: part.map((d) => ({ id: d.id, seen_edited_at: d.reason_edited_at ?? null })),
+            items: part.map((d) => ({ id: d.id, seen_edited_at: seen[d.id] ?? null })),
           });
           out.decided.push(...got.decided);
           out.failed.push(...got.failed);
@@ -139,8 +141,9 @@ export default function DisputesPage() {
           ? `Đã ${what.toLowerCase()} ${out.decided.length} khiếu nại; điểm đã được tính lại.`
           : `Đã ${what.toLowerCase()} ${out.decided.length} khiếu nại, ${out.failed.length} không duyệt được (${why}).`,
       );
-      setBulk(null);
-      setPicked(new Set());
+      // What was refused or not sent stays picked, with the answer as written.
+      if (out.failed.length === 0) setBulk(null);
+      setPicked(new Set(out.failed.map((x) => x.id)));
       await mutate();
     } catch (e) {
       setMessage(`Lỗi: ${e instanceof ApiError ? e.message : String(e)}`);
@@ -176,6 +179,7 @@ export default function DisputesPage() {
           ? `Đã nhờ AI phân tích ${out.started.length} khiếu nại; kết quả hiện dần sau ít phút.`
           : `Đã gửi ${out.started.length} khiếu nại, ${out.failed.length} không chạy được (${why}).`,
       );
+      setBulk(null);
       setPicked(new Set());
       await mutate();
     } catch (e) {
@@ -204,6 +208,18 @@ export default function DisputesPage() {
   const chosen = pickable.filter((d) => picked.has(d.id));
   const forAi = chosen.filter((d) => d.can_ai_check);
   const forDecision = chosen.filter((d) => d.can_decide);
+  /** Tick or untick; a row ticked while an answer is being written is read as it is now. */
+  function pick(next: Set<number>) {
+    setPicked(next);
+    if (!bulk) return;
+    if (forDecision.length === 0 || next.size === 0) return setBulk(null);
+    setBulk({ ...bulk, seen: { ...bulk.seen, ...seenNow(rows.filter((d) => next.has(d.id) && !picked.has(d.id))) } });
+  }
+  /** Another list: what was picked in this one, and its answer, go with it. */
+  function leaveList() {
+    setPicked(new Set());
+    setBulk(null);
+  }
   const allAi = status === "pending" ? rows.filter((d) => d.can_ai_check) : [];
   const counts = data && status === "all" ? tally(rows) : null;
   const title = mine ? "Khiếu nại của tôi" : isLead ? "Duyệt khiếu nại" : "Khiếu nại trong dự án";
@@ -224,7 +240,10 @@ export default function DisputesPage() {
               <Segmented
                 label="Phạm vi"
                 value={scope}
-                onChange={setScope}
+                onChange={(next) => {
+                  setScope(next);
+                  leaveList();
+                }}
                 options={[
                   { value: "team", label: isLead ? "Cần duyệt" : "Trong dự án" },
                   { value: "mine", label: "Của tôi" },
@@ -234,7 +253,10 @@ export default function DisputesPage() {
             <Segmented
               label="Trạng thái"
               value={status}
-              onChange={setStatus}
+              onChange={(next) => {
+                setStatus(next);
+                leaveList();
+              }}
               options={[
                 { value: "pending", label: "Đang chờ duyệt" },
                 ...(mine ? [{ value: "needs" as const, label: `Bị từ chối, còn bổ sung được${ownAll ? ` (${needs})` : ""}` }] : []),
@@ -303,10 +325,10 @@ export default function DisputesPage() {
               )}
               {forDecision.length > 0 && (
                 <>
-                  <button className="sm" disabled={sending} onClick={() => setBulk({ decision: "accepted", note: "", needed: "" })}>
+                  <button className="sm" disabled={sending} onClick={() => setBulk({ decision: "accepted", note: "", needed: "", seen: seenNow(forDecision) })}>
                     Chấp nhận {forDecision.length}
                   </button>
-                  <button className="sm" disabled={sending} onClick={() => setBulk({ decision: "rejected", note: "", needed: "" })}>
+                  <button className="sm" disabled={sending} onClick={() => setBulk({ decision: "rejected", note: "", needed: "", seen: seenNow(forDecision) })}>
                     Từ chối {forDecision.length}
                   </button>
                   <span className="muted small">Một quyết định, một lý do cho các khiếu nại đã chọn; hạ mức thì duyệt từng cái.</span>
@@ -319,6 +341,7 @@ export default function DisputesPage() {
               key={bulk.decision}
               bulk={bulk}
               count={forDecision.length}
+              edited={editedSince(forDecision, bulk.seen)}
               busy={sending}
               onChange={setBulk}
               onCancel={() => setBulk(null)}
@@ -335,7 +358,7 @@ export default function DisputesPage() {
                         type="checkbox"
                         aria-label="Chọn tất cả khiếu nại có thể nhờ AI phân tích"
                         checked={chosen.length === pickable.length}
-                        onChange={() => setPicked(chosen.length === pickable.length ? new Set() : new Set(pickable.map((d) => d.id)))}
+                        onChange={() => pick(chosen.length === pickable.length ? new Set() : new Set(pickable.map((d) => d.id)))}
                       />
                     </th>
                   )}
@@ -358,14 +381,12 @@ export default function DisputesPage() {
                               type="checkbox"
                               aria-label={`Chọn khiếu nại của finding ${d.finding_title ?? d.finding_id}`}
                               checked={picked.has(d.id)}
-                              onChange={() =>
-                                setPicked((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(d.id)) next.delete(d.id);
-                                  else next.add(d.id);
-                                  return next;
-                                })
-                              }
+                              onChange={() => {
+                                const next = new Set(picked);
+                                if (next.has(d.id)) next.delete(d.id);
+                                else next.add(d.id);
+                                pick(next);
+                              }}
                             />
                           )}
                         </td>
@@ -569,12 +590,14 @@ export default function DisputesPage() {
 function BulkForm(props: {
   bulk: Bulk;
   count: number;
+  /** The picked ones whose argument was edited since it was read. */
+  edited: Dispute[];
   busy: boolean;
   onChange: (next: Bulk) => void;
   onCancel: () => void;
   onSend: () => void;
 }) {
-  const { bulk, count, busy, onChange, onCancel, onSend } = props;
+  const { bulk, count, edited, busy, onChange, onCancel, onSend } = props;
   const rejects = bulk.decision === "rejected";
   const short = rejects && bulk.note.trim().length < REJECT_NOTE_MIN;
   return (
@@ -585,6 +608,14 @@ function BulkForm(props: {
         if (!short) onSend();
       }}
     >
+      {edited.length > 0 && (
+        <Alert tone="warning">
+          Phản biện vừa được sửa: {edited.map((d) => d.finding_title ?? `#${d.id}`).join("; ")}. Đọc lại rồi bấm{" "}
+          <button type="button" className="sm" onClick={() => onChange({ ...bulk, seen: { ...bulk.seen, ...seenNow(edited) } })}>
+            Đã đọc bản mới
+          </button>
+        </Alert>
+      )}
       <label className="adm-field">
         <span className="small muted">
           {rejects

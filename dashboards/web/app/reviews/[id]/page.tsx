@@ -16,7 +16,7 @@ import { MrImpactCard } from "@/components/TestcaseImpact";
 import { Alert, Avatar, Card, EmptyState, ExternalLink, IdChip, Loading, PageHeader, Pill, SeverityBadge } from "@/components/ui";
 import { ApiError, api, can, canIn, useApi } from "@/lib/api";
 import { CATEGORY_LABEL, TRIGGER_LABEL, VERDICT_LABEL, date, num } from "@/lib/format";
-import { noRoundsLeft, standingDispute } from "@/lib/disputes";
+import { aiAtWork, noRoundsLeft, standingDispute } from "@/lib/disputes";
 import type { Dispute, Finding, FindingClosure, Me, MrJira, Repo, ReviewDetail, StaticBasis } from "@/lib/types";
 
 const STATUS_LABEL: Record<string, string> = {
@@ -426,7 +426,11 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
     refreshInterval: (latest) => (latest?.some((c) => c.status === "checking") ? 5000 : 0),
   });
   // How the findings' disputes were decided: a decision's notification leads here.
-  const disputes = useApi<Dispute[]>(review?.findings.length ? `/disputes?pending=false&review_id=${id}` : null);
+  const disputes = useApi<Dispute[]>(review?.findings.length ? `/disputes?pending=false&review_id=${id}` : null, {
+    refreshInterval: (latest) => (aiAtWork(latest) ? 4000 : 0),
+  });
+  /** After any action on a finding: its status, its close request and its dispute move together. */
+  const refresh = () => Promise.all([mutate(), closures.mutate(), disputes.mutate()]);
   // The knowledge line links to the repo's knowledge page; the detail only names the repo, so look its id up.
   const repos = useApi<Repo[]>(review?.basis?.knowledge ? "/repos" : null);
   const repoId = repos.data?.find((r) => r.path_with_namespace === review?.project)?.id ?? null;
@@ -821,20 +825,20 @@ export default function ReviewPage({ params }: { params: Promise<{ id: string }>
                 )}
                 {f.code_excerpt && <pre className="excerpt">{f.code_excerpt}</pre>}
               </div>
-              <ClosureNote closure={closure} findingStatus={status} onDone={() => Promise.all([mutate(), closures.mutate()])} />
+              <ClosureNote closure={closure} findingStatus={status} onDone={refresh} />
               <CloseActions
                 finding={f}
                 closure={closure}
                 isAuthor={isAuthor}
                 canCloseManual={closesByHand}
                 canSettle={holds("finding.close_manual") || holds("finding.close_decide")}
-                onDone={() => Promise.all([mutate(), closures.mutate()])}
+                onDone={refresh}
               />
               {dispute && (
-                <FindingDisputeNote d={dispute} own={ownDispute} onChanged={() => Promise.all([mutate(), closures.mutate(), disputes.mutate()])} />
+                <FindingDisputeNote d={dispute} own={ownDispute} onChanged={refresh} />
               )}
               {isAuthor && status === "open" && !["pending", "checking", "proposed"].includes(closure?.status ?? "") && !(ownDispute && noRoundsLeft(dispute)) && (
-                <DisputeForm finding={f} again={ownDispute} onDone={() => Promise.all([mutate(), disputes.mutate()])} />
+                <DisputeForm finding={f} again={ownDispute} onDone={refresh} />
               )}
             </article>
           );

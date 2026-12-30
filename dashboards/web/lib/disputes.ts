@@ -38,3 +38,16 @@ export const standingDispute = <T extends { finding_id: number | null; decision:
 
 /** How a dispute was decided, in the words of a log line ("chấp nhận bởi An"). */
 export const DECIDED: Record<string, string> = { accepted: "chấp nhận", rejected: "từ chối", lowered: "hạ mức" };
+
+/** Per dispute, when its argument was last edited as someone read it (null: never edited). */
+export type Seen = Record<number, string | null>;
+type Edited = { id: number; reason_edited_at?: string | null };
+
+export const seenNow = (list: Edited[]): Seen => Object.fromEntries(list.map((d) => [d.id, d.reason_edited_at ?? null]));
+
+/** Those edited since they were read. */
+export const editedSince = <T extends Edited>(list: T[], seen: Seen): T[] =>
+  list.filter((d) => (d.reason_edited_at ?? null) !== (seen[d.id] ?? null));
+
+export const aiAtWork = (list: { ai_status?: string | null }[] | undefined): boolean =>
+  !!list?.some((d) => d.ai_status === "queued" || d.ai_status === "running");
