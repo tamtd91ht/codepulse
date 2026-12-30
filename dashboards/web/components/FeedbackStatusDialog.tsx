@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Modal } from "@/components/CriteriaParts";
 import { StatusDot } from "@/components/FeedbackStatusMenu";
@@ -73,7 +74,9 @@ export function StatusDialog({
       setBusy(false);
     }
   };
-  return (
+  // On the page itself: the detail pane it is opened from is sticky, a layer of its own that the
+  // list's sticky header stands over (it covered the dialog's fields).
+  return createPortal(
     <Modal
       title={`Chuyển ${rows.length} phản ánh sang “${STATUS_LABEL[status]}”`}
       onClose={onClose}
@@ -125,6 +128,7 @@ export function StatusDialog({
         ))}
       </ul>
       {error && <Alert tone="error">{error}</Alert>}
-    </Modal>
+    </Modal>,
+    document.body,
   );
 }
